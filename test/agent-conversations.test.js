@@ -224,6 +224,35 @@ async function registry(t) {
   return { home, store, inbox, conversations };
 }
 
+test("Queen limits tool images across topics and resolves each call only in its own history", async (t) => {
+  const { conversations } = await registry(t);
+  try {
+    const main = (await conversations.get("main")).brain;
+    const other = (await conversations.get((await conversations.create({})).id)).brain;
+    const query = { runId: "turn", callId: "capture", index: 0 };
+    const data = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+    function capture(brain, toolCallId) {
+      brain.current = { id: query.runId };
+      brain.event({
+        type: "tool_execution_end",
+        toolName: "computer_observe",
+        toolCallId,
+        result: { content: [{ type: "image", mimeType: "image/gif", data }] }
+      });
+      brain.current = undefined;
+    }
+    capture(main, query.callId);
+    assert.deepEqual(main.toolImage(query).data, Buffer.from(data, "base64"));
+    assert.equal(other.toolImage(query), undefined);
+    capture(other, query.callId);
+    for (let i = 0; i < 127; i++) capture(other, "extra-" + i);
+    assert.equal(main.toolImage(query), undefined);
+    assert.deepEqual(other.toolImage(query).data, Buffer.from(data, "base64"));
+  } finally {
+    await conversations.close();
+  }
+});
+
 test("closing Queen waits for a cold transcript repair and accepts no later catalog writes or opens", async (t) => {
   const { home, inbox, conversations } = await registry(t);
   const { id } = await conversations.create({ title: "saved" });

@@ -21,10 +21,10 @@ For installers, first launch and a first task, see the [product page](../../READ
 
 ### Connect a model
 
-1. On the welcome screen, choose **Open settings** next to **Connect model**, or go to **Settings → Models → Add provider**.
-2. Choose a provider and enter an API key if needed. For a local model or another compatible service, choose **Custom** and enter the endpoint and API format.
+1. On the welcome screen, choose **Open settings** next to **Connect model**, or go to **Settings → Models**.
+2. Under **Connect with an API key**, choose a provider and enter an API key if needed. Choose **Custom** for the full list or to enter the endpoint and API format yourself. If you already have a provider, click **Add** next to **API providers**.
 3. Select **Add and fetch models**, pick a model that supports **streaming and tool calls**, then choose **Add models**. If the list is empty, choose **Add manually** in the provider details and enter a model ID.
-4. Select **Check** in the provider details. Look for “Connection OK · tool calls work.” The check sends a real request to the first model in the list and may incur a small charge. You can [assign different models to each role](#configuration).
+4. Select **Check** in the provider details. Look for “Connected, tool calls available.” The check sends a real request to the first model in the list and may incur a small charge. You can [assign different models to each role](#models-and-roles).
 
 ### First task
 
@@ -44,14 +44,29 @@ In **Settings → General → Appearance**, follow the system or choose Light, D
 <summary>Polish a draft, check sources or undo an answer</summary>
 
 - Select the little ant at the top right of the message box. **Polish prompt** puts the revision back in the draft for you to send. Choose **Undo polish** before editing again to restore the original.
+- Scroll up to read earlier messages. Collapsing or expanding the left sidebar keeps your place in the conversation. Scroll back to the bottom to follow Maestro’s reply as it arrives.
 - Long messages you send to Maestro or Queen show the first five lines. Code blocks longer than 15 lines in replies also fold. Select **Expand** to see the rest. Copying includes the full text.
+- Open the activity in a Maestro or Queen conversation to see each command, file name and result. Select a row with an arrow for a preview. Failed commands show the last 12 lines first. Expand a long result to scroll inside it, then select **Collapse** to return to the preview.
+- A file read shows the line count for a whole file or the line range for a partial read. Expand the row to see how many lines remain. Hover over the code and select **Copy** to copy all retained lines from this read, without line numbers or the continuation notice.
+- Queen marks shortened tool results with **Content truncated**. Counts reflect the original result. Expanding or copying gives you the part Queen kept, including the end of long command output where errors often appear.
+- File searches show how many files matched and how many matches were found. The preview lists up to three matches in each of the first two files. Team progress lists unfinished and failed subagents first. Select a web search result’s title to open its source.
+- Open a tool row that returned images or screenshots to see them as they were at the time. Captions show the file name, dimensions or click location when available. Queen keeps recent images in memory. After Queen restarts or clears an older image from its cache, you’ll see **Image unavailable** in its place.
+- To inspect the arguments and result, hover over a tool row and select **Raw record** at the end. Select it again to return to the formatted view. You can also press `Tab` to reach the button and `Enter` to switch views.
 - Select the source count at the bottom right of a reply to see page titles and open the originals. Each page the agent successfully read counts once per reply.
 - You have three seconds to undo a regular answer. You can skip optional questions. Proposals such as creating an agent have separate approval and rejection buttons.
-- During long tasks, Formicand adjusts how much tool output stays in context, both per result and across a step, based on the space left before a window change. Large results keep a link to the saved original. When older output is cleared, the call and a reference to the original remain. Maestro can read it back in pages. Recently retrieved material gets temporary protection.
+- During long tasks, Formicand saves any tool output over 20,000 characters and keeps a link to the original. As the space before a window change runs low, it shortens what each result may keep and limits the total for one step. When older output is cleared, the call and a reference to the original remain. Results from the last three steps normally stay. Maestro can read cleared output back in pages. Recently retrieved material gets temporary protection.
 - Maestro can note open questions. During a normal window change, the model summarizes progress. You can still find the original by tool and command. Try asking “Check the original log from running `npm test` in Bash. Did the integration tests run?”
 - You can ask Maestro how to use Formicand, for example, “Where can I see what changed?”
 
 </details>
+
+### Inspect a subagent’s work
+
+Select a running subagent under its conversation in the left sidebar. To revisit a finished assignment, expand the process under the corresponding reply in the main conversation and select the assignment. Both open in the same conversation panel.
+
+Read the task Maestro assigned, follow the subagent’s replies and status, or expand a tool call to see its recorded inputs, outputs, and images. The view updates while the subagent works. Long histories appear in batches. Scroll up to see earlier steps.
+
+This view is read-only. Opening a subagent or switching from its details to Queen preserves the main conversation’s unread marker. Choose **Back to chat** or press `Esc` to return to your place in the main conversation and continue your draft.
 
 ## From a draft to delivery
 
@@ -92,6 +107,7 @@ Drag the divider to resize the reader, or double-click to reset it. Use `⌘F` o
 <summary>File formats, attachment limits and references to local files</summary>
 
 - **Preview before sending.** Select an attachment in a draft to open it. In Maestro, click an image to see it at full size. Use the left and right arrow keys to browse the other images in that message.
+- **Code references.** Maestro shows the filename and line number together in the text. For example, `L12` next to `week.test.js` means line 12. Hover to see the full path. If a preview is available, select the filename or line number to jump to that line. In lists, explanations move below filenames in narrow windows.
 - **Preview and source.** Switch between the rendered view and source for Markdown, static HTML, CSV, TSV and Mermaid. HTML keeps embedded styles and blocks scripts and external resources. In Markdown, follow links in the table of contents or a table to jump to a section. External links show site icons.
 - **Documents and images.** Preview images, PDFs, text, code, single-column Word documents (`.docx`) and read-only Excel sheets (`.xlsx`). The built-in PDF viewer supports files up to 128 MiB. Open password-protected PDFs in another app. PowerPoint (`.pptx`) previews show extracted text. Word and Excel files over 20 MiB or those that fail to render fall back to extracted text or a download. Hold `⌘` or `Ctrl` while clicking a file link to open it in the system default app.
 - **Attachments.** Dropping, choosing or pasting a file stores a copy. To reference a live original on this computer, use the `+` menu or hold `Option` or `Alt` while dropping a file. Dropping a folder references its immediate listing. Maestro accepts up to 10 attachments per message, 25 MiB each and 100 MiB combined. Patches, notebooks, archives and audio or video are supported. Maestro and Queen both include PDF viewing and text extraction, Office text readers, image conversion and file search. Archive cards download the original. Ask the Agent to list or read files inside an archive. Video frame extraction and transcription require [local tools](../development.md#附件读取).
@@ -302,16 +318,53 @@ If you reach a spend limit, the error tells you whether it applies to the API ke
 
 </details>
 
-| What to change                                        | Where to change it                                                                                                                    |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Model and reasoning effort for this session           | Click the model beside the input box. The next turn uses your selection. Other sessions keep theirs.                                  |
-| Models, skills, MCP services and instructions by role | Open **Settings → Agent**. Project overrides take precedence over global settings for each field.                                     |
-| Prompt polishing, automatic titles and summaries      | All three share the **Utility model** in **Settings → General**. The default follows the conversation model.                          |
-| Appearance and language                               | In **Settings → General**, choose System, Light, Dark, Ecosia or Yuna and switch between English and Simplified Chinese.              |
-| Font size                                             | In **Settings → General**, drag the slider to preview text from 90% to 150%. Release to apply it on this device. The default is 100%. |
+| What to change                                        | Where to change it                                                                                                                                                      |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model and reasoning effort for this session           | Click the model beside the input box. The next turn uses your selection. Other sessions keep theirs.                                                                    |
+| Default models for all projects                       | In **Settings → Models → Default models**, click the model beside a role. Maestro uses API providers. Executor, Reviewer and custom agents can also use local programs. |
+| Models, skills, MCP services and instructions by role | Open **Settings → Agent**. Project overrides take precedence over global settings for each field.                                                                       |
+| Prompt polishing, automatic titles and summaries      | In **Settings → Models → Default models → Utility model**, keep **Same as the session** or choose an API model. There is no reasoning effort setting here.              |
+| Appearance and language                               | In **Settings → General**, choose System, Light, Dark, Ecosia or Yuna and switch between English and Simplified Chinese.                                                |
+| Font size                                             | In **Settings → General**, drag the slider to preview text from 90% to 150%. Release to apply it on this device. The default is 100%.                                   |
 
 <details>
-<summary>Role defaults, skills and MCP</summary>
+<summary>Switch models and reasoning effort</summary>
+
+Click the model at the lower right of the composer. The picker opens at your current model. Choose an API provider on the left and a model on the right, or search by model name, ID or provider. Each search result shows its source. **Recently used** stores up to eight choices on this device for each connected computer. Pick one to restore its source, model and effort together. Each source and model pair keeps its latest choice. Unavailable choices are hidden.
+
+Click or drag the slider to change reasoning effort. When switching models, a manual choice moves to the nearest supported level. The slider is hidden when the model has one level or no adjustable effort. Changes take effect immediately and the picker stays open. Use Tab to move between controls, the arrow keys to navigate, Enter to select and Esc to close.
+
+**Default models** saves changes to the model and effort immediately. Choose the inherited option to reset a role. For project overrides, open **Settings → Agent → Manage agents → Project**, select a project, edit the role and click **Save**.
+
+</details>
+
+<details>
+<summary>Manage local programs and API providers</summary>
+
+In **Settings → Models**, choose Claude, Codex or Antigravity on the left. Switching computers shows the programs on the selected computer.
+
+- Choose **Sign in via terminal** or **Installation guide** as needed, then **… → Check again**. When the program reports usage, you can see the percentage used and any reset times. The bar changes color above 80%. When Antigravity reports multiple quota groups, the model picker shows the selected model’s group. The program details show all groups.
+- Use the switch at the top to enable or disable a program. Each model has a **Default effort** and a **Show** switch. Turn off **Show** to hide it from the picker. Choose **… → Change program path** to enter an absolute executable path or return to **Detect automatically**.
+- The program’s **Default permissions** apply unless a role overrides them. **Automatic** checks operations against Formicand’s rules. **Full access** skips those checks.
+- Local skills and MCP servers are enabled by default. When you change this setting, Formicand checks the program again in the background. You can keep editing its settings during the check.
+- Claude subscribers can turn on **Run under the Formicand name**. It is off by default and unavailable with API key sign-in. Click the info icon for details.
+
+Under **API providers**, search by provider or model, or filter for disabled providers. Open a provider to switch it on or off. Click **Edit** to change the connection and save. Choose **Fetch models** or **Add manually** beside the model list. For long lists, show all models or search directly.
+
+In **Fetch models**, you can search or filter by **Reasoning** or **Images**. **Select all** checks every model in the current results that you haven’t added yet. Click it again to clear those selections. Models you selected outside the current results stay selected and are included when you click **Add models**.
+
+</details>
+
+<details>
+<summary>Manage agents, role defaults, skills and MCP</summary>
+
+**Settings → Agent** opens on Maestro. Choose **Manage agents**, then pick a global or project role. The icon on the right identifies its model source. Click the model to choose a model and reasoning effort together. A project override shows the global choice alongside it. Use **Follows global** to restore just the model and effort, then click **Save**. **Follow global for all** clears all project overrides for this role.
+
+A custom agent can follow Executor for write access or Reviewer for read-only access. The field shows the actual model. If the role changes programs, the tools and run permissions update with it. A local program uses its own file and command tools. You can also select `browse_workspace`, `search` and `visit`. Switching back to an API provider restores the tool list with your selections. Read-only rules and explicit tool limits still apply.
+
+You can ask Maestro to list available local programs and models, then create or update an agent. Click the model on the conversation card to change it. Confirm to save the selection shown on the card. Rejecting the proposal or sending feedback leaves the definition unchanged.
+
+Choose **Sign in** if prompted. When a limit is reached, wait for the displayed reset time or choose **Switch model**. Choose **Reselect** if a model has been removed. The conversation shows why an assignment was refused. The sidebar and assignment row use an icon for the model. Select the subagent to [inspect its work](#inspect-a-subagents-work). **Observe** shows the local program and model name at launch.
 
 Without a model assignment, Maestro uses the first model of the first enabled provider. Executor and Reviewer follow Maestro. New sessions prefer the most recent manual selection if it is still available.
 
@@ -335,6 +388,26 @@ The desktop-managed backend uses `~/.formicand/model-config.json` by default. A 
 | API format           | Set `FORMICAND_MODEL_API` to `openai-completions`, `openai-responses` or `anthropic-messages` |
 | Token limits         | `contextWindow`, `mainMaxTokens`, `subagentMaxTokens`                                         |
 | Time limits          | `mainIdleTimeoutMs` defaults to 1800000 ms and `commandTimeoutMs` to 1800000 ms               |
+
+The optional `localPrograms` section stores separate settings for `claude`, `codex` and `antigravity`. Set `executablePath` to the absolute path of `claude`, `codex` or `agy`. Both `enabled` and `inheritUserConfig` default to true. Use `hiddenModels` to hide models and `modelEfforts` to select a default reasoning level by model ID. Only Claude supports `formicandEntrypoint`, which defaults to false. Sign in through each program and keep account details and tokens out of this file.
+
+Executor and Reviewer store `local:program#model-id` in `profileId`. Custom agents use `profile`. For built-in subagents, `localTools` controls the three additional tools. Omitting it enables all three and an empty array disables all three. For a custom agent, `tools` lists every allowed tool, including file and command tools. Set `runPermission` to `auto` (automatic handling) or `full` (full access). Project settings inherit each unspecified built-in role field from the global settings. When a role or custom agent omits the permission, it uses the program default, initially `auto`. Maestro, the router and the utility model require an API provider.
+
+Sign in to Claude Code, Codex or Antigravity on the backend computer and check the available models. For example, if Codex lists `gpt-5.4-mini`, set the Executor's `"profileId": "local:codex#gpt-5.4-mini"`. If Claude offers `sonnet`, use `"profileId": "local:claude#sonnet"`. The subagent uses that sign-in and needs no separate API key. Check the program and model in **Observe**. When `formicandEntrypoint` is enabled and a subscription is detected, Claude runs with the Formicand entrypoint.
+
+Antigravity requires `agy` 1.5.1 or later. Run `agy acp --login` in a terminal, then check the program again in Settings. If it lists `gemini-4-neon`, you can use `"profileId": "local:antigravity#gemini-4-neon"`. Each check and each assignment gets a separate temporary directory. Formicand keeps the conversation for rework in the subagent's session directory.
+
+With `inheritUserConfig` off, the project's `AGENTS.md` and `CLAUDE.md` remain accessible, along with skills and MCP servers assigned to the agent. Claude omits automatic attribution and session links from commits and pull requests. Codex disables personal MCP servers, plugins, apps, skills and custom instructions from `config.toml` and removes its standard co-author trailer before committing. Antigravity skips personal skills, MCP servers and global instructions and removes its standard co-author trailer before committing. With inheritance on, each program follows its own attribution settings.
+
+With inheritance on, Codex keeps the names and settings of personal MCP servers. If an assigned server has the same name, Codex uses a session alias for it to keep commands and request headers separate. New assignments and rework respect existing trusted and untrusted project settings and leave the trust entries in `config.toml` unchanged.
+
+When inheritance is off, Codex normally uses a temporary configuration directory with links to the local sign-in file and its lock. In this directory, a broken personal configuration does not block the assignment. Codex treats unreadable trust entries as missing. If you use only the system keychain or the operating system does not allow file symlinks, the subagent automatically uses the original `CODEX_HOME` and disables those personal settings for the session. In that case, Codex stores the session in its local directory. Global `AGENTS.md` or `AGENTS.override.md` instructions, model provider settings and network settings may still apply.
+
+Automatic handling checks protected paths and other checkouts. Codex can access the network and write to the working directory, its Git metadata and the deliverables directory. Formicand answers approval requests automatically. Full access bypasses the sandbox and write checks for roles with editing rights. Use it only for trusted work. The built-in Codex Reviewer can run tests, create caches in its temporary checkout and write to the deliverables directory. It has no editing tools or write access to the original project or shared Git directory. Custom read-only agents remain read-only.
+
+Antigravity ignores personal hooks. Automatic handling checks role permissions, file paths, command working directories and MCP tool visibility. Roles with both `read` and `bash` can list directories, search file contents and find files by name. Web searches and page reads use Formicand’s `search` and `visit` tools when both settings and role permissions allow them. The built-in Reviewer can run commands and generate test files in its review checkout. It cannot use file editing tools. If a denied operation ends the turn without a conclusion, Formicand asks the agent to skip the denied operation and continue in the same session, up to twice in a row. After a quota runs out, you can check again in Settings. Models in other quota pools remain available.
+
+Both modes support guidance and pausing. Claude pauses before the next tool call. Codex and Antigravity interrupt the current turn and continue in the same session on resume. Antigravity waits for the turn and its background work to finish before sending guidance and peer messages one at a time. Codex subagents disable personal notifications and custom hooks and use the reasoning level selected for the assignment. Antigravity shows a notice after 15 seconds of waiting for a model response. When Codex or Antigravity retries, progress shows the reason when known, such as a busy model, a lost connection or a rate limit. Each reason appears once per series of retries. When a program is unavailable, Maestro receives the reason. If you reach a quota, try again after the reset time reported by the program. Rework resumes the original session. After switching programs, start a new assignment and include the key points from the previous one in its brief.
 
 Web search sends your query to all enabled services at once and merges the results. [Exa](https://exa.ai), [Tavily](https://tavily.com), [Firecrawl](https://www.firecrawl.dev), [AnySearch](https://www.anysearch.com) and [Keenable](https://app.keenable.ai/) need no key and are on by default. [DeepSeek](https://api-docs.deepseek.com) needs its own key or the key of a DeepSeek model connection. When a service runs out of free requests for the day, it rests until midnight UTC. If your account runs out of credit, Formicand tries again an hour later. Pages are read on this computer first and handed to Firecrawl or another service only when that fails. Supply keys with `FORMICAND_EXA_API_KEY`, `FORMICAND_TAVILY_API_KEY`, `FORMICAND_FIRECRAWL_API_KEY`, `FORMICAND_ANYSEARCH_API_KEY`, `FORMICAND_KEENABLE_API_KEY` and `FORMICAND_DEEPSEEK_SEARCH_API_KEY`, choose services with `FORMICAND_WEB_SEARCH_SERVICES=exa,tavily`, and set `webSearch.enabled` to `false` or use `FORMICAND_WEB_TOOLS=0` to disable search. The environment variables `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` override `httpProxy`, `httpsProxy` and `noProxy` respectively. Loopback traffic bypasses the proxy.
 
@@ -402,23 +475,12 @@ Archiving hides the project and its conversations. Add the original folder again
 
 ### Project data
 
-Formicand stores project, requirement, review and merge records in `~/.formicand/runtime/project-data.sqlite` by default. You can also use PostgreSQL or a shared backend. Task files, conversation contents and worktrees stay on the computer that runs the task. See the [data layout](../development.md#数据布局) (Chinese).
+Formicand stores project, requirement, review and merge records in `~/.formicand/runtime/project-data.sqlite` by default. Several computers can share one ledger by connecting to a shared backend. Task files, conversation contents and worktrees stay on the computer that runs the task. See the [data layout](../development.md#数据布局) (Chinese).
 
 When you add a folder again, Formicand reuses the original project ID if it can verify ownership. If the folder is still linked to a project in another workspace, the dialog shows its name. Choose **Restore project** to reconnect its ledger, or choose another folder for a separate project. Existing conversation files stay in their original workspace.
 
 <details>
 <summary>Shared project data, backup and restore from a source checkout</summary>
-
-The backend selects its storage engine at startup. Set `FORMICAND_PROJECT_DATA_ENGINE` to `sqlite` or `postgres`. This example connects to PostgreSQL.
-
-```json
-{
-  "projectData": {
-    "engine": "postgres",
-    "postgres": { "connectionString": "postgresql://formicand@db.example:5432/formicand" }
-  }
-}
-```
 
 To share project records across backends, configure `url` and `token` under `projectData.authority`. Run backups and restores on the backend that owns the data.
 
@@ -428,11 +490,17 @@ The following command backs up the project ledger only. In a built Formicand che
 npm run data -- backup --to ~/backups/project-data.json
 ```
 
-**Restoring replaces the ledger for all projects in the target database. Changes made since the snapshot will be lost.** Check the snapshot, database engine and schema version. Stop all backends writing to that database and take a separate backup of its current state before running the restore.
+**Restoring replaces the ledger for all projects in the target database. Changes made since the snapshot will be lost.** Check the snapshot and schema version. Stop all backends writing to that database and take a separate backup of its current state before running the restore.
 
 ```sh
 npm run data -- restore --from ~/backups/project-data.json
 ```
+
+**Moving from PostgreSQL to SQLite.** PostgreSQL is no longer supported from 0.2.0. If the configuration still selects it, the backend does not start and the original database is left unchanged.
+
+1. Keep the original configuration and run the backup command above in a 0.1.0 checkout. The desktop app’s configuration file is `~/.formicand/model-config.json`. Point the `FORMICAND_CONFIG` environment variable to it before both backup and restore. The backup came from the right database only if the output shows `engine` as `postgres`.
+2. Remove `engine` and `postgres` from `projectData` in the configuration file. If you selected it with environment variables, unset `FORMICAND_PROJECT_DATA_ENGINE` and `FORMICAND_PROJECT_DATA_URL`.
+3. Run the restore command above in a 0.2.0 checkout, start Formicand and check your projects and requirements. Keep the original database until you have confirmed them.
 
 </details>
 

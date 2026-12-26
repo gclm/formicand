@@ -1,3 +1,4 @@
+import { hydrateToolImage } from "./tool-images.js";
 import { fileSymbol } from "../ui/attachment-cards.js";
 import { createManagedMedia } from "./managed-media.js";
 
@@ -21,14 +22,23 @@ export function createBackendFiles(management, showToast) {
     managedMedia.clear();
   }
 
-  function hydrateImages(root) {
+  function taskToolImagePath(image) {
+    const { toolTask, toolImage } = image.dataset;
+    if (toolTask) return `/api/tasks/${encodeURIComponent(toolTask)}/tool-call/image?${toolImage}`;
+  }
+
+  function hydrateImages(root, toolImagePath = taskToolImagePath) {
     const roots = Array.isArray(root) ? root : [root];
     for (const scope of roots) {
       if (!scope || scope.nodeType !== 1) continue;
-      const images = scope.matches?.("img[data-upload-src]")
-        ? [scope]
-        : [...scope.querySelectorAll("img[data-upload-src]")];
+      const selector = "img[data-upload-src],img[data-tool-image]";
+      const images = scope.matches?.(selector) ? [scope] : scope.querySelectorAll(selector);
       for (const image of images) {
+        if (image.dataset.toolImage) {
+          const path = toolImagePath(image);
+          hydrateToolImage(image, path ? () => mediaObjectUrl(path) : null);
+          continue;
+        }
         const id = image.dataset.uploadSrc;
         if (!id || image.dataset.uploadLoaded === id) continue;
         image.dataset.uploadLoaded = id;

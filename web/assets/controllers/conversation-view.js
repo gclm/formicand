@@ -6,6 +6,7 @@ import { withResentEdit } from "./conversation-resend.js";
 import { createConversationRounds } from "./conversation-rounds.js";
 import { atConversationEnd } from "./conversation-layout.js";
 import { hydrateLinkPreviews } from "../link-previews.js";
+import { createToolDetailControls } from "./tool-detail-controls.js";
 import { createConversationActivityView } from "./conversation-activity-view.js";
 import { language, ui } from "../ui/language.js";
 import { copyFromButton } from "../ui/copy.js";
@@ -25,6 +26,8 @@ import { createStreamReveal } from "../ui/stream-reveal.js";
 import { contextWindowDividers, contextWindowPending } from "../ui/context-window.js";
 import { selectedWindowProgress } from "../context-window-progress.js";
 import { fingerprint } from "../ui/fingerprint.js";
+import { dispatchKey, dispatchMessages } from "./subagent-view.js";
+import { reconcileMarkup } from "../ui/reconcile.js";
 
 /** Two placeholder rounds in the shape of the conversation that is loading. */
 function conversationSkeleton() {
@@ -83,8 +86,9 @@ export function createConversationView({
   const toolDetailFor = loadToolDetail
     ? (taskId, call) => {
         if (!taskId || !call?.id) return undefined;
-        if (toolDetailTaskId !== taskId) resetToolDetails(taskId);
-        const detailKey = `${call.runId || ""}:${call.id}:${call.completed ? "done" : "live"}`;
+        resetToolDetails(state.subagent || taskId);
+        const scope = state.subagent ? dispatchKey(state.subagent) : call.runId || "";
+        const detailKey = `${scope}:${call.toolOffset ?? ""}:${call.id}:${call.completed ? "done" : "live"}`;
         const cached = toolDetails.get(detailKey);
         if (cached) {
           toolDetails.delete(detailKey);
@@ -99,37 +103,40 @@ export function createConversationView({
           const oldest = toolDetails.keys().next().value;
           if (oldest !== undefined) toolDetails.delete(oldest);
         }
-        Promise.resolve(loadToolDetail(taskId, call.id, call.runId)).then(
+        const dispatch = state.subagent;
+        Promise.resolve(loadToolDetail(taskId, call.id, call.runId, call.toolOffset)).then(
           (data) => {
-            if (epoch !== toolDetailEpoch || state.selected !== taskId) return;
+            if (epoch !== toolDetailEpoch || state.selected !== taskId || state.subagent !== dispatch) return;
             toolDetails.set(detailKey, {
               status: "ready",
               detailKey,
+              runId: data?.runId,
               arguments: data?.arguments,
               result: data?.result
             });
-            if (lastRenderArgs?.task?.taskId === taskId)
-              renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { preserveScroll: true });
+            redrawActivities();
           },
           () => {
-            if (epoch !== toolDetailEpoch || state.selected !== taskId) return;
+            if (epoch !== toolDetailEpoch || state.selected !== taskId || state.subagent !== dispatch) return;
             toolDetails.set(detailKey, { status: "error", detailKey });
-            if (lastRenderArgs?.task?.taskId === taskId)
-              renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { preserveScroll: true });
+            redrawActivities();
           }
         );
         return entry;
       }
     : undefined;
-  const markdown = (source, options = {}) =>
-    renderMarkdown(source, {
+  const markdown = (source, options = {}) => {
+    if (state.subagent) return renderMarkdown(source, options);
+    return renderMarkdown(source, {
       resolveLocalLink: (path) => resolveArtifactLink(state.detail, path),
       resolveArtifactPath: (path) => artifactReferencePath(state.detail, path),
       resolveFile,
+      codeReferences: true,
       // Bare web addresses and long paths in a reply read as chips, like written links.
       linkify: true,
       ...options
     });
+  };
   const hasOpenActivity = (prefix) => {
     const match = `${prefix}:`;
     for (const [key, entry] of activityStates) if (entry?.open && key.startsWith(match)) return true;
@@ -139,12 +146,17 @@ export function createConversationView({
     if (state.executionHistoryOpen.has(key)) return Boolean(state.executionHistoryOpen.get(key));
     return hasOpenActivity(key);
   };
+  const toolControls = createToolDetailControls($("#conversation"), redrawActivities);
   const { renderLiveActivity, renderRoundFold, renderThinkingPlaceholder, renderStreamingAnswerBody } =
     createConversationActivityView({
       markdown,
-      activityContext: () => ({ taskId: state.selected, detail: state.detail ?? {} }),
+      activityContext: () => ({
+        taskId: state.selected,
+        detail: state.subagent ? { storageRoot: state.detail?.storageRoot } : (state.detail ?? {})
+      }),
       isHistoryOpen: isHistoryOpenFor,
       isActivityOpen: (key) => Boolean(activityStates.get(key)?.open),
+      toolControls,
       toolDetailFor
     });
   const visibleText = (content) =>
@@ -213,7 +225,9 @@ export function createConversationView({
   let renderedEditTask;
   const viewport = createConversationViewport({
     currentRender: () =>
-      lastRenderArgs && state.selected === lastRenderArgs.task?.taskId ? lastRender : undefined,
+      !state.subagent && lastRenderArgs && state.selected === lastRenderArgs.task?.taskId
+        ? lastRender
+        : undefined,
     redraw: () => renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { virtualScroll: true })
   });
   // The newest message sent from this page that the view has already scrolled
@@ -292,11 +306,14 @@ export function createConversationView({
     renderThinkingPlaceholder,
     hasOpenHistory
   });
+  function redrawActivities() {
+    if (state.subagent) renderSubagent(true);
+    else if (lastRenderArgs && state.selected === lastRenderArgs.task?.taskId)
+      renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { preserveScroll: true });
+  }
   const rerenderForToggle = (node) => {
-    if (!isLazyDisclosure(node) || !lastRenderArgs) return;
-    if (state.selected !== lastRenderArgs.task?.taskId) return;
-    if (detailsOpen(node) === hasLazyBody(node)) return;
-    renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { preserveScroll: true });
+    if (!isLazyDisclosure(node) || detailsOpen(node) === hasLazyBody(node)) return;
+    redrawActivities();
   };
   const normalizedAssistantCache = new WeakMap();
   const normalizeMessages = (messages) => {
@@ -323,8 +340,7 @@ export function createConversationView({
     if (detailRetry) {
       const retryKey = detailRetry.dataset.toolDetailRetry;
       if (retryKey) toolDetails.delete(retryKey);
-      if (lastRenderArgs && state.selected === lastRenderArgs.task?.taskId)
-        renderConversation(lastRenderArgs.messages, lastRenderArgs.task, { preserveScroll: true });
+      redrawActivities();
       return;
     }
     const userCopy = event.target.closest?.("[data-user-copy]");
@@ -619,8 +635,8 @@ export function createConversationView({
     // upload snapshot belongs to one send and stays the same through all three.
     const latest = state.localMessages.at(-1);
     const latestLocal = latest?.localUploads ?? latest;
-    const sent = Boolean(latestLocal) && latestLocal !== followedLocal;
-    followedLocal = latestLocal;
+    const sent = !state.subagent && Boolean(latestLocal) && latestLocal !== followedLocal;
+    if (!state.subagent) followedLocal = latestLocal;
     if (virtualScroll) {
       if (anchor?.node.isConnected && typeof anchor.top === "number") {
         const delta = (anchor.node.offsetTop ?? anchor.top) - anchor.top;
@@ -665,11 +681,41 @@ export function createConversationView({
     };
   }
 
+  /** One read-only round in the same scroll surface, with the same disclosure
+   * state, activity projection and lazy tool rendering as the parent. */
+  function renderSubagent(preserve = false) {
+    const agent = state.subagent;
+    if (!agent || state.selected !== agent.taskId) return;
+    resetToolDetails(agent);
+    const note = agent.loadError
+      ? `<div class="tool-detail-state" role="status">${esc(agent.loadError)}</div>`
+      : "";
+    if (agent.loading) {
+      reconcileMarkup(conversation, note || conversationSkeleton());
+      return;
+    }
+    const follow = !preserve && atConversationEnd(conversation);
+    const top = conversation.scrollTop;
+    const focus = focusedDisclosure(conversation, agent.taskId);
+    for (const node of conversation.querySelectorAll("details[data-activity-key]")) rememberActivity(node);
+    reconcileMarkup(conversation, dispatchMessages(agent, renderLiveActivity) + note);
+    finishTranscript(conversation, agent, [conversation], focus, {
+      changed: true,
+      preserveScroll: !follow,
+      wasAtEnd: follow,
+      previousScrollTop: top
+    });
+  }
+
   function renderConversation(
     messages,
     task,
     { preserveScroll: keepScroll = false, virtualScroll = false, historyPrepend = false, streamRecords } = {}
   ) {
+    if (state.subagent) {
+      if (task?.taskId === state.selected) lastRenderArgs = { messages, task };
+      return;
+    }
     const scroll = $("#conversation");
     if (!keepScroll && !virtualScroll && streamRecords?.length) {
       const updatedBody = patchStreamingAnswer({
@@ -789,18 +835,11 @@ export function createConversationView({
     const trailingPart = trailingMarkup(task, { inlineEditorRendered, failure, windowProgress });
     parts.push(trailingPart);
     partSignatures.push(fingerprint(trailingPart));
-    const { changed, bindRoots, counts } = patchConversationParts(scroll, previous, parts, partSignatures);
+    const frame = { partSignatures, exchangeKeys, exchangeVirtualized, exchangePartOffset };
+    const { changed, bindRoots, counts } = patchConversationParts(scroll, previous, parts, frame);
     settleWindowDivider(scroll, task.taskId, windows, windowProgress);
     if (changed) {
-      lastRender = {
-        taskId: task.taskId,
-        firstChild: scroll.firstChild,
-        partSignatures,
-        counts,
-        exchangeKeys,
-        exchangeVirtualized,
-        exchangePartOffset
-      };
+      lastRender = { taskId: task.taskId, firstChild: scroll.firstChild, counts, ...frame };
       if (!virtualScroll && (!previous || parts.length !== previous.partSignatures.length))
         animateArrivals(scroll, task.taskId, historyPrepend);
       streamReveal.apply(scroll);
@@ -810,6 +849,39 @@ export function createConversationView({
       if (task.browserSession)
         for (const article of queryInRoots(bindRoots, '.chat-message.main[data-answer-kind="final"]'))
           hydrateBrowserReply(article, browserChecks);
+    }
+    finishTranscript(scroll, task, bindRoots, focus, {
+      changed,
+      anchor,
+      virtualScroll,
+      preserveScroll,
+      wasAtEnd,
+      resendActive,
+      previousScrollTop
+    });
+    renderedEditTask = editing ? task.taskId : undefined;
+    if (activeStreamingCandidate && !editing && !virtualScroll && !failure && !paused)
+      rememberStreamingAnswer({
+        task,
+        messages,
+        exchanges,
+        candidate: activeStreamingCandidate,
+        roots: changed ? bindRoots : [scroll],
+        scroll,
+        partOffset: exchangePartOffset
+      });
+  }
+
+  // Both views use the same step disclosures, tool controls and scroll
+  // restoration. Only the parent renders editable messages and recovery UI.
+  function finishTranscript(
+    scroll,
+    task,
+    bindRoots,
+    focus,
+    { changed, anchor, virtualScroll, preserveScroll, wasAtEnd, resendActive, previousScrollTop }
+  ) {
+    if (changed) {
       hydrateImages(bindRoots);
       bindActivities(bindRoots, focus);
       bindHistories(bindRoots, focus);
@@ -823,24 +895,14 @@ export function createConversationView({
         previousTop: previousScrollTop
       });
     }
+    toolControls.bind();
     messageEdit?.bind(scroll, task.taskId);
     if (preserveScroll) scroll.scrollTop = previousScrollTop;
-    renderedEditTask = editing ? task.taskId : undefined;
     if (changed)
       thinkingPhase.restore(
         queryInRoots(bindRoots, "[data-thinking-key]"),
         (node) => node.dataset.thinkingKey
       );
-    if (activeStreamingCandidate && !editing && !virtualScroll && !failure && !paused)
-      rememberStreamingAnswer({
-        task,
-        messages,
-        exchanges,
-        candidate: activeStreamingCandidate,
-        roots: changed ? bindRoots : [scroll],
-        scroll,
-        partOffset: exchangePartOffset
-      });
   }
 
   // The final round is one render part even when the user interjected. Its
@@ -866,5 +928,5 @@ export function createConversationView({
     return messages;
   }
 
-  return { renderConversation, lastRoundMessages };
+  return { renderConversation, renderSubagent, lastRoundMessages };
 }

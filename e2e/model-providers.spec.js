@@ -58,6 +58,7 @@ test("changing role defaults in Models preserves independent Agent settings", as
       expect(result.status).toBe(200);
       await leaveSettings(page);
       const models = await openModelSettings(page);
+      await models.locator("[data-model-defaults]").click();
       const trigger = models.locator(`[data-role-model="${name}"]`);
       await expect(trigger).not.toContainText("task-model");
       await trigger.click();
@@ -65,7 +66,10 @@ test("changing role defaults in Models preserves independent Agent settings", as
         (response) =>
           new URL(response.url()).pathname === "/api/agents/builtin" && response.request().method() === "POST"
       );
-      await page.locator(".role-menu:not([hidden]) .role-menu-item", { hasText: "task-model" }).click();
+      const menu = page.locator("#default-model-menu");
+      await menu.getByRole("searchbox").fill("task-model");
+      await menu.locator('[data-model="task-model"]').click();
+      await page.keyboard.press("Escape");
       expect((await save).ok()).toBe(true);
       await expect(trigger).toContainText("task-model");
       const saved = (await status()).modelRoles.roles.find((item) => item.role === name);
@@ -217,10 +221,9 @@ for (const native of [false, true]) {
       await agents.locator('[data-agent-scope-value="project"]').click();
       await agents.locator('[data-agent-select="builtin:main"]').click();
       await agents.locator("[data-agent-model]").click();
-      await page
-        .locator(".role-menu:not([hidden]) .role-menu-item", { hasText: "second-model" })
-        .first()
-        .click();
+      await page.locator("#agent-model-menu").getByRole("searchbox").fill("second-model");
+      await page.locator('#agent-model-menu [data-model="second-model"]').click();
+      await page.keyboard.press("Escape");
       await agents.locator("[data-agent-save]").click();
       await expect(page.locator("#toast")).toContainText("已保存");
       await leaveSettings(page);
@@ -498,8 +501,12 @@ test("the composer switches one conversation to another provider's model and bac
 
     // The picker lists both providers; a model of the other one pins its connection.
     await page.locator("#model-select").click();
-    await page.locator('#model-menu [data-picker-page="models"]').click();
-    await expect(page.locator("#model-menu .picker-group")).toHaveText(["甲供应商", "乙供应商"]);
+    await expect(page.locator("#model-menu .model-source-name")).toHaveText([
+      "最近用过",
+      "甲供应商",
+      "乙供应商"
+    ]);
+    await page.locator("#model-menu").getByRole("option", { name: "乙供应商", exact: true }).click();
     await page.locator(`#model-menu [data-profile="${other.profileId}"]`).click();
     await expect(page.locator("#model-select .model-name")).toHaveText("deepseek-beta");
     await expect(page.locator("#model-select .model-logo .provider-logo")).toHaveAttribute(
@@ -515,8 +522,8 @@ test("the composer switches one conversation to another provider's model and bac
 
     // Back on the Main connection's model, the next turn returns to it.
     await page.locator("#model-select").click();
-    await page.locator('#model-menu [data-picker-page="models"]').click();
-    await page.locator('#model-menu .model-option[data-model="alpha-model"]').click();
+    await page.locator("#model-menu").getByRole("option", { name: "甲供应商", exact: true }).click();
+    await page.locator('#model-menu [data-model="alpha-model"]').click();
     await page.keyboard.press("Escape");
     const alphaBefore = alpha.requests.length;
     await page.locator("#composer-input").fill("第三轮回到甲");
@@ -555,8 +562,7 @@ test("a conversation restores its model and level, then shows the new capacity d
   const usage = page.locator("#context-usage");
   const pick = async (id) => {
     await page.locator("#model-select").click();
-    await page.locator('#model-menu [data-picker-page="models"]').click();
-    await page.locator(`#model-menu .model-option[data-model="${id}"]`).click();
+    await page.locator(`#model-menu [data-model="${id}"]`).click();
   };
   try {
     const short = await saveTestConnection(request, {
@@ -709,6 +715,7 @@ test("a delayed provider model list cannot replace a second provider's choices",
     await page.locator('[data-provider-id="a"]').click();
     await page.locator("[data-models-fetch]").click();
     await reading.promise;
+    await expect(page.getByRole("checkbox", { name: "全选" })).toBeDisabled();
     await page.locator("[data-fetch-cancel]").click();
     await page.locator('[data-provider-id="b"]').click();
     await page.locator("[data-models-fetch]").click();
@@ -730,6 +737,76 @@ test("a delayed provider model list cannot replace a second provider's choices",
   } finally {
     release.resolve();
     await dashboard.stop();
+  }
+});
+
+test("select all changes only the available models matching the current search and capability", async ({
+  page
+}) => {
+  const modalities = { input: ["text", "image"] };
+  const provider = await modelProtocolFixture("openai-completions", undefined, {
+    models: [
+      { id: "group-saved", modalities },
+      { id: "group-one", modalities },
+      { id: "group-two", modalities },
+      { id: "group-text" },
+      { id: "other", modalities }
+    ]
+  });
+  const dashboard = await startDashboard();
+  try {
+    await saveTestConnection(pageRequest(page, dashboard.base), {
+      baseUrl: provider.baseUrl,
+      apiKey: "local-fixture",
+      model: "group-saved"
+    });
+    await page.goto(dashboard.base);
+    await selectProvider(page, "group-saved");
+    await page.locator("[data-models-fetch]").click();
+    const dialog = page.getByRole("dialog", { name: "获取模型列表" });
+    const all = dialog.getByRole("checkbox", { name: "全选", exact: true });
+    const search = dialog.getByRole("searchbox");
+    const saved = dialog.getByRole("checkbox", { name: /group-saved/ });
+    const submit = dialog.locator("[data-fetch-submit]");
+    await expect(saved).toBeDisabled();
+    await expect(saved).toBeChecked();
+    await expect(all).toBeEnabled();
+    await expect(all).not.toBeChecked();
+    await all.check();
+    await expect(submit).toHaveText("加入 4 个模型");
+    await dialog.getByRole("radio", { name: "视觉" }).click();
+    await search.fill("group");
+    await expect(all).toBeChecked();
+    await all.uncheck();
+    await expect(saved).toBeChecked();
+    await expect(submit).toHaveText("加入 2 个模型");
+    await search.fill("saved");
+    await expect(all).toBeDisabled();
+    await search.fill("missing");
+    await expect(all).toBeDisabled();
+    await search.fill("group");
+    const one = dialog.getByRole("checkbox", { name: /group-one/ });
+    await one.check();
+    await expect(all).toBeChecked({ indeterminate: true });
+    await all.press("Space");
+    await expect(all).toBeChecked();
+    await one.uncheck();
+    await search.clear();
+    await dialog.getByRole("radio", { name: "全部" }).click();
+    await expect(all).toBeChecked({ indeterminate: true });
+    await expect(submit).toHaveText("加入 3 个模型");
+    const submitted = page.waitForRequest((req) => req.url().endsWith("/model-settings/models"));
+    await submit.click();
+    expect((await submitted).postDataJSON().models.map((model) => model.id)).toEqual([
+      "group-two",
+      "group-text",
+      "other"
+    ]);
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("[data-configured-models] [data-model-id]")).toHaveCount(4);
+  } finally {
+    await dashboard.stop();
+    await provider.close();
   }
 });
 
@@ -791,7 +868,13 @@ test("a model list keeps its columns whatever each model can do", async ({ page 
     );
     await page.goto(dashboard.base);
     await openModelSettings(page);
+    await page.locator('[data-provider-id="a"]').click();
     const configured = page.locator("[data-configured-models] [data-model-id]");
+    await expect(configured).toHaveCount(models.length);
+    const marks = await configured
+      .locator(".provider-logo")
+      .evaluateAll((logos) => logos.map((logo) => logo.dataset.logo));
+    expect(marks).toEqual(["openai", "generic", "generic", "generic"]);
     for (const width of [1440, 1100, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await expectColumns(configured, [...tags, "[data-model-settings]"]);
@@ -842,6 +925,8 @@ test("large provider and model directories scroll and keep keyboard selections t
     await page.locator("[data-provider-search]").fill("Aurora");
     await page.locator('[data-provider-id="service-13"]').click();
     const configured = page.locator("[data-configured-models] [data-model-id]");
+    await expect(configured).toHaveCount(6);
+    await page.locator("[data-models-all]").click();
     await expect(configured).toHaveCount(80);
     const scroll = page.locator("[data-configured-models] .provider-model-rows");
     expect(await scroll.evaluate(overflows)).toBe(true);

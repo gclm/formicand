@@ -10,6 +10,7 @@ import { RequestInputError } from "../src/kit/request-input-error.js";
 import { Brain } from "./brain/brain.js";
 import type { Inbox } from "./brain/inbox.js";
 import type { BrainModel } from "./brain/launch.js";
+import { TurnImages } from "./brain/tool-images.js";
 import { BRAIN_TASK } from "./computer.js";
 import { conversationHome, MAIN_CONVERSATION } from "./conversation.js";
 import type { Devices } from "./devices.js";
@@ -54,6 +55,8 @@ export class Conversations extends EventEmitter<{ change: [] }> {
   private readonly file: string;
   private entries: Entry[] = [{ id: MAIN_CONVERSATION, title: "", archived: false }];
   private readonly slots = new Map<string, Slot>();
+  // One memory budget per Queen. Each brain looks up images through its own transcript.
+  private readonly images = new TurnImages();
   private writing = Promise.resolve();
   private timer: NodeJS.Timeout | undefined;
   private closing = false;
@@ -104,7 +107,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
   private readonly changed = () => this.emit("change");
 
   private make(id: string): Slot {
-    const brain = new Brain(this.home, this.store, id, undefined, this.inbox);
+    const brain = new Brain(this.home, this.store, id, undefined, this.inbox, this.images);
     const outputs = new Outputs(this.home, id);
     const jobs = new NodeJobs(conversationHome(this.home, id), this.nodes, brain);
     const task = id === MAIN_CONVERSATION ? BRAIN_TASK : `${BRAIN_TASK}:${id}`;

@@ -20,6 +20,7 @@ import { installDesktopSettings } from "./assets/controllers/desktop-settings.js
 import { installDesktopUpdates } from "./assets/controllers/desktop-updates.js";
 import { createArtifactController } from "./assets/controllers/artifact-controller.js";
 import { createConversationView } from "./assets/controllers/conversation-view.js";
+import { createSubagentConversation } from "./assets/controllers/subagent-conversation.js";
 import { createConversationLayout } from "./assets/controllers/conversation-layout.js";
 import { installUserText } from "./assets/controllers/conversation-user-text.js";
 import { createConnectionController } from "./assets/controllers/connection-controller.js";
@@ -57,6 +58,8 @@ import { createComposerMenu } from "./assets/controllers/composer-menu.js";
 
 import { showToast } from "./assets/ui/toast.js";
 import { createBackendFiles } from "./assets/controllers/backend-files.js";
+import { createRecentModels } from "./assets/controllers/model-sources.js";
+import { createProgramCatalog } from "./assets/controllers/local-programs.js";
 import { createComposerModel } from "./assets/controllers/composer-model.js";
 import { createComposerAttachments } from "./assets/controllers/composer-attachments.js";
 import { createConversationDelivery } from "./assets/controllers/conversation-delivery.js";
@@ -108,6 +111,7 @@ const state = {
 let observation;
 /** The personal Agent's conversation, which a work conversation replaces in the main column. */
 let personalAgentView;
+let subagentConversation;
 /** The computers beside the collapsed sidebar, once the page has drawn them. */
 let railDock;
 let initialized = false;
@@ -160,6 +164,7 @@ const entryController = createEntryController({
   onChange: (next) => {
     observation?.applyEntry(next);
     railDock?.sync();
+    subagentConversation?.sync();
     if (next.mode !== "work") return;
     requirementPanel.render();
     seeSelected();
@@ -189,10 +194,23 @@ let backendConnection;
  * counts as seeing it; a session they marked unread themselves stays marked.
  */
 const unseenWhileAway = new Set();
+let openingDispatch = false;
+function showingParent() {
+  // Selecting the data source of a dispatch also runs the normal session
+  // selection and sidebar callbacks, before the child has taken over the pane.
+  return !openingDispatch && !state.subagent && !state.personalAgentOpen;
+}
+function markRead(taskId) {
+  if (!showingParent()) return false;
+  unseenWhileAway.delete(taskId);
+  if (!conversationReadState.isUnread(taskId)) return false;
+  conversationReadState.setUnread(taskId, false);
+  return true;
+}
 function isViewing(taskId) {
   return (
     taskId === state.selected &&
-    !state.personalAgentOpen &&
+    showingParent() &&
     entryController.state().mode === "work" &&
     $("#settings-entry").hidden &&
     document.visibilityState === "visible" &&
@@ -202,10 +220,7 @@ function isViewing(taskId) {
 function seeSelected() {
   const taskId = state.selected;
   if (!initialized || !unseenWhileAway.has(taskId) || !isViewing(taskId)) return;
-  unseenWhileAway.delete(taskId);
-  if (!conversationReadState.isUnread(taskId)) return;
-  conversationReadState.setUnread(taskId, false);
-  workView.renderConversationList();
+  if (markRead(taskId)) workView.renderConversationList();
 }
 function markUnseen(taskId) {
   unseenWhileAway.add(taskId);
@@ -382,16 +397,20 @@ window.addEventListener("pagehide", () => composerSession.save());
 const humanQuestions = createHumanQuestions($("#human-questions"), {
   onError: showToast,
   // An MCP card's secrets go beside the answer, never in it.
-  submit: (taskId, requestId, answer, secrets, parts) =>
+  agentModels: () => ({ api, programs, recent, identity: settingsIdentity, onError: showToast }),
+  submit: (taskId, requestId, answer, secrets, parts, agentModel) =>
     humanAction(
       taskId,
       `human/${encodeURIComponent(requestId)}/answer`,
-      parts ? { parts } : secrets ? { answer, secrets } : { answer }
+      parts ? { parts } : { answer, secrets, agentModel }
     ),
   resume: (taskId) => humanAction(taskId, "human/resume", {}),
   onEditProposal: (proposal) => observation.openAgentProposal(proposal),
   isCurrent: (taskId) =>
-    taskId === state.selected && !state.personalAgentOpen && !delivery.isTaskStopping(taskId),
+    taskId === state.selected &&
+    !state.personalAgentOpen &&
+    !state.subagent &&
+    !delivery.isTaskStopping(taskId),
   onRetryStop: () => runControl.interrupt()
 });
 const computerUse = installComputerUse(window.formicandDesktop.computerUse);
@@ -440,13 +459,9 @@ const conversationView = createConversationView({
   edit: (taskId, target) => messageEdit.begin(taskId, target),
   fork: (taskId, messageId) => workSessions.forkConversation(taskId, messageId),
   resolveFile: canOpenReference,
-  loadToolDetail: (taskId, callId, runId) =>
-    api(
-      `/api/tasks/${encodeURIComponent(taskId)}/tool-call?callId=${encodeURIComponent(callId)}${
-        runId ? `&runId=${encodeURIComponent(runId)}` : ""
-      }`
-    ),
-  hydrateImages: (roots) => backendFiles.hydrateImages(roots)
+  loadToolDetail: (...args) => subagentConversation.loadToolDetail(...args),
+  hydrateImages: (roots) =>
+    backendFiles.hydrateImages(roots, state.subagent ? subagentConversation.toolImagePath : undefined)
 });
 installMotion();
 installUserText();
@@ -519,6 +534,7 @@ const projectController = createProjectController({
   isTaskVisible: () => true,
   isUnread: (taskId) => conversationReadState.isUnread(taskId),
   selectConversation: (id) => selectConversation(id),
+  openDispatch: (node) => subagentConversation.open(node),
   conversationTitle,
   openTaskMenu: (node, taskId, options) => sessionMenu.open(node, taskId, options),
   quickTaskAction: (action, taskId) => {
@@ -598,7 +614,17 @@ async function humanAction(taskId, action, body) {
   return result;
 }
 
+const backendId = () => management.state().backendId;
+const settingsIdentity = () => {
+  const current = management.state();
+  return current.status === "connected"
+    ? JSON.stringify([current.backendId, current.baseUrl, current.pid, current.startedAt])
+    : null;
+};
+const recent = createRecentModels(draftStorage, backendId);
+const programs = createProgramCatalog({ api, identity: settingsIdentity, showToast });
 const composerModel = createComposerModel({
+  recent,
   $,
   api,
   storage: draftStorage,
@@ -630,11 +656,8 @@ const workSessions = createWorkSessions({
     responsiveShell.close({ restoreFocus: false });
   },
   markRead: (taskId) => {
-    unseenWhileAway.delete(taskId);
-    if (!conversationReadState.isUnread(taskId)) return;
-    conversationReadState.setUnread(taskId, false);
     // Reopening the session already shown (a clicked notification) skips the list repaint.
-    if (taskId === state.selected) workView.renderConversationList();
+    if (markRead(taskId) && taskId === state.selected) workView.renderConversationList();
   },
   resetRunControl: () => runControl.reset(),
   resetArtifactTask: artifacts.resetTask,
@@ -648,10 +671,12 @@ const workSessions = createWorkSessions({
   showToast
 });
 function beginNewConversation(...args) {
+  subagentConversation?.close({ restore: false });
   personalAgentView?.close();
   return workSessions.beginNewConversation(...args);
 }
 function selectConversation(...args) {
+  subagentConversation?.close({ restore: args[0] === state.selected });
   personalAgentView?.close();
   return workSessions.selectConversation(...args);
 }
@@ -661,6 +686,35 @@ const openTaskSearch = createTaskSearch({
   selectConversation: openConversation
 });
 
+subagentConversation = createSubagentConversation({
+  state,
+  $,
+  api,
+  view: conversationView,
+  selectParent: (taskId) => {
+    openingDispatch = true;
+    try {
+      openConversation(taskId);
+    } finally {
+      openingDispatch = false;
+    }
+  },
+  onOpen: () => {
+    responsiveShell.close({ restoreFocus: false });
+    if (artifacts.isOpen()) closeArtifactDrawer();
+  },
+  renderList: () => projectController.render({ skipRowAnimation: true }),
+  updateScrollback: () => updateScrollback(),
+  renderParent: (options) => {
+    // SSE kept the parent shell up to date while its messages were detached.
+    if (showingParent()) workView.renderConversationList();
+    const detail = state.detail;
+    if (detail?.task?.taskId === state.selected)
+      renderConversation(detail.messages || [], detail.task, options);
+    updateScrollback();
+    seeSelected();
+  }
+});
 createConversationLayout($("#conversation"));
 // Interrupting a run discards the step in flight, so the stop key asks first.
 $("#stop-button").addEventListener("click", () => void runControl.interrupt());
@@ -721,6 +775,8 @@ window.addEventListener("popstate", () => {
   if (state.tasks.some((task) => task.taskId === taskId)) selectConversation(taskId);
 });
 observation = createObservationSettings({
+  programs,
+  recent,
   $,
   api,
   management,
@@ -734,7 +790,10 @@ observation = createObservationSettings({
   openConversation,
   openOnComputer,
   conversationAction: (action, taskId, task) => sessionAction(action, taskId, task),
-  onSettingsClose: seeSelected,
+  onSettingsClose: () => {
+    subagentConversation.sync();
+    seeSelected();
+  },
   showToast
 });
 const personalAgentSettings = installPersonalAgentSettings({
@@ -775,16 +834,21 @@ personalAgentView = createPersonalAgentView({
   computerOf: computers.ofDevice,
   openJobSession: ({ computer, taskId }) => void openOnComputer(computers.ofDevice(computer).id, taskId),
   onOpen: () => {
+    state.personalAgentOpen = true;
+    subagentConversation.close();
     if (entryController.state().mode !== "work") entryController.setMode("work");
     responsiveShell.close({ restoreFocus: false });
     closeArtifactDrawer();
-    state.personalAgentOpen = true;
     workView.renderConversationList();
   },
   onClose: () => {
     state.personalAgentOpen = false;
-    workView.renderConversationList();
-    seeSelected();
+    // Closing Queen also happens on the way to a new chat or another
+    // dispatch. Check what the navigation actually showed once it finishes.
+    queueMicrotask(() => {
+      workView.renderConversationList();
+      seeSelected();
+    });
   },
   showToast
 });
@@ -815,7 +879,8 @@ const workView = createWorkView({
   trustPrompt,
   humanQuestions,
   projectController,
-  conversationReadState,
+  showingParent,
+  markRead,
   conversationHistory,
   newSession,
   firstUse,
@@ -847,9 +912,11 @@ const catalog = createSessionCatalog({
   connection,
   taskNotifications,
   initialConversationTaskId,
-  connectedBackend: () => management.state().backendId,
+  connectedBackend: backendId,
+  onLocalProgramChanged: programs.changed,
   adoptArtifactTask: artifacts.adoptTask,
   resetBackendFiles: () => {
+    subagentConversation.close({ restore: false });
     computerUse.reset();
     projectClones.reset();
     artifacts.resetTask();
@@ -863,7 +930,10 @@ const catalog = createSessionCatalog({
     observation.renderArchived();
   },
   composerHasUnsentContent: () => delivery.composerHasUnsentContent(),
-  renderConversationList,
+  renderConversationList: () => {
+    subagentConversation.sync();
+    renderConversationList();
+  },
   paintTopbarContext: () => workView.paintTopbarContext(),
   renderAll,
   renderEmpty,
@@ -874,7 +944,7 @@ const updateScrollback = bindConversationScrollback(
   $("#conversation"),
   $("#earlier-conversation"),
   state,
-  () => catalog.loadEarlier()
+  () => (state.subagent ? subagentConversation.loadEarlier() : catalog.loadEarlier())
 );
 const delivery = createConversationDelivery({
   browserSessions,
@@ -1083,14 +1153,12 @@ installDesktopUpdates({
 });
 const modelSettings = installDesktopSettings({
   host: observation.settingsPages.host,
+  manageAgents: observation.openAgentDirectory,
   showToast,
   api,
-  identity: () => {
-    const current = management.state();
-    return current.status === "connected"
-      ? JSON.stringify([current.backendId, current.baseUrl, current.pid, current.startedAt])
-      : null;
-  },
+  programs,
+  recent,
+  identity: settingsIdentity,
   onSaved: onModelChanged
 });
 $("#model-setup-button").addEventListener("click", () => void modelSettings.open());

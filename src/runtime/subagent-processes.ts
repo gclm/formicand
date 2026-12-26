@@ -1,6 +1,11 @@
-import { mkdir, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { id, now } from "../domain/types.js";
+import { RequestInputError } from "../kit/request-input-error.js";
+import { LocalSelectionError, type LocalProgram } from "../local-agents/selection.js";
+import { cleanupAgyProfile } from "../local-agents/antigravity/profile.js";
+import { localLaunch, type ExhaustedLimit } from "../local-agents/launch.js";
+import { expireSubagentQuestions } from "./subagent-result.js";
 import { atomicWrite } from "../storage/atomic-file.js";
 import { JsonlEventStore } from "../storage/event-store.js";
 import { git } from "../workspace/development-workspace.js";
@@ -25,7 +30,7 @@ export type { SubagentProcessResult } from "./subagent-settlement.js";
 /**
  * The backend side of delegated agent processes.
  *
- * It turns a queued work item into a Pi process, keeps the queue lease alive
+ * It turns a queued work item into a Pi process or a local runner, keeps the queue lease alive
  * while that process runs, and projects the process's result record back into
  * the queue, the Run events and Main's Inbox. After a restart it adopts the
  * processes the previous backend was watching; a process that ended without a
@@ -50,6 +55,7 @@ export interface SubagentProcessServiceOptions {
   leaseMs?: number;
   graceMs?: number;
   onSettled?: (result: SubagentProcessResult) => void | Promise<void>;
+  recordLimit?: (program: LocalProgram, limit: ExhaustedLimit) => void;
   /** Import a finished Reviewer's conclusion into its review before Main is called back. */
   importReview?: (input: {
     taskId: string;
@@ -84,7 +90,8 @@ export class SubagentProcessService {
       this.host,
       (run) => this.armQueueRetry(run),
       (result) => options.onSettled?.(result),
-      options.importReview
+      options.importReview,
+      options.recordLimit
     );
   }
 
@@ -98,6 +105,25 @@ export class SubagentProcessService {
   /** This Run's delegated process records, never Main's. */
   private async delegatedRecords(input: { taskId: string; runId: string }) {
     return (await this.host.records(input.taskId, input.runId)).filter((record) => record.role !== "main");
+  }
+
+  /** Called inside enqueue's queue lock, which also serializes process registration.
+   * Cancellation makes the row terminal before the writer has flushed and exited.
+   * Never wait for settlement under this lock: settlement needs the queue too. */
+  async continuationOffset(input: { taskId: string; runId: string; agentId: string }): Promise<number> {
+    const record = await this.host.record({ ...input, role: "executor" });
+    if (record && !record.settledAt)
+      throw new RequestInputError(`工作项 ${record.callId} 正在收尾，请在子助手退出后续接。`);
+    const directory = agentProcessDirectory(
+      this.workspaceRoot,
+      input.taskId,
+      input.runId,
+      "executor",
+      input.agentId
+    );
+    return stat(join(directory, "agent-output.log"))
+      .then((file) => file.size)
+      .catch(whenMissing(0));
   }
 
   /**
@@ -151,7 +177,10 @@ export class SubagentProcessService {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         const failedItem = await scheduler
-          .fail(claimed.stepId, claimed.lease.token, message, 0, { callbackPending: true })
+          .fail(claimed.stepId, claimed.lease.token, message, 0, {
+            callbackPending: true,
+            retry: !payload.localProgram && !(error instanceof LocalSelectionError)
+          })
           // eslint-disable-next-line no-restricted-syntax -- 队列写入失败时租约仍在，reclaimExpired 到期后由下一次维护重新结算这次启动失败
           .catch(() => undefined);
         const retryScheduled = failedItem?.status !== "failed";
@@ -396,7 +425,18 @@ export class SubagentProcessService {
     // A continuation opens the earlier transcript by its file: the session id
     // lookup compares the header's working directory with this process's, and
     // the two spellings of the same symlinked work site need not agree.
-    const sessionFile = payload.continuation ? await resumeSessionFile(sessionDirectory) : undefined;
+    const env = await this.childEnv(item, role);
+    const local = env.FORMICAND_LOCAL_AGENT
+      ? localLaunch.parse(JSON.parse(env.FORMICAND_LOCAL_AGENT))
+      : undefined;
+    const sessionFile =
+      payload.continuation && !local ? await resumeSessionFile(sessionDirectory) : undefined;
+    if (local) {
+      env.FORMICAND_LOCAL_SESSION_DIR = sessionDirectory;
+      env.FORMICAND_LOCAL_RESUME = payload.continuation ? "1" : "0";
+      env.FORMICAND_LOCAL_PROJECT = payload.delegation?.projectDirectory;
+      env.FORMICAND_LOCAL_DEVELOPMENT = payload.workItemSite?.developmentDirectory;
+    }
     if (site.reviewSite) {
       // The marker goes first: a worktree that exists without one could never be
       // found and cleaned after a backend restart. A failed creation removes it.
@@ -412,13 +452,13 @@ export class SubagentProcessService {
     try {
       const hint = payload.continuation ? undefined : await pitfallsHint(site.directory);
       const prompt = delegatedPrompt(payload.task ?? "Continue the delegated task.", hint);
-      const env = await this.childEnv(item, role);
       const process = await this.host.launch({
         taskId: item.taskId,
         runId: item.runId,
         callId: item.stepId,
         agentId: item.agentId,
         role,
+        ...(local ? { localProgram: local.program } : {}),
         ...(payload.agentDefinition ? { agent: payload.agentDefinition.name } : {}),
         workingDirectory: site.directory,
         // A resumed session takes the rework brief as its prompt argument: the
@@ -528,6 +568,18 @@ export class SubagentProcessService {
   }
 
   private async settle(record: AgentProcessRecord): Promise<void> {
+    if (record.localProgram) {
+      // SIGKILL leaves no runner to close an outstanding ask_main.
+      await expireSubagentQuestions(this.workspaceRoot, record);
+      if (record.localProgram === "antigravity") {
+        await cleanupAgyProfile(record.sessionDirectory, record.pid).catch((error: unknown) => {
+          console.error(
+            "[formicand] Antigravity 临时目录清理失败",
+            error instanceof Error ? error.name : "Error"
+          );
+        });
+      }
+    }
     const result = await this.settlement.projectOutcome(record);
     // A Reviewer's checkout is the evidence its review was recorded against:
     // Main binds the review and checks the candidate's drift after the call is

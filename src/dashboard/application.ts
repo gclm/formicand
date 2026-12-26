@@ -4,6 +4,8 @@ import { createSkillService } from "./skill-service.js";
 import { createMcpService } from "./mcp-service.js";
 import { createComposerService } from "./composer-service.js";
 import { createProjectFileIndex } from "../workspace/project-file-index.js";
+import { createLocalPrograms } from "../local-agents/programs.js";
+import { assertApiModel } from "../local-agents/selection.js";
 import { createAgentService } from "./agent-service.js";
 import { createMemoryService } from "./memory-service.js";
 import { closeDirect } from "./direct-workspace-service.js";
@@ -132,9 +134,9 @@ export function createDashboardApplication(options: DashboardOptions) {
   /**
    * The shared project ledger's one authority.
    *
-   * Opened from the resolved configuration and reported through `ready`: an
-   * explicit PostgreSQL choice that cannot be reached refuses to start rather
-   * than falling back to a local SQLite database.
+   * Opened from the resolved configuration and reported through `ready`: a
+   * configuration that cannot be served refuses to start rather than falling
+   * back to a new local database.
    */
   const projectData = new ProjectDataRuntime({
     config: runtimeConfig.projectData,
@@ -403,6 +405,12 @@ export function createDashboardApplication(options: DashboardOptions) {
         throw new ComputerUseError(409, "任务已结束", "task_ended");
     }
   );
+  const modelSettings = createModelSettings(projectRoot, runtimeConfig);
+  const localPrograms = createLocalPrograms({
+    config: () => runtimeConfig.localPrograms,
+    save: modelSettings.saveLocalProgram,
+    changed: catalogEvents.localProgram
+  });
   const uploads = new InputStore(join(dirname(globalIndexPath), "uploads"));
   /**
    * Delegated execution for every workspace root this backend serves.
@@ -412,6 +420,7 @@ export function createDashboardApplication(options: DashboardOptions) {
    * root, so concurrent hosts cannot take the same work item.
    */
   const subagents = createSubagentBackend({
+    localPrograms,
     projectRoot,
     dashboardUrl,
     locateTask,
@@ -560,6 +569,7 @@ export function createDashboardApplication(options: DashboardOptions) {
     if (value === undefined || value === null || value === "") return undefined;
     if (typeof value !== "string") throw new RequestInputError("model 必须是字符串");
     const model = value.trim();
+    assertApiModel(model);
     // Model ids are passed to a child process as one argv item. Keep the
     // accepted alphabet deliberately narrow so a UI request can never turn
     // into shell syntax or an oversized environment value.
@@ -629,15 +639,15 @@ export function createDashboardApplication(options: DashboardOptions) {
   }
 
   const computerHostRequest = createComputerHostRequest(computer, () => computerDriver);
-  const modelSettings = createModelSettings(projectRoot, runtimeConfig);
-  const { taskDetails, forkConversation, messageVersion, toolCallDetail } = createTaskConversationService({
-    workspaces,
-    coordinator,
-    runs,
-    runtimeConfig,
-    runtimeValue: () => runtimeValue("FORMICAND_MODEL"),
-    modelSettings
-  });
+  const { taskDetails, forkConversation, messageVersion, toolCallDetail, toolCallImage } =
+    createTaskConversationService({
+      workspaces,
+      coordinator,
+      runs,
+      runtimeConfig,
+      runtimeValue: () => runtimeValue("FORMICAND_MODEL"),
+      modelSettings
+    });
   const projectFiles = createProjectFileIndex();
   const storageSpace = createStorageSpace({
     home: data.home,
@@ -682,6 +692,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       home: data.home,
       userHome: homedir(),
       projectForId: workspaces.projectForId,
+      localProgramProblem: localPrograms.problem,
       builtins: { config: modelSettings.config, save: modelSettings.saveRole }
     }),
     nodeResources: createNodeResources(),
@@ -735,6 +746,7 @@ export function createDashboardApplication(options: DashboardOptions) {
     // actually producing an answer, and the next turn reads what was saved.
     webSearchSettings: createWebSearchSettings(projectRoot, runtimeConfig, anyTurnActive),
     modelSettings,
+    localPrograms,
     globalTaskPayload,
     locateTask,
     withTaskProjectLock: workspaces.withTaskProjectLock,
@@ -800,6 +812,7 @@ export function createDashboardApplication(options: DashboardOptions) {
     subagents,
     taskDetails,
     toolCallDetail,
+    toolCallImage,
     taskListItem,
     appendRunEvent
   };
@@ -876,6 +889,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       await step("subagents", () => subagents.stop());
       await step("deliveryRecovery", () => developments.stopDeliveryRecovery());
       await step("developmentSites", () => developments.developmentSitesIdle());
+      await step("localPrograms", () => localPrograms.stop());
       await step("catalogEvents", () => catalogEvents.close());
       computer.releaseSessions();
       // A recovery cycle must not start a Main into a service that is going

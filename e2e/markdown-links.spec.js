@@ -2,7 +2,7 @@ import { holdRendererAuthorization, fixtureRequest, test, expect } from "./rende
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { readFixtureRequestBody } from "../test/http-request-body-fixture.mjs";
@@ -431,8 +431,14 @@ test("file:// project links render as file chips and open the project preview at
     const wrongDrivePath = "Z:/unrelated/artifacts/main.cjs";
     const shortPath = "...\\desktop\\config.json";
     const literal = "Z:\\unrelated\\desktop\\config.json";
+    const nested = `desktop/${"packages/".repeat(10)}compare.test.js`;
+    await mkdir(join(projectDirectory, dirname(nested)), { recursive: true });
+    await writeFile(join(projectDirectory, nested), "\n".repeat(102) + "compareDurations();");
     const reply = [
       `- 入口：[desktop/main.cjs](${url}#L2-L3)，远端：[remote](file://other-host${url.pathname})\n- 正文路径：${targetFile}:3\n- 目录外：${wrongDrivePath}`,
+      "",
+      "- [main.cjs:2](desktop/main.cjs#L2)：入口。",
+      `- [${nested}:103](${nested}:103)：比较结果测试。`,
       "",
       "| 类型 | 路径 |",
       "| --- | --- |",
@@ -464,7 +470,7 @@ test("file:// project links render as file chips and open the project preview at
     const final = page.locator('[data-answer-kind="final"]');
     const chip = final.locator("button.file-chip", { hasText: "desktop/main.cjs" });
     await expect(chip).toBeVisible();
-    await expect(chip.locator(".file-chip-line")).toHaveText(":2");
+    await expect(chip.locator(".file-chip-line")).toHaveText("L2");
     await expect(final.locator("a")).toHaveCount(0);
     await expect(final).toContainText(`[remote](file://other-host${url.pathname})`);
     // A full path outside the project opens too, but a drive path names a file only on Windows.
@@ -478,12 +484,39 @@ test("file:// project links render as file chips and open the project preview at
     await expect(drawer).toBeVisible();
     await expect(drawer.locator(".drawer-tab.active")).toHaveText("main.cjs");
     await expect(drawer.locator(".code-line.is-target")).toContainText("const beforeApply = true;");
-    await final.getByRole("button", { name: "main.cjs :3" }).click();
+    await final.getByRole("button", { name: "main.cjs L3" }).locator(".file-chip-line").click();
     await expect(drawer.locator(".code-line.is-target")).toContainText("// line 3");
     const table = final.locator(".table-block");
     await table.getByRole("button", { name: shortPath }).click();
     await expect(drawer.locator(".drawer-tab.active")).toHaveText("config.json");
     await expect(drawer).toContainText("PROJECT_FILE_BODY");
+    await drawer.getByRole("button", { name: "关闭预览" }).click();
+    await expect(drawer).toBeHidden();
+    const locations = final.locator(".code-references");
+    const lines = locations.locator(".file-chip-line");
+    await expect(lines).toHaveText(["L2", "L103"]);
+    const second = locations.getByRole("button").nth(1);
+    await expect(second).toHaveAttribute("title", `打开 ${nested}:103`);
+    const alignment = () =>
+      locations.locator("li").evaluateAll((rows) =>
+        rows.map((row) => {
+          const line = row.querySelector(".file-chip-line").getBoundingClientRect();
+          const description = row.querySelector(".code-reference-description").getBoundingClientRect();
+          return {
+            right: line.right,
+            left: description.left,
+            stacked: description.top >= line.bottom,
+            overflow: row.scrollWidth - row.clientWidth
+          };
+        })
+      );
+    const [firstRow, secondRow] = await alignment();
+    expect(firstRow).toEqual(secondRow);
+    expect(firstRow).toMatchObject({ stacked: false, overflow: 0 });
+    expect(firstRow.right).toBeLessThan(firstRow.left);
+    await lines.nth(1).click();
+    await expect(drawer.locator(".drawer-tab.active")).toHaveText("compare.test.js");
+    await expect(drawer.locator(".code-line.is-target")).toContainText("compareDurations();");
     await drawer.getByRole("button", { name: "关闭预览" }).click();
     await expect(drawer).toBeHidden();
     await page.evaluate(() =>
@@ -504,6 +537,10 @@ test("file:// project links render as file chips and open the project preview at
     await code.hover();
     await code.locator("[data-code-copy]").click();
     await expect.poll(() => page.evaluate(() => window.copiedFileTable)).toBe(literal);
+    await page.setViewportSize({ width: 408, height: 760 });
+    await expect
+      .poll(async () => (await alignment()).every((row) => row.stacked && !row.overflow))
+      .toBe(true);
     expect(errors).toEqual([]);
   } finally {
     await dashboard.stop();

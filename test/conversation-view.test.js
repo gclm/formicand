@@ -620,7 +620,7 @@ test("unknown tool names remain identifiable and HTML in a tool name is escaped"
   assert.match(document.querySelector(".process-segment > summary").textContent, /执行操作中/);
   assert.equal(document.querySelector(".process-segment > summary img"), null);
   expandHistory(document, render);
-  assert.match(document.querySelector(".tool-action").textContent, /mcp__slides__inspect/);
+  assert.match(document.querySelector(".tool-action").textContent, /slides · inspect/);
   assert.equal(document.querySelector(".tool-action img"), null);
   assert.doesNotMatch(document.querySelector(".tool-action").textContent, /执行工具/);
 });
@@ -671,7 +671,13 @@ test("consecutive successful file and command calls compact into an expandable g
       update("toolcall_end", index, {
         toolCall: { id, name, arguments: { path: `file-${index}.txt`, command: "node check.mjs" } }
       }),
-      { type: "tool_execution_end", toolCallId: id, toolName: name, isError: failed, result: { content: [] } }
+      {
+        type: "tool_execution_end",
+        toolCallId: id,
+        toolName: name,
+        isError: failed,
+        result: { content: [{ type: "text", text: "line" }] }
+      }
     );
   };
   add(1, "read");
@@ -805,7 +811,7 @@ test("tool rows show delegation purpose and avoid repeating an already visible s
   render();
   expandHistory(document, render);
   assert.equal(document.querySelectorAll(".tool-step").length, 1);
-  assert.equal(document.querySelector(".tool-step .tool-context"), null);
+  assert.equal(document.querySelector(".tool-step .tool-context")?.textContent, "没有输出");
   const group = document.querySelector(".subagent-group");
   assert.deepEqual(
     [...group.children].map((node) => node.className),
@@ -827,18 +833,79 @@ test("a delegate row wears its genus's ant once the agent is known", () => {
   const { document, state, render } = fixture("delegate-avatar", "");
   state.detail.runtimeEvents.push(
     update("toolcall_end", 1, {
-      toolCall: { id: "dispatch", name: "call_subagent", arguments: { task: "核对机构" } }
+      toolCall: {
+        id: "dispatch",
+        name: "call_subagent",
+        arguments: { name: "not-the-agent", task: "核对机构" }
+      }
     }),
     {
       type: "tool_execution_end",
       toolCallId: "dispatch",
-      result: { details: { accepted: true, callId: "call-one", agentId: "subagent_2", name: "Lasius" } }
+      result: {
+        details: {
+          accepted: true,
+          runId: "old-run",
+          callId: "call-one",
+          agentId: "subagent_2",
+          name: "Lasius"
+        }
+      }
     }
   );
   render();
   const row = document.querySelector(".subagent-step");
+  const target = row.querySelector("button[data-dispatch-task]");
+  assert.equal(target.querySelector("strong").textContent, "Lasius");
+  assert.equal(target.dataset.call, "call-one");
+  assert.equal(target.dataset.run, "old-run");
   assert.equal(row.querySelectorAll(".tool-status-dot").length, 0);
   assert.match(row.querySelector(".agent-avatar").getAttribute("style"), /02-cobalt\.webp/);
+});
+
+test("a delegate row gains its local program and model when the queued work starts", () => {
+  const { document, state, render } = fixture("local-delegate", "");
+  state.detail.runtimeEvents.push(
+    update("toolcall_end", 1, {
+      toolCall: { id: "local", name: "call_subagent", arguments: { task: "核对链接" } }
+    }),
+    {
+      type: "tool_execution_end",
+      toolCallId: "local",
+      result: { details: { accepted: true, callId: "one", name: "Ara" } }
+    }
+  );
+  state.detail.progress = { agents: [{ callId: "one", role: "executor", status: "queued" }] };
+  render();
+  const row = document.querySelector(".subagent-step");
+  assert.equal(row.querySelector(".tool-subject").textContent, "核对链接");
+  state.detail.progress.agents[0] = {
+    callId: "one",
+    status: "running",
+    role: "executor",
+    program: "claude",
+    connectionName: "Claude",
+    model: "sonnet"
+  };
+  render();
+  assert.equal(document.querySelector(".subagent-step"), row);
+  assert.equal(row.querySelector(".tool-subject").textContent, "核对链接");
+  assert.equal(row.querySelector(".subagent-model [data-logo]").dataset.logo, "claude");
+  assert.equal(row.querySelector(".subagent-model").textContent, "");
+  assert.equal(row.querySelector("[title]"), null);
+  // The active Run changed. Only the launch ledger still describes this call.
+  state.detail.progress = { agents: [] };
+  state.detail.events = [
+    {
+      type: "call.model_selected",
+      callId: "one",
+      runId: "previous",
+      payload: { modelSelection: { program: "claude", model: "sonnet", modelName: "Sonnet 5" } }
+    }
+  ];
+  render();
+  assert.equal(document.querySelector(".subagent-step .subagent-model").textContent, "");
+  assert.equal(document.querySelector(".subagent-step [data-logo]").dataset.logo, "claude");
 });
 
 test("a delegate row waits for its dispatch to return and then appears whole", () => {
@@ -880,6 +947,7 @@ test("all tool diagnostic sections retain independent reading positions through 
   render();
   expandHistory(document, render);
   expandDetails(document, ".tool-details", render);
+  document.querySelector("[data-tool-raw]").click();
   const parameters = document.querySelector('[data-reading-key="参数"]');
   const returned = document.querySelector('[data-reading-key="返回结果"]');
   parameters.scrollTop = 91;
@@ -1945,7 +2013,10 @@ test("running process stays collapsed with coarse live action, expands L1 -> L2 
       type: "tool_execution_start",
       toolCallId: "e1",
       toolName: "edit",
-      args: { path: "web/assets/controllers/conversation-view.js" }
+      args: {
+        path: "web/assets/controllers/conversation-view.js",
+        edits: [{ oldText: "before", newText: "after" }]
+      }
     }
   );
   render();
@@ -2067,6 +2138,43 @@ test("parking hides the pending thought until the next turn starts", () => {
   state.detail.runtimeEvents.push({ type: "turn_start" });
   render();
   assert.match(document.querySelector("#conversation").textContent, /思考中/);
+});
+
+test("confirming a send at the history limit keeps the reader's previous code block in place", () => {
+  const { document, state, render } = fixture("page-limit", "");
+  state.detail.runtimeEvents = [];
+  const messages = Array.from({ length: 12 }, (_, i) => [
+    { role: "user", id: `u-${i}`, content: `第 ${i} 轮`, timestamp: i * 2 + 1 },
+    {
+      role: "assistant",
+      id: `a-${i}`,
+      content: `\`\`\`js\nconst n = ${i};\n\`\`\``,
+      timestamp: i * 2 + 2,
+      stopReason: "stop"
+    }
+  ]).flat();
+  const draft = { role: "user", content: "下一轮" };
+  state.localMessages = [draft];
+  render(messages);
+  const previousCode = () => document.querySelector('[data-message-id="a-11"] .code-block');
+  const block = previousCode();
+  assert.ok(block);
+  block.classList.add("is-wrapped");
+
+  // The first page now includes the acknowledged message instead of the oldest round.
+  state.localMessages = [];
+  const page = [...messages.slice(2), { ...draft, id: "confirmed", timestamp: 25 }];
+  render(page);
+  assert.equal(document.querySelector('[data-message-id="a-0"]'), null);
+  assert.equal(document.querySelectorAll(".chat-message.user").length, 12);
+  assert.ok(previousCode() === block, "the visible code block keeps its DOM and the reader's wrap setting");
+  assert.ok(previousCode().classList.contains("is-wrapped"));
+  assert.equal(document.querySelectorAll('[data-answer-kind="pending"]').length, 1);
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  render([...page, { role: "assistant", content: "已完成", timestamp: 26, stopReason: "stop" }]);
+  assert.equal(document.querySelectorAll('[data-answer-kind="final"]').length, 12);
+  assert.ok(previousCode() === block);
 });
 
 test("long conversations virtualize off-screen historical rounds into height-preserving shells", () => {
@@ -2784,4 +2892,108 @@ test("a folded Direct round exposes its latest result and opens an escaped diff"
   expandDetails(document, ".direct-preview .tool-details", render, messages);
   assert.match(document.querySelector(".direct-preview .diff-row.is-add").textContent, /green/);
   assert.equal(document.querySelector(".direct-preview script"), null);
+});
+test("a folded round keeps the local refusal and the latest Direct preview across an interjection", () => {
+  const { document, state, render } = fixture("folded-refusal", "");
+  const steer = { role: "user", id: "more", content: "再检查草稿", timestamp: 3, interjected: true };
+  const answer = { id: "end", role: "assistant", content: "已看过", timestamp: 4, stopReason: "stop" };
+  const refusal = (id) => [
+    update("toolcall_end", 1, { toolCall: { id, name: "call_subagent", arguments: { task: "检查" } } }),
+    {
+      type: "tool_execution_end",
+      toolCallId: id,
+      toolName: "call_subagent",
+      isError: true,
+      result: {
+        details: {
+          accepted: false,
+          errorCode: "local_program_unavailable",
+          error: "Claude 尚未登录，请先登录"
+        }
+      }
+    }
+  ];
+  const preview = [
+    update("toolcall_end", 2, {
+      toolCall: { id: "draft", name: "project_development", arguments: { action: "preview_direct" } }
+    }),
+    {
+      type: "tool_execution_end",
+      toolCallId: "draft",
+      toolName: "project_development",
+      result: { details: { direct: { files: ["changed.txt"], checksPassed: true } } }
+    }
+  ];
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  state.detail.runtimeEvents = [
+    { type: "message_start", message: user },
+    ...refusal("first"),
+    ...refusal("second"),
+    { type: "message_start", message: steer },
+    ...preview,
+    { type: "message_end", message: answer }
+  ];
+  render([user, steer, answer]);
+  assert.equal(document.querySelectorAll(".execution-history:not([open])").length, 1);
+  assert.equal(document.querySelectorAll(".subagent-refusal").length, 1);
+  assert.match(document.querySelector(".subagent-refusal").textContent, /Claude 尚未登录/);
+  assert.match(document.querySelector(".direct-preview").textContent, /changed.txt/);
+});
+
+test("tool details show multiline content once, render the remaining lines on demand and retain raw records", () => {
+  const { document, state, render } = fixture("tool-content", "");
+  const lines = Array.from({ length: 20 }, (_, i) => "line " + (i + 1) + ' "value"');
+  const data = { name: "instructions", content: "First paragraph.\n\nSecond paragraph." };
+  const call = (name, args, text, details = {}, isError = false) => {
+    state.detail.runtimeEvents.push({
+      type: "tool_execution_end",
+      toolName: name,
+      toolCallId: name,
+      args,
+      result: { content: [{ type: "text", text }], details },
+      isError
+    });
+  };
+  call("bash", { command: "npm run build" }, lines.join("\n"));
+  call("run_tests", { command: "npm test" }, lines.join("\n") + "\n\nCommand exited with code 1", {}, true);
+  call("read", { path: "demo.ts", offset: 21 }, lines.join("\n"));
+  call("load_skill", { name: "instructions" }, JSON.stringify(data), data);
+  call("exec_command", { command: "git fetch origin" }, "(no output)");
+  render();
+  expandHistory(document, render);
+  assert.equal(document.querySelector(".tool-details-body"), null);
+  expandDetails(document, ".tool-details", render);
+  const [success, failure, file, guide, quiet] = document.querySelectorAll(".tool-step");
+  assert.equal(success.querySelectorAll(".terminal-line").length, 12);
+  assert.doesNotMatch(success.innerHTML, /line 13|返回结果/);
+  assert.match(success.textContent, /line 1 "value"/);
+  assert.equal(failure.querySelectorAll(".terminal-line").length, 12);
+  assert.equal(failure.querySelector(".terminal-line").textContent, lines[8]);
+  assert.match(failure.textContent, /前面还有 8 行/);
+  assert.match(failure.querySelector(".terminal-exit").textContent, /退出码 1/);
+  assert.match(file.querySelector("summary").textContent, /demo\.ts · 21–40 行/);
+  assert.equal(file.querySelectorAll(".tool-line").length, 12);
+  assert.equal(file.querySelector(".tool-line i").textContent, "21");
+  assert.equal(guide.textContent.split("First paragraph.").length, 2);
+  assert.doesNotMatch(guide.textContent, /content|details|\\n/);
+  assert.equal(quiet.querySelectorAll("summary, .tool-chevron").length, 0);
+  assert.match(quiet.textContent, /git fetch origin · 没有输出/);
+  const toggle = quiet.querySelector("[data-tool-raw]");
+  toggle.click();
+  assert.match(quiet.textContent, /返回结果.*|\(no output\)/);
+  toggle.click();
+  assert.doesNotMatch(quiet.textContent, /返回结果/);
+  success.querySelector("[data-tool-more]").click();
+  assert.equal(success.querySelectorAll(".terminal-line").length, 20);
+  success.querySelector("[data-tool-raw]").click();
+  assert.equal(success.querySelector(".terminal-line"), null);
+  assert.equal(
+    JSON.parse(success.querySelector('[data-reading-key="返回结果"]').textContent).content[0].text,
+    lines.join("\n")
+  );
+  success.querySelector("[data-tool-raw]").click();
+  assert.equal(success.querySelectorAll(".terminal-line").length, 20);
+  success.querySelector("[data-tool-more]").click();
+  assert.equal(success.querySelectorAll(".terminal-line").length, 12);
 });

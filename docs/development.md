@@ -57,7 +57,14 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **换上下文窗口或找回历史**　[交接页](../src/runtime/session-handoff.ts) → [共享换窗逻辑](../src/kit/session/context-windows.ts) → [进度显示](../web/assets/context-window-progress.js) → [换窗回归](../test/context-window-dashboard-pi.test.js)。
 - **调整清理或归档时机**　[Maestro 和子角色](../.pi/runtime/session-context.ts)、[Queen](../agent/brain/extension.ts) → [共享预算与批次选择](../src/kit/session/context-budget.ts) · [近期用量与回读](../src/kit/session/context-feedback.ts) → [预算单测](../test/context-budget.test.js) · [Pi 预算回归](../test/context-budget-pi.test.js)。
 - **配置或密钥未生效**　[核对启动入口](#数据布局) → [配置解析](../src/runtime/config.ts)和[凭据文件](../src/security/host-credentials.ts) → [数据目录测试](../test/data-home.test.js)。
-- **模型设置、连接和重试**　[模型选择](../web/assets/controllers/composer-model.js) → [启动选择](../src/dashboard/main-launch-choice.ts) → [连接测试](../src/kit/model/connection-test.ts) 或 [请求重试](../src/runtime/main-request-retry.ts) → [跨服务器密钥测试](../test/model-base-url.test.js)。
+- **模型选择浮窗**　[工作区输入框](../web/assets/controllers/composer-model.js)与 [Agent 模型栏](../web/assets/controllers/agent-model-field.js)共用[浮窗](../web/assets/controllers/model-popover.js)、[来源与最近记录](../web/assets/controllers/model-sources.js)和[可见模型列表](../web/assets/controllers/model-results.js)。[程序状态](../web/assets/controllers/local-programs.js)按需读取，在 `localProgram.changed` 到达时更新。回归见[输入框](../e2e/p45-model-picker.spec.js)、[Agent 设置](../e2e/agent-model-popover.spec.js)和[缓存与隔离](../test/model-popover.test.js)。
+- **设置 → 模型**　[供应商和首次连接](../web/assets/controllers/model-providers.js)负责页面切换、获取模型和全选当前筛选结果。[模型列表](../web/assets/controllers/model-provider-view.js)复用行节点，保留切换筛选前的勾选。[角色与辅助模型](../web/assets/controllers/model-defaults.js)共用模型选择浮窗，[本机程序设置](../web/assets/controllers/model-program-settings.js)通过[程序状态](../web/assets/controllers/local-programs.js)订阅检测结果并保存设置。切换技能和 MCP 继承时，[程序详情](../web/assets/controllers/model-program-view.js)保留原有行，模型选择浮窗等新配置确认登录后再列出模型。验收见[模型设置](../e2e/model-settings.spec.js)、[供应商](../e2e/model-providers.spec.js)和[辅助模型](../e2e/utility-model.spec.js)。
+- **模型连接和重试**　[模型选择](../web/assets/controllers/composer-model.js) → [启动选择](../src/dashboard/main-launch-choice.ts) → [连接测试](../src/kit/model/connection-test.ts) 或 [请求重试](../src/runtime/main-request-retry.ts) → [跨服务器密钥测试](../test/model-base-url.test.js)。
+- **Agent 设置与确认**　[目录和编辑器](../web/assets/controllers/agent-settings.js)与[会话确认卡](../web/assets/controllers/agent-proposal-model.js)共用[模型栏](../web/assets/controllers/agent-model-field.js)。[管理工具](../.pi/runtime/tools/agents.ts)经 [Agent 路由](../src/dashboard/agent-routes.ts)列出模型，[提案处理](../src/dashboard/proposal-answer.ts)验证并保存选择。核对[设置](../e2e/agent-program-settings.spec.js)、[确认卡](../e2e/agent-proposal-model.spec.js)和[派活与观测](../e2e/agent-program-activity.spec.js)。
+- **子助手的本机程序**　[选择编码](../src/local-agents/selection.ts)和[程序设置](../src/local-agents/settings.ts) → [角色解析](../src/runtime/role-models.ts)和[Agent 定义](../src/runtime/agent-definitions.ts) → [选择与继承测试](../test/local-agent-selection.test.js)。检测从[程序状态](../src/local-agents/programs.ts)进入，核对[可执行文件查找](../src/platform/local-program-executable.ts)、[终端登录](../src/platform/local-program-login.ts)、[协议测试](../test/local-program-probes.test.js)和[平台与打包测试](../test/local-program-platform.test.js)。
+- **本机程序派活与续接**　[派活校验](../src/runtime/subagent-dispatch.ts) → [进程宿主](../src/runtime/agent-process.ts) → [运行进程](../src/local-agents/runner.ts) → [Claude 流式会话](../src/local-agents/claude/agent.ts)、[Codex 会话](../src/local-agents/codex/agent.ts)或 [Antigravity 会话](../src/local-agents/antigravity/agent.ts) → [事件合并](../src/local-agents/events.ts)和[结算](../src/runtime/subagent-settlement.ts)。工具与权限见[共用工具](../src/runtime/subagent-tools.ts)、[回环 MCP 服务](../src/local-agents/tools.ts)、[暂停与写入检查](../src/local-agents/controls.ts)和[进程回收](../src/platform/local-program-owner.ts)。[派活行](../web/assets/tool-presentation.js)读取[进度](../src/runtime/progress.ts)中的程序和模型。验收见[会话显示](../e2e/tool-lifecycle.spec.js)、[真实派活](../test/local-claude.test.js)、[设置与隔离](../test/local-claude-settings.test.js)、[Claude 续接与接管](../test/local-claude-lifecycle.test.js)。
+- **Codex app-server**　[启动与隔离](../src/local-agents/codex/launch.ts) → [双向 JSONL](../src/local-agents/codex/transport.ts) → [会话权限与 MCP](../src/local-agents/codex/config.ts) → [轮次、指导与中断](../src/local-agents/codex/turn.ts)。工具请求走[审批检查](../src/local-agents/codex/approvals.ts)，通知走[事件转换](../src/local-agents/codex/messages.ts)。另见 [Git 工作副本与署名](../src/local-agents/git.ts)、[错误与额度](../src/local-agents/codex/errors.ts)、[派活测试](../test/local-codex.test.js)、[配置重载、信任与登录隔离](../test/local-codex-config.test.js)和[续接、接管与失败恢复](../test/local-codex-lifecycle.test.js)。
+- **Antigravity ACP**　[隔离目录与登录](../src/local-agents/antigravity/profile.ts) → [协议收发](../src/local-agents/antigravity/protocol.ts) → [会话与模型配置](../src/local-agents/antigravity/session.ts) → [轮次与指导](../src/local-agents/antigravity/turn.ts)。[工具映射](../src/local-agents/antigravity/tool-calls.ts)统一原生工具名和参数。[钩子进程](../src/local-agents/antigravity/hook-client.ts)通过[回环接口](../src/local-agents/antigravity/hook.ts)与 ACP 共用[权限判断](../src/local-agents/antigravity/permissions.ts)和[写入检查](../src/local-agents/guard.ts)。[消息与用量](../src/local-agents/antigravity/messages.ts)、[失败与额度](../src/local-agents/antigravity/errors.ts)和[后台任务](../src/local-agents/antigravity/background.ts)结合[原生记录](../src/local-agents/antigravity/native.ts)判断结果。Codex 和 Antigravity 共用 [JSONL 分帧](../src/local-agents/provider-line-reader.ts)和 Git 署名处理。验收见[派活](../test/local-antigravity.test.js)、[钩子与拒绝恢复](../test/local-antigravity-permissions.test.js)、[命令目录、只读工具、联网与暂停](../test/local-antigravity-tools.test.js)、[流式警告、会话读取和额度](../test/local-antigravity-resilience.test.js)、[隔离与并发](../test/local-antigravity-config.test.js)、[收尾与失败](../test/local-antigravity-outcomes.test.js)和[返工与接管](../test/local-antigravity-lifecycle.test.js)。
 - **模型请求报错**　[错误分类](../web/assets/request-error.js)根据服务商错误码和流式错误消息区分消费上限与请求限流 → [工作区错误卡](../web/assets/controllers/conversation-failure.js)和 [Queen 错误卡](../web/assets/controllers/personal-agent-view.js) → [原请求重试回归](../e2e/request-recovery.spec.js)。
 - **OpenAI 工具调用**　[模型服务](../src/kit/model/model-provider.ts)按[接口兼容规则](../src/kit/model/openai-tools.ts)将 OpenAI 官方标准地址上 GPT-5.4 起带工具的 Chat 请求交给 Responses，保留推理档位。两种接口均去掉 `browser_handoff` 参数最外层的 `anyOf`，[本地校验](../src/kit/browser/handoff-schema.ts)保留每种操作的必填参数。回归见[工具协议](../test/browser-handoff-wire-schema.test.js)和[跨协议重试](../test/main-request-retry.test.js)。
 - **联网搜索**　[设置页](../web/assets/controllers/web-search-settings.js) → [设置服务](../src/dashboard/web-search-settings.ts) → [执行配置](../src/runtime/web-search-config.ts) → [搜索服务测试](../test/web-search-services.test.js)。
@@ -85,15 +92,19 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 ### 桌面、网页与窗口操作
 
-- **渲染和滚动**　[会话视图](../web/assets/controllers/conversation-view.js) → [消息轮次](../web/assets/controllers/conversation-rounds.js) → [虚拟滚动](../web/assets/controllers/conversation-viewport.js)和[流式更新](../web/assets/controllers/conversation-stream-view.js) → [会话视图测试](../test/conversation-view.test.js)。
+- **渲染和滚动**　[会话视图](../web/assets/controllers/conversation-view.js)按[消息轮次](../web/assets/controllers/conversation-rounds.js)组织内容。发送后历史页移除最早几轮时，[增量渲染](../web/assets/controllers/conversation-parts.js)先对齐保留的轮次，复用已有节点。另见[虚拟滚动](../web/assets/controllers/conversation-viewport.js)、[流式更新](../web/assets/controllers/conversation-stream-view.js)和[会话视图测试](../test/conversation-view.test.js)。
+- **代码引用**　[Markdown 解析](../web/assets/markdown.js)区分 Maestro 正文中的代码位置、带说明的列表和独立文件。[文件引用](../web/assets/rich-blocks.js)按链接目标合并重复行号，[回复样式](../web/assets/styles/reply.css)负责行内排版、路径省略和列表分列。见[解析测试](../test/markdown.test.js)、[行内排版](../e2e/p45-polish-basics.spec.js)和[文件定位用例](../e2e/markdown-links.spec.js)。
+- **工具详情**　[事件摘要](../src/runtime/tool-event-summary.ts)与 [Queen 的工具记录](../agent/brain/tool-activity.ts)共用[标题统计](../src/kit/tool-display-summary.ts)，在压缩前计数。[文本处理](../src/kit/tool-text.js)供摘要和界面共同识别文件续读提示、列表上限和笔记标题。Maestro 和 Queen 共用[工具行](../web/assets/controllers/conversation-activity-view.js)、[命令和文件](../web/assets/tool-content.js)、[搜索与网页](../web/assets/tool-search.js)、[团队和派活](../web/assets/tool-collaboration.js)、[项目与设置](../web/assets/tool-records.js)、[电脑和浏览器](../web/assets/tool-control.js)、[图片说明](../web/assets/tool-pictures.js)、[按需加载图片](../web/assets/controllers/tool-images.js)、[详情视图](../web/assets/ui/tool-details.js)和[展开与原始记录切换](../web/assets/controllers/tool-detail-controls.js)。超长代码、终端输出、文件列表和可分段的文章复用[文件阅读器](../web/assets/controllers/preview-lines.js)按滚动位置绘制。回归见[执行记录验收](../e2e/execution-display.spec.js)。
+- **保持阅读位置**　[左侧栏](../web/assets/controllers/sidebar-fold.js)和[文件预览](../web/assets/controllers/reader-tools.js)改变正文宽度前，用[会话布局](../web/assets/controllers/conversation-layout.js)记录当前行或跟随底部的状态。左侧栏在按下时按目标宽度排版并恢复位置，动画中再次点击时重新取样。见[侧栏开合](../e2e/sidebar-fold.spec.js)和[流式跟随](../e2e/p45-stream-scroll.spec.js)。
+- **子助手执行详情**　[侧栏](../web/assets/controllers/project-controller.js)和[派活行](../web/assets/controllers/conversation-activity-view.js) → [只读会话](../web/assets/controllers/subagent-conversation.js) → [消息与状态](../web/assets/controllers/subagent-view.js)。复用主会话的活动视图和工具详情。消息按游标逐页显示，长轮次在一组并行工具结束后分段。验收见[派活、续接与分页](../test/subagent-conversation.test.js)、[切换与未读](../e2e/agent-program-activity.spec.js)和[窄屏与历史回读](../e2e/subagent-conversation.spec.js)。
 - **启动或复用后端**　[启动日志](#定位故障) → [桌面连接](../desktop/backend.cjs) → [实例身份](../src/dashboard/backend-instance.ts) → [后端连接测试](../test/desktop-backend.test.js)。
 - **启动画面**　[连接与重试](../desktop/startup-feedback.cjs) → [信号接力](../desktop/startup-relay.cjs) → [桌面启动验收](../e2e/startup-desktop.spec.js)。首次连接超过 1.5 秒才显示，重试时立即显示。启动窗口禁用脚本，连接失败或系统开启减少动态效果时显示静态图。
 - **系统窗口与 IPC**　[窗口策略](../desktop/window-policy.cjs) → [主进程](../desktop/main.cjs) → [预加载桥](../desktop/preload.cjs) → [桌面边界测试](../test/desktop-boundary.test.js)。
 - **隔离浏览器**　[Pi 工具](../.pi/runtime/tools/browser-use.ts) → [输入协议](../src/kit/browser/browser-contracts.ts) → [浏览器会话](../src/kit/browser/browser-use.ts) → [浏览器测试](../test/browser-use.test.js)。
 - **Chrome 扩展侧栏**　[侧栏](../scripts/browser-handoff/extension/sidebar.js) → [自动连接本机](../scripts/browser-handoff/extension/sidebar-worker.js) → [桌面转发](../desktop/browser-sidebar.cjs) → [后端归属](../src/dashboard/browser-sidebar.ts) → [网页引用](../src/runtime/browser-pages.ts)。侧栏按标签页保存选择，与桌面端共享 Task。`detail` 用 `cursor` 中的 Run 和下一条位置接续[运行输出](../src/runtime/runtime-output.ts)，只传正文增量与阶段，跨消息边界回读快照。[侧栏正文](../scripts/browser-handoff/extension/sidebar-messages.js)统一处理流式和定稿 Markdown。定稿后按编号预览摘录、定位原文，在回复下方按编号列出全部引用。回归见[侧栏会话](../test/browser-sidebar.test.js)、[引用交互](../e2e/browser-sidebar.spec.js)和[扩展实测](../test/browser-sidebar-native.test.js)。
 - **侧栏网页与进度**　[采集与定位](../scripts/browser-handoff/extension/sidebar-pages.js)共用可读正文边界。`pagePart` 上传长页分块，`send` 按顺序提交各块的哈希。[会话快照](../src/runtime/browser-snapshots.ts)放在 Task 的 `sessions/main/browser-pages/` 下，按段编号。[网页工具](../.pi/runtime/tools/workspace.ts) `read_browser_page` 通过 `id`、`start`、`limit` 和可选的 `query` 读取，返回 `nextStart` 时可续读。见[长页回归](../test/browser-sidebar-pages.test.js)。[进度行](../scripts/browser-handoff/extension/sidebar-progress.js)与桌面端共用[动作名称和分类](../scripts/browser-handoff/extension/tool-labels.js)及[思考动效](../scripts/browser-handoff/extension/thinking-motion.js)，侧栏只接收动作名称、计数和状态。
-- **侧栏输入框**　[附件列表](../scripts/browser-handoff/extension/sidebar-files.js)使用自绘文件图标。[扩展](../scripts/browser-handoff/extension/sidebar-model.js)和[桌面端](../web/assets/controllers/model-picker.js)共用[模型选择器](../scripts/browser-handoff/extension/model-picker.js)和[样式](../scripts/browser-handoff/extension/model-picker.css)。扩展直接加载，桌面端构建时打包。回归见[扩展模型选择](../test/browser-sidebar-connection.test.js)和[桌面端模型选择](../e2e/p45-model-picker.spec.js)。
-- **桌面端的浏览器会话**　[分组与网页图标](../web/assets/ui/browser-session.js) → [展开与收起](../web/assets/controllers/project-controller.js) → [悬停、键盘焦点与窄栏样式](../web/assets/styles/formicand/browser-sessions.css)。回归见[浏览器会话](../e2e/browser-sessions.spec.js)。
+- **侧栏输入框**　[附件列表](../scripts/browser-handoff/extension/sidebar-files.js)使用自绘文件图标。[扩展](../scripts/browser-handoff/extension/sidebar-model.js)和 [Queen](../web/assets/controllers/personal-agent-composer.js)共用[两页式选择器](../scripts/browser-handoff/extension/model-picker.js)和[样式](../scripts/browser-handoff/extension/model-picker.css)。工作区与 Agent 浮窗通过[桌面适配层](../web/assets/controllers/model-picker.js)复用其中的强度滑条。回归见[侧栏模型选择](../test/browser-sidebar-connection.test.js)、[扩展交互](../e2e/browser-sidebar.spec.js)和 [Queen 会话](../e2e/personal-agent.spec.js)。
+- **桌面端的浏览器会话**　[分组与网页图标](../web/assets/ui/browser-session.js) → [展开与收起](../web/assets/controllers/project-controller.js) → [图标配色、悬停、键盘焦点与窄栏样式](../web/assets/styles/formicand/browser-sessions.css)。会话列表、输入框和回复来源共用扩展保存的 PNG。通过[像素采样](../web/assets/link-previews.js)识别透明底的黑白单色图标，用所在位置的文字色绘制，彩色和自带底色的图标保留原色。回归见[浏览器会话](../e2e/browser-sessions.spec.js)。
 - **CUA 脚本和本机窗口**　[脚本接口](../src/tools/cua-script-guest.js) → [QuickJS 调度](../src/tools/cua-script.ts) → [窗口会话](../src/kit/computer/computer-use.ts) → [平台驱动](../src/kit/computer/computer-platform.ts) → [窗口回归](../test/computer-use.test.js)。
 
 ## 架构
@@ -134,7 +145,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 **一次 Run 的消息如何送达**
 
 1. 后端按[会话选择](../src/dashboard/main-launch-choice.ts)确定模型和推理强度，恢复或启动 Maestro。界面称为 Maestro，内部角色和消息仍用 `main`。一轮回复结束后进程可以留驻，空闲退出后由下一条消息接续。
-2. `call_subagent` 将工作项写入当前 Run 的持久队列。后端按依赖启动独立 Pi 进程，结算后回调 Maestro。需要等待时用 `wait_for_subagents`。后端重启按持久记录接管，避免重复派单。
+2. `call_subagent` 将工作项写入当前 Run 的持久队列。后端按依赖启动独立的 Pi 或[本机程序运行进程](#本机程序接口)，结算后回调 Maestro。需要等待时用 `wait_for_subagents`。后端重启按持久记录接管，避免重复派单。
 3. 追加消息、回调和提问的回答先写入目标收件箱。进程空闲时收到唤醒，回合边界重读，写入会话后再确认送达。暂停期间保留回答，停止本轮会取消待答问题。
 4. [后台命令](../.pi/runtime/tools/jobs.ts)沿用当前工作目录和写入权限。结束时由[结束报告](../src/runtime/job-notices.ts)投递 `job.finished`。检查完成状态时同时看未结派单、后台任务、待答问题、未读消息和已落盘的输出。
 
@@ -143,8 +154,8 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - 任务的 `model` 记录模型名，`mainSelection` 记录供应商配置和推理强度。重试先核对[请求快照](../src/storage/main-request-store.ts)和 [Pi 兼容性](../src/runtime/main-request-retry.ts)。同版本按原字节重放，遇到上述 OpenAI 工具兼容问题时，按需修正旧工具定义，或从快照中的原对话和工具重新序列化为同一服务器的 Responses 请求。[请求记录](../src/runtime/model-request-recording.ts)保存实际发送的协议和正文。Pi 版本变化时重新装配上下文。回归见[模型请求测试](../test/main-request-retry-pi.test.js)。
 - [系统提示词](../.pi/runtime/main-prompt-sources.ts)按会话装配，[工作目录](../.pi/runtime/main-context-prompt.ts)随请求更新。`/reload` 让下一轮重读配置和项目说明。`/compact`、自动换窗和请求超限的进度记在 Run 的 `main.window_*` 事件中。
 - [换窗交接](adr/0002-window-handoff-keeps-summary-and-records.md)保留总结、用户原话、当前工作、待办和笔记。超限时可直接从持久记录重建。[工作归属](../src/runtime/session-work.ts)跟随当前 Pi 分支。
-- [自动清理](../src/kit/session/context-windows.ts)按 Pi 对当前模型生效的预留量算换窗前的空间。关闭自动压缩时按整个窗口算。近期输入增长只能提高工作缓冲。批量清理兼顾最低收益和目标水位，普通压力下才比较同优先级候选的缓存重建量。每批的估算及后续回执见[离线统计](../scripts/eval/README.md)。模型摘要仍由换窗流程生成。
-- [工具结果归档](../src/kit/session/tool-results.ts)同时限制单条和同一步的累计输入，按 UTF-8 字节估算新文本，清理已入窗的结果按 Pi 的消息估算。归档保留原文位置，清理只替换选中结果的正文，保留原调用和条目 ID，不依赖笔记。`read_history` 按剩余额度分页，用返回的结束位置续读，原文偏移按 UTF-16 码元计。最近回读的来源和分页临时保留。
+- [自动清理](../src/kit/session/context-windows.ts)按 Pi 对当前模型生效的预留量算换窗前的空间。关闭自动压缩时按整个窗口算。近期输入增长只能提高工作缓冲。批量清理兼顾最低收益和目标水位。最近五条和最近三步的结果先保留，高压时其他结果不够清，才动这三步里模型已经看过的。刚返回、还没随请求发给模型的，只有清完其他结果后下一次请求仍放不下时才清，补足缺口就停。为了放下这次请求，可以低于最低收益清理。清完仍免不了换窗时，这些结果原样留给换窗摘要。普通压力下才比较同优先级候选的缓存重建量。每批的估算及后续回执见[离线统计](../scripts/eval/README.md)。模型摘要仍由换窗流程生成。
+- [工具结果归档](../src/kit/session/tool-results.ts)的单条上限是 2 万字符，占用超过七成后再收紧。同一步的总量只受换窗前剩余空间限制，结果按返回顺序占用，不按并行数量平分。平分会让每份都被截断，模型随之越读越碎。新文本按 UTF-8 字节估算，清理已入窗的结果按 Pi 的消息估算。归档保留原文位置，清理只替换选中结果的正文，保留原调用和条目 ID，不依赖笔记。`read_history` 按剩余额度分页，用返回的结束位置续读，原文偏移按 UTF-16 码元计。最近回读的来源和分页临时保留。
 - 缺少编号时用 [search_history](../src/kit/session/session-history.ts) 查原文。用 `role: "assistant"` 和 `tool` 查指定工具的调用，单独传 `tool` 查其输出。`before` 只限制返回的条目，配对使用完整历史。`id` 指向命中条目。同条消息优先定位匹配调用，多个调用放在 `calls` 中，按工具名和片段选择。仅在本轮结果唯一时提供 `resultId`，作为 `read_history` 的 `id` 读取输出。搜索偏移量只属于命中条目。见 [Pi 回读回归](../test/session-history-pi.test.js)。
 - `clear_context` 的 `inspect` 查看[候选结果](../src/kit/session/context-review.ts)，`mark` 标记清理顺序，`window` 请求换窗。重要结论写进[会话笔记](../src/runtime/session-notes.ts)。筛选规则与[保护规则](../.pi/runtime/session-context.ts)要一起验证。
 
@@ -250,7 +261,7 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 
 ## 项目数据
 
-[本机索引](../src/storage/local-index.ts)保存本机项目和会话状态。[项目数据服务](../src/workspace/project-data-service.ts)持有共享项目、台账、看板、开发、审查和合入记录。服务启动时按[配置](../src/storage/project-data/config.ts)打开 SQLite 或 PostgreSQL，执行[版本迁移](../src/storage/project-data/migrations.ts)。其他后端可通过[远程客户端](../src/workspace/project-data-remote.ts)共用项目库。远端不可用时仍可列出本机项目和会话。
+[本机索引](../src/storage/local-index.ts)保存本机项目和会话状态。[项目数据服务](../src/workspace/project-data-service.ts)持有共享项目、台账、看板、开发、审查和合入记录。服务启动时按[配置](../src/storage/project-data/config.ts)打开 SQLite，执行[版本迁移](../src/storage/project-data/migrations.ts)。其他后端可通过[远程客户端](../src/workspace/project-data-remote.ts)共用项目库。远端不可用时仍可列出本机项目和会话。
 
 **目录绑定。** 添加或移动项目时，[绑定服务](../src/workspace/project-bindings.ts)核对后端、项目 ID 和目录，先确认共享记录，再写本机索引。本机写事务不等待网络。远端响应丢失时，用同一组身份和目标目录回查。日常读取和启动 Run 不改绑定。
 
@@ -268,6 +279,7 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/backend`、`/api/session`                                   | 实例身份、[授权、查看与撤销会话](../src/dashboard/session-routes.ts)                                                                                                                                                             |
 | `/api/tasks`                                                     | [消息和 Run](../src/dashboard/task-conversation-routes.ts)、[任务生命周期](../src/dashboard/task-lifecycle-routes.ts)、[派单](../src/dashboard/subagent-routes.ts)                                                               |
+| `GET /api/tasks/:id/agents/:agentId/conversation`                | [单次派活的执行记录](../src/runtime/subagent-conversation.ts)，由[任务生命周期路由](../src/dashboard/task-lifecycle-routes.ts)校验                                                                                               |
 | `/api/projects`、`/api/project-clones`                           | [本机目录](../src/dashboard/project-catalog-routes.ts)、[克隆与重试](../src/dashboard/project-clone-routes.ts)                                                                                                                   |
 | `/api/project-data`、`/api/projects/:id/ledger`                  | [共享记录、绑定、台账与看板](../src/dashboard/project-data-routes.ts)                                                                                                                                                            |
 | `/api/tasks/:id/developments`                                    | [开发记录](../src/dashboard/project-development-routes.ts)、[审查](../src/dashboard/development-review-routes.ts)、[合入](../src/dashboard/development-merge-routes.ts)、[交付](../src/dashboard/development-delivery-routes.ts) |
@@ -275,12 +287,53 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 | `/api/tasks/:id/project-files`、`…/project-file`                 | [目录分页、路径搜索与单文件读取](../src/dashboard/task-file-routes.ts)                                                                                                                                                           |
 | `/api/browser-sidebar`、`/api/tasks/:id/browser-project`         | [浏览器会话](../src/dashboard/browser-sidebar-routes.ts)的网页分块、提问、进度与空闲会话的项目归属                                                                                                                               |
 | `/api/model-settings`、`/api/models`、`/api/web-search-settings` | [供应商、模型、推理档位和搜索配置](../src/dashboard/model-settings-routes.ts)                                                                                                                                                    |
+| `/api/local-programs`                                            | [程序状态、重新检测、保存设置、终端登录](../src/dashboard/local-program-routes.ts) · [接口测试](../test/local-program-api.test.js)                                                                                               |
 | `/api/agents`、`/api/skills`、`/api/mcp`                         | [自定义 Agent](../src/dashboard/agent-routes.ts)、[技能](../src/dashboard/skill-routes.ts)、[MCP](../src/dashboard/mcp-routes.ts)                                                                                                |
 | `/api/memory`、`/api/tasks/:id/history`                          | [记忆](adr/0003-memory-is-user-and-project-scoped.md)、[同项目会话历史](../src/dashboard/history-routes.ts)                                                                                                                      |
 | `/api/storage-space`                                             | [占用统计和工作文件清理](../src/dashboard/storage-space-routes.ts)，Run 凭据不能调用                                                                                                                                             |
 | `/api/computer`、`/api/host`                                     | [执行端窗口能力](../src/dashboard/computer-routes.ts)、宿主操作和本机原件授权                                                                                                                                                    |
 | `/api/node`、`/api/main-capacity`                                | [项目、资源与派活](../src/dashboard/node-routes.ts)、[运行名额](../src/dashboard/main-capacity-routes.ts)                                                                                                                        |
 | `/api/queen-link`、`/api/self-update`                            | 服务器版的[配对管理](../src/dashboard/queen-link-routes.ts)和[升级](../src/dashboard/self-update-routes.ts)，仅供本机宿主                                                                                                        |
+
+### 工具详情与图片
+
+- Queen 的对话记录保留约 4000 字符的工具输出。命令保留末尾，改文件保留差异，派活和搜索只记录展示字段，整份列表共用长度上限。可选的 `toolSummary` 保存截短前的统计，`clipped` 标记内容不全。旧记录没有计数且正文以「…」结束时，界面省略行数。回归见[会话工具详情](../test/tool-activity-details.test.js)。
+- 客户端展开工具行时，按需从[会话服务](../src/dashboard/task-conversation-service.ts)读取 `GET /api/tasks/:taskId/tool-call?callId=…&runId=…`。详情中的图片保留说明，二进制内容单独读取。旧记录请求文字详情时可省略 `runId`。
+- `GET /api/tasks/:taskId/tool-call/image?runId=…&callId=…&index=0` 从[指定 Run](../src/runtime/tool-image.ts)中查找唯一匹配的已结束调用。`index` 从 0 开始，只计图片。图片列表或未变动的截图可以沿用该工具结果登记的本任务图片引用，并核对摘要。Run 凭据不能调用这个接口。
+- 支持 `tool-images` 的 Queen 通过 [`GET /conversations/:id/brain/tool-image`](../agent/service-routes.ts) 向所有者和配对的客户端提供图片，旧路径 `GET /brain/tool-image` 读取主对话。同样传这三个参数，`runId` 填本轮对话的 ID。每段对话只能读取自身历史中仍保留的调用。所有对话共用一份[内存缓存](../agent/brain/tool-images.ts)，最多保留 128 次调用、32 MiB 编码内容，重启后清空。
+- 两个取图接口使用[同一套校验](../src/kit/tool-image.ts)，三个查询参数必须各出现一次，不接收文件路径、网址或其他参数。参数无效返回 400，找不到图片返回 404。成功时返回 PNG、JPEG、GIF 或 WebP，响应标记为 `no-store`。回归见[工具取图测试](../test/tool-image.test.js)。
+
+### 本机程序接口
+
+- `GET /api/local-programs` 立即返回 `{ programs, refreshing, serverTime }`。`serverTime` 是后端的 Unix 时间戳（毫秒）。每项含 `program`、生效的 `settings`、`status`、`models` 和 `refreshing`。已知时附带检测时间、路径、版本、登录状态、套餐和额度窗口。`limits[].usedPercent` 是已用百分比，`resetsAt` 是 ISO 时间。每个模型都有 `id`、`profileId`、`levels` 和 `hidden`，有可用默认档位时返回 `defaultEffort`。Antigravity 用模型的 `quotaGroup` 对应额度窗口的 `group`。模型命中已用完的额度时返回 `exhaustedLimit`，与派活共用判断。页面按后端时间在额度恢复 1 秒后重新读取状态，若仍返回同一恢复时间，每隔 2 秒复查一次，最多复查两次。
+- `POST /api/local-programs/refresh` 传 `{}` 检测所有启用项，或传 `{ "program": "codex" }` 指定一个。读取复用一分钟内的缓存，刷新保留旧结果，同一程序共用在途请求，完成后 750 毫秒内的手动刷新也复用结果。单次检测限时 20 秒。`unknown` 表示尚无结果，其余状态为 `ready`、`disabled`、`not_installed`、`outdated`、`not_logged_in`、`timeout` 和 `error`。
+- `POST /api/local-programs/settings` 用 `{ "program": "codex", "settings": { "runPermission": "auto" } }` 替换该程序的所有覆盖项，`settings` 传 `{}` 恢复默认值。配置字段见[使用手册](guide.md#配置文件)。`POST /api/local-programs/login` 仅接受 `program`，在执行端终端运行固定的 `claude auth login`、`codex login` 或 `agy acp --login`。返回的 `opened` 表示启动了终端，登录完成后需重新检测。Run 凭据不能修改程序设置、启动登录或直接写入 `/api/agents`。Maestro 可以用 `manage_agent` 提交自定义 Agent 提案，由用户确认后保存。
+- `GET /api/tasks/:id/agents/:agentId/conversation` 以 `runId` 和 `callId` 匹配指定 Run 的队列项。返回任务、状态、模型标识和可见事件。将响应的 `next` 作为下次的 `after`（相对本次派活起点的字节数），`more` 为真时继续取下一页。重试期间按最新启动记录更新模型图标。
+  - 展开工具时传 `toolCallId` 和首个对应事件的 `toolOffset`，即使后续步骤复用同一工具 ID，也能读取指定调用的详情。客户端取图时在这四个标识后加 `imageIndex`，从 0 开始只计图片。图片只从本次派活的对应工具结果读取，沿用[主会话的图片检查](../src/runtime/tool-image.ts)，Run 凭据不能取图。日志路径失效或读取期间被移走时返回 404。
+  - 续接时[派活服务](../src/runtime/subagent-dispatch.ts)在入队锁内检查队列和[上次进程的结算状态](../src/runtime/subagent-processes.ts)。上次进程仍在收尾时拒绝续接，结束后再将 `agent-output.log` 的当前长度写入 `queue.json` 的可选字段 `traceOffset`。首条从零读取，后续以相邻偏移分隔。旧队列缺少必要边界时省略无法归属的事件。
+- `GET /api/agents/models` 等待已有探测，向 `manage_agent` 返回 `localPrograms`，只列出已启用、已登录且有可选模型的程序。模型条目提供 `profile`、编号、名称和可用强度，排除隐藏和已知额度耗尽的模型。内置子助手可在 `POST /api/agents/builtin` 中用 `settings.localTools` 配置 `browse_workspace`、`search` 和 `visit`，与 API 工具分开保存。
+- 仅确认创建或修改 Agent 的 Inbox 提案时，回答可带 `agentModel`。它整体替换 `profile`、`model`、`thinking`，传 `{}` 恢复沿用，省略则按原提案保存。保存前重新验证完整定义和原文件，最终选择随 `proposalOutcome` 返回。派活若因程序不可用被拒，工具结果使用 `local_program_unavailable`。启动后按 `call.model_selected` 记录的程序和模型展示详情。
+- 客户端在[已有 SSE 订阅](#断线重试与冲突)收到 `localProgram.changed` 后重新读取状态，载荷只含 `program` 和 `refreshing`。`GET /api/models?role=executor` 或 `role=reviewer` 另返 `localPrograms`，排除停用程序和隐藏模型。主对话的模型与供应商列表保持独立。`GET /api/agents` 按需在后台检测已引用的程序。隐藏模型仍可引用，只有已知停用、缺失、未登录、版本过低或下架时才提示。
+
+[Claude](../src/local-agents/claude-probe.ts) 通过 SDK 初始化和用量控制请求读取状态，[Codex](../src/local-agents/codex-probe.ts) 向 `app-server` 请求 `account/read`、`model/list` 和 `account/rateLimits/read`，[Antigravity](../src/local-agents/antigravity-probe.ts) 通过 ACP 空会话读取模型和强度，使用版本支持的用量命令。探测使用独立临时目录和[筛选后的环境](../src/local-agents/environment.ts)，保留 `HOME`，不发送模型提示，不读取或复制登录凭据。
+
+派活前复用一分钟内的检测结果。缺失或过期时，同一程序共用一次探测，从探测启动起最多等 4 秒。超时或状态未知时交给程序执行。停用、未安装、未登录、模型下架或额度用完时直接报错。运行中收到的额度错误在回调 Maestro 前更新缓存。
+
+三种本机程序的运行进程继承开发环境，使用登录 shell 的 PATH，移除父会话、宿主变量和 API 密钥。选定的 MCP 服务通过 SDK 初始化消息交给 Claude，密钥保留在各服务的请求头或环境字段中。`call.model_selected` 记录 `program`、`model` 和 `thinkingLevel`。会话目录中的 `local-session.json` 保存程序、会话编号、模型和版本。返工复用原程序的会话编号，跨程序续接会在入队前被拒绝。
+
+Codex 通过标准输入输出运行 `codex app-server`。每个运行进程持有一个会话，启动或续接后检查模型、明确指定的推理强度、目录、沙箱和审批策略，再用 `mcpServerStatus/list` 核对 Formicand 工具。HTTP 服务的令牌通过 `bearer_token_env_var` 引用，并从命令环境排除。按当前进程的 `config/read` 结果保留已有 MCP 服务名。重名时给委派服务分配会话别名，握手和工具提示使用别名，工具事件用原名。途中消息由 `turn/steer` 确认。收到 `error.willRetry` 时按已知错误类别显示固定提示，直到下一次工作进展前，同类提示只显示一次。暂停使用 `turn/interrupt`，恢复时在原线程里开下一轮。同一线程内只要执行过命令，收到正常的 `turn/completed` 后就要确认后台终端列表为空，包括暂停恢复后的新轮次。失败时，`agent-stderr.log` 只记录本地发出的协议方法、错误类别、已知短语和退出状态。
+
+`thread/start` 和 `thread/resume` 用 `config/read` 核对工作目录及主仓库的信任记录，缺少记录时仅在可写会话的 `config.projects` 中授予信任。命名权限同时设置 `permissions` 和会话内的 `default_permissions`，以便 Codex 重载配置。可写角色在工作区、产出目录和对应的 Git 元数据目录有写权限，受保护路径另设为只读。内置 Reviewer 仅能在临时检出和产出目录写入测试结果。只有具备编辑权限的完全访问模式跳过审批。
+
+启动时关闭 Codex 的 `notify` 和 hooks。未指定强度时在默认协作模式中清除启动时的强度覆盖，让模型使用自己的默认值。关闭继承时，临时 `CODEX_HOME` 链接原 `auth.json`、`auth.lock` 和该任务的会话存储。仅当个人配置中可能有影响本次派活的信任记录时，才另启只读查询。查询失败或超过 4 秒就继续使用隔离配置。如果没有登录文件或系统拒绝创建文件链接，就在原目录启动，通过会话配置禁用个人服务和指令，详见[本机程序设置](guide.md#配置文件)。Codex 0.180.0 的提交署名策略来自账号。关闭继承时通过子进程的 Git 环境转交原有钩子，并在创建提交前移除标准 Codex 尾注。
+
+Antigravity 从 `agy` 1.5.1 起通过 `agy acp` 接入。探测和派活均保留 `HOME`、系统钥匙串、SSH 与文件登录选择。程序通过[文件链接](../src/platform/copied-files.ts)使用原登录文件，Windows 用同卷硬链接和目录联接。独立的 `--gemini-dir` 隔离 `config` 下的设置、迁移标记、项目信任、技能索引与 MCP 配置，以及 `antigravity-cli` 下的安装标识、状态文件、会话摘要库、内置资源、缓存、守护进程目录和工具清单。日志用 `--log-file` 指向临时目录。只有派活会把 `brain`、`conversations`、`implicit` 和 `media_cas` 接到子助手会话下的 `antigravity` 目录，供返工使用。进程结束后回收临时目录，运行进程被强杀时由后端结算清理。非默认登录目录跳过可能读取其他账号的独立额度命令。
+
+开启继承时，临时目录引用个人技能，合并全局指令和 MCP 服务。Agent 选择的服务通过 ACP 传入，回环工具用临时 `config/mcp_config.json` 的 `timeoutSeconds` 为 `ask_main` 留足时间。启动和续接均等待命令列表与经过认证的 `tools/list`，核对模型和强度。ACP 客户端关闭文件和终端代理。关闭继承时沿用 Git 钩子，过滤标准 Antigravity 合著者尾注。
+
+自动处理和只读角色使用原生 `default` 模式。在隔离目录的 `config/hooks.json` 注册 `PreToolUse`，由运行进程检查角色工具、文件、命令和 MCP 可见性。钩子用宿主解释器，回环凭据只写入临时文件。钩子执行失败时 `agy` 会放行，所以 `antigravity-cli/settings.json` 还启用 `toolPermission: strict`，通过 `session/request_permission` 再次检查。若拒绝导致整批终止且没有最终回复或审查结论，原会话最多连续补发两轮提示，列出拒绝和未执行的操作。可写角色的完全访问只用 `--dangerously-skip-permissions`，保留程序选择的模式。两档均不继承个人钩子。
+
+返工优先用 `session/resume`，只有 `session/load` 可用时先排除旧会话回放。暂停发送 `session/cancel`，途中消息等当前轮结束后逐条用 `session/prompt` 发送。收到 `end_turn` 后检查错误警告、会话库本轮新增的错误步骤、未完成工具、后台命令及子代理报告。后台工作跨过轮次回复时，等程序报告后续回复完成。`usage_update` 的上下文占用不计入本轮令牌。`agent-stderr.log` 记录操作、原因类别和状态码，过滤服务端原文。仅明确的额度失败按当前模型写入额度缓存。[额度检测](../src/local-agents/antigravity-probe.ts)区分共享额度、模型和已知的模型组。检测到额度恢复后只清除本次检测开始前的对应拒绝。
 
 ### 断线、重试与冲突
 
@@ -369,6 +422,8 @@ Maestro 和子代理的 shell 命令使用 `AI_AGENT=formicand`，长输出写�
 
 Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web/assets/styles/settings/page-head.css)通过 `--formicand-mark-dot` 把右上角圆点设为橙色，欢迎页和更新提示沿用文字颜色。
 
+[本机程序标志](../web/assets/controllers/model-sources.js)在模型设置和模型选择浮窗中共用[品牌配色](../web/assets/styles/model-popover.css)。Antigravity 按明暗使用两档蓝色，独立于审查状态色。回归见[模型设置](../e2e/model-settings.spec.js)。
+
 运行 `npm run sync:icons` 同步扩展侧栏、官网、图库和选择框背景。`npm run build:web-assets` 会先执行同步，`npm run sync:icons -- --check` 只检查差异。Queen 配对窗口和文档站各自在构建时内联所需图形。回归见[图标引用测试](../test/ui-icons.test.js)和[离线下载用例](../e2e/icon-gallery.spec.js)。
 
 ### 消息与文件预览
@@ -434,6 +489,8 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 ## 打包和发布
 
+Claude SDK 使用本机的 `claude`。[npm 覆盖项](../package.json)以无可用版本的范围排除 SDK 声明的每个可选平台包。`package-lock.json` 里 SDK 条目的 `optionalDependencies` 也要去掉，否则 npm 11 的 `npm ci` 会报 `Missing … from lock file`。升级 SDK 后重新检查这两处，锁文件中不应出现 `claude-agent-sdk-*` 平台包，并分别用 npm 10 和 npm 11 运行 `npm ci`。桌面和服务器版共用[排除规则](../scripts/unused-files.cjs)防止打包残留副本，保留其他包的可选依赖。
+
 先确定要验证的是本地目录包、安装与升级，还是公开发版。各平台在目标系统和架构上执行 `npm ci`。支持范围以[安装说明](../README.zh-CN.md#安装)和对应版本的验收记录为准。
 
 ### 桌面包
@@ -452,7 +509,7 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 **Windows。** 在 `npm run desktop:dist` 后运行 `npm run agent:package:windows`。[组装脚本](../scripts/package-windows-setup.mjs)生成主应用与 Agent 二合一的 `Formicand-<版本>-win-x64-setup.exe` 和 Agent 独立安装包 `formicand-agent-<版本>-win-x64-setup.exe`。主应用的 `-win-x64.exe` 供单独安装和完整更新使用。发布页的下载表同时列出三者。主应用优先用系统自带的 `tar` 解压。系统的 `tar` 不支持 LZMA 时改用 NSIS 插件，目标目录为空就直接解压到位，非空才先解压到临时目录再复制。改动安装流程时同步检查 [NSIS](../scripts/windows-nsis/)、[Agent 安装](../scripts/windows-setup/install-agent.ps1)与[浏览器宿主注册](../scripts/windows-browser-handoff.nsh)。
 
-三个安装包共用一个[安装窗口](../scripts/windows-setup/window.cs)，设计稿在 `design/formicand.pen` 的「Windows 安装界面」页。双击安装包（不带任何参数）时，[接入脚本](../scripts/windows-setup/window.nsh)释放并打开窗口，窗口再用 `/S` 重新运行同一个安装包，二合一另加 `--only=formicand` 或 `--only=queen`，一次装一个。自动更新、`/S` 和 `/D=` 带参数，不经过窗口，窗口打不开时退回 NSIS 自己的页面。改动时注意以下几点。
+三个安装包共用一个[安装窗口](../scripts/windows-setup/window.cs)。双击安装包（不带任何参数）时，[接入脚本](../scripts/windows-setup/window.nsh)释放并打开窗口，窗口再用 `/S` 重新运行同一个安装包，二合一另加 `--only=formicand` 或 `--only=queen`，一次装一个。自动更新、`/S` 和 `/D=` 带参数，不经过窗口，窗口打不开时退回 NSIS 自己的页面。改动时注意以下几点。
 
 - **安装位置**由窗口用 `/D=` 传给安装包，放在最后且不加引号。二合一传两个应用的上级文件夹，单独包传应用自己的文件夹。不带 `/D=` 的安装和更新沿用注册表里 `InstallLocation` 记的位置。
 - **移动位置**先在新位置装好并核对，再删旧的，中途失败就留在原处。快捷方式、任务栏固定、登录启动、PATH 和浏览器登记都要跟着改。其他代码要找已安装的应用时，读注册表，不要假定默认位置。

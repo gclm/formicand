@@ -76,7 +76,16 @@ test("tiny and over-reserved windows have finite, non-negative limits", () => {
 });
 
 function candidate(savings, suffixTokens, flags = {}) {
-  return { savings, suffixTokens, marked: false, duplicate: false, refetchable: false, ...flags };
+  return {
+    savings,
+    suffixTokens,
+    marked: false,
+    duplicate: false,
+    refetchable: false,
+    fresh: false,
+    unseen: false,
+    ...flags
+  };
 }
 
 test("choose a later equivalent batch for a reported cache hit, without crossing priority tiers", () => {
@@ -122,6 +131,58 @@ test("defer churn and expensive early edits, but at pressure capacity takes prio
   assert.deepEqual(planCleanup(items, urgent, 890000, 1).selected, items);
 });
 
+test("fresh results go only under pressure, and only when older ones cannot free enough", () => {
+  const ordinary = contextBudget(200000, 120000, defaults);
+  const fresh = [100000, 70000].map((suffix) => candidate(30000, suffix, { refetchable: true, fresh: true }));
+  const settled = candidate(50000, 110000);
+  assert.equal(planCleanup(fresh, ordinary, null, null), undefined);
+  assert.deepEqual(planCleanup([settled, ...fresh], ordinary, null, null).selected, [settled]);
+  assert.deepEqual(planCleanup([settled, ...fresh], ordinary, 119000, null).selected, [settled]);
+  const urgent = contextBudget(200000, 170000, defaults);
+  const enough = candidate(urgent.minimumSavings, 160000);
+  assert.deepEqual(planCleanup([enough, ...fresh], urgent, null, null).selected, [enough]);
+  const short = candidate(urgent.minimumSavings - 1, 160000);
+  assert.deepEqual(planCleanup([short, ...fresh], urgent, null, null).selected, [short, ...fresh]);
+});
+
+test("results no request has carried yet go only when the next request cannot fit", () => {
+  const unseen = [
+    candidate(40000, 90000, { fresh: true, unseen: true }),
+    candidate(40000, 50000, { fresh: true, unseen: true })
+  ];
+  const seen = candidate(15000, 120000, { fresh: true });
+  const old = candidate(12000, 150000);
+  const plan = (candidates, used) =>
+    planCleanup(candidates, contextBudget(200000, used, defaults), null, null)?.selected;
+  // 200,000 - 16,384 leaves 183,616 before a handoff, with pressure from 164,000.
+  assert.equal(plan(unseen, 183616), undefined);
+  assert.deepEqual(plan([seen, ...unseen], 183616), [seen]);
+  assert.deepEqual(plan([old, seen, ...unseen], 183616), [old]);
+  // Freeing the minimum is not enough if the next request would still not fit.
+  assert.deepEqual(plan([old, seen, ...unseen], 183616 + 20000), [old, seen]);
+  // Then only as many unseen ones as the gap takes, not a full batch.
+  assert.deepEqual(plan([old, seen, ...unseen], 183616 + 30000), [old, seen, unseen[0]]);
+  // Older results that close the gap are enough, even below the usual minimum.
+  const small = candidate(2500, 150000);
+  assert.deepEqual(plan([small, ...unseen], 183616 + 672), [small]);
+  assert.equal(plan([small], 183616), undefined);
+  // When nothing can make it fit, the handoff gets the unseen results whole.
+  assert.deepEqual(plan([old, seen, ...unseen], 183616 + 110000), [old, seen]);
+});
+
+test("without a reserve the next request still needs room for its reply", () => {
+  const unseen = [90000, 60000, 30000].map((suffix) =>
+    candidate(5000, suffix, { fresh: true, unseen: true })
+  );
+  for (const compaction of [off, { ...defaults, reserveTokens: 0 }]) {
+    const plan = (used) => planCleanup(unseen, contextBudget(64000, used, compaction), null, null)?.selected;
+    // 64,000 - 8,192 leaves 55,808 for input.
+    assert.equal(plan(55808), undefined);
+    assert.deepEqual(plan(55809), unseen.slice(0, 1));
+    assert.deepEqual(plan(62000), unseen.slice(0, 2));
+  }
+});
+
 test("offline batch observations omit content and do not cross models or windows", () => {
   const message = {
     role: "assistant",
@@ -147,19 +208,19 @@ test("offline batch observations omit content and do not cross models or windows
   for (const type of ["compaction", "model_change"]) assert.equal(report(message, { type }).nextMiss, null);
 });
 
-test("admission uses remaining capacity, per-turn and per-result limits in tokens", () => {
+test("admission is bounded by the space before the working buffer, and tightens per result as it fills", () => {
   const budgets = [0, 40000, 70000, 85000, 100000].map((used) => contextBudget(100000, used, off));
   assert.deepEqual(
     budgets.map((b) => b.resultBudget),
-    [5000, 5000, 2500, 1250, 0]
+    [45904, 25904, 2500, 1250, 0]
   );
   assert.deepEqual(
     budgets.map((b) => b.turnBudget),
-    [15000, 10000, 5000, 2500, 0]
+    [91808, 51808, 21808, 7500, 0]
   );
-  assert.equal(resultAllowance(budgets[1], 9500, 2), 250);
-  assert.equal(resultAllowance(budgets[1], 11000, 1), 0);
-  assert.equal(resultAllowance(budgets[1], 0, 1), 5000);
+  assert.equal(resultAllowance(budgets[1], 0), 25904);
+  assert.equal(resultAllowance(budgets[1], 51558), 250);
+  assert.equal(resultAllowance(budgets[1], 60000), 0);
   assert.ok(
     contextBudget(64000, 40000, defaults).resultBudget < contextBudget(64000, 40000, off).resultBudget
   );
@@ -169,6 +230,10 @@ test("admission uses remaining capacity, per-turn and per-result limits in token
   assert.ok(admit("a".repeat(4001), 1000).replacement);
   assert.ok(admit("中".repeat(4000), 1000).replacement);
   assert.equal(admit("中".repeat(4000), undefined).replacement, undefined);
+  for (const limit of [undefined, 25904]) {
+    assert.equal(admit("中".repeat(20000), limit).replacement, undefined);
+    assert.ok(admit("a".repeat(20001), limit).replacement, "the character limit holds in an empty window");
+  }
   assert.equal(admit("ok", 0).replacement, undefined, "do not replace a receipt with a larger pointer");
   for (const limit of [32, 64, 128, 512]) {
     const { tokens, replacement } = admit("证据🙂".repeat(1000), limit);
@@ -235,9 +300,6 @@ test("parallel images debit the turn, nested calls do not, and model selection r
     toolCallId: "image",
     content: [{ type: "image", mimeType: "image/png", data: "ZmFrZQ==" }]
   };
-  await handlers.get("message_end")({
-    message: { role: "assistant", content: [{ type: "toolCall" }, { type: "toolCall" }] }
-  });
   assert.equal(await run({ ...screenshot, parentToolCallId: "nested" }, ctx), undefined);
   assert.equal(await run(output, ctx), undefined);
   await handlers.get("turn_start")();
@@ -252,6 +314,36 @@ test("parallel images debit the turn, nested calls do not, and model selection r
   assert.match((await run(larger, ctx)).content[0].text, /Full output saved to:/);
   ctx.sessionManager.getSessionFile = () => undefined;
   assert.equal(await run(larger, ctx), undefined);
+});
+
+test("many parallel results stay whole while there is room, and a tight step archives only what no longer fits", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "budget-parallel-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { on, handlers } = fakeEventHandlers();
+  registerToolResultTrim({ on, getSettings: () => ({ compaction: { enabled: true, reserveTokens: 8000 } }) });
+  let usage;
+  const ctx = {
+    model: { provider: "local", id: "sample" },
+    getContextUsage: () => usage,
+    sessionManager: { getSessionFile: () => join(dir, "session.jsonl"), getBranch: () => [] }
+  };
+  const step = async (count, chars) => {
+    await handlers.get("turn_start")();
+    const event = { toolName: "read", content: [{ type: "text", text: "x".repeat(chars) }] };
+    const replies = await Promise.all(
+      Array.from({ length: count }, (_, i) =>
+        handlers.get("tool_result")({ ...event, toolCallId: "read-" + i }, ctx)
+      )
+    );
+    return replies.map((reply) => reply !== undefined);
+  };
+  usage = { tokens: 95000, contextWindow: 400000 };
+  assert.ok(!(await step(36, 19000)).includes(true));
+  assert.deepEqual(await step(2, 20001), [true, true]);
+  // Half of the 16,000 tokens left before handoff may go to this step, at 2,000 each.
+  usage = { tokens: 40000, contextWindow: 64000 };
+  assert.deepEqual(await step(5, 8000), [false, false, false, false, true]);
+  assert.ok(!(await step(5, 4000)).includes(true));
 });
 
 test("recovered UTF-16 ranges always advance by a full code point, even at zero headroom", () => {

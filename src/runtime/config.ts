@@ -1,3 +1,5 @@
+import { assertApiModel } from "../local-agents/selection.js";
+import { parseLocalPrograms, type LocalProgramsConfig } from "../local-agents/settings.js";
 import { validateWebSearchConfig, type WebSearchConfig } from "./web-search-config.js";
 import { proxyEnvironment } from "../kit/model/http-transport.js";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,6 +22,7 @@ import { mainCapacitySettings, type MainCapacitySettings } from "../domain/main-
 
 export interface FormicandConfig extends RuntimeSettingsConfig, WebSearchConfig {
   modelProviders?: ModelProviders;
+  localPrograms?: LocalProgramsConfig;
   /** Execution-host role bindings; project overrides stay in this local file. */
   roleModels?: RoleModelConfig;
   /** The host's model for context summaries and conversation titles; absent follows each session's model. */
@@ -30,7 +33,7 @@ export interface FormicandConfig extends RuntimeSettingsConfig, WebSearchConfig 
   model?: string;
   workspaceRoot?: string;
   taskId?: string;
-  /** Default SQLite; an explicit PostgreSQL choice is never replaced by a fallback. */
+  /** A local SQLite file unless it names a shared service; neither is replaced by a fallback. */
   projectData?: ProjectDataConfig;
   /** External Main quotas; absent keeps the internal-only behavior of an old entry. */
   mainCapacity?: MainCapacitySettings;
@@ -82,6 +85,8 @@ export function readFormicandConfig(
   // An explicit external configuration is either valid or an error: guessing
   // would silently change how many Mains this host runs.
   if (config.mainCapacity !== undefined) config.mainCapacity = mainCapacitySettings(config.mainCapacity);
+  if (config.localPrograms !== undefined) config.localPrograms = parseLocalPrograms(config.localPrograms);
+  assertApiModel(config.model);
   validateRoleModelConfig(config.roleModels);
   parseUtilityModel(config.utilityModel);
   if (config.supportsImages !== undefined && typeof config.supportsImages !== "boolean")

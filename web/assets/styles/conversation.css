@@ -164,6 +164,19 @@ html[data-theme] .composer .model-select {
   flex: 0 1 auto;
   max-width: 280px;
 }
+html[data-theme] .composer #model-select {
+  gap: 8px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
+  margin-right: 2px;
+  border-radius: 9px;
+  font-weight: 500;
+}
+html[data-theme] .composer #model-select[aria-expanded="true"] {
+  background: light-dark(#e9e9e9, var(--color-surface-2));
+  color: var(--color-text-2);
+}
 html[data-theme] .composer .model-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -205,10 +218,6 @@ html[data-theme] .composer .send-button:not(:disabled) {
   background: var(--color-text);
   color: var(--color-on-accent);
 }
-html[data-theme] .composer .model-picker {
-  right: 0;
-  left: auto;
-}
 
 /* Queued messages wait as dashed rows above the text. */
 html[data-theme] .composer-tray .queued-message {
@@ -225,7 +234,7 @@ html[data-theme] .composer-tray .queued-message {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 16px;
+  min-height: calc(8px + 1lh);
   padding: 8px 18px 0;
   color: var(--color-text-3);
   font-size: 11px;
@@ -342,7 +351,7 @@ html[data-theme] .workflow-rail > .tool-step {
 html[data-theme] .workflow-rail > .live-answer {
   padding: 8px 0 10px;
 }
-html[data-theme] .tool-details > summary,
+html[data-theme] .tool-step .activity-step-head,
 html[data-theme] .reasoning-step .activity-step-head {
   display: flex;
   align-items: center;
@@ -396,35 +405,16 @@ html[data-theme] .tool-step .tool-duration {
   color: var(--color-text-3);
   font-variant-numeric: tabular-nums;
 }
-/* A tool's note (a delegated brief, a result line) is one muted line under
-   its words; the whole text is in the details. A failure keeps three. */
-html[data-theme] .tool-step .tool-context {
-  display: -webkit-box;
-  margin: 0;
-  padding-left: 24px;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
-  color: var(--color-text-3);
-  font-size: 12.5px;
-  line-height: 20px;
-}
-html[data-theme] .tool-step .tool-context.is-failure {
-  -webkit-line-clamp: 3;
-}
-html[data-theme] .tool-step .tool-details-body {
-  margin-left: 24px;
-}
-
 /* A folded batch and a failed call keep the mark column too: a quiet dot for
    the batch, a red one for the failure, and the batch opens onto a guide. */
-html[data-theme] :is(.tool-group-details, .tool-step.is-failed .tool-details) > summary::before {
+html[data-theme] .tool-group-details > summary::before,
+html[data-theme] .tool-step.is-failed .activity-step-head::before {
   content: "";
   flex: 0 0 16px;
   height: 16px;
   background: radial-gradient(circle closest-side, var(--dot, var(--mark-batch)) 2.5px, transparent 3.2px);
 }
-html[data-theme] .tool-step.is-failed .tool-details > summary::before {
+html[data-theme] .tool-step.is-failed .activity-step-head::before {
   --dot: var(--mark-failed);
   order: -2;
 }
@@ -856,11 +846,12 @@ html[data-theme] .subagent-step .tool-action {
   flex: 1 1 auto;
 }
 html[data-theme] .subagent-step .tool-action strong {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 42%;
   color: var(--color-text-2);
   font-weight: 500;
 }
-html[data-theme] .subagent-step .subagent-role-tag {
+html[data-theme] .subagent-role-tag {
   flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 4px;
@@ -897,15 +888,12 @@ html[data-theme] .turn-stopped .turn-stopped-note {
   display: none;
 }
 
-/* Model picker: the models list under its provider's name and mark. */
-.model-picker .picker-group {
+/* Queen lists its models below the provider name. */
+.pa-model-menu .picker-group {
   padding: 6px 8px 4px;
   color: var(--color-text-3);
   font-size: 11px;
   letter-spacing: 0.04em;
-}
-.model-picker .model-option .provider-logo {
-  flex: none;
 }
 
 /* Requirement panel without a requirement: why the phases are missing. */
@@ -984,4 +972,45 @@ html[data-theme] .chat-pane .chat-message.user:not(.is-editing) .user-message-bu
 }
 .conversation-skeleton-line {
   height: 12px;
+}
+
+/* The observation lane has room for the full launch label. */
+.subagent-model {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 5px;
+  color: var(--color-text-2);
+  font: 500 12px/17px var(--ui-font);
+  vertical-align: middle;
+}
+.subagent-model > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.subagent-model.is-icon {
+  flex: none;
+  line-height: 1;
+}
+.subagent-step .subagent-model ~ .tool-subject {
+  flex: 1 6 0;
+}
+.subagent-refusal {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-block: 6px;
+  color: var(--color-text-2);
+  font: 400 13px/1.5 var(--ui-font);
+  overflow-wrap: anywhere;
+}
+.subagent-refusal .ui-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  align-self: flex-start;
+  margin-top: 3px;
+  color: var(--color-warn);
 }

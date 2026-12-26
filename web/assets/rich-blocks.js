@@ -32,7 +32,7 @@ export function sourceKey(text) {
 
 const action = (attribute, symbol, label, title = label, extra = "") =>
   `<button type="button" class="code-block-action" ${attribute} title="${title}"${extra}>${icon(symbol)}<span>${label}</span></button>`;
-const copyAction = (title) =>
+export const copyAction = (title) =>
   `<button type="button" class="code-block-action" data-code-copy title="${title}">${icon("copy")}<span data-code-copy-label>${ui("复制")}</span></button>`;
 
 const TERMINAL_LANGUAGES = new Set(["terminal", "console", "ansi", "shell-session", "output"]);
@@ -204,34 +204,47 @@ export const stripAnsi = (text) => String(text).replace(/\u001b\[[0-9;?]*[A-Za-z
  * the command and its exit code; long output shows its first lines and a
  * control for the rest.
  */
-export function terminalBlock(code, title = "") {
-  const exit = /(?:^|\s)exit=(-?\d+)(?=\s|$)/.exec(title);
-  const command = title.replace(/(?:^|\s)exit=-?\d+(?=\s|$)/, "").trim();
+export function terminalBlock(code, title = "", tool) {
+  const exit = tool
+    ? Number.isInteger(tool.exitCode)
+      ? ["", String(tool.exitCode)]
+      : null
+    : /(?:^|\s)exit=(-?\d+)(?=\s|$)/.exec(title);
+  const command = tool ? title : title.replace(/(?:^|\s)exit=-?\d+(?=\s|$)/, "").trim();
   const raw = String(code);
   const trailingNewline = raw.endsWith("\n");
   const lines = (trailingNewline ? raw.slice(0, -1) : raw).split("\n");
   const hidden = Math.max(0, lines.length - TERMINAL_VISIBLE_LINES);
+  const row = (line) => {
+    // Test runners mark results with ticks and crosses; a leading - or + is a list or package line.
+    const tone = /^\s*[✓✔]\s/.test(line) ? "pass" : /^\s*[✕✖×✗]\s/.test(line) ? "fail" : "";
+    return `<span class="terminal-line"${tone ? ` data-mark="${tone}"` : ""}>${ansiToHtml(line)}</span>`;
+  };
   const body = (from, to) =>
-    lines
-      .slice(from, to)
-      .map((line) => {
-        // Test runners mark results with ticks and crosses; a leading - or + is a list or package line.
-        const tone = /^\s*[✓✔]\s/.test(line) ? "pass" : /^\s*[✕✖×✗]\s/.test(line) ? "fail" : "";
-        return `<span class="terminal-line"${tone ? ` data-mark="${tone}"` : ""}>${ansiToHtml(line)}</span>`;
-      })
-      .join("");
-  return `<figure class="code-block terminal-block" data-ui-owned="${sourceKey(`terminal:${title}\n${code}`)}"${
+    tool?.pages && lines.length > 80
+      ? tool.pages(`terminal:\n${raw}`, {
+          count: lines.length,
+          size: 32,
+          tag: "span",
+          row: (i) => row(lines[i])
+        })
+      : lines.slice(from, to).map(row).join("");
+  const more = hidden && tool ? tool.more(hidden) : "";
+  const first = tool?.tail && !tool.expanded ? hidden : 0;
+  const end = tool?.expanded || tool?.tail ? lines.length : TERMINAL_VISIBLE_LINES;
+  const version = tool ? `:${tool.expanded}:${tool.exitCode}:${tool.tail}` : "";
+  return `<figure class="code-block terminal-block${tool?.tail ? " is-tail" : ""}" data-ui-owned="${sourceKey(`terminal${version}:${title}\n${code}`)}"${
     trailingNewline ? ' data-terminal-trailing-newline="1"' : ""
   }><figcaption class="code-block-head">${icon("terminal")}<span class="code-block-language terminal-command">${esc(command || ui("终端输出"))}</span>${
     exit
       ? `<span class="terminal-exit${exit[1] === "0" ? "" : " is-failed"}">${ui`退出码 ${exit[1]}`}</span>`
       : ""
-  }${copyAction(ui("复制输出"))}</figcaption><pre class="terminal-output"><code>${body(0, TERMINAL_VISIBLE_LINES)}${
-    hidden
+  }${copyAction(ui("复制输出"))}</figcaption>${tool?.tail ? more : ""}<pre class="terminal-output"><code>${body(first, end)}${
+    hidden && !tool
       ? `<span class="terminal-rest" data-terminal-rest hidden>${body(TERMINAL_VISIBLE_LINES)}</span>`
       : ""
-  }</code></pre>${
-    hidden
+  }</code></pre>${tool && !tool.tail ? more : ""}${
+    hidden && !tool
       ? `<button type="button" class="terminal-more" data-terminal-more aria-expanded="false">${icon("chevron-down")}<span>${ui`展开其余 ${hidden} 行`}</span></button>`
       : ""
   }</figure>`;
@@ -318,9 +331,9 @@ const diffCell = (row, side) => {
 };
 
 /** Side-by-side rows built lazily when the reader switches a diff to split view. */
-export function renderDiffSplit(code, title = "") {
+export function renderDiffSplit(code, title = "", limit) {
   const diff = parseDiffText(code, title);
-  return splitRows(diff.rows)
+  return splitRows(limit ? diff.rows.slice(0, limit) : diff.rows)
     .map(([left, right]) =>
       left && left === right && (left.kind === "hunk" || left.kind === "note")
         ? `<span class="diff-pair is-${left.kind}">${diffCell(left, "old")}</span>`
@@ -329,10 +342,12 @@ export function renderDiffSplit(code, title = "") {
     .join("");
 }
 
-export function diffBlock(code, title = "") {
+export function diffBlock(code, title = "", tool) {
   const diff = parseDiffText(code, title);
   const sign = { add: "+", remove: "-", context: " " };
-  const inline = diff.rows
+  const hidden = tool ? Math.max(0, diff.rows.length - 14) : 0;
+  const limit = hidden && !tool.expanded ? 14 : undefined;
+  const inline = (limit ? diff.rows.slice(0, limit) : diff.rows)
     .map((row) =>
       row.kind === "hunk" || row.kind === "note"
         ? `<span class="diff-row is-${row.kind}"><span class="diff-text">${esc(row.text)}</span></span>`
@@ -340,7 +355,7 @@ export function diffBlock(code, title = "") {
     )
     .join("");
   const name = diff.path || ui("改动");
-  return `<figure class="code-block diff-block" data-ui-owned="${sourceKey(`diff:${title}\n${code}`)}" data-diff-view="inline"><figcaption class="code-block-head"><button type="button" class="diff-collapse" data-diff-collapse aria-expanded="true" title="${ui("折叠改动")}">${icon("chevron-down")}</button>${icon("file-code")}<span class="code-block-language diff-path" title="${esc(name)}">${esc(name)}</span><span class="diff-count is-add">+${diff.added}</span><span class="diff-count is-remove">-${diff.removed}</span><span class="diff-views" role="group" aria-label="${ui("改动视图")}"><button type="button" class="code-block-action" data-diff-view="inline" aria-pressed="true">${icon("square")}<span>${ui("内联")}</span></button><button type="button" class="code-block-action" data-diff-view="split" aria-pressed="false">${icon("panel-right")}<span>${ui("并排")}</span></button></span><button type="button" class="code-block-action is-icon" data-code-copy title="${ui("复制改动")}" aria-label="${ui("复制改动")}">${icon("copy")}</button></figcaption><div class="diff-body"><pre class="diff-inline"><code data-copy-text="${esc(code)}">${inline}</code></pre><div class="diff-split" hidden></div></div></figure>`;
+  return `<figure class="code-block diff-block" data-ui-owned="${sourceKey(`diff${limit || ""}:${title}\n${code}`)}" data-diff-view="inline"><figcaption class="code-block-head"><button type="button" class="diff-collapse" data-diff-collapse aria-expanded="true" title="${ui("折叠改动")}">${icon("chevron-down")}</button>${icon("file-code")}<span class="code-block-language diff-path" title="${esc(name)}">${esc(name)}</span><span class="diff-count is-add">+${diff.added}</span><span class="diff-count is-remove">-${diff.removed}</span><span class="diff-views" role="group" aria-label="${ui("改动视图")}"><button type="button" class="code-block-action" data-diff-view="inline" aria-pressed="true">${icon("square")}<span>${ui("内联")}</span></button><button type="button" class="code-block-action" data-diff-view="split" aria-pressed="false">${icon("panel-right")}<span>${ui("并排")}</span></button></span><button type="button" class="code-block-action is-icon" data-code-copy title="${ui("复制改动")}" aria-label="${ui("复制改动")}">${icon("copy")}</button></figcaption><div class="diff-body"><pre class="diff-inline"><code ${tool ? `data-diff-limit="${limit || ""}"` : `data-copy-text="${esc(code)}"`}>${inline}</code></pre><div class="diff-split" hidden></div></div>${hidden ? tool.more(hidden) : ""}</figure>`;
 }
 
 /* Diagrams --------------------------------------------------------------- */
@@ -361,6 +376,7 @@ export function tableBlock(table, rows, columns) {
 
 const CODE_EXTENSIONS =
   "ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|swift|c|h|cc|cpp|cxx|hpp|cs|rb|php|sh|bash|zsh|fish|ps1|bats|sql|vue|svelte|css|scss|less|html|htm|xml|dart|lua|scala|zig|nim|graphql|proto|ex|exs|erl|hs|clj|pl";
+const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS})$`, "i");
 const OTHER_EXTENSIONS =
   "json|jsonc|json5|md|mdx|markdown|rst|rtf|yml|yaml|toml|ini|txt|lock|svg|png|jpg|jpeg|gif|webp|bmp|ico|avif|heic|pdf|csv|tsv|xlsx|xls|docx|doc|pptx|zip|tar|gz|tgz|bz2|xz|7z|rar|ipynb|pen|diff|patch|mmd|mermaid";
 const SPECIAL_FILENAMES =
@@ -455,13 +471,33 @@ export function linkedFileReference(url) {
   return { path: dir + match[1], line: Number(line || match[2]) || undefined };
 }
 
+// A labelled link can carry the same line in both the text and destination.
+// Keep an explicit range or column, and never infer an open target from the label.
+function fileCaption(path, line, label, codeReference) {
+  const suffix = line && label && /(?::|#L)(\d+)([-:]L?\d+)?$/i.exec(label);
+  const matching = suffix && suffix.index > 0 && Number(suffix[1]) === line;
+  const name = matching
+    ? label.slice(0, suffix.index)
+    : label || (codeReference && !path.startsWith("/") && !isDrivePath(path) ? path : path.split("/").pop());
+  const slash = codeReference ? Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")) : -1;
+  const caption =
+    slash < 0
+      ? esc(name)
+      : `<span class="file-chip-dir"><bdi dir="ltr">${esc(name.slice(0, slash + 1))}</bdi></span><span>${esc(name.slice(slash + 1))}</span>`;
+  const extra = matching && suffix[2];
+  const locator = codeReference ? `L${line}${extra || ""}` : extra ? suffix[0] : `:${line}`;
+  return `<span class="file-chip-name">${caption}</span>${line ? `<span class="file-chip-line">${esc(locator)}</span>` : ""}`;
+}
+
 /**
  * A file as a chip: its mark and name, the full path on hover. `openable`
  * makes it a button that previews the file; `link` makes it the registered
  * artifact's link.
  */
-export function fileChip({ path, line }, { openable = false, label, link, title: hover } = {}) {
-  const name = label || path.split("/").pop();
+export function fileChip(
+  { path, line },
+  { openable = false, label, link, title: hover, inlineCode = false, codeReference = false } = {}
+) {
   const title = hover || (line ? `${path}:${line}` : path);
   const folder = path.endsWith("/");
   const kindName = folder
@@ -469,8 +505,10 @@ export function fileChip({ path, line }, { openable = false, label, link, title:
     : Number.isFinite(link?.size)
       ? formatArtifactSize(link.size)
       : /\.([a-z0-9]{1,10})$/i.exec(path)?.[1].toUpperCase() || "";
-  const content = `${fileIcon(path, { directory: folder })}<span class="file-chip-name">${esc(name)}</span>${line ? `<span class="file-chip-line">:${line}</span>` : ""}`;
-  const kind = ` data-file-kind="${folder ? "directory" : fileKind(path)}" data-file-detail="${esc(kindName)}"`;
+  const code = codeReference || (inlineCode && (Boolean(line) || CODE_FILE.test(path)));
+  const mark = code ? icon("file-code", "file-icon") : fileIcon(path, { directory: folder });
+  const content = mark + fileCaption(path, line, label, code);
+  const kind = `${code ? " data-code-reference" : ""} data-file-kind="${folder ? "directory" : fileKind(path)}" data-file-detail="${esc(kindName)}"`;
   if (link)
     return `<a class="file-chip" href="${esc(link.href)}" data-message-artifact="${esc(link.artifactPath)}" data-message-task="${esc(link.taskId)}"${line ? ` data-file-line="${Number(line)}"` : ""}${kind} title="${esc(title)}">${content}${icon("arrow-up-right", "file-chip-out")}</a>`;
   return openable

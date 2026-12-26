@@ -159,7 +159,7 @@ test(
 );
 
 test(
-  "parallel reads share one allowance, the next turn starts fresh and archive reads advance",
+  "a tight step archives the reads that no longer fit, the next step starts fresh and archive reads advance",
   { timeout: 60000 },
   async (t) => {
     const files = Array.from({ length: 4 }, (_, i) => "FILE_" + i + "x".repeat(16000));
@@ -168,7 +168,7 @@ test(
       recovered = "",
       pages = 0;
     const fixture = await sessionContextFixture(t, (body, step) => {
-      if (step === 1) return { parallelCalls: files.map((_, i) => read("file-" + i)) };
+      if (step === 1) return { parallelCalls: files.map((_, i) => read("file-" + i)), usage: 42000 };
       const tools = body.messages.filter((m) => m.role === "tool").map(toolText);
       if (step === 2) {
         assert.equal(tools.length, 4);
@@ -285,6 +285,99 @@ test(
     assert.equal(fixture.summaries.length, 0);
   }
 );
+
+test(
+  "files read together all stay until the model has had three steps with them",
+  { timeout: 60000 },
+  async (t) => {
+    const files = Array.from({ length: 14 }, (_, i) => "PART_" + i + "_" + "x".repeat(8000));
+    const present = [];
+    const fixture = await sessionContextFixture(t, (body, step) => {
+      const visible = providerText(body);
+      present.push(files.filter((_, i) => visible.includes("PART_" + i + "_")).length);
+      if (step === 1) return { parallelCalls: files.map((_, i) => read("part-" + i)) };
+      if (step <= 4) return read("small-" + step, 40000);
+      return { text: "Done." };
+    });
+    for (const [i, file] of files.entries()) await writeFile(join(fixture.project, "part-" + i), file);
+    for (const i of [2, 3, 4]) await writeFile(join(fixture.project, "small-" + i), "OK " + i);
+    await fixture.launch("Compare every part.");
+    assert.deepEqual(present, [0, 14, 14, 14, 5]);
+    assert.equal(fixture.summaries.length, 0);
+  }
+);
+
+for (const [used, count, chars] of [
+  [265000, 13, 19700],
+  [307000, 15, 9200]
+]) {
+  test(
+    `${count} parallel reads from ${used} tokens reach the model once even past the pressure line`,
+    { timeout: 60000 },
+    async (t) => {
+      const present = [];
+      const fixture = await sessionContextFixture(
+        t,
+        (body, step) => {
+          const visible = providerText(body);
+          present.push(
+            Array.from({ length: count }, (_, i) => "KEY_" + i + "_").filter((key) => visible.includes(key))
+              .length
+          );
+          if (step === 1)
+            return { parallelCalls: Array.from({ length: count }, (_, i) => read("part-" + i)), usage: used };
+          if (step === 2) return read("small", 345000);
+          return { text: "Done." };
+        },
+        { contextWindow: 400000, compaction: { enabled: true, reserveTokens: 16384 } }
+      );
+      // The key sits in the middle, where an archive preview would not show it.
+      const half = "x".repeat(chars / 2);
+      for (let i = 0; i < count; i++)
+        await writeFile(join(fixture.project, "part-" + i), half + "KEY_" + i + "_" + half);
+      await writeFile(join(fixture.project, "small"), "OK");
+      await fixture.launch("Compare every part.");
+      assert.equal(present[1], count);
+      // Once seen, they are what pressure may take.
+      assert.ok(present[2] < count);
+      assert.equal(fixture.summaries.length, 0);
+    }
+  );
+}
+
+// Images are not charged to a step's text budget, so they can push one request past the window.
+for (const [name, chars, images] of [
+  ["an old result that closes the gap spares every new image", 10000, 15],
+  ["with no old result to clear, one new image closes the gap", 100, 14]
+]) {
+  test(name, { timeout: 60000 }, async (t) => {
+    const fixture = await sessionContextFixture(
+      t,
+      (body, step) => {
+        if (step === 1) return read("old");
+        if (step === 2)
+          return {
+            parallelCalls: Array.from({ length: 15 }, (_, i) => read(`image-${i}.png`)),
+            usage: 30000
+          };
+        return { text: "Done." };
+      },
+      { compaction: { enabled: true, reserveTokens: 16384 } }
+    );
+    const pixel = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64"
+    );
+    await writeFile(join(fixture.project, "old"), "a".repeat(chars));
+    for (let i = 0; i < 15; i++) await writeFile(join(fixture.project, `image-${i}.png`), pixel);
+    await fixture.launch("Compare every image.", { launchEnv: { FORMICAND_SUPPORTS_IMAGES: "1" } });
+    const parts = fixture.requests[2].messages.flatMap((message) =>
+      Array.isArray(message.content) ? message.content : []
+    );
+    assert.equal(parts.filter((part) => part.type === "image_url").length, images);
+    assert.equal(fixture.summaries.length, 0);
+  });
+}
 
 test(
   "with too little to edit, a small window warns before Pi alone requests the summary",
