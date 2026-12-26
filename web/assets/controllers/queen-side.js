@@ -358,6 +358,10 @@ export function createQueenSide({
       return value.type !== "outputs";
     },
     reset() {
+      drawer = false;
+      head.replaceChildren();
+      body.replaceChildren();
+      foot.replaceChildren();
       jobs = new Map();
       outputs = [];
       detail = null;

@@ -4,7 +4,11 @@ import { EventEmitter, once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
+import { SessionBinding, SessionProblem } from "./session-binding.js";
+import type { Inbox } from "./inbox.js";
+import { conversationHome, MAIN_CONVERSATION } from "../conversation.js";
 import { readAgentModel, readModelConnection } from "../model.js";
 import { brainSearch } from "../search.js";
 import type { SecretStore } from "../secrets.js";
@@ -23,6 +27,8 @@ export interface BrainStatus {
   state: BrainState;
   /** A turn is running. */
   busy: boolean;
+  /** A stop sent by a slow client must never interrupt the next turn. */
+  activeId?: string;
   /** Messages waiting for the running turn to end. */
   queued: number;
   /** Choices accepted while a previous turn is still running, before the transcript takes over. */
@@ -43,12 +49,16 @@ export type BrainEvent =
 
 interface Waiting {
   id: string;
+  /** Retries keep the message id in history and get a fresh stop target. */
+  attemptId: string;
   text: string;
   files: MessageFile[];
   source: MessageSource;
   at: Date;
   /** The failed turn taken up again, under its own id. */
   retry?: true;
+  /** There was no completed assistant message to pin the original request in Pi. */
+  includeRequest?: true;
   /** Told once whether the message got into Pi's session: false when its turn ended before it did. */
   taken?: (taken: boolean) => void;
 }
@@ -68,12 +78,12 @@ const LAST_RETRY_MS = 5 * 60_000;
 /** A process that stayed up this long starts the backoff over when it next fails. */
 const STABLE_MS = 60_000;
 const STOP_GRACE_MS = 10_000;
+const IDLE_MS = 5 * 60_000;
 const STDERR_TAIL = 4_000;
 
 /**
- * The brain: one Pi process with one long session, which every message joins
- * in turn. The service owns it; when the process dies it is started again
- * and continues from its session file.
+ * One conversation's queue and Pi process. The main conversation stays
+ * resident for old clients. Other processes sleep when idle.
  */
 export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   private child: ChildProcessWithoutNullStreams | undefined;
@@ -86,6 +96,12 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   private stopping: string | undefined;
   private retryMs = FIRST_RETRY_MS;
   private retryTimer: NodeJS.Timeout | undefined;
+  private idleTimer: NodeJS.Timeout | undefined;
+  private starting: Promise<void> | undefined;
+  private parking = false;
+  private blocked = false;
+  private readonly root: string;
+  private readonly session: SessionBinding;
   private reloadAfterTurn = false;
   /** The model the running process was started with. */
   private launched: BrainModel | undefined;
@@ -94,18 +110,45 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   constructor(
     private readonly home: string,
-    private readonly store: SecretStore
+    private readonly store: SecretStore,
+    private readonly conversationId = MAIN_CONVERSATION,
+    private readonly idleMs = IDLE_MS,
+    private readonly inbox?: Inbox
   ) {
     super();
     // Each open event stream is one listener.
     this.setMaxListeners(0);
-    this.transcript = new Transcript(join(home, "brain", "transcript.jsonl"));
+    this.root = join(conversationHome(home, conversationId), "brain");
+    this.session = new SessionBinding(this.root);
+    this.transcript = new Transcript(join(this.root, "transcript.jsonl"));
   }
 
   /** Read the transcript an earlier run kept. */
   async open(): Promise<void> {
-    await mkdir(join(this.home, "brain"), { recursive: true, mode: 0o700 });
+    if (this.conversationId !== MAIN_CONVERSATION) {
+      // A first model save can arrive while this read is in flight. Only
+      // advance to configured here, never undo a newer reload("model").
+      this.state = "unconfigured";
+      if (await readAgentModel(this.home)) this.state = "stopped";
+    }
+    await mkdir(this.root, { recursive: true, mode: 0o700 });
     await this.transcript.open();
+    for (const { value, started } of this.inbox?.forConversation(this.conversationId) ?? []) {
+      if (!started) {
+        this.queue.push(value);
+        continue;
+      }
+      // The process may have died between the durable claim and the first transcript write.
+      const recorded = this.history().some(
+        (event) =>
+          event.id === value.id &&
+          (value.retry
+            ? event.type === "retry" && event.at === value.at.toISOString()
+            : event.type === "message")
+      );
+      if (recorded) this.inbox?.recorded(this.conversationId, value.attemptId);
+      else this.interrupted(value, "上次运行在这一轮结束前退出了");
+    }
   }
 
   /** The recent turns, oldest first, for a client that has just opened the conversation. */
@@ -120,6 +163,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     return {
       state: this.state,
       busy: this.current !== undefined,
+      ...(this.current ? { activeId: this.current.attemptId } : {}),
       queued: this.queue.length,
       ...(pendingChoices.length ? { pendingChoices } : {}),
       ...(this.problem ? { problem: this.problem } : {}),
@@ -132,8 +176,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   }
 
   /** A turn event: kept in the transcript, then published with its number. */
-  private keep(event: TurnEvent) {
-    this.publish(this.transcript.add(event));
+  private keep(event: TurnEvent, recorded?: () => void) {
+    this.publish(this.transcript.add(event, recorded));
   }
 
   private setState(state: BrainState, problem?: string) {
@@ -142,26 +186,60 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.publish({ type: "state", ...this.status() });
   }
 
+  private interrupted(next: Waiting, message: string) {
+    this.tell(next, false);
+    this.begin(next);
+    this.keep({ type: "error", id: next.id, message });
+    this.keep({ type: "settled", id: next.id, at: new Date().toISOString() });
+  }
+
+  private failWaiting(message: string) {
+    while (this.queue.length) {
+      const next = this.claim();
+      if (!next) return;
+      this.interrupted(next, message);
+    }
+  }
+
+  private cannotResume(error: SessionProblem) {
+    this.blocked = true;
+    this.failWaiting(error.message);
+    this.setState("stopped", error.message);
+    this.stopChild();
+  }
+
+  private owns(child: ChildProcessWithoutNullStreams) {
+    return !this.closing && this.child === child;
+  }
+
   /** Start with the saved model, or wait unconfigured until one is saved. */
   private async launch(): Promise<void> {
-    if (this.closing || this.child) return;
     clearTimeout(this.retryTimer);
     const [{ model, key }, mcpSecrets = ""] = await Promise.all([
       readModelConnection(this.home, this.store),
       this.store.get(MCP_SECRETS_KEY)
     ]);
     if (!model || key === undefined) {
+      this.failWaiting("还没有设置模型连接");
       this.setState("unconfigured");
       return;
     }
     const declared = brainModel(model);
     const search = await brainSearch(this.home, this.store, model, key);
-    const launch = brainLaunch(this.home, declared);
+    // Before a first assistant message, Pi may not have written any session file yet.
+    const hasHistory = this.history().some(
+      (entry) =>
+        entry.type === "activity" &&
+        entry.record.type !== "turn_start" &&
+        entry.record.type !== "message_start"
+    );
+    const expected = await this.session.expected(hasHistory, this.conversationId === MAIN_CONVERSATION);
+    const launch = brainLaunch(this.home, declared, this.conversationId, expected?.sessionId);
     await Promise.all(
       Object.values(launch.paths).map((path) => mkdir(path, { recursive: true, mode: 0o700 }))
     );
     await writeFile(join(launch.paths.piDirectory, "settings.json"), PI_SETTINGS, { mode: 0o600 });
-    if (this.state !== "starting") this.setState("starting");
+    if (this.closing) return;
     const child = spawn(process.execPath, launch.args, {
       cwd: launch.cwd,
       env: launch.env,
@@ -198,14 +276,18 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     });
     try {
       // Pi answers only once its session and extension are loaded.
-      await rpc.command("get_state");
+      const loaded = await rpc.command("get_state");
+      if (!this.owns(child)) return;
+      await this.session.verify(loaded, expected, hasHistory);
     } catch (error) {
+      if (error instanceof SessionProblem) return this.cannotResume(error);
       // The exit handler has already scheduled the next start.
       if (this.child === child) child.kill("SIGKILL");
       console.error(`[brain] ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
-    if (this.child !== child) return;
+    if (!this.owns(child)) return;
+    if (this.reloadAfterTurn) return this.stopChild();
     this.setState("ready");
     this.pump();
   }
@@ -214,6 +296,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.child = undefined;
     this.rpc = undefined;
     this.launched = undefined;
+    clearTimeout(this.idleTimer);
     const lost = this.current;
     this.current = undefined;
     this.stopping = undefined;
@@ -222,11 +305,20 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       this.keep({ type: "error", id: lost.id, message: reason });
       this.keep({ type: "settled", id: lost.id, at: new Date().toISOString() });
     }
-    if (this.closing) {
+    if (this.closing || this.blocked) {
+      this.setState("stopped", this.blocked ? this.problem : undefined);
+      return;
+    }
+    if (this.parking || (this.conversationId !== MAIN_CONVERSATION && !this.queue.length)) {
+      this.parking = false;
+      this.reloadAfterTurn = false;
       this.setState("stopped");
+      this.pump();
       return;
     }
     if (this.reloadAfterTurn) {
+      // An exit before get_state rejects the old launch. Its finally owns the next start.
+      if (this.starting) return;
       this.reloadAfterTurn = false;
       this.retryMs = FIRST_RETRY_MS;
       // The previous process is gone while launch reads the new settings.
@@ -243,12 +335,26 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   /** Start now; a failure is logged and the next attempt scheduled. */
   start(): Promise<void> {
-    return this.launch().catch((error: unknown) => {
-      console.error("[brain] 启动失败", error);
-      this.setState("restarting", error instanceof Error ? error.message : String(error));
-      this.retryTimer = setTimeout(() => void this.start(), this.retryMs);
-      this.retryMs = Math.min(this.retryMs * 2, LAST_RETRY_MS);
-    });
+    if (this.starting) return this.starting;
+    if (this.closing || this.blocked || this.child) return Promise.resolve();
+    if (this.state !== "starting") this.setState("starting");
+    this.starting = this.launch()
+      .catch((error: unknown) => {
+        if (this.closing) return;
+        if (error instanceof SessionProblem) return this.cannotResume(error);
+        console.error("[brain] 启动失败", error);
+        this.setState("restarting", error instanceof Error ? error.message : String(error));
+        this.retryTimer = setTimeout(() => void this.start(), this.retryMs);
+        this.retryMs = Math.min(this.retryMs * 2, LAST_RETRY_MS);
+      })
+      .finally(() => {
+        this.starting = undefined;
+        if (this.reloadAfterTurn && !this.child && !this.closing) {
+          this.reloadAfterTurn = false;
+          void this.start();
+        }
+      });
+    return this.starting;
   }
 
   /** A retry of an accepted click gets the same id. A competing choice must not run. */
@@ -277,17 +383,16 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     files: MessageFile[] = [],
     taken?: (taken: boolean) => void
   ): { id: string } {
-    if (this.closing) throw new Error("personal Agent 正在退出");
+    if (this.closing) throw new AgentTransitionError();
+    if (this.blocked) throw new RequestInputError(this.problem ?? "无法恢复这段对话");
     if (this.state === "unconfigured") throw new RequestInputError("还没有设置模型连接");
     if (source.from === "owner" && source.choice) {
       const id = this.previousChoice(source.choice, text);
       if (id) return { id };
     }
-    const waiting: Waiting = { id: randomUUID(), text, files, source, at: new Date(), taken };
-    this.queue.push(waiting);
-    this.publish({ type: "state", ...this.status() });
-    this.pump();
-    return { id: waiting.id };
+    const id = randomUUID();
+    const waiting: Waiting = { id, attemptId: id, text, files, source, at: new Date(), taken };
+    return this.enqueue(waiting);
   }
 
   /**
@@ -296,7 +401,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
    * rather than given the message twice.
    */
   retry(id: string, source: MessageSource): { id: string } {
-    if (this.closing) throw new Error("personal Agent 正在退出");
+    if (this.closing) throw new AgentTransitionError();
+    if (this.blocked) throw new RequestInputError(this.problem ?? "无法恢复这段对话");
     if (this.state === "unconfigured") throw new RequestInputError("还没有设置模型连接");
     const entries = this.transcript.list();
     let start = entries.length - 1;
@@ -309,34 +415,105 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       entries.at(-1)?.type === "settled" &&
       entries.slice(start).some((entry) => entry.type === "error");
     if (!failed) throw new RequestInputError("只能重试最近一轮没有完成的对话");
-    this.queue.push({ id, text: RETRY_TEXT, files: [], source, at: new Date(), retry: true });
+    // Pi may never have seen the request. A bare continuation would act on the preceding turn.
+    // Only an original owner message can be repeated as an instruction, never a node report.
+    const original = entries.find((entry) => entry.type === "message" && entry.id === id);
+    const request =
+      original?.type === "message" &&
+      original.source.from === "owner" &&
+      !entries.some(
+        (entry) => entry.type === "activity" && entry.id === id && entry.record.type === "message_end"
+      )
+        ? original
+        : undefined;
+    return this.enqueue({
+      id,
+      attemptId: randomUUID(),
+      text: request?.text ?? RETRY_TEXT,
+      files: request?.files ?? [],
+      ...(request ? { includeRequest: true } : {}),
+      source,
+      at: new Date(),
+      retry: true
+    });
+  }
+
+  private enqueue(turn: Waiting) {
+    if (turn.source.from === "owner")
+      this.inbox?.accept(this.conversationId, { ...turn, source: turn.source });
+    this.queue.push(turn);
     this.publish({ type: "state", ...this.status() });
     this.pump();
-    return { id };
+    return { id: turn.id };
+  }
+
+  private claim() {
+    const next = this.queue.at(0);
+    if (next?.source.from === "owner") {
+      try {
+        this.inbox?.start(this.conversationId, next.attemptId);
+      } catch (error) {
+        console.error("[brain] 没能登记消息的执行状态：", error);
+        this.blocked = true;
+        this.setState("stopped", "无法读取或写入消息队列，请检查磁盘后重启 Queen");
+        this.stopChild();
+        return;
+      }
+    }
+    return this.queue.shift();
+  }
+
+  private begin(next: Waiting) {
+    const recorded =
+      this.inbox && next.source.from === "owner"
+        ? () => this.inbox?.recorded(this.conversationId, next.attemptId)
+        : undefined;
+    if (next.retry) this.keep({ type: "retry", id: next.id, at: next.at.toISOString() }, recorded);
+    else
+      this.keep(
+        {
+          type: "message",
+          id: next.id,
+          source: next.source,
+          text: next.text,
+          ...(next.files.length ? { files: next.files } : {}),
+          at: next.at.toISOString()
+        },
+        recorded
+      );
   }
 
   private pump() {
+    if (this.closing || this.blocked || this.parking) return;
+    if (this.state === "stopped" && this.conversationId !== MAIN_CONVERSATION && this.queue.length)
+      void this.start();
     const rpc = this.rpc;
     if (this.state !== "ready" || this.current || this.reloadAfterTurn || !rpc) return;
-    const next = this.queue.shift();
+    clearTimeout(this.idleTimer);
+    if (!this.queue.length) {
+      if (this.conversationId !== MAIN_CONVERSATION) {
+        this.idleTimer = setTimeout(() => {
+          this.parking = true;
+          this.stopChild();
+        }, this.idleMs);
+        this.idleTimer.unref();
+      }
+      return;
+    }
+    const next = this.claim();
     if (!next) return;
     this.current = next;
-    if (next.retry) this.keep({ type: "retry", id: next.id, at: next.at.toISOString() });
-    else
-      this.keep({
-        type: "message",
-        id: next.id,
-        source: next.source,
-        text: next.text,
-        ...(next.files.length ? { files: next.files } : {}),
-        at: next.at.toISOString()
-      });
+    this.begin(next);
     // Clients show the turn running (the sidebar's spinner, the stop key) from this state.
     this.publish({ type: "state", ...this.status() });
-    rpc.command("prompt", { message: envelope(next.text, next.source, next.at, next.files) }).then(
+    const text = next.includeRequest
+      ? "上次处理以下请求时中断了。请先核对已完成的步骤和外部结果，再继续未完成的部分，避免重复操作。\n" +
+        next.text
+      : next.text;
+    rpc.command("prompt", { message: envelope(text, next.source, next.at, next.files) }).then(
       (data) => {
         // A prompt Pi handled itself starts no run and never settles.
-        if ((data as { disposition?: unknown } | undefined)?.disposition === "handled") this.settled(next.id);
+        if ((data as { disposition?: unknown } | undefined)?.disposition === "handled") this.settled(next);
       },
       (error: unknown) => {
         if (this.current !== next) return;
@@ -345,7 +522,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
           id: next.id,
           message: error instanceof Error ? error.message : String(error)
         });
-        this.settled(next.id);
+        this.settled(next);
       }
     );
   }
@@ -357,11 +534,12 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     tell?.(taken);
   }
 
-  private settled(id: string) {
-    if (this.current?.id !== id) return;
+  private settled(turn: Waiting) {
+    if (this.current !== turn) return;
+    const { id } = turn;
     this.tell(this.current, false);
     this.current = undefined;
-    const stopped = this.stopping === id;
+    const stopped = this.stopping === turn.attemptId;
     this.stopping = undefined;
     this.keep({ type: "settled", id, at: new Date().toISOString(), ...(stopped ? { stopped: true } : {}) });
     if (this.reloadAfterTurn) {
@@ -380,7 +558,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     }
     if (!current) return;
     if (record.type === "agent_settled") {
-      this.settled(current.id);
+      this.settled(current);
       return;
     }
     const message = record.message as Record<string, unknown> | undefined;
@@ -401,10 +579,11 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
    * Stop the running turn: the model request or command in progress ends and
    * the turn settles; messages queued behind it still run.
    */
-  async stop(): Promise<{ stopped: boolean }> {
+  async stop(expectedId?: string): Promise<{ stopped: boolean }> {
     const rpc = this.rpc;
-    if (!this.current || !rpc) return { stopped: false };
-    this.stopping = this.current.id;
+    if (!this.current || !rpc || (expectedId !== undefined && expectedId !== this.current.attemptId))
+      return { stopped: false };
+    this.stopping = this.current.attemptId;
     await rpc.command("abort");
     return { stopped: true };
   }
@@ -414,24 +593,45 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
    * next request; one whose model was declared without reasoning, or with it
    * where the new level is off, starts again with the new declaration.
    */
-  async rethink(): Promise<void> {
-    const model = await readAgentModel(this.home);
+  async rethink(next: BrainModel): Promise<void> {
+    // A retiring process has closed its input or will reload before the next
+    // turn. Its replacement always reads the saved model.
+    if (this.closing || this.blocked || this.parking || this.reloadAfterTurn) return;
     const rpc = this.rpc;
     const launched = this.launched;
-    const next = model && brainModel(model);
-    if (!next || !rpc || !launched || next.supportsReasoningEffort !== launched.supportsReasoningEffort) {
+    if (!rpc || !launched) {
+      if (this.starting) this.reload();
+      return;
+    }
+    if (next.supportsReasoningEffort !== launched.supportsReasoningEffort) {
       this.reload();
       return;
     }
-    await rpc.command("set_thinking_level", { level: next.thinking });
-    this.launched = next;
+    try {
+      await rpc.command("set_thinking_level", { level: next.thinking });
+    } catch (error) {
+      // The process may have exited while the command was in flight.
+      if (this.rpc !== rpc) return;
+      throw error;
+    }
+    if (this.rpc === rpc) this.launched = next;
   }
 
   /** The saved model, skills or MCP servers changed: start again with them once the running turn ends. */
-  reload() {
-    if (this.closing) return;
+  reload(change?: "model") {
+    if (this.closing || this.blocked) return;
+    if (this.state === "unconfigured" && change !== "model") return;
+    if (this.starting && this.state === "starting") {
+      this.reloadAfterTurn = true;
+      return;
+    }
     if (!this.child) {
       this.retryMs = FIRST_RETRY_MS;
+      if (this.conversationId !== MAIN_CONVERSATION && !this.queue.length) {
+        clearTimeout(this.retryTimer);
+        this.setState("stopped");
+        return;
+      }
       void this.start();
       return;
     }
@@ -451,12 +651,14 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   async close(): Promise<void> {
     this.closing = true;
     clearTimeout(this.retryTimer);
+    clearTimeout(this.idleTimer);
     const child = this.child;
     if (child) {
       const exited = once(child, "close");
       this.stopChild();
       await exited;
     } else this.setState("stopped");
+    await this.starting;
     await this.transcript.flush();
   }
 }

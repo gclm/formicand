@@ -106,12 +106,16 @@ export class Transcript {
   }
 
   /** Number and keep an event; the file is written in the order events arrive. */
-  add(event: TurnEvent): KeptEvent {
+  add(event: TurnEvent, recorded?: () => void): KeptEvent {
     const entry = this.push(event);
     const line = `${JSON.stringify(entry)}\n`;
     this.bytes += Buffer.byteLength(line);
-    if (this.bytes > REWRITE_BYTES) this.rewrite();
-    else this.chain(() => appendFile(this.file, line, { mode: 0o600 }));
+    if (this.bytes > REWRITE_BYTES) this.rewrite(recorded);
+    else
+      this.chain(async () => {
+        await appendFile(this.file, line, { mode: 0o600, flush: Boolean(recorded) });
+        recorded?.();
+      });
     return entry;
   }
 
@@ -123,7 +127,7 @@ export class Transcript {
   }
 
   /** Write the recent events alone, dropping the oldest until they fill half the limit. */
-  private rewrite() {
+  private rewrite(recorded?: () => void) {
     const lines = this.entries.map((entry) => `${JSON.stringify(entry)}\n`);
     let bytes = lines.reduce((total, line) => total + Buffer.byteLength(line), 0);
     let drop = 0;
@@ -131,7 +135,10 @@ export class Transcript {
     this.entries.splice(0, drop);
     const kept = lines.slice(drop).join("");
     this.bytes = bytes;
-    this.chain(() => replaceFile(this.file, kept, { mode: 0o600 }));
+    this.chain(async () => {
+      await replaceFile(this.file, kept, { mode: 0o600 });
+      recorded?.();
+    });
   }
 
   private chain(write: () => Promise<void>) {

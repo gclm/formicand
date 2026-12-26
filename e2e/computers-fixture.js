@@ -66,7 +66,11 @@ export async function pairComputers(
 
   async function answer(incoming, outgoing) {
     const url = new URL(incoming.url, "http://127.0.0.1");
-    const path = url.pathname.slice("/personal-agent".length);
+    const path = url.pathname.slice("/personal-agent".length).replace(/^\/conversations\/main\//, "/");
+    if (path === "/conversations" && reachable)
+      return json(outgoing, {
+        conversations: [{ id: "main", title: "", archived: false, busy: false, pending: 0 }]
+      });
     const [, id, api] = /^\/computers\/([^/]+)(\/api\/.+)$/.exec(path) ?? [];
     // What is asked of another computer does not pass through her.
     if (!reachable && !id) return json(outgoing, { error: "连不上 Queen" }, 502);

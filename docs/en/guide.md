@@ -100,7 +100,7 @@ Drag the divider to resize the reader, or double-click to reset it. Use `⌘F` o
 
 ## Formicand Queen
 
-Queen is a personal assistant that runs on one of your computers. Connect from another computer and pick up the same conversation with the same memory, model settings and tools. Ask Queen to [send a task to Maestro](#send-work-to-a-computer-or-switch-to-it), or give her a report to analyze directly.
+Queen is a personal assistant that runs on one of your computers. Keep separate conversations for different topics and continue any of them on another paired computer. Ask Queen to [send a task to Maestro](#send-work-to-a-computer-or-switch-to-it), or give her a report to analyze directly.
 
 > Use the Atlas report to plot remote and local search latency. Add a slider so I can adjust the alert threshold.
 
@@ -111,7 +111,19 @@ Queen is a personal assistant that runs on one of your computers. Connect from a
   </picture>
 </p>
 
-Move the slider to update the threshold and the line on the chart together. In **Activity** on the right, select a job to read Maestro’s latest reply or open its session. **Files** lists what Queen has made for you.
+Move the slider to update the threshold and the line on the chart together. In **Activity** on the right, select a job from this conversation to read Maestro’s latest reply or open its session. **Files** lists what Queen made in this conversation.
+
+### Chat about separate topics
+
+Click **Queen** in the sidebar. Your existing history stays in **Main conversation**. Click the `+` beside it to start another conversation. Its first message supplies the title. Select a title to switch conversations. With the sidebar collapsed or the window narrow, click the conversation title at the top to open the list.
+
+- **Work in parallel**. Ask Queen to analyze a report in the main conversation and start another conversation to plan your week. Each conversation has its own queue. Switching leaves the others running. With the composer and attachment tray empty, click Stop or press `Esc` to stop the current turn in the selected conversation.
+- **Resume after a restart**. Queen picks up each conversation’s queued messages in order. If a turn was interrupted while running, check which steps completed before retrying it.
+- **What stays separate**. Each conversation has its own history, working folder, attachments, approval requests and files. Drafts stay on the current computer. You can switch conversations without changing what another computer displays.
+- **What’s shared**. All conversations use the same personal memory, custom instructions, model settings, skills and MCP servers. If you change the reasoning effort in one conversation, each other topic uses the new setting from its next turn.
+- **Organize conversations**. Hover over a topic and click the pencil to rename it or the archive icon to hide it. Archiving keeps the history and leaves ongoing work running. Expand **Archived conversations** and click the restore icon to return a topic to the list.
+
+The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
 
 <details>
 <summary>What happens to choices in an interactive reply?</summary>
@@ -164,7 +176,7 @@ Name the computer, the project and the result you want. For example, you might b
 
 > Add offline search to Atlas on my MacBook Pro. Check that P95 stays below 100 ms for 10,000 saved places. Get an independent review and wait before merging.
 
-Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know when a job finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
+Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know in the conversation where you assigned the job when it finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
 
 #### Switch computers yourself
 
@@ -235,6 +247,8 @@ Run these commands on the Queen host. A running Queen picks up changes immediate
 | `queen pair`, `queen devices`            | Pair a computer; list, rename or remove devices           |
 | `queen config`, `queen doctor`           | List settings or diagnose configuration issues            |
 | `queen start`, `stop`, `restart`, `logs` | Control the background service and read its log           |
+
+After installation or an upgrade, `queen setup` waits for the background service before reading settings. If the service is still starting after a minute, the command exits with code 1 and leaves the installation in place. Check `queen logs` and run `queen setup` again once the service is ready.
 
 Run `queen` on its own to list all commands. If `queen` is not found, add `~/.local/bin` to `PATH` on Linux and Mac, or open a new terminal on Windows. On Linux without a `systemd` user service, run `queen serve` and keep the process running. To operate Linux desktop windows, Queen also needs a graphical session and `computer-use-linux` on `PATH`.
 

@@ -8,7 +8,7 @@ import {
   type MemoryType
 } from "../src/kit/memory/memory-store.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
-import { brainThinking } from "./brain/launch.js";
+import { brainModel, brainThinking, type BrainModel } from "./brain/launch.js";
 import { memoryDirectory } from "./brain/memory.js";
 import {
   changeAgentModel,
@@ -32,9 +32,9 @@ export interface SettingsHome {
   store: SecretStore;
   brain?: {
     /** Start again, to read what was saved. */
-    reload(): void;
+    reload(change?: "model"): void;
     /** Take a new thinking level. */
-    rethink(): Promise<void>;
+    rethink(model: BrainModel): Promise<void>;
   };
 }
 
@@ -80,7 +80,7 @@ const ROUTES: Record<string, Answer> = {
     const { home, store, brain } = at;
     const { changes, given } = await modelRequest(request);
     const model = await changeAgentModel(home, store, changes, given);
-    brain?.reload();
+    brain?.reload("model");
     return ok({ model, hasKey: true, keyStore: store.kind });
   },
   "GET /model/thinking": async ({ home }) => {
@@ -90,7 +90,7 @@ const ROUTES: Record<string, Answer> = {
   "PUT /model/thinking": async ({ home, brain }, request) => {
     const { level } = await request.body();
     const model = await saveAgentThinking(home, parseThinking(level));
-    await brain?.rethink();
+    await brain?.rethink(brainModel(model));
     return ok(brainThinking(model));
   },
   "POST /model/list": async (at, request) => {

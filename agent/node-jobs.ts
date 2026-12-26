@@ -75,7 +75,7 @@ export type JobCard = Omit<Job, "message" | "open" | "told" | "toldQuestions" | 
 /** A job as the brain's tools show it. */
 export type JobView = Omit<JobCard, "taskId" | "since" | "steps"> & { online: boolean };
 
-const CHECK_MS = 5_000;
+export const JOB_CHECK_MS = 5_000;
 const RESEND_MS = 30_000;
 /** Past this a job that never arrived is given up, rather than starting when nobody expects it. */
 const DELIVER_MS = 10 * 60_000;
@@ -199,7 +199,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
   }
 
   /** Ask after the open jobs from now on. */
-  start(everyMs = CHECK_MS): void {
+  start(everyMs = JOB_CHECK_MS): void {
     this.timer = setInterval(() => this.look(), everyMs);
     this.timer.unref();
     this.look();
@@ -214,7 +214,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
 
   /** Check now, as when a computer has just come online. */
   look(): void {
-    if (this.closed) return;
+    if (this.closed || !this.jobs.length) return;
     const check = this.check()
       .catch((error: unknown) => console.error("[jobs] 核对派出去的活时出错：", error))
       .finally(() => this.checks.delete(check));
@@ -274,6 +274,10 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
   /** The jobs as the owner's page shows them, newest first. */
   cards(): JobCard[] {
     return this.jobs.map((job) => this.card(job)).reverse();
+  }
+
+  awaitingOwner(): number {
+    return this.jobs.filter((job) => job.state === "asking").length;
   }
 
   private step(job: Job, what: JobStep["what"], text?: string): void {

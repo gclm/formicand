@@ -79,6 +79,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **切换电脑**　[电脑标签](../web/assets/controllers/computer-tabs.js) → [电脑列表](../web/assets/controllers/computers.js) → [桌面宿主](../desktop/personal-agent.cjs) → [电脑直连](../src/kit/link/computers.ts)。新电脑返回目录后，[项目列表](../web/assets/controllers/project-controller.js)整体入场。见[直连测试](../test/computer-window.test.js)和[切换用例](../e2e/computers.spec.js)。
 - **多电脑侧栏**　宽屏「工作」视图里，[选中的电脑标签和会话列表](../web/assets/styles/work/computers.css)与主面板共用底色。[侧栏调宽](../web/assets/sidebar-layout.js)只在列表上方露出的右边缘响应拖动。
 - **让 Queen 派活**　[派活工具](../agent/brain/node-tools.ts) → [派活记录](../agent/node-jobs.ts) → [目标节点](../src/dashboard/node-jobs.ts) → [节点任务测试](../test/node-jobs.test.js)和 [Queen 侧栏用例](../e2e/queen-side.spec.js)。
+- **分话题聊天**　[对话列表](../web/assets/controllers/queen-conversations.js) → [客户端路由](../web/assets/controllers/personal-agent-client.js) → [会话目录](../agent/conversations.ts) → [消息队列](../agent/brain/inbox.ts) → [Pi 会话恢复](../agent/brain/session-binding.ts) → [并发与恢复回归](../test/agent-conversations.test.js)。
 - **对话和交互回复**　[发送区](../web/assets/controllers/personal-agent-composer.js) → [服务接口](../agent/service-routes.ts) → [大脑](../agent/brain/brain.ts) → [消息视图](../web/assets/controllers/personal-agent-view.js) → [跨端对话用例](../e2e/personal-agent.spec.js)。
 - **命令和配对窗口**　[Queen 命令表](../agent/commands/usage.ts)与[配对窗口](../agent/window/)共用[服务设置](../agent/settings.ts)。窗口资源由[构建脚本](../scripts/agent-window-assets.mjs)装配，见[窗口用例](../e2e/queen-window.spec.js)。
 
@@ -161,9 +162,13 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 #### Queen 派活与对话
 
-- **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传。
+- **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传，归入发起派活的对话。
 - **执行名额。** 新活和后续回答、补充分别使用[常驻与接续名额](../src/domain/main-capacity.ts)，默认 3 和 2。接续设为 0 时共用常驻名额。本机主动开的会话不计入。只剩提问待答时释放名额。复用会话时，未合入的工作树和提问仍归原任务，见[常驻会话测试](../test/node-job-residents.test.js)。
-- **Queen 对话。** [命令与设置](../agent/commands/)和[大脑进程](../agent/brain/)各有入口。主动重载时，旧进程退出即报告 `starting`，新进程完成 Pi 初始化后才报告 `ready`。见[重载回归](../test/agent-brain.test.js)。回复中的产出由[产出记录](../agent/outputs.ts)登记。交互卡片的显示、提交与恢复见[页面约定](#页面约定)。配对、撤销授权和切换设备的操作见 [Queen 使用说明](guide.md#formicand-queen)。
+- **对话选择。** 声明 `conversations` 能力后，桌面通过 `GET /conversations` 读取目录，`POST /conversations` 新建话题，`PUT /conversations/<id>` 改名、归档或恢复。选择保存在每个窗口中。客户端将 `/brain`、`/jobs`、`/proposals` 路径加上 `/conversations/<id>` 前缀，设备权限仍按原路径检查。无前缀的旧接口和 [Queen 命令](../agent/commands/) 始终指向 `main`。配对和设置见 [Queen 使用说明](guide.md#formicand-queen)。
+- **服务启停。** [Queen 服务](../agent/service.ts)在恢复记录前占用本机控制通道。退出时停止接收新的对话读写，等已开始的加载、记录修复、目录写入和设备改名完成，再关闭收件队列并释放通道。设备改名会同步更新各段对话的派活记录。过渡期间服务返回 503，桌面端暂不提供本机配对。[启停命令](../agent/commands/run.ts)查询状态或[命令行](../agent/commands/context.ts)读取设置时，遇到 503 或连接中断会在一分钟内重试，每次重新验证连接，写入请求只发一次。[安装命令](../agent/commands/setup.ts)等新进程就绪后再读设置，超时处理见 [Queen 启动排查](guide.md#formicand-queen)。
+- **队列与停止。** [会话目录](../agent/conversations.ts)为每段对话分别持有 [Brain](../agent/brain/brain.ts)、派活记录和[产出记录](../agent/outputs.ts)。事件流返回本对话的历史增量和各话题的列表状态。停止请求提交当前状态的 `activeId`，只取消对应的一次执行。重试保留消息 ID 并另发执行 ID。窗口操作按对话持有，执行结束时只释放自己的窗口。交互卡片见[页面约定](#页面约定)。
+- **Pi 进程。** 主对话常驻，其他话题由第一条消息或设备回报唤醒，空闲五分钟后退出。仅主对话首次接管旧目录时使用 `--continue`。之后按保存的 Pi ID 和独立工作目录恢复，核对文件、会话 ID 和已有历史。无法恢复时保留可见记录并报错。所有对话共用模型、个人记忆、技能和 MCP 服务，批准的安装与移除按顺序写入。
+- **设置生效。** [模型设置](../agent/settings.ts)保存后，运行中的对话在当前轮结束后切换模型。调整推理强度时，支持直接切换的进程收到同一份新设置，正在退出或休眠的话题在下次启动时读取。未配置模型时，修改提示词和搜索设置仍保留待配置状态。见[重载回归](../test/agent-brain.test.js)和[多对话回归](../test/agent-conversations.test.js)。
 
 ## 需求交付流程
 
@@ -215,6 +220,10 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 | Queen                      | 独立目录 `~/.formicand-agent/`，用 `FORMICAND_AGENT_HOME` 改位置。模型、设备、记忆、派活和工作文件与工作后端分开                               |
 
 [凭据文件](../src/security/host-credentials.ts)默认在生效的配置文件旁，名为 `credentials.json`。`FORMICAND_CREDENTIALS` 可单独覆盖。`FORMICAND_WORKSPACE`、`FORMICAND_GLOBAL_INDEX` 和 `PI_CODING_AGENT_DIR` 也可单独设置。排障只记录路径和状态，隐藏密钥、会话凭据和请求原文。
+
+Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。主对话沿用原路径，其他话题位于 `conversations/<id>/`。每段对话有自己的 `brain/session.json`、`brain/sessions/`、`brain/transcript.jsonl`、`brain/work/`、`references/`、`jobs.json` 和 `outputs.json`。归档只改变目录状态。
+
+[收件队列](../agent/brain/inbox.ts)用 Queen 数据目录下的 `inbox.sqlite` 暂存已接收的用户消息。服务先写入队列再确认收到，按对话和执行 ID 标记开始后才调用 Pi。对话记录写入磁盘后清除对应的队列条目。重启时，各对话继续处理未开始的消息，已经开始的一轮保留完成或中断记录，避免重做有外部影响的操作。节点报告仍按 `jobs.json` 的回执恢复。
 
 ### 单个任务
 
@@ -296,7 +305,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 先判断执行端拿到的是副本还是原件引用，再区分 Agent 解析、界面预览和原件下载。三条路径分别验收。
 
 - **保存。** [选择与拖放](../web/assets/controllers/attachment-picker.js)默认上传副本。显式引用或按住 Option / Alt 拖入时保留原件。Maestro 按上传 ID 读取，宿主通过 `POST /api/host/attachment-reference` 注册原件，读取时[重新核对](../src/kit/attachments/reference.ts)。
-- **跨设备。** [Queen 附件](../agent/brain/attachments.ts)按路径读取。只有核实同机且对端声明 `local-references` 后，才能经本机通道注册原件。配对链路使用 `references/<id>`，文件副本经 `/brain/files` 分块上传。[附件草稿](../web/assets/controllers/queen-attachments.js)按设备指纹隔离。
+- **跨设备。** [Queen 附件](../agent/brain/attachments.ts)按路径读取。只有核实同机且对端声明 `local-references` 后，才能经本机通道注册原件。配对链路使用 `references/<id>`，文件副本经 `/brain/files` 分块上传。[附件草稿](../web/assets/controllers/queen-attachments.js)按设备指纹和对话 ID 保存。主对话继续使用旧草稿键。
 - **解析。** `read_attachment` 在 Maestro 使用 `id`，在 Queen 使用 `path`。文本按 `offset` 续读，分页文档用 `page`。[压缩包](../src/kit/attachments/archive.ts)用 `entryStart` 列成员、`entry` 选成员，界面只下载压缩包原件。两端共用[格式识别](../src/kit/attachments/formats.ts)和[解析工作线程](../src/kit/attachments/parser.ts)。
 - **预览。** [PDF](../src/kit/attachments/pdf-page-worker.ts)按页渲染，[现代 Office](../src/kit/attachments/office.ts)、[旧版 Office](../src/kit/attachments/legacy-office.ts)和[图片转换](../src/kit/attachments/image-worker.ts)使用随包组件。HEIC、HEIF、AVIF 的[文件响应](../src/dashboard/file-response.ts)用 `raw=1&display=1` 返回转换图片，单独的 `raw=1` 或 `download=1` 保留原件。
 - **音视频。** [媒体脚本](../scripts/read-attachment.py)在执行端调用 Python 3.11、`ffmpeg` 和 `ffprobe`。`time` 以秒定位，`render` 抽帧。`transcribe` 另需 `pywhispercpp`、NumPy 和 `FORMICAND_WHISPER_MODEL` 指向的本地 Whisper GGML 模型。解释器默认 `python3`，可用 `FORMICAND_PYTHON` 指定。
@@ -374,7 +383,7 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 仅 Queen 的 [Markdown](../web/assets/markdown.js) 启用交互块。普通会话和普通 JSX 围栏仍展示代码。模型通过 [ui_reference](../agent/brain/ui-reference.ts) 按需读取用法。
 
 - `ui` 使用严格 JSON。[渐进解析](../web/assets/genui/spec.js)展示已完整的组件，围栏结束后才允许发送。[渲染](../web/assets/genui/render.js)负责变量、表达式和图表，新增组件写在[展示](../web/assets/genui/parts-display.js)或[控件](../web/assets/genui/parts-control.js)里。定稿、换主题和恢复历史时，[视图](../web/assets/ui/genui-blocks.js)保持区块身份与控件值。
-- `POST /brain/messages` 可随消息提交 [choice](../agent/brain/incoming.ts)。按原回复、区块和按钮组去重。排队中用 `pendingChoices` 同步，出队后随 `message.source.choice` 持久化。重连时先恢复已选记录，再对照队列。
+- `POST /brain/messages` 及对应的分话题接口可随消息提交 [choice](../agent/brain/incoming.ts)。按原回复、区块和按钮组去重。排队中用 `pendingChoices` 同步，出队后随 `message.source.choice` 持久化。重连时先恢复已选记录，再对照队列。
 - `queen-jsx` 仅作本地演算。[沙箱](../web/assets/genui/jsx-sandbox.js)在完整围栏可见时启动 [Worker](../web/assets/genui/jsx-worker.js)。解析和 QuickJS 执行都在 Worker 中，虚拟机不调用宿主。[页面](../web/assets/genui/jsx-dom.js)只创建允许的元素和属性，演示不能给 Queen 发消息。
 
 修改交互块时跑[组件测试](../test/genui.test.js)和[浏览器用例](../e2e/genui-interactive.spec.js)，覆盖流式定稿、联动、重连、键盘和隔离。

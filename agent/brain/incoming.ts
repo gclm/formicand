@@ -4,7 +4,7 @@ import type { MessageFile } from "./uploads.js";
 
 /** Client display metadata. Only the message text goes into the model's envelope. */
 const scalar = z.union([z.string().max(2048), z.number(), z.boolean()]);
-const choiceSchema = z
+export const choiceSchema = z
   .strictObject({
     turnId: z.uuid(),
     block: z.string().regex(/^[a-z0-9]{1,7}\.\d{1,5}$/),
@@ -34,8 +34,8 @@ export function parseChoice(value: unknown): MessageChoice {
 }
 
 /**
- * Where a message came from. The brain keeps one session for everyone, so
- * every message carries its source, and only the owner's are instructions.
+ * Each conversation receives the owner's messages and reports on its own jobs.
+ * Only the owner's messages are instructions.
  */
 export type MessageSource =
   | {

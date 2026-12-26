@@ -9,7 +9,7 @@ import {
 } from "../src/kit/computer/computer-requests.js";
 import { ComputerUse, type ComputerDriver } from "../src/kit/computer/computer-use.js";
 
-/** The brain is the one caller; window sessions are held in its name. */
+/** The original task name stays with the main conversation. */
 export const BRAIN_TASK = "brain";
 
 /** On Linux, computer-use-linux (agent-sh) from PATH operates the desktop session. */
@@ -61,15 +61,17 @@ export async function handleComputer(
   request: IncomingMessage,
   response: ServerResponse,
   readBody: () => Promise<Record<string, unknown>>,
-  reply: (status: number, body: unknown) => void
+  reply: (status: number, body: unknown) => void,
+  path = request.url ?? "",
+  task = BRAIN_TASK
 ): Promise<boolean> {
-  const match = COMPUTER_PATH.exec(request.url ?? "");
+  const match = COMPUTER_PATH.exec(path);
   if (!match) return false;
   // A bare /computer names no operation.
   const [, name = ""] = match;
   const signal = hangUp(response);
   if (request.method === "GET" && name === "")
-    reply(200, { session: computer.current(BRAIN_TASK), access: computer.access(BRAIN_TASK) });
+    reply(200, { session: computer.current(task), access: computer.access(task) });
   else if (request.method === "GET" && name === "status") {
     const status = await computer.status(signal);
     if (!signal.aborted) reply(200, status);
@@ -79,10 +81,10 @@ export async function handleComputer(
       reply(404, { error: "没有这个接口" });
       return true;
     }
-    const epoch = computer.requestEpoch(BRAIN_TASK);
+    const epoch = computer.requestEpoch(task);
     const body = await readBody();
     try {
-      reply(200, await runComputerOperation(computer, BRAIN_TASK, operation, body, signal, epoch));
+      reply(200, await runComputerOperation(computer, task, operation, body, signal, epoch));
     } catch (error) {
       const failure = computerFailure(error, operation);
       if (!failure) throw error;

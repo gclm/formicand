@@ -437,7 +437,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
       { type: "settled", at }
     ].map((event, index) => ({ ...event, id: "report", seq: reported + index + 1 }));
     await page.route(
-      "**/personal-agent/brain/history",
+      "**/personal-agent/conversations/main/brain/history",
       (route) => route.fulfill({ json: { events: [...kept, ...report] } }),
       { times: 1 }
     );
@@ -690,7 +690,8 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     // A modified drop never uploads to a Queen with no proof of co-location.
     const incoming = [];
     const track = (reference) => {
-      if (reference.url().includes("/personal-agent/brain/files?")) incoming.push(reference);
+      if (reference.url().includes("/personal-agent/conversations/main/brain/files?"))
+        incoming.push(reference);
     };
     page.on("request", track);
     // Give Chromium a real directory, including an inner file that must never be uploaded.
@@ -744,7 +745,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     await pendingFiles.locator("[data-pa-file-remove]").click();
     await input.fill("");
     // A failed item stays available for retry until removed.
-    await page.route("**/personal-agent/brain/files**", (route) =>
+    await page.route("**/personal-agent/conversations/main/brain/files**", (route) =>
       route.fulfill({
         status: 400,
         contentType: "application/json",
@@ -760,7 +761,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     await expect(page.locator("[data-pa-files] [data-upload-retry]")).toBeVisible();
     await page.locator("[data-pa-files] [data-upload-cancel]").click();
     await expect(page.locator("[data-pa-files]")).toBeHidden();
-    await page.unroute("**/personal-agent/brain/files**");
+    await page.unroute("**/personal-agent/conversations/main/brain/files**");
     // A file goes to the Agent in pieces as soon as it is picked, and the message names where it is kept.
     await page.locator("[data-pa-file-input]").setInputFiles({
       name: "notes.txt",
@@ -1271,16 +1272,17 @@ test("Queen drafts follow the paired device, including local originals and remot
       if (active === 1) status.agent = { ...status.agent, localReferences: false, host: "Office Server" };
       return status;
     });
-    await page.exposeFunction("__register", async (fingerprint, path) => {
+    await page.exposeFunction("__register", async (fingerprint, path, conversationId) => {
       registration.push(active);
-      return hosts[active].reference({ fingerprint, path });
+      return hosts[active].reference({ fingerprint, path, conversationId });
     });
     await page.addInitScript((directory) => {
       window.formicandDesktop = {
         personalAgent: {
           status: () => window.__queenTarget(),
           onPairing: () => () => {},
-          reference: (fingerprint, path) => window.__register(fingerprint, path)
+          reference: (fingerprint, path, conversationId) =>
+            window.__register(fingerprint, path, conversationId)
         },
         chooseAttachmentReferences: async () => [directory]
       };
@@ -1433,6 +1435,229 @@ test("Queen drafts follow the paired device, including local originals and remot
     for (const host of hosts) host.close();
     bridge?.close();
     for (const service of services) {
+      service.child.kill("SIGTERM");
+      await service.exited;
+    }
+    await provider.close();
+    await dashboard.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Queen topics switch independently while a reply, a draft and an upload are pending", async ({
+  page
+}) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(90000);
+  const root = await mkdtemp("/tmp/fpa-topics-");
+  const home = join(root, "home");
+  const dashboard = await startConfiguredDashboard();
+  const finish = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  const uploading = Promise.withResolvers();
+  const posting = Promise.withResolvers();
+  const accept = Promise.withResolvers();
+  const provider = await modelProtocolFixture("openai-completions", async (body) => {
+    if (JSON.stringify(body.messages.at(-1)).includes("分析这个月的销售情况")) await finish.promise;
+    return { text: "已经整理好下周的日程。" };
+  });
+  let host, bridge, service, nonce, peer, peerBridge;
+  try {
+    await writeFile(join(root, "tailscale"), '#!/bin/sh\necho \'{"BackendState":"NeedsLogin"}\'\n');
+    await chmod(join(root, "tailscale"), 0o755);
+    service = await startService({
+      ...process.env,
+      PATH: root + ":/usr/bin:/bin",
+      FORMICAND_AGENT_HOME: home,
+      FORMICAND_AGENT_SECRET_STORE: "file",
+      FORMICAND_AGENT_MODEL_CATALOG_URL: "",
+      FORMICAND_AGENT_LINK_PORT: "0",
+      FORMICAND_AGENT_RELEASES_URL: "http://127.0.0.1:1"
+    });
+    await control(home, "/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: provider.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-agent"
+    });
+    host = createPersonalAgentHost({
+      userData: join(root, "desktop"),
+      appRoot: process.cwd(),
+      storage,
+      hostname: () => "Test desktop",
+      agentHome: home
+    });
+    await waitFor(async () => (await host.local()).running);
+    await host.pairLocal();
+    bridge = await hostServer(host, () => nonce);
+    await page.context().grantPermissions(["local-network-access"]);
+    await page.route("**/personal-agent/**", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/brain/files") && url.searchParams.get("name") === "notes.txt") {
+        uploading.resolve();
+        await delayed.promise;
+      }
+      if (
+        url.pathname.endsWith("/brain/messages") &&
+        route.request().postDataJSON().text === "确认参会名单"
+      ) {
+        posting.resolve();
+        await accept.promise;
+      }
+      return route.continue({ url: "http://127.0.0.1:" + bridge.port + url.pathname + url.search });
+    });
+    await page.exposeFunction("__queenTarget", () => host.status());
+    await page.addInitScript(() => {
+      window.formicandDesktop = {
+        personalAgent: { status: () => window.__queenTarget(), onPairing: () => () => {} }
+      };
+    });
+    const sidebar = page.locator("#personal-agent-sidebar");
+    const main = sidebar.locator('[data-pa-topic="main"]');
+    const topic = sidebar.locator('[data-pa-topic]:not([data-pa-topic="main"])');
+    const input = page.locator("#personal-agent-input");
+    const files = page.locator("[data-pa-files]");
+    const list = page.locator("#personal-agent-conversation");
+    const stop = page.locator("[data-pa-stop]");
+    const send = page.locator("[data-pa-send]");
+    async function open() {
+      await page.goto(dashboard.base);
+      nonce = await page.evaluate(() => window.formicandDesktop.transportNonce);
+      await sidebar.locator(".pa-heading").click();
+      await expect(main).toBeVisible();
+    }
+    await open();
+    await input.fill("分析这个月的销售情况");
+    await send.click();
+    await expect(stop).toBeVisible();
+    await input.fill("主对话的草稿");
+    await main.locator('[data-pa-topic-action="create"]').click();
+    await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
+    await expect(input).toHaveValue("");
+    await expect(list).not.toContainText("销售情况");
+    await expect(main.locator("formicand-spinner")).toBeVisible();
+    await input.fill("整理下周日程");
+    await send.click();
+    await expect(list).toContainText("已经整理好下周的日程。");
+    await expect(topic).toContainText("整理下周日程");
+    await expect(stop).toBeHidden();
+    await topic.hover();
+    await topic.locator('[data-pa-topic-action="rename"]').click();
+    await page.locator('input[name="title"]:visible').fill("下周日程");
+    await page.locator('[role="dialog"]:visible [type=submit]').click();
+    await expect(topic.locator(".pa-topic-select")).toHaveText("下周日程");
+    // Open the same Queen from another desktop window without changing the first selection.
+    peer = await page.context().newPage();
+    let peerNonce;
+    peerBridge = await hostServer(host, () => peerNonce);
+    await peer.route("**/personal-agent/**", (route) => {
+      const url = new URL(route.request().url());
+      return route.continue({ url: "http://127.0.0.1:" + peerBridge.port + url.pathname + url.search });
+    });
+    await peer.exposeFunction("__queenTarget", () => host.status());
+    await peer.addInitScript(() => {
+      window.formicandDesktop = {
+        personalAgent: { status: () => window.__queenTarget(), onPairing: () => () => {} }
+      };
+    });
+    await peer.goto(dashboard.base);
+    peerNonce = await peer.evaluate(() => window.formicandDesktop.transportNonce);
+    await peer.locator("#personal-agent-sidebar .pa-heading").click();
+    const peerList = peer.locator("#personal-agent-conversation");
+    await expect(peerList).toContainText("分析这个月的销售情况");
+    await expect(peerList).not.toContainText("下周的日程");
+    await expect(
+      peer.locator('#personal-agent-sidebar [data-pa-topic="main"] .pa-topic-select')
+    ).toHaveAttribute("aria-current", "page");
+    await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
+    await expect(list).toContainText("已经整理好下周的日程。");
+    await peer.close();
+    peer = undefined;
+    await input.fill("日程的草稿");
+    await page.locator("[data-pa-file-input]").setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.alloc(1024 * 1024 + 2, 65)
+    });
+    await uploading.promise;
+    await main.locator(".pa-topic-select").click();
+    await expect(input).toHaveValue("主对话的草稿");
+    await expect(list).toContainText("销售情况");
+    await expect(list).not.toContainText("下周的日程");
+    delayed.resolve();
+    await expect(files).toBeHidden();
+    await input.fill("");
+    await stop.click();
+    await expect(stop).toBeHidden();
+    finish.resolve();
+    await topic.locator(".pa-topic-select").click();
+    await expect(input).toHaveValue("日程的草稿");
+    await expect(files).toContainText("已上传副本");
+    await expect(list).toContainText("已经整理好下周的日程。");
+    await open();
+    await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
+    await expect(files).toContainText("notes.txt");
+    await expect(input).toHaveValue("日程的草稿");
+    await page.setViewportSize({ width: 850, height: 740 });
+    await page.locator(".pa-topic-trigger").click();
+    await expect(page.locator("#queen-pane-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator("#queen-pane")).not.toBeInViewport();
+    await page.locator('#pa-topic-menu [data-pa-topic="main"] .pa-topic-select').click();
+    await expect(list).toContainText("销售情况");
+    await expect(files).toBeHidden();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await topic.hover();
+    await topic.locator('[data-pa-topic-action="archive"]').click();
+    await expect(topic).toHaveCount(0);
+    const archive = sidebar.locator("[data-pa-topic-archived]");
+    await archive.click();
+    await topic.locator(".pa-topic-select").click();
+    await expect(list).toContainText("已经整理好下周的日程。");
+    await archive.click();
+    await expect(archive).toHaveAttribute("aria-expanded", "false");
+    await expect(topic).toHaveCount(0);
+    await archive.click();
+    await topic.hover();
+    await topic.locator('[data-pa-topic-action="restore"]').click();
+    await expect(sidebar.locator("[data-pa-topic-archived]")).toHaveCount(0);
+    await topic.locator(".pa-topic-select").click();
+    await expect(list).toContainText("已经整理好下周的日程。");
+    await expect(list).not.toContainText("销售情况");
+    // The previous draft's receipt may arrive after a different input has focus.
+    await files.locator("[data-pa-file-remove]").click();
+    await input.fill("确认参会名单");
+    await send.click();
+    await posting.promise;
+    await main.locator(".pa-topic-select").click();
+    await input.fill("这条草稿必须保留");
+    const receipt = page.waitForResponse((r) => r.url().endsWith("/brain/messages"));
+    accept.resolve();
+    await receipt;
+    await expect(input).toHaveValue("这条草稿必须保留");
+    await topic.locator(".pa-topic-select").click();
+    await expect(input).toHaveValue("");
+    await expect(list).toContainText("确认参会名单");
+    await main.locator(".pa-topic-select").click();
+    await expect(input).toHaveValue("这条草稿必须保留");
+    // New topics are appended. The selected one must still be visible below a long list.
+    await Promise.all(
+      Array.from({ length: 10 }, (_, i) => control(home, "/conversations", "POST", { title: "日程 " + i }))
+    );
+    await expect(topic).toHaveCount(11);
+    await main.locator('[data-pa-topic-action="create"]').click();
+    await expect(topic).toHaveCount(12);
+    const last = topic.last().locator(".pa-topic-select");
+    await expect(last).toHaveAttribute("aria-current", "page");
+    await expect(last).toBeInViewport();
+  } finally {
+    accept.resolve();
+    await peer?.close();
+    peerBridge?.close();
+    delayed.resolve();
+    finish.resolve();
+    host?.close();
+    bridge?.close();
+    if (service) {
       service.child.kill("SIGTERM");
       await service.exited;
     }

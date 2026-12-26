@@ -1,5 +1,10 @@
 // The personal Agent's sidebar group, conversation, pairing dialog and settings page.
 export default {
+  主对话: "Main conversation",
+  新建对话: "New conversation",
+  切换对话: "Switch conversation",
+  对话无法恢复: "Conversation could not be restored",
+  "对话已切换，请重新选择": "The conversation changed. Select it again.",
   个性化: "Personalize",
   头像: "Avatar",
   设备: "Devices",

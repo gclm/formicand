@@ -18,6 +18,7 @@ import { COMPUTER_TOOLS, registerComputer } from "./computer.js";
 import { brainToolRefusal } from "./guard.js";
 import {
   BRAIN_CONNECTION,
+  BRAIN_CONVERSATION_ENV,
   BRAIN_HOME_ENV,
   BRAIN_MODEL_ENV,
   brainPaths,
@@ -73,20 +74,22 @@ const HANDOFF_INTRO =
  * the Agent's own data, web search, its memory, the skills and MCP servers
  * the owner approved and the tools that propose more, the desktop's windows
  * and the owner's browser, and replaces Pi's
- * compaction with the kit's handoff windows, so the one long session never
+ * compaction with the kit's handoff windows, so each long session never
  * runs out of room. Pi loads it only
  * because the service names it on the command line.
  */
 export default async function brainExtension(pi: ExtensionAPI) {
   const saved = process.env[BRAIN_MODEL_ENV];
   const home = process.env[BRAIN_HOME_ENV];
-  if (!saved || !home) throw new Error("personal Agent 的大脑只能由它的服务启动");
+  const conversationId = process.env[BRAIN_CONVERSATION_ENV];
+  if (!saved || !home || !conversationId) throw new Error("personal Agent 的大脑只能由它的服务启动");
   const { key: apiKey, mcpSecrets, search } = takeCredentials();
   // Commands the brain runs inherit this environment: nothing points them at the data home.
   delete process.env[BRAIN_MODEL_ENV];
   delete process.env[BRAIN_HOME_ENV];
+  delete process.env[BRAIN_CONVERSATION_ENV];
   delete process.env.FORMICAND_AGENT_HOME;
-  const { work } = brainPaths(home);
+  const { work } = brainPaths(home, conversationId);
   const settings = JSON.parse(saved) as BrainModel;
   process.title = "Formicand Agent Brain";
   const model = createFormicandModel({
@@ -113,14 +116,14 @@ export default async function brainExtension(pi: ExtensionAPI) {
   registerMemoryTool(pi, memories);
   // Its own session only: the way back to results cleared or archived and to windows left behind.
   registerHistoryTools(pi);
-  registerAttachmentTool(pi, home, settings.images);
+  registerAttachmentTool(pi, home, settings.images, conversationId);
   registerFileSearch(pi, work);
   const skills = await brainSkills(home);
   registerSkillTool(pi, skills);
   registerUiReference(pi);
-  registerSetupTools(pi, home, work);
-  registerNodeTools(pi, home);
-  registerComputer(pi, home, work);
+  registerSetupTools(pi, home, work, conversationId);
+  registerNodeTools(pi, home, conversationId);
+  registerComputer(pi, home, work, conversationId);
   const browser = registerIsolatedBrowser(pi, work, settings.images);
   pi.on("session_shutdown", () => browser.dispose());
   for (const problem of await registerBrainMcp(pi, home, mcpSecrets))

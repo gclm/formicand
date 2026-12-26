@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import fs, { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { syncBuiltinESMExports } from "node:module";
+import { createServer, get } from "node:http";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import {
+  AgentNotRunningError,
+  AgentTransitionError,
   controlAddress,
   controlEvents,
   controlProof,
@@ -15,8 +17,10 @@ import {
   UnprovenAgentError
 } from "../dist/src/kit/link/local.js";
 import { AgentAlreadyRunningError, closeControl, listenControl } from "../dist/agent/control.js";
-import { runningService } from "../dist/agent/commands/run.js";
-import { NotAnsweringError } from "../dist/src/kit/install/service-commands.js";
+import { serviceUnavailable } from "../dist/agent/service-routes.js";
+import { CommandContext } from "../dist/agent/commands/context.js";
+import { runningService, serviceCommand, serviceToReplace } from "../dist/agent/commands/run.js";
+import { NotAnsweringError, settled } from "../dist/src/kit/install/service-commands.js";
 
 /**
  * On Windows the channel is a named pipe that any user of the machine may
@@ -95,6 +99,183 @@ test("a program that took the channel first is sent nothing but the question it 
         NotAnsweringError
       );
     });
+});
+
+test("Queen waits for a proven service in transition without treating it as absent or replacing it early", async (t) => {
+  const address = await channel(t);
+  let replies = [503, { pid: 101 }, 503, 503, { pid: 102 }];
+  const server = await listenControl(address, (_request, response) => {
+    const next = replies.shift();
+    if (typeof next === "number") response.writeHead(next).end('{"error":"probe failed"}');
+    else response.end(JSON.stringify(next));
+  });
+  t.after(() => closeControl(server, address));
+  const ctx = {
+    address,
+    print() {},
+    request: (path) => {
+      if (!replies.length) return Promise.reject(new AgentNotRunningError());
+      return controlRequest(address, path);
+    }
+  };
+  const stopped = [];
+  const manager = { kind: "app", restart: async (pid) => stopped.push(pid) };
+  await serviceCommand(ctx, manager, "restart", []);
+  assert.deepEqual(stopped, [101]);
+  assert.deepEqual(replies, []);
+  replies = [503, { pid: 102 }];
+  const known = await serviceToReplace(ctx, () => assert.fail("a starting service can prove its identity"));
+  assert.equal(known.pid, 102);
+  replies = [503];
+  assert.equal(await settled((deadline) => runningService(ctx, deadline), false), true);
+  replies = [503];
+  await assert.rejects(runningService(ctx, Date.now()), NotAnsweringError);
+  replies = [500];
+  await assert.rejects(runningService(ctx), /500.*probe failed/);
+  replies = [503];
+  await assert.rejects(controlRequest(address, "/brain/messages", "POST", { text: "once" }), /503/);
+});
+
+test("a Queen that keeps answering 503 cannot extend the command's startup or shutdown deadline", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  let stopped = false;
+  const ctx = {
+    address: {},
+    request: async () => {
+      if (stopped) throw new AgentNotRunningError();
+      t.mock.timers.tick(60_001);
+      throw new AgentTransitionError();
+    },
+    print() {}
+  };
+  for (const up of [true, false])
+    assert.equal(await settled((deadline) => runningService(ctx, deadline), up), false);
+  await assert.rejects(
+    serviceToReplace(ctx, () => assert.fail("the service is still restoring")),
+    /超时/
+  );
+  const disconnected = {
+    request: async () => {
+      t.mock.timers.tick(60_001);
+      throw Object.assign(new Error("lost connection"), { code: "ECONNRESET" });
+    }
+  };
+  await assert.rejects(
+    serviceToReplace(disconnected, () => assert.fail("a read timeout cannot force an upgrade")),
+    /超时/
+  );
+  const manager = {
+    kind: "service",
+    stop: async (pid) => {
+      assert.equal(pid, undefined);
+      stopped = true;
+    }
+  };
+  await serviceCommand(ctx, manager, "stop", []);
+  assert.equal(stopped, true);
+});
+
+test("setup waits for the replacement before reading settings and reports a failed start", async (t) => {
+  // Run the command without registering a real login service.
+  const installer = `
+    export const toInstall = async () => true;
+    export const versionToInstall = async () => {};
+    export const installOf = () => { throw new Error("unexpected stop"); };
+    export const installHere = async () => ({ command: "queen", service: true });
+  `;
+  const hook = registerHooks({
+    resolve(name, context, next) {
+      if (context.parentURL?.endsWith("/agent/commands/setup.js") && name.endsWith("/kit/install/setup.js"))
+        return { shortCircuit: true, url: "data:text/javascript," + encodeURIComponent(installer) };
+      return next(name, context);
+    }
+  });
+  const { setupCommand } = await import("../dist/agent/commands/setup.js").finally(() => hook.deregister());
+  const { key } = await channel(t);
+  const ctx = new CommandContext(dirname(key));
+  ctx.interactive = false;
+  const pids = [51, 51, 52];
+  const reads = [];
+  ctx.request = async () => ({ pid: pids.shift() });
+  ctx.settings = async (path) => {
+    assert.equal(pids.length, 0);
+    reads.push(path);
+    return { model: {} };
+  };
+  await setupCommand(ctx, ctx.home, []);
+  assert.deepEqual(reads, ["/model"]);
+  t.mock.timers.enable({ apis: ["Date"] });
+  let before = true;
+  ctx.request = async () => {
+    if (before) {
+      before = false;
+      return { pid: 52 };
+    }
+    t.mock.timers.tick(60_001);
+    throw new AgentTransitionError();
+  };
+  await assert.rejects(setupCommand(ctx, ctx.home, []), /装好.*queen logs.*queen setup/);
+  assert.deepEqual(reads, ["/model"]);
+});
+
+test("native menus can read a transition response without a chunked HTTP decoder", async (t) => {
+  const { path } = await channel(t);
+  const server = await listenControl({ path }, (_request, response) => serviceUnavailable(response));
+  t.after(() => closeControl(server, { path }));
+  const response = await new Promise((resolve, reject) =>
+    get({ socketPath: path, path: "/status" }, resolve).on("error", reject)
+  );
+  let bytes = 0;
+  for await (const chunk of response) bytes += chunk.length;
+  assert.equal(response.statusCode, 503);
+  assert.equal(response.headers["transfer-encoding"], undefined);
+  assert.equal(response.headers.connection, "close");
+  assert.ok(bytes > 0);
+  assert.equal(Number(response.headers["content-length"]), bytes);
+});
+
+test("setup and doctor wait to read Queen settings without replaying writes or opening offline files", async (t) => {
+  const { key } = await channel(t);
+  const ctx = new CommandContext(dirname(key));
+  const seen = [];
+  const server = await listenControl(ctx.address, (request, response) => {
+    const id = request.method + " " + request.url;
+    const first = !seen.includes(id);
+    seen.push(id);
+    if (first) return serviceUnavailable(response);
+    response.end(JSON.stringify({ fromService: request.url }));
+  });
+  try {
+    assert.deepEqual(await Promise.all([ctx.settings("/model"), ctx.settings("/search")]), [
+      { fromService: "/model" },
+      { fromService: "/search" }
+    ]);
+    await assert.rejects(ctx.settings("/profile", "PUT", { instructions: "once" }), AgentTransitionError);
+    assert.deepEqual(seen.sort(), ["GET /model", "GET /model", "GET /search", "GET /search", "PUT /profile"]);
+  } finally {
+    ctx.close();
+    await closeControl(server, ctx.address);
+  }
+});
+
+test("status and settings reads prove a new connection if Queen disconnects after the proof", async (t) => {
+  const address = await channel(t);
+  await writeFile(address.key, "ours");
+  let proofs = 0;
+  const { sent } = await impostor(t, address, (request, response) => {
+    if (request.url === "/status") return response.end('{"pid":103}');
+    if (request.url === "/model") return response.end('{"model":null}');
+    if (++proofs % 2 === 1) response.setHeader("connection", "close");
+    response.end(controlProof("ours", request.url.split("=").at(-1)));
+  });
+  const ctx = new CommandContext(dirname(address.key));
+  ctx.address = address;
+  assert.equal(await settled((deadline) => runningService(ctx, deadline), true), true);
+  assert.deepEqual(await ctx.settings("/model"), { model: null });
+  assert.deepEqual(
+    sent.map((line) => line.split(/[? ]/)[1]),
+    ["/proof", "/proof", "/status", "/proof", "/proof", "/model"]
+  );
 });
 
 test("what follows the proof goes over the connection that gave it, or not at all", async (t) => {

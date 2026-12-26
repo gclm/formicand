@@ -122,6 +122,149 @@ html[data-theme]
 .pa-rail-state {
   display: none;
 }
+
+/* The visible list already shows selection and per-conversation activity. */
+@media (min-width: 1024px) {
+  html[data-theme]
+    body:not(.sidebar-collapsed)
+    .pa-group:has(.pa-topics)
+    .project-heading:has(.pa-heading[aria-current]) {
+    background-color: transparent;
+    box-shadow: none;
+  }
+  body:not(.sidebar-collapsed) .pa-group:has(.pa-topics) .pa-heading .pa-activity {
+    display: none;
+  }
+}
+/* The main conversation stays first. Long lists scroll without displacing the project list. */
+.pa-topics {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  max-height: min(30vh, 290px);
+  padding: 2px 2px 3px 22px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.pa-topic-row,
+.pa-topic-archived,
+.pa-topic-select,
+.pa-topic-action,
+.pa-topic-trigger {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-2);
+  font: var(--ui-type-control) var(--ui-font);
+  text-align: left;
+}
+.pa-topic-row {
+  gap: 1px;
+  padding: 0 4px 0 0;
+}
+.pa-topic-select {
+  flex: 1 1 auto;
+  min-height: 31px;
+  padding: 0 3px 0 10px;
+}
+.pa-topic-select > span:first-child,
+.pa-topic-trigger > span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pa-topic-action {
+  flex: 0 0 24px;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+}
+.pa-topic-action .ui-icon,
+.pa-topic-archived .ui-icon,
+.pa-topic-trigger .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.pa-topic-mark {
+  width: 7px;
+  height: 7px;
+  background-color: var(--color-warn);
+  border-radius: 50%;
+}
+.pa-topic-archived {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: var(--ui-type-caption);
+  color: var(--color-text-3);
+}
+.pa-topic-row:hover,
+.pa-topic-action:hover,
+.pa-topic-trigger:hover,
+.pa-topic-archived:hover {
+  background-color: var(--hover-fill);
+  color: var(--color-text);
+}
+.pa-topic-row:has([aria-current]) {
+  background-color: var(--selected-fill);
+  box-shadow:
+    inset 0 0 0 1px var(--selected-edge),
+    var(--selected-shadow);
+}
+.pa-topic-select[aria-current] {
+  color: var(--color-text);
+  font-weight: var(--ui-weight-medium);
+}
+@media (hover: hover) {
+  .pa-topic-row:not(:hover, :focus-within) .pa-topic-action:not([data-pa-topic-action="create"]) {
+    opacity: 0;
+  }
+}
+.pa-topic-trigger,
+.pa-topic-menu[hidden] {
+  display: none;
+}
+.pa-topic-trigger {
+  padding: 4px 7px;
+  max-width: min(32vw, 245px);
+  -webkit-app-region: no-drag;
+}
+.pa-topic-menu:not([hidden]) {
+  position: fixed;
+  z-index: 1001;
+  width: min(310px, 100vw - 16px);
+  border-radius: 14px;
+  background: var(--popover-fill);
+  box-shadow: var(--popover-shadow);
+  border: 1px solid var(--popover-edge);
+  -webkit-app-region: no-drag;
+}
+.pa-topic-menu .pa-topics {
+  max-height: min(60vh, 480px);
+  padding: 7px;
+}
+body.sidebar-collapsed .pa-sidebar .pa-topics {
+  display: none;
+}
+body.sidebar-collapsed .pa-topic-trigger:not([hidden]) {
+  display: flex;
+}
+@media (max-width: 1023px) {
+  .pa-sidebar .pa-topics {
+    display: none;
+  }
+  .pa-topic-trigger:not([hidden]) {
+    display: flex;
+  }
+}
 /* The icon rail (640-1023) has room for the avatar alone, as the collapsed one does. */
 @media (min-width: 640px) and (max-width: 1023px) {
   html[data-theme] body:not(.sidebar-collapsed) .pa-group :is(.pa-badge, .pa-activity) {

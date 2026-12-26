@@ -352,9 +352,10 @@ contextBridge.exposeInMainWorld("formicandDesktop", {
     identity: () => ipcRenderer.invoke("formicand:personal-agent", "identity"),
     pair: (code) => ipcRenderer.invoke("formicand:personal-agent", "pair", code),
     local: () => ipcRenderer.invoke("formicand:personal-agent", "local"),
-    reference: (fingerprint, path) =>
+    reference: (fingerprint, path, conversationId) =>
       ipcRenderer.invoke("formicand:personal-agent", "reference", {
         fingerprint,
+        ...(conversationId === undefined ? {} : { conversationId }),
         path: selectedOriginal(path)
       }),
     pairLocal: () => ipcRenderer.invoke("formicand:personal-agent", "pair-local"),

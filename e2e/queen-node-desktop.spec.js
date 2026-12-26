@@ -1,12 +1,14 @@
 import { test, expect } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { controlAddress, controlRequest } from "../dist/src/kit/link/local.js";
 import { availableLocalHttpPort } from "../dist/src/platform/local-http-port.js";
 import { stopNativeBackend } from "../test/native-backend-fixture.mjs";
-import { launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
+import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
+import { dashboardWindow, launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
 
 /** What Queen's own tools get from her local channel. */
 function nodes(home) {
@@ -188,5 +190,75 @@ test("one desktop app works in another that joined the same Queen, also once she
   } finally {
     for (const app of apps) await quitDesktop(app);
     await queen.stop();
+  }
+});
+
+test("Queen keeps a local reference and a draft in their own topic across desktop restarts", async () => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(120000);
+  const queen = await startQueen();
+  const model = await modelProtocolFixture("openai-completions", () => ({ text: "已经收到。" }));
+  const note = join(queen.root, "meeting.txt");
+  let native;
+  async function open(page) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const sidebar = page.locator("#personal-agent-sidebar");
+    await expect(sidebar.locator(".pa-heading")).toBeVisible({ timeout: 30000 });
+    if (!(await page.locator("#personal-agent-pane").isVisible()))
+      await sidebar.locator(".pa-heading").click();
+    const main = sidebar.locator('[data-pa-topic="main"]');
+    await expect(main).toBeVisible({ timeout: 30000 });
+    return {
+      main,
+      topic: sidebar.locator('[data-pa-topic]:not([data-pa-topic="main"]) .pa-topic-select'),
+      input: page.locator("#personal-agent-input"),
+      files: page.locator("[data-pa-files]")
+    };
+  }
+  async function checkReference(page, { input, files }) {
+    await expect(input).toHaveValue("准备下周例会");
+    await expect(files).toContainText("本机引用");
+    await files.locator("[data-queen-preview]").click();
+    await expect(page.locator(".att-modal")).toContainText("notes for next week");
+    await page.keyboard.press("Escape");
+  }
+  try {
+    await writeFile(note, "notes for next week");
+    await controlRequest(controlAddress(queen.home), "/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: model.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-fixture"
+    });
+    native = await queen.launch("one");
+    const page = await appPage(native);
+    await addProject(page, "对话测试", join(queen.root, "project"));
+    await page.evaluate(() => window.formicandDesktop.personalAgent.pairLocal());
+    const first = await open(page);
+    await first.main.locator('[data-pa-topic-action="create"]').click();
+    await expect(first.topic).toHaveAttribute("aria-current", "page");
+    await first.input.fill("准备下周例会");
+    // Replace only the OS file picker. The preload, host, paired route and file preview all run.
+    await native.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, note);
+    await page.locator("[data-pa-attach]").click();
+    await page.locator('#personal-agent-pane [data-att-pick="file"]').click();
+    await checkReference(page, first);
+    await first.main.locator(".pa-topic-select").click();
+    await expect(first.files).toBeHidden();
+    await expect(first.input).toHaveValue("");
+    await quitDesktop(native);
+
+    native = await queen.launch("one");
+    const reopened = await dashboardWindow(native);
+    const second = await open(reopened);
+    await expect(second.files).toBeHidden();
+    await second.topic.click();
+    await checkReference(reopened, second);
+  } finally {
+    await quitDesktop(native);
+    await queen.stop();
+    await model.close();
   }
 });

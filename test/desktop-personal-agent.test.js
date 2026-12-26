@@ -411,6 +411,42 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     );
     assert.equal(preview.status, 200);
     assert.equal((await preview.json()).text, "new text");
+    const created = await desktop.forward(...page("/conversations", { method: "POST", body: "{}" }));
+    assert.equal(created.status, 200);
+    const {
+      conversation: { id: conversationId }
+    } = await created.json();
+    const topic = "/conversations/" + conversationId;
+    const local = { fingerprint: result.fingerprint, path: note, conversationId };
+    await assert.rejects(desktop.reference({ ...local, conversationId: "../../devices" }), /对话标识/);
+    // A topic with no Pi process yet has no work folder. The main topic's files stay private.
+    const primary = join(home, "brain", "work");
+    await mkdir(primary, { recursive: true });
+    const other = join(primary, "main.txt");
+    await writeFile(other, "only in main");
+    await assert.rejects(
+      desktop.reference({ ...local, path: other }),
+      /^Error: 仅可引用 Queen 工作目录或本机选定的文件$/
+    );
+    const scoped = await desktop.reference(local);
+    const readFileAt = (prefix, ref) =>
+      desktop.forward(...page(prefix + "/brain/preview?" + new URLSearchParams({ path: ref.path })));
+    const namedMain = await desktop.reference({ ...local, path: other, conversationId: "main" });
+    assert.equal((await (await readFileAt("", namedMain)).json()).text, "only in main");
+    assert.equal((await readFileAt(topic, namedMain)).status, 400);
+    assert.equal((await (await readFileAt(topic, scoped)).json()).text, "new text");
+    assert.equal((await readFileAt(topic, original)).status, 400);
+    assert.equal((await readFileAt("", scoped)).status, 400);
+    for (const [method, path] of [
+      ["GET", "/computer"],
+      ["POST", "/jobs"],
+      ["POST", "/brain/local-reference"],
+      ["POST", "/pairing"],
+      ["PUT", "/profile"]
+    ]) {
+      const denied = await desktop.forward(...page(topic + path, { method }));
+      assert.equal(denied.status, 404);
+    }
     for (const endpoint of ["/brain/paths?q=missing%2F", "/brain/preview?path=work%2Fmissing.md"]) {
       const absent = await desktop.forward(...page(endpoint));
       assert.equal(absent.status, 400);
@@ -493,6 +529,7 @@ test(
     const server = createServer((incoming, response) => {
       const answer = answers[incoming.url];
       if (answer === "hang") return;
+      if (answer === "starting") return response.writeHead(503).end('{"error":"not ready"}');
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer));
     });
     await new Promise((done) => server.listen(join(home, "agent.sock"), done));
@@ -510,6 +547,8 @@ test(
       port: 9
     };
     try {
+      answers = { "/status": "starting" };
+      assert.deepEqual(await desktop.local(), { running: false });
       // An Agent too old to add this device is left to the pairing code.
       answers = { "/status": status };
       assert.deepEqual(await desktop.local(), { running: false });

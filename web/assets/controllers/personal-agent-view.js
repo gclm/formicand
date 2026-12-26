@@ -1,3 +1,4 @@
+import { createQueenConversations } from "./queen-conversations.js";
 import { installQueenHostMenu, installQueenShortcuts, queenWelcome } from "./personal-agent-welcome.js";
 import { queenAuthor } from "../ui/reply-author.js";
 import { icon } from "../ui/icons.js";
@@ -328,7 +329,7 @@ export function createTurnView({ isHistoryOpen, isActivityOpen, isErrorOpen, can
 }
 
 /**
- * The personal Agent in the work sidebar and its one conversation in the
+ * The personal Agent in the work sidebar and its selected conversation in the
  * main column. Both follow the brain's event stream while paired; the kept
  * history fills in what came before.
  */
@@ -430,6 +431,15 @@ export function createPersonalAgentView({
   });
 
   const paired = () => Boolean(status?.agent);
+  const topics = createQueenConversations({
+    sidebar,
+    topbar,
+    client,
+    onSelect: selectTopic,
+    paint: renderSidebar,
+    showToast
+  });
+  const busy = () => Boolean(brain?.busy || brain?.queued || topics.busy());
 
   /* ---------------------------------------------------------------- sidebar */
 
@@ -447,11 +457,11 @@ export function createPersonalAgentView({
     const agent = status.agent;
     const online = agent.connected && !offline;
     const asking = side.asking();
-    const pending = proposals.size + asking;
-    const waiting = asking ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
+    const pending = proposals.size + asking + topics.pending();
+    const waiting = asking || topics.pending() ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
     reconcileMarkup(
       sidebar,
-      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${brain?.busy || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${pending ? `<span class="pa-badge">${esc(waiting)}</span>` : ""}${brain?.busy ? `<formicand-spinner class="pa-activity" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>` : ""}</button><button class="project-settings" type="button" data-pa-settings aria-label="Queen 设置" title="Queen 设置">${icon("settings")}</button></div></section>`
+      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${busy() || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${pending ? `<span class="pa-badge">${esc(waiting)}</span>` : ""}${busy() ? `<formicand-spinner class="pa-activity ui-spinner" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>` : ""}</button><button class="project-settings" type="button" data-pa-settings aria-label="Queen 设置" title="Queen 设置">${icon("settings")}</button></div>${topics.markup(opened)}</section>`
     );
   }
 
@@ -472,20 +482,14 @@ export function createPersonalAgentView({
     if (revision !== refreshRevision) return;
     const switched = status?.agent?.fingerprint !== next.agent?.fingerprint;
     if (switched) {
-      pairing++;
-      sending = false;
-      stopping = false;
       profile = null;
-      historyOpen.clear();
-      activityOpen.clear();
-      errorOpen.clear();
       dismissedUpdate = null;
+      topics.reset();
       forgetConversation();
-      list.replaceChildren();
     }
     status = next;
     client.bindAgent?.(status.agent?.fingerprint);
-    extras?.select(status.agent);
+    extras?.select(status.agent, topics.selected());
     if (!paired() && opened) close();
     if (paired() && !following && !document.hidden) void follow();
     renderSidebar();
@@ -531,6 +535,8 @@ export function createPersonalAgentView({
       markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>Queen 需要升级</strong><small>${esc(update && !update.automatic && update.reason ? ui`它不能自己升级：${update.reason}` : ui`它的版本 ${agentStatus?.version ?? ""} 比这台电脑上的 Formicand 旧`)}</small></span>${canUpgrade(update) ? upgradeButton() : ui`<button type="button" class="app-button is-secondary" data-pa-settings-open>查看</button>`}`;
     else if (brain?.state === "unconfigured")
       markup = ui`${icon("plug")}<span class="pa-banner-copy"><strong>Queen 还没有设置模型</strong></span><button type="button" class="app-button is-secondary" data-pa-model>去设置</button>`;
+    else if (brain?.state === "stopped" && brain.problem)
+      markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>对话无法恢复</strong><small>${esc(brain.problem)}</small></span>`;
     else if (brain?.state === "restarting")
       markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>大脑正在重启</strong>${brain.problem ? `<small>${esc(brain.problem)}</small>` : ""}</span>`;
     else if (asksToUpgrade(update) && dismissedUpdate !== target) {
@@ -573,7 +579,7 @@ export function createPersonalAgentView({
    */
   async function upgrade({ confirmed = false } = {}) {
     if (upgrading) return;
-    if (brain?.busy && !confirmed && !confirmingUpgrade) {
+    if (busy() && !confirmed && !confirmingUpgrade) {
       confirmingUpgrade = true;
       paintBanner();
       return;
@@ -662,11 +668,12 @@ export function createPersonalAgentView({
     if (retry) {
       if (retry.disabled) return;
       retry.disabled = true;
+      const target = pairing;
       const id = retry.closest(".request-error").dataset.viewKey.split(":")[1];
       try {
         await client.request("/brain/retry", { method: "POST", body: { id } });
       } catch (error) {
-        showToast(error.message);
+        if (target === pairing) showToast(error.message);
       } finally {
         if (retry.isConnected) retry.disabled = false;
       }
@@ -722,6 +729,7 @@ export function createPersonalAgentView({
   proposalsTray.addEventListener("submit", (event) => event.preventDefault());
 
   async function answer(card, approve) {
+    const target = pairing;
     const id = card.dataset.paProposal;
     const proposal = proposals.get(id);
     if (!proposal || answering.get(id)?.busy) return;
@@ -741,9 +749,11 @@ export function createPersonalAgentView({
         method: "POST",
         body: approve ? { approve, ...(secrets.values ? { secrets: secrets.values } : {}) } : { approve }
       });
+      if (target !== pairing) return;
       answering.delete(id);
       proposals.delete(id);
     } catch (failure) {
+      if (target !== pairing) return;
       answering.set(id, { error: failure.message });
     }
     paintProposals();
@@ -772,9 +782,11 @@ export function createPersonalAgentView({
       sending ||
       uploading ||
       !agentStatus ||
+      !brain ||
+      (brain.state === "stopped" && Boolean(brain.problem)) ||
       Boolean(offline) ||
       Boolean(mismatch) ||
-      brain?.state === "unconfigured";
+      brain.state === "unconfigured";
     sendButton.title = sending ? ui("正在发送…") : uploading ? ui("文件还在上传") : ui("发送（Enter）");
   }
   input.addEventListener("input", paintComposer);
@@ -793,13 +805,26 @@ export function createPersonalAgentView({
     void send();
   });
   function stop() {
+    if (!brain?.busy || stopping) return;
+    const target = pairing;
+    const id = brain.activeId;
+    const body = topics.selected() ? { id } : undefined;
     stopping = true;
     paintComposer();
-    client.request("/brain/stop", { method: "POST" }).catch((error) => {
-      stopping = false;
-      paintComposer();
-      showToast(error.message);
-    });
+    client.request("/brain/stop", { method: "POST", body }).then(
+      (result) => {
+        if (!result?.stopped && target === pairing && brain?.activeId === id) {
+          stopping = false;
+          paintComposer();
+        }
+      },
+      (error) => {
+        if (target !== pairing || brain?.activeId !== id) return;
+        stopping = false;
+        paintComposer();
+        showToast(error.message);
+      }
+    );
   }
   stopButton.addEventListener("click", stop);
 
@@ -811,10 +836,7 @@ export function createPersonalAgentView({
     sending = true;
     paintComposer();
     try {
-      if ((await post(text, files)) && target === pairing) {
-        if (input.value === text) input.value = "";
-        extras?.sent(files);
-      }
+      await post(text, files, undefined, extras?.receipt(text, files));
     } finally {
       if (target === pairing) {
         sending = false;
@@ -824,13 +846,14 @@ export function createPersonalAgentView({
   }
 
   /** Send a message, and the files kept for it, to the brain; false when it was refused, after saying why. */
-  async function post(text, files = [], choice) {
+  async function post(text, files = [], choice, accepted) {
     const target = pairing;
     try {
       const { id } = await client.request("/brain/messages", {
         method: "POST",
         body: files.length ? { text, files: files.map((file) => file.path) } : { text, choice }
       });
+      accepted?.();
       if (target !== pairing) return false;
       const pending = turns.sent(id, text, files, choice);
       schedulePaint();
@@ -850,7 +873,11 @@ export function createPersonalAgentView({
   });
 
   function event(value) {
-    if (value.type === "state") {
+    if (value.type === "conversations") {
+      topics.receive(value.conversations);
+      onVersion();
+    } else if (value.type === "state") {
+      if (brain?.activeId !== value.activeId) stopping = false;
       brain = value;
       if (turns.apply(value)) schedulePaint();
       paintBanner();
@@ -904,6 +931,15 @@ export function createPersonalAgentView({
       if (following !== controller) return;
       agentStatus = info;
       mismatch = upgradeNeeded(agentStatus);
+      const previous = topics.selected();
+      await topics.connect(
+        status.agent.fingerprint,
+        !mismatch && agentOffers(agentStatus, "conversations"),
+        controller.signal
+      );
+      if (following !== controller) return;
+      if (previous !== topics.selected()) clearTopic();
+      extras?.select(status.agent, topics.selected());
       extras?.setAgent(mismatch ? null : agentStatus);
       side.setOffered({
         jobs: !mismatch && agentOffers(agentStatus, "jobs"),
@@ -930,7 +966,10 @@ export function createPersonalAgentView({
       await Promise.race([started, ended]);
       if (following !== controller) return;
       const [history, listed] = await Promise.race([
-        Promise.all([client.request("/brain/history"), client.request("/proposals")]),
+        Promise.all([
+          client.request("/brain/history", { signal: controller.signal }),
+          client.request("/proposals", { signal: controller.signal })
+        ]),
         ended
       ]);
       if (following !== controller) return;
@@ -1027,6 +1066,35 @@ export function createPersonalAgentView({
     if (!document.hidden && !following) reconnect();
   });
 
+  function clearTopic() {
+    pairing++;
+    sending = false;
+    stopping = false;
+    brain = null;
+    historyOpen.clear();
+    activityOpen.clear();
+    errorOpen.clear();
+    turns.clear();
+    settledMarkup.clear();
+    proposals.clear();
+    answering.clear();
+    side.reset();
+    list.replaceChildren();
+    paintProposals();
+    paintComposer();
+  }
+
+  function selectTopic() {
+    following?.abort();
+    following = undefined;
+    clearTopic();
+    extras?.select(status.agent, topics.selected());
+    paintBanner();
+    renderSidebar();
+    void follow();
+    input.focus({ preventScroll: true });
+  }
+
   function forgetConversation() {
     clearTimeout(retryTimer);
     following?.abort();
@@ -1039,12 +1107,7 @@ export function createPersonalAgentView({
     update = null;
     upgrading = null;
     confirmingUpgrade = false;
-    turns.clear();
-    settledMarkup.clear();
-    proposals.clear();
-    answering.clear();
-    side.reset();
-    paintProposals();
+    clearTopic();
     paintVersion();
   }
 
@@ -1079,6 +1142,7 @@ export function createPersonalAgentView({
     side.setVisible(false);
     countJobs();
     hostMenu.close();
+    topics.leave();
     extras?.close();
     renderSidebar();
     onClose();
@@ -1115,7 +1179,7 @@ export function createPersonalAgentView({
       mismatch,
       update,
       upgrading: Boolean(upgrading),
-      busy: Boolean(brain?.busy)
+      busy: busy()
     })
   };
 }

@@ -3,7 +3,7 @@ import { attachmentPreview } from "../src/kit/attachments/preview.js";
 import type { ComputerUse } from "../src/kit/computer/computer-use.js";
 import { isLoopback } from "../src/kit/link/listener.js";
 import { checkDeviceName, LinkError } from "../src/kit/link/link.js";
-import { localJoinFile } from "../src/kit/link/local.js";
+import { AgentTransitionError, localJoinFile } from "../src/kit/link/local.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
 import { attachedFiles, keepReference, queenAttachment, queenPaths } from "./brain/attachments.js";
 import { parseChoice, parseMessageText } from "./brain/incoming.js";
@@ -31,6 +31,12 @@ function json(response: ServerResponse, status: number, body: unknown) {
     "content-length": Buffer.byteLength(text)
   });
   response.end(text);
+}
+
+/** The native menu also probes the control channel while Queen holds the lock. */
+export function serviceUnavailable(response: ServerResponse) {
+  response.setHeader("connection", "close");
+  json(response, 503, { error: "Queen 正在启动或退出，请稍后重试" });
 }
 
 const BODY_LIMIT = 64 * 1024;
@@ -66,6 +72,8 @@ function givenName(raw: unknown): string {
   }
 }
 
+const CONVERSATION = /^\/conversations\/([^/?]+)$/;
+const SCOPED = /^\/conversations\/([^/?]+)(\/(?:brain|proposals|jobs|computer)(?:\/.*)?)$/;
 const PROPOSAL_ANSWER = /^\/proposals\/(\d+)\/answer$/;
 const DEVICE = /^\/devices\/([0-9a-f]{4}(?:-[0-9a-f]{4}){3})$/;
 const DEVICE_NAME = /^\/devices\/([0-9a-f]{4}(?:-[0-9a-f]{4}){3})\/name$/;
@@ -82,6 +90,9 @@ const REACH = /^\/computers\/self$/;
  * routes the brain's own tools call, other computers' projects among them.
  */
 const DEVICE_ROUTES: [string, RegExp][] = [
+  ["GET", /^\/conversations$/],
+  ["POST", /^\/conversations$/],
+  ["PUT", CONVERSATION],
   ["GET", /^\/status$/],
   ["GET", /^\/model$/],
   ["PUT", /^\/model$/],
@@ -127,14 +138,14 @@ const DEVICE_ROUTES: [string, RegExp][] = [
  * all it may ask is whether the versions match, who may work in it, and to be
  * removed itself.
  */
-function deviceMay(device: Device, request: IncomingMessage): boolean {
+function deviceMay(device: Device, request: IncomingMessage, target: string): boolean {
   if (device.kind === "server")
     return (
       (request.method === "GET" && (request.url === "/status" || DIRECTORY.test(request.url ?? ""))) ||
       (request.method === "PUT" && REACH.test(request.url ?? "")) ||
       (request.method === "DELETE" && request.url === `/devices/${device.id}`)
     );
-  return DEVICE_ROUTES.some(([method, path]) => request.method === method && path.test(request.url ?? ""));
+  return DEVICE_ROUTES.some(([method, path]) => request.method === method && path.test(target));
 }
 
 /** The running service's parts, which the routes act on. */
@@ -208,13 +219,12 @@ const addLocalDevice: Route = async ({ status, link, loadSelf, devices }, { body
   });
 };
 
-const renameDevice: Route = async ({ devices, link, jobs }, { id, body, reply }) => {
+const renameDevice: Route = async ({ devices, link, conversations }, { id, body, reply }) => {
   const { name } = await body();
   // An empty name gives it back its own.
-  const device = await devices.rename(id, name === "" ? undefined : givenName(name));
+  const device = await conversations.renameDevice(devices, id, name === "" ? undefined : givenName(name));
   if (!device) return reply(404, { error: "没有这台设备" });
   link.emit("presence");
-  await jobs.renamed(id, device.name);
   reply(200, { device: { id, name: device.name } });
 };
 
@@ -239,8 +249,8 @@ const reachComputer: Route = async ({ devices, link }, { sender, body, reply }) 
   reply(200, {});
 };
 
-const previewFile: Route = async ({ status }, { query, response, reply }) => {
-  const input = await queenAttachment(status.home, query.get("path") ?? "");
+const previewFile: Route = async ({ status, conversationId }, { query, response, reply }) => {
+  const input = await queenAttachment(status.home, query.get("path") ?? "", conversationId);
   const { file, bytes } = input;
   if (query.get("raw") !== "1" || !["audio", "video", "image", "archive"].includes(file.kind))
     return reply(200, { file, ...(await attachmentPreview(input, query)) });
@@ -254,9 +264,9 @@ const previewFile: Route = async ({ status }, { query, response, reply }) => {
   response.end(bytes);
 };
 
-const sendMessage: Route = async ({ status, brain }, ask) => {
+const sendMessage: Route = async ({ status, brain, conversationId }, ask) => {
   const body = await ask.body();
-  const files = await attachedFiles(status.home, body.files);
+  const files = await attachedFiles(status.home, body.files, conversationId);
   const text = parseMessageText(body.text, { withFiles: files.length > 0 });
   if (body.choice !== undefined && (!ask.sender || files.length))
     throw new RequestInputError("选择记录须由配对客户端随文字消息提交");
@@ -264,12 +274,15 @@ const sendMessage: Route = async ({ status, brain }, ask) => {
   ask.reply(200, brain.send(text, { ...owner(ask), choice }, files));
 };
 
-const answerProposal: Route = async ({ proposals, brain }, { id, body: read, reply }) => {
+const answerProposal: Route = async (
+  { proposals, brain, conversations, conversationId },
+  { id, body: read, reply }
+) => {
   const body = await read();
   if (typeof body.approve !== "boolean") throw new RequestInputError("approve 须为 true 或 false");
-  const answer = await proposals.answer(id, body.approve, body.secrets);
+  const answer = await proposals.answer(id, body.approve, body.secrets, conversationId);
   // The brain starts again to see the change before it reads the answer.
-  if (answer.changed) brain.reload();
+  if (answer.changed) conversations.reload();
   // The answer stands once applied; a brain that cannot take the message now only misses hearing it.
   let message: string | null = null;
   try {
@@ -284,6 +297,23 @@ const answerProposal: Route = async ({ proposals, brain }, { id, body: read, rep
 
 /** Every route but the settings and the brain's computer tools, which answer in their own modules. */
 const ROUTES: [string, string | RegExp, Route][] = [
+  [
+    "GET",
+    "/conversations",
+    ({ conversations }, { reply }) => reply(200, { conversations: conversations.list() })
+  ],
+  [
+    "POST",
+    "/conversations",
+    async ({ conversations }, { body, reply }) =>
+      reply(200, { conversation: await conversations.create(await body()) })
+  ],
+  [
+    "PUT",
+    CONVERSATION,
+    async ({ conversations }, { id, body, reply }) =>
+      reply(200, { conversation: await conversations.update(id, await body()) })
+  ],
   ["GET", "/status", ({ status }, { reply }) => reply(200, status)],
   [
     "POST",
@@ -366,26 +396,26 @@ const ROUTES: [string, string | RegExp, Route][] = [
   [
     "POST",
     "/brain/local-reference",
-    async ({ status, loadSelf }, { sender, body: read, reply }) => {
+    async ({ status, loadSelf, conversationId }, { sender, body: read, reply }) => {
       if (sender) return reply(404, { error: "没有这个接口" });
       const body = await read();
       if (body.publicKey !== (await loadSelf()).publicKey)
         throw new RequestInputError("Queen 已切换，请重新选择文件");
-      reply(200, await keepReference(status.home, body.path));
+      reply(200, await keepReference(status.home, body.path, conversationId));
     }
   ],
   [
     "GET",
     /^\/brain\/paths\?/,
-    async ({ status }, { query, reply }) =>
-      reply(200, { files: await queenPaths(status.home, query.get("q") ?? "") })
+    async ({ status, conversationId }, { query, reply }) =>
+      reply(200, { files: await queenPaths(status.home, query.get("q") ?? "", conversationId) })
   ],
   ["GET", /^\/brain\/preview\?/, previewFile],
   [
     "POST",
     /^\/brain\/files\?/,
-    async ({ status }, { query, request, reply }) =>
-      reply(200, await saveUpload(brainPaths(status.home).work, query, request))
+    async ({ status, conversationId }, { query, request, reply }) =>
+      reply(200, await saveUpload(brainPaths(status.home, conversationId).work, query, request))
   ],
   ["POST", "/brain/messages", sendMessage],
   [
@@ -397,24 +427,44 @@ const ROUTES: [string, string | RegExp, Route][] = [
       ask.reply(200, brain.retry(id, owner(ask)));
     }
   ],
-  ["POST", "/brain/stop", async ({ brain }, { reply }) => reply(200, await brain.stop())],
-  ["GET", "/proposals", ({ proposals }, { reply }) => reply(200, { proposals: proposals.list() })],
+  [
+    "POST",
+    "/brain/stop",
+    async ({ brain, scoped }, { body, reply }) => {
+      if (!scoped) return reply(200, await brain.stop());
+      const { id } = await body();
+      if (typeof id !== "string" || !id) throw new RequestInputError("须给出要停止的一轮的 id");
+      reply(200, await brain.stop(id));
+    }
+  ],
+  [
+    "GET",
+    "/proposals",
+    ({ proposals, conversationId }, { reply }) => reply(200, { proposals: proposals.list(conversationId) })
+  ],
   [
     "POST",
     "/proposals",
-    async ({ proposals }, { body, reply }) => reply(200, await proposals.propose(await body()))
+    async ({ proposals, conversationId }, { body, reply }) =>
+      reply(200, await proposals.propose(await body(), conversationId))
   ],
   ["POST", PROPOSAL_ANSWER, answerProposal]
 ];
 
 async function handle(at: ServiceParts, request: IncomingMessage, response: ServerResponse) {
   const sender = at.link.senderOf(request.socket);
-  const path = request.url ?? "";
+  const raw = request.url ?? "";
+  const scope = SCOPED.exec(raw);
+  const path = scope?.[2] ?? raw;
   const reply = (status: number, body: unknown) => json(response, status, body);
   const body = () => readBody(request);
-  if (sender && !deviceMay(sender.device, request)) return reply(404, { error: "没有这个接口" });
-  if (!sender && (await handleComputer(at.computer, request, response, body, reply))) return;
-  // Nothing is awaited on the way to the other routes: a stream may have ended its request already.
+  if (sender && !deviceMay(sender.device, request, path)) return reply(404, { error: "没有这个接口" });
+  if (scope?.[1]) {
+    at = { ...at, ...(await at.conversations.get(scope[1])), scoped: true };
+    // Loading a cold transcript can outlive the window that requested the stream.
+    if (response.destroyed) return;
+  }
+  if (!sender && (await handleComputer(at.computer, request, response, body, reply, path, at.task))) return;
   const settled = settingsAnswer(at.settings, {
     method: request.method ?? "",
     path,
@@ -439,7 +489,8 @@ async function handle(at: ServiceParts, request: IncomingMessage, response: Serv
 export function serviceHandler(at: ServiceParts) {
   return (request: IncomingMessage, response: ServerResponse) => {
     handle(at, request, response).catch((error: unknown) => {
-      if (error instanceof RequestInputError)
+      if (error instanceof AgentTransitionError) serviceUnavailable(response);
+      else if (error instanceof RequestInputError)
         json(response, 400, {
           error: error.message,
           ...(error instanceof ModelFieldError ? { field: error.field } : {})

@@ -1,6 +1,14 @@
 import { mkdir } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  connectionInterrupted,
+  NotAnsweringError,
+  SETTLE_MS,
+  STATUS_POLL_MS
+} from "../../src/kit/install/service-commands.js";
 import {
   AgentNotRunningError,
+  AgentTransitionError,
   controlAddress,
   controlExchange,
   controlRequest,
@@ -14,6 +22,24 @@ import { settingsAnswer, type SettingsAnswer, type SettingsHome } from "../setti
 import { Prompter, readHiddenLine } from "../../src/kit/terminal.js";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE";
+
+/** Retry only reads. Each attempt opens its own connection and repeats any required proof. */
+export async function readWhenReady<T>(
+  read: () => Promise<T>,
+  deadline = Date.now() + SETTLE_MS
+): Promise<T> {
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof AgentTransitionError) && !connectionInterrupted(error)) throw error;
+      const left = deadline - Date.now();
+      if (left <= 0)
+        throw new NotAnsweringError("Queen 启动或退出超时，运行 queen logs 看原因", { cause: error });
+      await delay(Math.min(STATUS_POLL_MS, left));
+    }
+  }
+}
 
 /** What every command works with: the data home, the service that may be running, and the owner. */
 export class CommandContext {
@@ -73,7 +99,15 @@ export class CommandContext {
   async settings<T>(path: string, method: Method = "GET", body?: Record<string, unknown>): Promise<T> {
     let answer: SettingsAnswer;
     try {
-      const { status, text } = await controlExchange(this.address, path, method, body);
+      const exchange = () => controlExchange(this.address, path, method, body);
+      const { status, text } =
+        method === "GET"
+          ? await readWhenReady(async () => {
+              const reply = await exchange();
+              if (reply.status === 503) throw new AgentTransitionError();
+              return reply;
+            })
+          : await exchange();
       answer = { status, body: JSON.parse(text) as unknown };
     } catch (error) {
       if (!(error instanceof AgentNotRunningError)) throw error;
@@ -86,6 +120,7 @@ export class CommandContext {
     if (answer.status === 200) return answer.body as T;
     const said = (answer.body as { error?: unknown }).error;
     const message = typeof said === "string" ? said : `Queen 返回 ${String(answer.status)}`;
+    if (answer.status === 503) throw new AgentTransitionError(message);
     throw answer.status < 500 ? new RequestInputError(message) : new Error(message);
   }
 

@@ -373,7 +373,7 @@ async function proposalsIn(root) {
   };
   const proposals = new Proposals(home, store);
   await proposals.open();
-  return { proposals, home, work: join(home, "brain", "work") };
+  return { proposals, home, store, work: join(home, "brain", "work") };
 }
 
 test(
@@ -452,4 +452,35 @@ test("a proposal is applied once, however many answers arrive together", async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("simultaneous approvals in two conversations keep both shared MCP servers and their credentials", async (t) => {
+  const root = await shortRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { proposals, home, store } = await proposalsIn(root);
+  const { MCP_SECRETS_KEY, parseMcpSecrets } = await import("../dist/agent/brain/installed.js");
+  const add = (name, topic) =>
+    proposals.propose(
+      {
+        kind: "add_mcp_server",
+        name,
+        config: {
+          url: "https://mcp.invalid/" + name,
+          headers: { Authorization: "Bearer {{secret:K}}" }
+        }
+      },
+      topic
+    );
+  const [first, second] = await Promise.all([add("alpha", "main"), add("beta", "topic")]);
+  await Promise.all([
+    proposals.answer(first.id, true, { K: "test-a" }, "main"),
+    proposals.answer(second.id, true, { K: "test-b" }, "topic")
+  ]);
+  const credentials = parseMcpSecrets(await store.get(MCP_SECRETS_KEY));
+  assert.equal(credentials.alpha?.K, "test-a");
+  assert.equal(credentials.beta?.K, "test-b");
+  const saved = await readFile(join(home, "mcp.json"), "utf8");
+  assert.match(saved, /\/alpha/);
+  assert.match(saved, /\/beta/);
+  assert.doesNotMatch(saved, /test-a|test-b/);
 });

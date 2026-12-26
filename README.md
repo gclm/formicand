@@ -72,7 +72,7 @@ Download the installer from [GitHub Releases](https://github.com/suntianc/formic
 
 ## Formicand Queen
 
-Queen is a personal assistant that runs on one of your computers. Connect the others to her and pick up the same conversation anywhere, or ask her to send a task to another computer.
+Queen is a personal assistant that runs on one of your computers. Keep separate conversations for different topics, pick up any of them on another paired computer, or ask Queen to send work to another computer.
 
 <p align="center">
   <picture>
