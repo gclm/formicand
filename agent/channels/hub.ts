@@ -9,6 +9,7 @@ import type { Conversations } from "../conversations.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
 import { svgQr, terminalQr } from "../qr.js";
+import { slack } from "./slack.js";
 import { discord } from "./discord.js";
 import { telegram } from "./telegram.js";
 import { qqbot } from "./qqbot.js";
@@ -28,7 +29,7 @@ import {
   type Send
 } from "./transport.js";
 
-const providers: Provider[] = [feishu, weixin, qqbot, telegram, discord];
+const providers: Provider[] = [feishu, weixin, qqbot, telegram, discord, slack];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 function reconnectDelay(previous: number, connectedMs: number) {
   return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);

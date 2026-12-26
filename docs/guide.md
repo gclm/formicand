@@ -150,6 +150,7 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 - **QQBot**（`qqbot`）。在 QQ 开放平台创建机器人，开启单聊事件和 WebSocket 接入，配置 AppID、AppSecret 并授予本人使用权限。沙箱需将本人加入测试名单。QQ 单聊每条消息在 60 分钟内最多被动回复 4 次。Queen 预留 1 分钟，超过时限或次数后改用主动消息，需要平台和本人允许。
 - **Telegram**（`telegram`）。用 @BotFather 创建专用机器人，填入 Bot Token。Queen 用长轮询收消息，请先关闭这个机器人的 webhook 和其他轮询程序。打开机器人私聊，点「开始」后发送口令。
 - **Discord**（`discord`）。在开发者门户创建 Bot，填 Bot Token。把机器人邀请到一个共同服务器，允许私信，再打开与机器人的一对一私信发送口令。仅订阅私信事件，无需开启服务器消息内容特权。
+- **Slack**（`slack`）。创建专用应用，开启 Socket Mode，生成具备 `connections:write` 的 App-Level Token。为机器人授权 `im:history`、`chat:write`，订阅 `message.im`，在 App Home 允许发送私信。将应用安装或重新安装到工作区，填入同一应用的 App-Level Token 和 Bot User OAuth Token。
 
 每个通道有自己的对话，支持文字。跨对话问进度、补要求不会改变工作回报的去向。引用机器人发来的工作通知时，Queen 用平台消息编号定位工作。无法定位时，请说清工作名称。全文和交付文件留在桌面。必须本人确认的操作请在相应电脑上完成。
 

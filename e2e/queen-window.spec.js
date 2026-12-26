@@ -132,6 +132,13 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   page
 }) => {
   await page.setViewportSize({ width: 365, height: 625 });
+  const adapters = await Promise.all(
+    ["weixin", "qqbot", "telegram", "discord", "slack"].map(async (name) => {
+      const module = await import(`../dist/agent/channels/${name}.js`);
+      const { id, fields, hint } = module[name];
+      return { id, name: module[name].name, fields, hint, status: "未绑定" };
+    })
+  );
   const id = "feishu";
   const session = "abc";
   let channel = {
@@ -160,7 +167,7 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
       removed++;
       channel = { ...channel, session: undefined, conversation: undefined, status: "未绑定" };
     }
-    if (path.startsWith("/api/channels")) return route.fulfill({ json: [channel] });
+    if (path.startsWith("/api/channels")) return route.fulfill({ json: [channel, ...adapters] });
     const responses = {
       "/api/status": { version: "0.3.0" },
       "/api/devices": { devices: [] },
@@ -176,6 +183,22 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   });
   await page.goto("https://queen.test/index.html");
   await page.getByRole("tab", { name: "通道" }).click();
+  const picker = page.locator("#channel-platform");
+  await expect(picker.locator("option")).toHaveCount(6);
+  for (const app of adapters) {
+    await picker.selectOption(app.id);
+    await expect(page.locator("#channel-name")).toHaveText(app.name);
+    const inputs = page.locator("#channel-fields input");
+    await expect(inputs).toHaveCount(app.fields.length);
+    for (const [i, field] of app.fields.entries()) {
+      await expect(inputs.nth(i)).toHaveValue("");
+      await expect(inputs.nth(i)).toHaveAttribute("type", field.secret ? "password" : "text");
+      await inputs.nth(i).fill("fixture");
+    }
+    expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  await picker.selectOption(id);
+  await expect(page.getByLabel("App Secret")).toHaveValue("");
   await page.getByLabel("App ID").fill("sample");
   const field = page.getByLabel("App Secret");
   await expect(field).toHaveAttribute("type", "password");
