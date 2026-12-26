@@ -29,6 +29,10 @@ export interface Session {
   keys: Record<string, string>;
   network: Network;
   signal: AbortSignal;
+  qr(content?: string): void;
+  pin(): Promise<string>;
+  /** Updates opaque credentials or cursors. Never part of a public status. */
+  save(fields: Record<string, string>): Promise<void>;
   ready(account: string, send: Send): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
   accept(message: PrivateText): Promise<void>;
@@ -48,7 +52,8 @@ export async function api(
   io: Session,
   url: string,
   init: RequestInit = {},
-  timeout = 15000
+  timeout = 15000,
+  parse?: (text: string) => unknown
 ): Promise<unknown> {
   const response = await io.network.fetch(url, {
     ...init,
@@ -60,7 +65,7 @@ export async function api(
     if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求");
     throw new Error("通道请求失败");
   }
-  return response.json();
+  return parse ? parse(await response.text()) : response.json();
 }
 
 export function post(body: unknown, token?: string, signal?: AbortSignal): RequestInit {

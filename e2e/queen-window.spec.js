@@ -204,3 +204,50 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   expect(removed).toBe(1);
   expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+test("Queen Weixin binding moves from scanning to a private PIN and the owner challenge", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 365, height: 625 });
+  const app = { id: "weixin", name: "微信 Bot", fields: [], hint: "扫码", status: "未绑定" };
+  await page.route("https://queen.test/**", async (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (!path.startsWith("/api/")) return route.fulfill({ path: join("dist/agent/window", path) });
+    if (path.startsWith("/api/channels")) {
+      if (req.method() === "POST" && !app.session)
+        Object.assign(app, { session: "sample", qr: { svg: "<svg></svg>" }, status: "请用本人微信扫码" });
+      else if (req.method() === "POST") {
+        const data = req.postDataJSON();
+        if (data.pin && data.session === app.session)
+          Object.assign(app, { pin: false, qr: undefined, status: "等待私聊验证", code: "绑定 示例" });
+      }
+      return route.fulfill({ json: [app] });
+    }
+    const responses = {
+      "/api/status": { version: "0.3.0" },
+      "/api/devices": { devices: [] },
+      "/api/model": { hasKey: false, keyStore: "file" },
+      "/api/pairing": {
+        code: "test",
+        qrSvg: "",
+        host: { name: "Mac" },
+        expiresAt: new Date(Date.now() + 60000)
+      }
+    };
+    return route.fulfill({ json: responses[path] ?? {} });
+  });
+  await page.goto("https://queen.test/index.html");
+  await page.getByRole("tab", { name: "通道" }).click();
+  await page.getByRole("button", { name: "开始绑定" }).click();
+  const qr = page.getByRole("img", { name: "微信绑定二维码" });
+  await expect(qr).toBeVisible();
+  app.pin = true;
+  const pin = page.getByLabel("微信验证码");
+  await expect(pin).toHaveAttribute("type", "password");
+  await pin.fill("0123");
+  await page.getByRole("button", { name: "提交验证码" }).click();
+  await expect(page.getByText("绑定 示例")).toBeVisible();
+  await expect(qr).toHaveCount(0);
+  await expect(pin).toHaveCount(0);
+});

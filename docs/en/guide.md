@@ -146,6 +146,7 @@ The `queen chat` command and older clients use the main conversation. If the new
 Configure the model first. On the computer running Queen, open the menu bar or tray window and choose **通道** (Channels). Select a platform, enter the application details and click **开始绑定**. Send the complete code in a private message to the bot from your own account. It expires in ten minutes. Keep it private. The linked account can direct Queen to operate your computer as you. Queen ignores groups, other accounts, bots and messages marked as forwarded.
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
+- **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
 
 Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
 

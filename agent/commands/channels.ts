@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import type { Channels } from "../channels/hub.js";
 import type { CommandContext } from "./context.js";
 import { UsageError } from "./usage.js";
@@ -29,5 +30,20 @@ export async function channelsCommand(ctx: CommandContext, args: string[]) {
   for (const f of item.fields)
     body[f.key] = f.secret ? await ctx.secret(f.label + "：") : await ctx.prompt.line(f.label + "：");
   const next = await ctx.request<List>(path, "POST", body);
-  next.filter((p) => p.id === id).forEach(print);
+  if (id !== "weixin") return next.filter((p) => p.id === id).forEach(print);
+  let shown = "";
+  for (;;) {
+    await delay(1000);
+    const state = (await ctx.request<List>("/channels")).find((p) => p.id === id);
+    if (!state?.session || state.conversation) return;
+    if (state.qr && state.qr.terminal !== shown) {
+      shown = state.qr.terminal;
+      ctx.print(shown);
+    }
+    if (state.pin) {
+      const pin = await ctx.secret("微信验证码：");
+      await ctx.request(path, "POST", { session: state.session, pin });
+    } else if (state.code && state.status === "等待私聊验证") return print(state);
+    else if (state.status.includes("连接失败")) return print(state);
+  }
 }

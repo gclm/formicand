@@ -8,6 +8,8 @@ import { MAX_MESSAGE_CHARS } from "../brain/incoming.js";
 import type { Conversations } from "../conversations.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
+import { svgQr, terminalQr } from "../qr.js";
+import { weixin } from "./weixin.js";
 import { feishu } from "./feishu.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import {
@@ -20,7 +22,7 @@ import {
   type Send
 } from "./transport.js";
 
-const providers: Provider[] = [feishu];
+const providers: Provider[] = [feishu, weixin];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 const lifetime = 10 * 60_000;
 const keyName = (id: string) => "channel-" + id;
@@ -30,6 +32,8 @@ type Link = {
   provider: Provider;
   id: string;
   stop: AbortController;
+  qr?: { svg: string; terminal: string };
+  pin?: (digits: string) => void;
   code?: string;
   expires?: number;
   timer?: NodeJS.Timeout;
@@ -87,7 +91,9 @@ export class Channels {
         status: !link
           ? "未绑定"
           : (link.problem ?? (!link.send ? "连接中" : conversation ? "已连接" : "等待私聊验证")),
-        code: link?.code,
+        qr: link?.qr,
+        pin: Boolean(link?.pin),
+        code: (id === "weixin" && !link?.send) || link?.qr || link?.pin ? undefined : link?.code,
         expires: link?.expires,
         ...(conversation ? this.records.counts(conversation) : {})
       };
@@ -97,7 +103,18 @@ export class Channels {
   connect(id: string, body: Record<string, unknown>) {
     const provider = providers.find((p) => p.id === id);
     if (!provider) throw new RequestInputError("没有这个通道");
-    if (this.links.has(id)) throw new RequestInputError("请先撤销原绑定");
+    const current = this.links.get(id);
+    if (
+      current?.pin &&
+      current.id === body.session &&
+      typeof body.pin === "string" &&
+      /^\d{1,12}$/.test(body.pin)
+    ) {
+      current.pin(body.pin);
+      current.pin = undefined;
+      return this.list();
+    }
+    if (current) throw new RequestInputError("请先撤销原绑定");
     const keys: Record<string, string> = {};
     for (const { key } of provider.fields) {
       const value = body[key];
@@ -141,6 +158,29 @@ export class Channels {
           keys,
           signal,
           network: this.transport,
+          qr: (content) => {
+            signal.throwIfAborted();
+            link.qr = content ? { svg: svgQr(content), terminal: terminalQr(content) } : undefined;
+            link.problem = content ? "请用本人微信扫码" : undefined;
+          },
+          pin: () => {
+            signal.throwIfAborted();
+            link.problem = "请输入手机上的验证码";
+            return new Promise<string>((resolve, reject) => {
+              const cancel = () => reject(new Error("已取消验证"));
+              signal.addEventListener("abort", cancel, { once: true });
+              link.pin = (digits) => {
+                signal.removeEventListener("abort", cancel);
+                resolve(digits);
+              };
+            });
+          },
+          save: async (fields) => {
+            signal.throwIfAborted();
+            const next = { ...keys, ...fields };
+            if (link.binding) await this.store.set(keyName(link.binding.conversation), JSON.stringify(next));
+            Object.assign(keys, fields);
+          },
           ready: (account, send) => {
             signal.throwIfAborted();
             const identity = fingerprint(provider.id, account);
@@ -161,6 +201,7 @@ export class Channels {
         if (!stopped()) link.problem = channelProblem(error, "连接失败，正在重连，请检查凭据和权限");
       } finally {
         session.abort();
+        link.qr = link.pin = undefined;
         link.send = undefined;
       }
       if (stopped()) break;

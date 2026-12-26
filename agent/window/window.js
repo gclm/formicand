@@ -719,6 +719,7 @@ function pauseChannels() {
   delete $("channel-fields").dataset.platform;
   $("channel-confirm").close();
   $("channel-code").textContent = "";
+  $("channel-qr").replaceChildren();
 }
 function drawChannel() {
   const item = selectedChannel();
@@ -726,7 +727,10 @@ function drawChannel() {
   const fields = $("channel-fields");
   $("channel-name").textContent = item.name;
   $("channel-status").textContent = item.status;
-  $("channel-connect").hidden = Boolean(item.session);
+  $("channel-connect").hidden = Boolean(item.session && !item.pin);
+  $("channel-connect").textContent = item.pin ? "提交验证码" : "开始绑定";
+  $("channel-qr").hidden = !item.qr || item.pin;
+  $("channel-qr").innerHTML = item.qr?.svg ?? "";
   $("channel-connect").disabled = channelBusy;
   $("channel-revoke").hidden = !item.session;
   $("channel-revoke").disabled = channelBusy;
@@ -742,13 +746,14 @@ function drawChannel() {
     : item.conversation
       ? `本人私聊已绑定。工作回报发回原对话，文件在桌面查看。`
       : item.hint;
-  const key = item.session ?? item.id;
+  const key = item.pin ? "pin" : (item.session ?? item.id);
   if (fields.dataset.platform === key) return;
   fields.dataset.platform = key;
   fields.replaceChildren();
-  fields.hidden = Boolean(item.session);
-  if (item.session) return;
-  for (const { key, label, secret } of item.fields) {
+  fields.hidden = Boolean(item.session && !item.pin);
+  if (fields.hidden) return;
+  const inputs = item.pin ? [{ key: "pin", label: "微信验证码", secret: true }] : item.fields;
+  for (const { key, label, secret } of inputs) {
     const row = document.createElement("label");
     row.className = "field";
     const title = document.createElement("span");
@@ -803,12 +808,11 @@ async function fetchChannels(path = "/api/channels", method = "GET", body) {
 platform.addEventListener("change", drawChannel);
 $("channel-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (selectedChannel() && !selectedChannel().session)
-    void fetchChannels(
-      "/api/channels/" + platform.value,
-      "POST",
-      Object.fromEntries(new FormData(event.target))
-    );
+  const item = selectedChannel();
+  if (!item || (item.session && !item.pin)) return;
+  const data = Object.fromEntries(new FormData(event.target));
+  if (item.pin) data.session = item.session;
+  void fetchChannels("/api/channels/" + platform.value, "POST", data);
 });
 function revokeChannel() {
   const item = selectedChannel();

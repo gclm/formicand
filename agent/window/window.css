@@ -1460,3 +1460,11 @@ input::placeholder {
 #channel-revoke {
   color: var(--color-danger);
 }
+
+#channel-qr svg {
+  display: block;
+  margin: auto;
+  width: min(100%, 180px);
+  height: auto;
+  border-radius: 8px;
+}
