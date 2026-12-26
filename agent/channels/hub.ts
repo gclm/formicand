@@ -15,6 +15,9 @@ import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import {
   channelProblem,
   Rejected,
+  RetryLater,
+  LoginExpired,
+  unsent,
   network,
   type Network,
   type PrivateText,
@@ -186,6 +189,8 @@ export class Channels {
             const identity = fingerprint(provider.id, account);
             if (!account || (link.binding && link.binding.account !== identity))
               throw new Error("通道账号已变更");
+            // A completed authentication starts a fresh series of failures.
+            backoff = 1000;
             link.account = identity;
             link.send = send;
             link.problem = undefined;
@@ -198,6 +203,10 @@ export class Channels {
           }
         });
       } catch (error) {
+        if (error instanceof LoginExpired) {
+          link.problem = error.message;
+          return;
+        }
         if (!stopped()) link.problem = channelProblem(error, "连接失败，正在重连，请检查凭据和权限");
       } finally {
         session.abort();
@@ -215,9 +224,17 @@ export class Channels {
   }
 
   private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
-    if (!m.id || !m.peer || !m.chat || !m.text.trim() || m.text.length > MAX_MESSAGE_CHARS) return;
+    if (!m.id || !m.peer || !m.chat || (!m.media && !m.text.trim()) || m.text.length > MAX_MESSAGE_CHARS)
+      return;
     if (!link.binding) {
-      if (!link.code || m.text.trim() !== link.code || m.reply || Date.now() >= (link.expires ?? 0)) return;
+      if (
+        m.media ||
+        !link.code ||
+        m.text.trim() !== link.code ||
+        m.reply ||
+        Date.now() >= (link.expires ?? 0)
+      )
+        return;
       link.bindingNow ??= this.bind(link, m, keys, account).finally(() => {
         link.bindingNow = undefined;
       });
@@ -234,6 +251,13 @@ export class Channels {
     )
       return;
     const receipt = fingerprint(account, m.peer, m.chat, m.id);
+    if (m.media) {
+      this.records.receive(receipt, randomUUID(), () =>
+        this.records.enqueue(binding.conversation, "media/" + receipt, "目前只能处理文字")
+      );
+      this.flush(link);
+      return;
+    }
     const work = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
     brain.receiveChannel(m.text, receipt, work);
   }
@@ -320,13 +344,24 @@ export class Channels {
       while (link.send && !link.stop.signal.aborted) {
         const row = this.records.claim(address.conversation);
         if (!row) break;
+        if (row.wait !== undefined) {
+          try {
+            await delay(row.wait, undefined, { signal: link.stop.signal });
+          } catch (error) {
+            if (!(error instanceof Error && error.name === "AbortError")) throw error;
+          }
+          continue;
+        }
         let outcome: Outcome;
         try {
           outcome = await link.send(address, String(row.body), link.stop.signal);
         } catch (error) {
-          outcome = { state: error instanceof Rejected ? "failed" : "unknown" };
+          outcome =
+            error instanceof RetryLater
+              ? unsent(error)
+              : { state: error instanceof Rejected ? "failed" : "unknown" };
         }
-        this.records.finish(Number(row.sequence), outcome);
+        this.records.finish(row.sequence, row.attempt, outcome);
       }
     })()
       .catch((error: unknown) => {
@@ -367,5 +402,6 @@ export class Channels {
   async close() {
     await Promise.all(Array.from(this.links.values(), (link) => this.stop(link)));
     this.links.clear();
+    await this.transport.close?.();
   }
 }

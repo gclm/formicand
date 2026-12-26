@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-import { api, post, type Session, type Provider } from "./transport.js";
+import { api, post, LoginExpired, type Session, type Provider } from "./transport.js";
 
 // Tencent/openclaw-weixin docs/protocol.md, self bind only. No contact import.
 const base = "https://ilinkai.weixin.qq.com";
@@ -27,7 +27,7 @@ const updates = result.extend({
   get_updates_buf: z.string().optional(),
   longpolling_timeout_ms: z.number().optional()
 });
-const message = z.object({
+const incoming = z.object({
   message_type: z.literal(1),
   message_state: z.literal(2).optional(),
   group_id: z.literal("").optional(),
@@ -36,7 +36,14 @@ const message = z.object({
   to_user_id: z.string().optional(),
   context_token: z.string().min(1),
   is_forwarded: z.literal(false).optional(),
-  forwarded: z.literal(false).optional(),
+  forwarded: z.literal(false).optional()
+});
+const media = incoming.extend({
+  item_list: z
+    .array(z.object({ type: z.number() }))
+    .refine((items) => items.some((x) => [2, 3, 4, 5].includes(x.type)))
+});
+const message = incoming.extend({
   item_list: z.tuple([
     z.object({
       type: z.literal(1),
@@ -169,10 +176,26 @@ export const weixin: Provider = {
         if (error instanceof DOMException && error.name === "TimeoutError") continue;
         throw error;
       }
+      if (batch.ret === -14 || batch.errcode === -14)
+        throw new LoginExpired("微信登录已失效，请撤销后重新扫码");
       if (batch.ret || batch.errcode) throw new Error("微信收件失败");
       for (const raw of batch.msgs) {
         const item = message.safeParse(raw);
-        if (!item.success) continue;
+        if (!item.success) {
+          const other = media.safeParse(raw);
+          if (!other.success) continue;
+          const m = other.data;
+          if (m.from_user_id !== keys.owner || (m.to_user_id && m.to_user_id !== keys.bot)) continue;
+          if (keys.context !== m.context_token) await io.save({ context: m.context_token });
+          await io.accept({
+            id: m.message_id,
+            peer: m.from_user_id,
+            chat: m.from_user_id,
+            text: "",
+            media: true
+          });
+          continue;
+        }
         const m = item.data;
         if (m.from_user_id !== keys.owner || (m.to_user_id && m.to_user_id !== keys.bot)) continue;
         const part = m.item_list[0];

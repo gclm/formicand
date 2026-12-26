@@ -150,7 +150,9 @@ Configure the model first. On the computer running Queen, open the menu bar or t
 
 Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
 
-The channel page shows pending, uncertain and failed deliveries. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
+For images, files and voice messages, the bot asks you to send text. If your Weixin login expires, revoke the binding and scan again.
+
+The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries up to three times in order. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
 
 On the host, use `queen channels` for status, `queen channels bind <platform>` to connect and `queen channels revoke <platform>` to disconnect. Enter secrets at the prompt. Keep them out of commands and chat.
 

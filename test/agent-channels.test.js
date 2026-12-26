@@ -20,7 +20,9 @@ async function fixture(t, handler) {
     appSecret = randomUUID(),
     token = randomUUID();
   const sent = [],
-    acks = [];
+    acks = [],
+    limits = [];
+  let offlineToken = false;
   let lose = false,
     client,
     serial = 0,
@@ -39,6 +41,10 @@ async function fixture(t, handler) {
       };
     }
     if (url.pathname.endsWith("/tenant_access_token/internal")) {
+      if (offlineToken) {
+        res.statusCode = 503;
+        return {};
+      }
       assert.ok(JSON.parse(body).app_secret === appSecret);
       return { code: 0, tenant_access_token: token, expire: 7200 };
     }
@@ -47,6 +53,11 @@ async function fixture(t, handler) {
     assert.ok(req.headers.authorization === "Bearer " + token);
     const data = JSON.parse(body);
     assert.equal(data.receive_id, "owner-chat");
+    const limit = limits.shift();
+    if (limit) {
+      res.statusCode = limit;
+      return { code: limit === 403 ? 99991663 : 99991400 };
+    }
     const id = "out-" + sent.length;
     sent.push({ id, text: JSON.parse(data.content).text });
     if (lose) {
@@ -119,6 +130,10 @@ async function fixture(t, handler) {
   };
   return {
     ...q,
+    token: (down) => {
+      offlineToken = down;
+    },
+    limits,
     received,
     begin,
     bind,
@@ -311,4 +326,50 @@ test("a private Feishu turn dispatches once, keeps both sources and returns only
   assert.equal(f.sent.filter((m) => m.text.includes("交付版本")).length, 3);
   assert.ok(!(await f.request("/brain/history")).events.some((item) => item.type === "work-notice"));
   await f.clean();
+});
+
+test("known unsent Feishu messages retry in order, while platform refusals and unknown sends stay put", async (t) => {
+  const f = await fixture(t);
+  f.token(true);
+  const code = await f.begin();
+  await f.send(code);
+  const pending = () => f.database((db) => db.prepare("SELECT count(*) AS n FROM channel_retry").get().n);
+  await waitFor(pending, "token retry scheduled");
+  assert.equal((await f.status()).pending, 1);
+  assert.equal((await f.status()).unknown, 0);
+  await f.send("", { message_type: "image" }, "other");
+  await f.send("", { message_type: "file", chat_type: "group" });
+  await f.send("", { message_type: "audio" }, "owner", "file1");
+  await f.send("", { message_type: "audio" }, "owner", "file1");
+  assert.equal((await f.status()).pending, 2);
+  f.token(false);
+  await waitFor(() => f.sent.length === 2, "owner confirmation precedes reply");
+  assert.ok(f.sent[0].text.includes("已绑定"));
+  assert.equal(f.sent[1].text, "目前只能处理文字");
+  for (const [i, limit] of [429, 400, 200].entries()) {
+    f.limits.push(limit);
+    await f.send("", { message_type: i ? "file" : "image" });
+    await waitFor(() => f.sent.length === i + 3, "rate-limited delivery");
+    assert.equal(f.sent.at(-1).text, "目前只能处理文字");
+  }
+  f.limits.push(403);
+  await f.send("", { message_type: "image" });
+  await waitFor(async () => (await f.status()).failed === 1, "permanent refusal");
+  assert.equal(pending(), 0);
+  assert.equal(f.sent.length, 5);
+  assert.equal(
+    f.database((db) => db.prepare("SELECT count(*) AS n FROM inbox").get().n),
+    0
+  );
+});
+
+test("Feishu reconnect delay resets after a successful connection", async (t) => {
+  const f = await fixture(t);
+  await f.bind(await f.begin());
+  for (let i = 0; i < 3; i++) {
+    f.offline();
+    f.online();
+    await waitFor(async () => (await f.status()).status !== "已连接", "disconnected");
+    await waitFor(async () => (await f.status()).status === "已连接", "authenticated again", 95);
+  }
 });

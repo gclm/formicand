@@ -9,7 +9,8 @@ const binding = z.object({
   chat: z.string()
 });
 export type Binding = z.infer<typeof binding>;
-export type Outcome = { state: "sent"; message?: string } | { state: "unknown" | "failed" };
+export type Outcome =
+  { state: "sent"; message?: string } | { state: "unknown" | "failed" } | { state: "retry"; after?: number };
 
 /** Uses the same connection as Inbox. The binding's conversation is never reused. */
 export class ChannelRecords {
@@ -27,6 +28,9 @@ export class ChannelRecords {
         work TEXT, body TEXT NOT NULL, message TEXT,
         state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sending','sent','unknown','failed','revoked')),
         UNIQUE(conversation,notice)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_retry (
+        sequence INTEGER PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL
       ) STRICT;
       CREATE INDEX IF NOT EXISTS channel_pending ON channel_delivery(conversation,state,sequence);
       CREATE INDEX IF NOT EXISTS channel_reference ON channel_delivery(conversation,message);
@@ -51,6 +55,11 @@ export class ChannelRecords {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("DELETE FROM channel_binding WHERE conversation=?").run(conversation);
+      this.db
+        .prepare(
+          "DELETE FROM channel_retry WHERE sequence IN (SELECT sequence FROM channel_delivery WHERE conversation=?)"
+        )
+        .run(conversation);
       this.db
         .prepare(
           "UPDATE channel_delivery SET state='revoked',body='' WHERE conversation=? AND state='pending'"
@@ -94,23 +103,43 @@ export class ChannelRecords {
   }
 
   claim(conversation: string) {
-    return this.db
+    // Don't let a later answer overtake a delayed head of the queue.
+    const row = this.db
       .prepare(
-        `UPDATE channel_delivery SET state='sending'
-      WHERE sequence=(SELECT sequence FROM channel_delivery JOIN channel_binding USING(conversation)
-        WHERE conversation=? AND state='pending' ORDER BY sequence LIMIT 1)
-      RETURNING sequence,body`
+        `SELECT d.sequence,d.body,r.attempts,r.due FROM channel_delivery d
+        JOIN channel_binding USING(conversation) LEFT JOIN channel_retry r ON r.sequence=d.sequence
+        WHERE conversation=? AND state='pending' ORDER BY d.sequence LIMIT 1`
       )
       .get(conversation);
+    if (!row) return;
+    const due = Number(row.due) - Date.now();
+    if (due > 0) return { wait: due };
+    this.db.prepare("UPDATE channel_delivery SET state='sending' WHERE sequence=?").run(row.sequence);
+    return { sequence: Number(row.sequence), body: String(row.body), attempt: Number(row.attempts) + 1 };
   }
 
-  finish(sequence: number, result: Outcome) {
-    this.db
-      .prepare(
-        `UPDATE channel_delivery SET state=?,message=?,body=CASE WHEN ?='sent' THEN '' ELSE body END
-      WHERE sequence=? AND state='sending'`
-      )
-      .run(result.state, result.state === "sent" ? (result.message ?? null) : null, result.state, sequence);
+  finish(sequence: number, attempt: number, result: Outcome) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const retry = result.state === "retry" && attempt < 4;
+      const state = result.state === "retry" ? (retry ? "pending" : "failed") : result.state;
+      const { changes } = this.db
+        .prepare(
+          `UPDATE channel_delivery SET state=?,message=?,body=CASE WHEN ?='sent' THEN '' ELSE body END
+        WHERE sequence=? AND state='sending'`
+        )
+        .run(state, result.state === "sent" ? (result.message ?? null) : null, state, sequence);
+      if (changes && result.state === "retry" && retry) {
+        const wait = Math.max(1000 * 2 ** (attempt - 1), Math.min(86400000, result.after ?? 0));
+        this.db
+          .prepare("INSERT OR REPLACE INTO channel_retry(sequence,attempts,due) VALUES (?,?,?)")
+          .run(sequence, attempt, Date.now() + wait);
+      } else this.db.prepare("DELETE FROM channel_retry WHERE sequence=?").run(sequence);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   reference(conversation: string, message: string) {

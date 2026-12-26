@@ -124,5 +124,21 @@ test("Weixin self-scan, PIN, owner-only text and uint64 receipts survive a resta
   const db = await readFile(join(queen.home, "inbox.sqlite"));
   for (const secret of [token, cursor, context])
     assert.ok(!db.includes(secret) && !JSON.stringify(await status()).includes(secret));
+  const media = msg("", "20", { item_list: [{ type: 2 }] });
+  batches.push({
+    ret: 0,
+    msgs: [media, media, msg("", "21", { item_list: [{ type: 3 }], group_id: "private-group" })]
+  });
+  await waitFor(() => sent.includes("目前只能处理文字"), "media hint");
+  assert.equal(sent.length, 2);
+  assert.equal(
+    queen.database((db) => db.prepare("SELECT count(*) AS n FROM inbox").get().n),
+    2
+  );
+  batches.push({ ret: -14 });
+  await waitFor(async () => (await status()).status === "微信登录已失效，请撤销后重新扫码", "expired");
+  const count = seen.length;
+  await new Promise((resolve) => setTimeout(resolve, 1250));
+  assert.equal(seen.length, count);
   await queen.revoke("weixin");
 });

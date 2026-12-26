@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createServer } from "node:http";
+import { channelNetwork } from "../dist/agent/channels/transport.js";
+import { ChannelRecords } from "../dist/agent/channels/records.js";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+
+test("channel HTTPS and WSS both tunnel through HTTPS_PROXY and respect NO_PROXY", async (t) => {
+  const hits = [];
+  const proxy = createServer();
+  proxy.on("connect", (request, socket) => {
+    hits.push(request.url);
+    socket.end("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n");
+  });
+  await new Promise((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => proxy.close(resolve)));
+  const env = { HTTPS_PROXY: "http://127.0.0.1:" + proxy.address().port };
+  const check = async (net, host) => {
+    try {
+      await assert.rejects(net.fetch("https://" + host + "/api", { signal: AbortSignal.timeout(3000) }));
+      await new Promise((resolve, reject) => {
+        const ws = net.socket("wss://" + host + "/gateway");
+        const timeout = setTimeout(() => reject(new Error("socket timeout")), 3000);
+        ws.onerror = ws.onclose = () => {
+          clearTimeout(timeout);
+          resolve();
+        };
+      });
+    } finally {
+      await net.close();
+    }
+  };
+  await check(channelNetwork(env), "example.invalid");
+  assert.deepEqual(hits, ["example.invalid:443", "example.invalid:443"]);
+  await check(channelNetwork({ ...env, NO_PROXY: "127.0.0.2" }), "127.0.0.2:1");
+  assert.equal(hits.length, 2);
+});
+
+test("a rate-limit deadline survives restart, blocks the next message and expires after three retries", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const id = randomUUID();
+    const queue = new ChannelRecords(db);
+    queue.bind({ conversation: id, provider: "sample", account: "bot", chat: "direct", peer: "me" });
+    queue.enqueue(id, "one", "first");
+    queue.enqueue(id, "two", "later");
+    for (let i = 1; i <= 4; i++) {
+      const row = queue.claim(id);
+      assert.equal(row.attempt, i);
+      assert.equal(row.body, "first");
+      queue.finish(row.sequence, row.attempt, { state: "retry", after: 30000 });
+      if (i < 4) {
+        const restarted = new ChannelRecords(db);
+        assert.ok(restarted.claim(id).wait > 25000);
+        db.exec("UPDATE channel_retry SET due=0");
+      }
+    }
+    assert.equal(queue.counts(id).failed, 1);
+    assert.equal(queue.claim(id).body, "later");
+  } finally {
+    db.close();
+  }
+});

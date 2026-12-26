@@ -277,8 +277,12 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
   start() {
     const main = this.slots.get(MAIN_CONVERSATION);
     if (!main) throw new Error("主对话尚未加载");
-    for (const slot of this.slots.values())
-      if (slot === main || slot.brain.status().queued) void slot.brain.start();
+    for (const slot of this.slots.values()) {
+      const status = slot.brain.status();
+      // Private chat can queue before a model is configured. Wait for reload("model")
+      // across a restart as well, instead of failing those already accepted turns.
+      if (slot === main || (status.queued && status.state !== "unconfigured")) void slot.brain.start();
+    }
     this.work.start();
     this.timer = setInterval(() => this.look(), JOB_CHECK_MS);
     this.timer.unref();

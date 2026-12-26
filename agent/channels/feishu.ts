@@ -1,6 +1,6 @@
 import protobuf from "protobufjs";
 import { z } from "zod";
-import { api, listen, post, type Provider, type Session } from "./transport.js";
+import { api, listen, post, unsent, type Provider, type Session } from "./transport.js";
 
 const host = "https://open.feishu.cn";
 // Feishu's long-connection wire format (larksuite/oapi-sdk-go, ws/pbbp2).
@@ -33,7 +33,7 @@ const event = z.object({
     message: z.object({
       message_id: id,
       chat_type: z.literal("p2p"),
-      message_type: z.literal("text"),
+      message_type: z.enum(["text", "image", "file", "audio", "media", "video", "sticker", "post"]),
       chat_id: id,
       content: z.string(),
       parent_id: z.string().optional(),
@@ -49,18 +49,22 @@ async function receive(io: Session, bytes: Buffer) {
   const parsed = event.safeParse(JSON.parse(bytes.toString("utf8")));
   if (!parsed.success || parsed.data.header.app_id !== io.keys.appId) return;
   const { message, sender } = parsed.data.event;
-  const text = payload.safeParse(JSON.parse(message.content));
+  const media = message.message_type !== "text";
+  const text = payload.safeParse(media ? { text: "" } : JSON.parse(message.content));
   if (!text.success) return;
   await io.accept({
     id: message.message_id,
     peer: sender.sender_id.open_id,
     chat: message.chat_id,
     text: text.data.text,
+    media,
     reply: message.parent_id
   });
 }
 
 const tenant = z.object({ code: z.literal(0), tenant_access_token: id, expire: z.number().optional() });
+const limited = (data: unknown) =>
+  z.object({ code: z.union([z.literal(99991400), z.literal(99991403)]) }).safeParse(data).success;
 const sent = z.object({ code: z.number(), data: z.object({ message_id: id }).nullish() });
 export const feishu: Provider = {
   id: "feishu",
@@ -91,15 +95,19 @@ export const feishu: Provider = {
       open() {
         io.ready(appId, async (address, body, signal) => {
           if (Date.now() >= expires) {
-            const auth = tenant.parse(
-              await api(
-                io,
-                host + "/open-apis/auth/v3/tenant_access_token/internal",
-                post({ app_id: appId, app_secret: appSecret }, undefined, signal)
-              )
-            );
-            token = auth.tenant_access_token;
-            expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
+            try {
+              const auth = tenant.parse(
+                await api(
+                  io,
+                  host + "/open-apis/auth/v3/tenant_access_token/internal",
+                  post({ app_id: appId, app_secret: appSecret }, undefined, signal)
+                )
+              );
+              token = auth.tenant_access_token;
+              expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
+            } catch (error) {
+              return unsent(error);
+            }
           }
           signal.throwIfAborted();
           const result = sent.parse(
@@ -110,7 +118,10 @@ export const feishu: Provider = {
                 { receive_id: address.chat, msg_type: "text", content: JSON.stringify({ text: body }) },
                 token,
                 signal
-              )
+              ),
+              15000,
+              undefined,
+              limited
             )
           );
           if (result.code !== 0) {

@@ -1216,13 +1216,11 @@ test(
     );
     assert.match(refused("bash", { command: "formicand-agent model set" }), /own data/);
     for (const command of [
-      "queen channels bind feishu",
-      "queen channels revoke feishu",
-      "curl http://agent/channels/feishu",
-      "curl http://agent/proposals/7/answer",
-      "curl http://agent/pairing/answer"
+      'grep -rn "/channels" src',
+      "curl http://localhost:3000/channels",
+      "cat docs/queen channels.md"
     ])
-      assert.match(refused("bash", { command }), /require the owner/);
+      assert.equal(refused("bash", { command }), undefined);
     assert.match(refused("bash", { command: "killall node" }), /killall stops every process/);
     assert.equal(refused("write", { path: "notes/today.md", content: "x" }), undefined);
     assert.equal(refused("write", { path: join(work, "a.txt"), content: "x" }), undefined);

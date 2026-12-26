@@ -1,3 +1,5 @@
+import { ProxyAgent, WebSocket as ProxySocket } from "undici";
+import { createHttpTransport, proxyFor } from "../../src/kit/model/http-transport.js";
 import type { Binding, Outcome } from "./records.js";
 
 /** No exception text crosses the adapter boundary. Fetch errors can embed a token. */
@@ -5,22 +7,56 @@ export function channelProblem(error: unknown, fallback: string) {
   return error instanceof DOMException && error.name === "TimeoutError" ? "平台请求超时" : fallback;
 }
 export class Rejected extends Error {}
+export class LoginExpired extends Error {}
+export class RetryLater extends Error {
+  constructor(readonly after = 0) {
+    super("平台限流");
+  }
+}
+export function unsent(error: unknown): Outcome {
+  return { state: "retry", after: error instanceof RetryLater ? error.after : 0 };
+}
 
 export interface Network {
   fetch(url: string, init: RequestInit): Promise<Response>;
   socket(url: string): WebSocket;
+  close?(): Promise<void>;
 }
 
-export const network: Network = {
-  fetch: (url, init) => fetch(url, init),
-  socket: (url) => new WebSocket(url)
-};
+/** HTTPS and WSS share Queen's proxy rules, including NO_PROXY and loopback. */
+export function channelNetwork(env: NodeJS.ProcessEnv = process.env): Network {
+  let http: ReturnType<typeof createHttpTransport> | undefined;
+  return {
+    fetch: (url, init) => (http ??= createHttpTransport(env)).fetch(url, init),
+    socket(url) {
+      const target = new URL(url);
+      target.protocol = target.protocol === "wss:" ? "https:" : "http:";
+      const proxy = proxyFor(target, env);
+      if (!proxy) return new WebSocket(url);
+      const dispatcher = new ProxyAgent({ uri: proxy, proxyTunnel: true });
+      const socket = new ProxySocket(url, { dispatcher });
+      const release = () => {
+        void dispatcher
+          .destroy()
+          .catch((error: unknown) => console.error(channelProblem(error, "[channels] 代理连接清理失败")));
+      };
+      socket.addEventListener("close", release, { once: true });
+      return socket as unknown as WebSocket;
+    },
+    async close() {
+      await http?.close();
+      http = undefined;
+    }
+  };
+}
+export const network = channelNetwork();
 
 export interface PrivateText {
   id: string;
   peer: string;
   chat: string;
   text: string;
+  media?: boolean;
   reply?: string;
 }
 
@@ -53,7 +89,8 @@ export async function api(
   url: string,
   init: RequestInit = {},
   timeout = 15000,
-  parse?: (text: string) => unknown
+  parse?: (text: string) => unknown,
+  limited?: (data: unknown) => boolean
 ): Promise<unknown> {
   const response = await io.network.fetch(url, {
     ...init,
@@ -61,11 +98,26 @@ export async function api(
     signal: AbortSignal.any([io.signal, AbortSignal.timeout(timeout), ...(init.signal ? [init.signal] : [])])
   });
   if (!response.ok) {
-    await response.body?.cancel();
+    const retry = Number(response.headers.get("retry-after"));
+    if (response.status === 429) {
+      await response.body?.cancel();
+      throw new RetryLater(Number.isFinite(retry) ? retry * 1000 : 0);
+    }
+    if (response.status === 400 && limited) {
+      let data: unknown;
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      if (limited(data)) throw new RetryLater();
+    } else await response.body?.cancel();
     if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求");
     throw new Error("通道请求失败");
   }
-  return parse ? parse(await response.text()) : response.json();
+  const result: unknown = parse ? parse(await response.text()) : await response.json();
+  if (limited?.(result)) throw new RetryLater();
+  return result;
 }
 
 export function post(body: unknown, token?: string, signal?: AbortSignal): RequestInit {
