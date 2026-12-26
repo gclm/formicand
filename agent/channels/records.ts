@@ -10,7 +10,11 @@ const binding = z.object({
 });
 export type Binding = z.infer<typeof binding>;
 export type Outcome =
-  { state: "sent"; message?: string } | { state: "unknown" | "failed" } | { state: "retry"; after?: number };
+  | { state: "sent"; message?: string; reference?: string }
+  | { state: "unknown" | "failed" }
+  | { state: "retry"; after?: number };
+
+const retrySeconds = [1, 3, 10, 30, 60, 120, 180];
 
 /** Uses the same connection as Inbox. The binding's conversation is never reused. */
 export class ChannelRecords {
@@ -28,6 +32,9 @@ export class ChannelRecords {
         work TEXT, body TEXT NOT NULL, message TEXT,
         state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sending','sent','unknown','failed','revoked')),
         UNIQUE(conversation,notice)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_quote (
+        sequence INTEGER PRIMARY KEY, reference TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_retry (
         sequence INTEGER PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL
@@ -121,7 +128,7 @@ export class ChannelRecords {
   finish(sequence: number, attempt: number, result: Outcome) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const retry = result.state === "retry" && attempt < 4;
+      const retry = result.state === "retry" && attempt <= retrySeconds.length;
       const state = result.state === "retry" ? (retry ? "pending" : "failed") : result.state;
       const { changes } = this.db
         .prepare(
@@ -129,8 +136,12 @@ export class ChannelRecords {
         WHERE sequence=? AND state='sending'`
         )
         .run(state, result.state === "sent" ? (result.message ?? null) : null, state, sequence);
+      if (changes && result.state === "sent" && result.reference)
+        this.db
+          .prepare("INSERT INTO channel_quote(sequence,reference) VALUES (?,?)")
+          .run(sequence, result.reference);
       if (changes && result.state === "retry" && retry) {
-        const wait = Math.max(1000 * 2 ** (attempt - 1), Math.min(86400000, result.after ?? 0));
+        const wait = Math.max(1000 * retrySeconds[attempt - 1], Math.min(86400000, result.after ?? 0));
         this.db
           .prepare("INSERT OR REPLACE INTO channel_retry(sequence,attempts,due) VALUES (?,?,?)")
           .run(sequence, attempt, Date.now() + wait);
@@ -145,10 +156,10 @@ export class ChannelRecords {
   reference(conversation: string, message: string) {
     const rows = this.db
       .prepare(
-        `SELECT work FROM channel_delivery
-      WHERE conversation=? AND message=? AND state='sent' LIMIT 2`
+        `SELECT work FROM channel_delivery LEFT JOIN channel_quote USING(sequence)
+      WHERE conversation=? AND (message=? OR reference=?) AND state='sent' LIMIT 2`
       )
-      .all(conversation, message);
+      .all(conversation, message, message);
     return rows.length === 1 && typeof rows[0].work === "string" ? rows[0].work : undefined;
   }
 

@@ -363,13 +363,18 @@ test("known unsent Feishu messages retry in order, while platform refusals and u
   );
 });
 
-test("Feishu reconnect delay resets after a successful connection", async (t) => {
+test("short connections back off until one stays up for a minute", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const f = await fixture(t);
   await f.bind(await f.begin());
   for (let i = 0; i < 3; i++) {
+    if (i === 2) t.mock.timers.tick(61000);
+    const before = performance.now();
     f.offline();
     f.online();
     await waitFor(async () => (await f.status()).status !== "已连接", "disconnected");
-    await waitFor(async () => (await f.status()).status === "已连接", "authenticated again", 95);
+    await waitFor(async () => (await f.status()).status === "已连接", "authenticated again", 155);
+    const duration = performance.now() - before;
+    assert.ok(i === 1 ? duration >= 1900 : duration < 1900);
   }
 });

@@ -71,7 +71,7 @@ export interface Session {
   save(fields: Record<string, string>): Promise<void>;
   ready(account: string, send: Send): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
-  accept(message: PrivateText): Promise<void>;
+  accept(message: PrivateText, replyContext?: Record<string, string>): Promise<void>;
 }
 
 export interface Provider {
@@ -134,6 +134,7 @@ export function listen(
   io: Session,
   url: string,
   handlers: {
+    closed?(code: number): void;
     open?(send: (frame: string | Uint8Array) => void): void;
     message(data: unknown, send: (frame: string | Uint8Array) => void): Promise<void>;
     heartbeat?: (send: (frame: string | Uint8Array) => void) => void;
@@ -186,6 +187,10 @@ export function listen(
         })
         .catch((error: unknown) => finish(true, error));
     };
-    socket.onclose = socket.onerror = () => finish(true);
+    socket.onclose = (event) => {
+      handlers.closed?.(event.code);
+      finish(true);
+    };
+    socket.onerror = () => finish(true);
   });
 }

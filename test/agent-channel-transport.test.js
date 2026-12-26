@@ -37,7 +37,7 @@ test("channel HTTPS and WSS both tunnel through HTTPS_PROXY and respect NO_PROXY
   assert.equal(hits.length, 2);
 });
 
-test("a rate-limit deadline survives restart, blocks the next message and expires after three retries", () => {
+test("a rate-limit deadline survives restart, blocks the next message and expires after a six-minute retry window", () => {
   const db = new DatabaseSync(":memory:");
   try {
     const id = randomUUID();
@@ -45,17 +45,21 @@ test("a rate-limit deadline survives restart, blocks the next message and expire
     queue.bind({ conversation: id, provider: "sample", account: "bot", chat: "direct", peer: "me" });
     queue.enqueue(id, "one", "first");
     queue.enqueue(id, "two", "later");
-    for (let i = 1; i <= 4; i++) {
+    let waited = 0;
+    for (let i = 1; i <= 8; i++) {
       const row = queue.claim(id);
       assert.equal(row.attempt, i);
       assert.equal(row.body, "first");
-      queue.finish(row.sequence, row.attempt, { state: "retry", after: 30000 });
-      if (i < 4) {
+      queue.finish(row.sequence, row.attempt, { state: "retry", after: i === 2 ? 30000 : 0 });
+      if (i < 8) {
         const restarted = new ChannelRecords(db);
-        assert.ok(restarted.claim(id).wait > 25000);
+        const remaining = restarted.claim(id).wait;
+        if (i === 2) assert.ok(remaining > 25000);
+        waited += remaining;
         db.exec("UPDATE channel_retry SET due=0");
       }
     }
+    assert.ok(waited > 300000 && waited < 600000);
     assert.equal(queue.counts(id).failed, 1);
     assert.equal(queue.claim(id).body, "later");
   } finally {

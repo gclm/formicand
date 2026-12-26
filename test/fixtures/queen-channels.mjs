@@ -111,3 +111,39 @@ export async function channelQueen(t, channelNetwork, handler) {
     request("/channels/" + name + "?session=" + (await status(name)).session, "DELETE");
   return { start, stop, request, post, home, database, status, connect, revoke };
 }
+
+export function gatewayServer(fake, ready = {}) {
+  let socket,
+    seq = 0;
+  const logins = [],
+    beats = [];
+  const send = (data) => socket.send(JSON.stringify(data));
+  const event = (t, d) => {
+    send({ op: 0, t, d, s: ++seq });
+    return seq;
+  };
+  fake.sockets.on("connection", (ws) => {
+    socket = ws;
+    ws.on("message", (bytes) => {
+      const frame = JSON.parse(bytes);
+      if (frame.op === 2 || frame.op === 6) {
+        logins.push(frame);
+        if (frame.op === 2) event("READY", { session_id: "s1", ...ready });
+        else event("RESUMED", {});
+      } else if (frame.op === 1) {
+        beats.push(frame.d);
+        send({ op: 11 });
+      }
+    });
+    send({ op: 10, d: { heartbeat_interval: 2000 } });
+  });
+  return {
+    event,
+    logins,
+    beats,
+    send,
+    async through(n) {
+      await waitFor(() => beats.includes(n), "heartbeat after dispatch", 250);
+    }
+  };
+}

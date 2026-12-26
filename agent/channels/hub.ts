@@ -9,6 +9,7 @@ import type { Conversations } from "../conversations.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
 import { svgQr, terminalQr } from "../qr.js";
+import { qqbot } from "./qqbot.js";
 import { weixin } from "./weixin.js";
 import { feishu } from "./feishu.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
@@ -25,8 +26,11 @@ import {
   type Send
 } from "./transport.js";
 
-const providers: Provider[] = [feishu, weixin];
+const providers: Provider[] = [feishu, weixin, qqbot];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+function reconnectDelay(previous: number, connectedMs: number) {
+  return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
+}
 const lifetime = 10 * 60_000;
 const keyName = (id: string) => "channel-" + id;
 const saved = z.record(z.string(), z.string());
@@ -151,9 +155,10 @@ export class Channels {
 
   private async run(link: Link, keys: Record<string, string>) {
     const { provider, stop } = link;
-    let backoff = 1000;
+    let backoff = 0;
     const stopped = () => stop.signal.aborted;
     while (!stopped()) {
+      let connectedAt: number | undefined;
       const session = new AbortController();
       const signal = AbortSignal.any([session.signal, stop.signal]);
       try {
@@ -189,17 +194,16 @@ export class Channels {
             const identity = fingerprint(provider.id, account);
             if (!account || (link.binding && link.binding.account !== identity))
               throw new Error("通道账号已变更");
-            // A completed authentication starts a fresh series of failures.
-            backoff = 1000;
+            connectedAt ??= Date.now();
             link.account = identity;
             link.send = send;
             link.problem = undefined;
             this.flush(link);
           },
-          accept: async (message) => {
+          accept: async (message, replyContext) => {
             signal.throwIfAborted();
             if (!link.account || !link.send) throw new Error("通道尚未连接");
-            await this.receive(link, message, keys, link.account);
+            await this.receive(link, message, keys, link.account, replyContext);
           }
         });
       } catch (error) {
@@ -214,16 +218,22 @@ export class Channels {
         link.send = undefined;
       }
       if (stopped()) break;
+      backoff = reconnectDelay(backoff, connectedAt === undefined ? 0 : Date.now() - connectedAt);
       try {
         await delay(backoff, undefined, { signal: stop.signal });
       } catch (error) {
         if (!stopped()) throw error;
       }
-      backoff = Math.min(backoff * 2, 60000);
     }
   }
 
-  private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
+  private async receive(
+    link: Link,
+    m: PrivateText,
+    keys: Record<string, string>,
+    account: string,
+    replyContext?: Record<string, string>
+  ) {
     if (!m.id || !m.peer || !m.chat || (!m.media && !m.text.trim()) || m.text.length > MAX_MESSAGE_CHARS)
       return;
     if (!link.binding) {
@@ -235,6 +245,7 @@ export class Channels {
         Date.now() >= (link.expires ?? 0)
       )
         return;
+      Object.assign(keys, replyContext);
       link.bindingNow ??= this.bind(link, m, keys, account).finally(() => {
         link.bindingNow = undefined;
       });
@@ -250,6 +261,7 @@ export class Channels {
       /^绑定 [a-f0-9]{20}$/.test(m.text.trim())
     )
       return;
+    Object.assign(keys, replyContext);
     const receipt = fingerprint(account, m.peer, m.chat, m.id);
     if (m.media) {
       this.records.receive(receipt, randomUUID(), () =>

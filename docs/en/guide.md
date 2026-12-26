@@ -147,12 +147,13 @@ Configure the model first. On the computer running Queen, open the menu bar or t
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
 - **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
+- **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. Delayed reports require permission for proactive messages outside the reply window.
 
 Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
 
 For images, files and voice messages, the bot asks you to send text. If your Weixin login expires, revoke the binding and scan again.
 
-The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries up to three times in order. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
+The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries in order up to seven times over about seven minutes by default. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
 
 On the host, use `queen channels` for status, `queen channels bind <platform>` to connect and `queen channels revoke <platform>` to disconnect. Enter secrets at the prompt. Keep them out of commands and chat.
 
