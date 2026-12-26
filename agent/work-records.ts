@@ -65,6 +65,7 @@ export type WorkNotice = {
 const status = z.enum(["queued", "working", "asking", "stopped", "failed", "done"]);
 const step = z.object({
   at: time,
+  source: origin.optional(),
   what: z.enum(["sent", "message", "answered", "progress", "asking", "stopped", "done", "failed"]),
   runId: uuid,
   text: z.string().max(2048),
@@ -117,9 +118,15 @@ export function requiredText(value: unknown, limit = MAX_MESSAGE_CHARS) {
   return value.trim();
 }
 
-export function workStep(work: Work, what: z.infer<typeof step>["what"], text: string) {
+export function workStep(work: Work, what: z.infer<typeof step>["what"], text: string, source?: string) {
   work.updatedAt = new Date().toISOString();
-  work.steps.push({ at: work.updatedAt, what, text: text.slice(0, 2048), runId: work.runId });
+  work.steps.push({
+    at: work.updatedAt,
+    what,
+    ...(source ? { source } : {}),
+    text: text.slice(0, 2048),
+    runId: work.runId
+  });
 }
 
 export function outbox(work: Work, text: string, extra: { version?: number; question?: string } = {}) {

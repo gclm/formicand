@@ -971,6 +971,7 @@ h3 {
   justify-content: space-between;
 }
 
+#channel-platform,
 #api {
   width: 100%;
   height: 42px;
@@ -1418,4 +1419,44 @@ input::placeholder {
   #model .form {
     padding-top: 0;
   }
+}
+
+#channels {
+  overflow: auto;
+}
+#channel-form,
+#channel-fields,
+.channel-info {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.channel-info {
+  gap: 8px;
+  padding: 15px;
+  line-height: 1.5;
+  font-size: var(--type-caption);
+  color: var(--color-text-2);
+}
+.channel-info p,
+#channel-confirm p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+#channel-status {
+  max-width: 70%;
+  text-align: right;
+  color: var(--color-text);
+}
+#channel-code {
+  -webkit-user-select: text;
+  user-select: text;
+  color: var(--color-accent);
+  font-size: var(--type-row);
+}
+#channel-confirm p {
+  margin-block: 12px;
+}
+#channel-revoke {
+  color: var(--color-danger);
 }

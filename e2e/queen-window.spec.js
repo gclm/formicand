@@ -127,3 +127,80 @@ test("Queen's window asks for a key once the address names another server", asyn
   await key.fill("test-placeholder");
   await expect(test).toBeEnabled();
 });
+
+test("Queen channels keep credentials local and show binding, uncertain delivery and revocation", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 365, height: 625 });
+  const id = "feishu";
+  const session = "abc";
+  let channel = {
+    id,
+    name: "飞书",
+    status: "未绑定",
+    hint: "测试机器人",
+    fields: [
+      { key: "appId", label: "App ID" },
+      { key: "appSecret", label: "App Secret", secret: true }
+    ]
+  };
+  let removed = 0,
+    submitted = false;
+  await page.route("https://queen.test/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (!path.startsWith("/api/")) return route.fulfill({ path: join("dist/agent/window", path) });
+    if (path === "/api/channels/feishu" && req.method() === "POST") {
+      submitted = Object.keys(req.postDataJSON()).join(",") === "appId,appSecret";
+      channel = { ...channel, status: "等待私聊验证", session, code: "绑定 测试口令" };
+    }
+    if (path === "/api/channels/feishu" && req.method() === "DELETE") {
+      expect(url.searchParams.get("session")).toBe(session);
+      removed++;
+      channel = { ...channel, session: undefined, conversation: undefined, status: "未绑定" };
+    }
+    if (path.startsWith("/api/channels")) return route.fulfill({ json: [channel] });
+    const responses = {
+      "/api/status": { version: "0.3.0" },
+      "/api/devices": { devices: [] },
+      "/api/model": { hasKey: false, keyStore: "file" },
+      "/api/pairing": {
+        code: "test",
+        qrSvg: "",
+        host: { name: "Mac" },
+        expiresAt: new Date(Date.now() + 60000)
+      }
+    };
+    return route.fulfill({ json: responses[path] ?? {} });
+  });
+  await page.goto("https://queen.test/index.html");
+  await page.getByRole("tab", { name: "通道" }).click();
+  await page.getByLabel("App ID").fill("sample");
+  const field = page.getByLabel("App Secret");
+  await expect(field).toHaveAttribute("type", "password");
+  await field.fill("fixture");
+  await page.getByRole("button", { name: "开始绑定" }).click();
+  await expect(page.getByText("绑定 测试口令")).toBeVisible();
+  await expect(field).toHaveCount(0);
+  expect(submitted).toBe(true);
+  channel = {
+    ...channel,
+    conversation: "sample",
+    status: "已连接",
+    unknown: 1,
+    pending: 0,
+    failed: 0,
+    code: undefined
+  };
+  await expect(page.getByText(/待核对 1/)).toBeVisible();
+  const revoke = page.getByRole("button", { name: "撤销绑定", exact: true });
+  await revoke.click();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  expect(removed).toBe(0);
+  await revoke.click();
+  await page.getByRole("dialog").getByRole("button", { name: "撤销绑定" }).click();
+  await expect(field).toHaveValue("");
+  expect(removed).toBe(1);
+  expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

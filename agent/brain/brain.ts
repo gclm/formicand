@@ -483,9 +483,28 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     });
   }
 
-  private enqueue(turn: Waiting) {
-    if (turn.source.from === "owner")
-      this.inbox?.accept(this.conversationId, { ...turn, source: turn.source });
+  /** Private adapters can enqueue text only, never a choice, a proposal answer or a file path. */
+  receiveChannel(text: string, receipt: string, replyToWork?: string) {
+    if (this.closing || this.blocked || !this.inbox) throw new AgentTransitionError();
+    const id = randomUUID();
+    return this.enqueue(
+      {
+        id,
+        attemptId: id,
+        text,
+        at: new Date(),
+        source: { from: "owner", via: "channel", replyToWork },
+        files: []
+      },
+      receipt
+    );
+  }
+
+  private enqueue(turn: Waiting, receipt?: string) {
+    if (turn.source.from === "owner") {
+      const previous = this.inbox?.accept(this.conversationId, { ...turn, source: turn.source }, receipt);
+      if (previous) return { id: previous };
+    }
     this.queue.push(turn);
     this.publish({ type: "state", ...this.status() });
     this.pump();

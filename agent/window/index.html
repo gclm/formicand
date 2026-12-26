@@ -31,6 +31,9 @@
         <button id="tab-pairing" type="button" role="tab" aria-selected="true" aria-controls="pairing">
           配对
         </button>
+        <button id="tab-channels" type="button" role="tab" aria-selected="false" aria-controls="channels">
+          通道
+        </button>
         <button id="tab-model" type="button" role="tab" aria-selected="false" aria-controls="model">
           模型<span id="model-dot" class="tab-dot" hidden aria-label="未配置"></span>
         </button>
@@ -169,6 +172,35 @@
       </div>
     </dialog>
 
+    <main id="channels" class="page" role="tabpanel" aria-labelledby="tab-channels" hidden>
+      <form id="channel-form" class="form" autocomplete="off">
+        <label class="field"
+          ><span class="label">私聊通道</span
+          ><select id="channel-platform"></select
+        ></label>
+        <section class="card channel-info">
+          <div class="label-row">
+            <h2 id="channel-name"></h2>
+            <span id="channel-status" role="status"></span>
+          </div>
+          <p id="channel-hint"></p>
+          <p id="channel-code" class="mono" hidden></p>
+          <p id="channel-counts" hidden></p>
+        </section>
+        <div id="channel-fields"></div>
+        <p id="channel-problem" class="banner danger" role="alert" hidden></p>
+        <button class="primary" id="channel-connect" disabled>开始绑定</button>
+        <button type="button" id="channel-revoke" class="secondary" hidden>撤销绑定</button>
+      </form>
+      <dialog id="channel-confirm" class="request" aria-labelledby="channel-title">
+        <h2 id="channel-title"></h2>
+        <p>不再接收私聊或发送待发回报。本机的对话和工作记录会保留。</p>
+        <div class="request-actions">
+          <button type="button" id="channel-cancel" class="secondary">取消</button>
+          <button type="button" id="channel-remove" class="primary">撤销绑定</button>
+        </div>
+      </dialog>
+    </main>
     <main id="model" class="page" role="tabpanel" aria-labelledby="tab-model" hidden>
       <p id="model-banner" class="banner"></p>
       <form id="model-form" class="card form" novalidate>

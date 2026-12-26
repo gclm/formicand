@@ -74,8 +74,10 @@ async function jobsSide(t, deliver = false) {
     configured: true,
     send(text, source, _files, taken) {
       if (!brain.configured) throw new RequestInputError("还没有设置模型连接");
-      if (deliver) assert.equal(source.from, "node");
-      else assert.deepEqual(source, { from: "node" });
+      const reports = [...text.matchAll(/<job id="([^"]+)"/g)];
+      assert.equal(source.from, "node");
+      assert.equal(source.workId, reports.length === 1 ? reports[0][1] : undefined);
+      if (!deliver) assert.equal(source.deliveries, undefined);
       waiting.push({ text, taken });
       if (!brain.busy) brain.next();
       return { id: "m" };

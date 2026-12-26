@@ -20,6 +20,8 @@ import { PairingCodes } from "./pairing.js";
 import { Proposals } from "./proposals.js";
 import { openSecretStore } from "./secrets.js";
 import { serviceHandler, serviceUnavailable } from "./service-routes.js";
+import { Channels } from "./channels/hub.js";
+import type { Network } from "./channels/transport.js";
 import { tailscaleName } from "./tailscale.js";
 
 export interface AgentStatus {
@@ -47,6 +49,7 @@ interface ServiceOptions {
   version: string;
   /** The window driver; by default the native one for this platform. */
   computerDriver?: ComputerDriver;
+  channelNetwork?: Network;
   /** Ends the process with this exit status after an update is put in place; by default updates only download. */
   restart?: (code: number) => void;
 }
@@ -132,14 +135,9 @@ async function openService(options: ServiceOptions) {
     port: linkPort(process.env)
   });
   const nodes = new Nodes(devices, link);
-  const conversations = new Conversations(
-    options.home,
-    store,
-    nodes,
-    computer,
-    proposals,
-    await Inbox.open(options.home)
-  );
+  const inbox = await Inbox.open(options.home);
+  const conversations = new Conversations(options.home, store, nodes, computer, proposals, inbox);
+  const channels = new Channels(inbox.channels, store, conversations, options.channelNetwork);
   let addressTimer: NodeJS.Timeout | undefined;
   async function close() {
     clearInterval(addressTimer);
@@ -147,6 +145,7 @@ async function openService(options: ServiceOptions) {
     remote.closeAllConnections();
     updater.close({ asked: true });
     computer.releaseSessions();
+    await channels.close();
     await conversations.close();
   }
   try {
@@ -166,6 +165,7 @@ async function openService(options: ServiceOptions) {
       nodes,
       computer,
       conversations,
+      channels,
       ...main,
       proposals,
       updater,
@@ -188,6 +188,7 @@ async function openService(options: ServiceOptions) {
       // An update problem must not keep the Agent from running; the log keeps it.
       console.error("[update] 更新模块没能准备好：", error);
     }
+    await channels.open();
     conversations.start();
     return { status, serve, close };
   } catch (error) {

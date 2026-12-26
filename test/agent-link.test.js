@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
@@ -308,6 +308,12 @@ test(
         );
       }
       // Pairing stays with this machine.
+      for (const [method, path] of [
+        ["GET", "/channels"],
+        ["POST", "/channels/feishu"],
+        ["DELETE", "/channels/feishu?session=" + randomUUID()]
+      ])
+        assert.equal((await linkRequest(link, { method, path })).status, 404);
       assert.equal((await linkRequest(link, { method: "POST", path: "/pairing" })).status, 404);
       assert.equal(
         (await linkRequest(link, { method: "POST", path: "/pairing/answer", body: { id: "x", allow: true } }))

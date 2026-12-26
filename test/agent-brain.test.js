@@ -1215,6 +1215,14 @@ test(
       /\.\.\/sessions\/x\.jsonl is the personal Agent's own data/
     );
     assert.match(refused("bash", { command: "formicand-agent model set" }), /own data/);
+    for (const command of [
+      "queen channels bind feishu",
+      "queen channels revoke feishu",
+      "curl http://agent/channels/feishu",
+      "curl http://agent/proposals/7/answer",
+      "curl http://agent/pairing/answer"
+    ])
+      assert.match(refused("bash", { command }), /require the owner/);
     assert.match(refused("bash", { command: "killall node" }), /killall stops every process/);
     assert.equal(refused("write", { path: "notes/today.md", content: "x" }), undefined);
     assert.equal(refused("write", { path: join(work, "a.txt"), content: "x" }), undefined);

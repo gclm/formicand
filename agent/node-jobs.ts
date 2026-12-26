@@ -879,7 +879,11 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
       });
       this.brain.send(
         news.map((item) => item.text).join("\n"),
-        { from: "node", ...(deliveries.length ? { deliveries } : {}) },
+        {
+          from: "node",
+          ...(news.length === 1 ? { workId: news[0].job.id } : {}),
+          ...(deliveries.length ? { deliveries } : {})
+        },
         [],
         (taken) => {
           this.reporting = false;

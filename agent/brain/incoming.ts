@@ -44,12 +44,16 @@ export type MessageSource =
        * How the owner reached it: the local `chat` command, a paired Formicand
        * client, or their answer to a proposal, which the service writes down for them.
        */
-      via: "terminal" | "client" | "confirmation";
+      via: "terminal" | "client" | "confirmation" | "channel";
+      /** Exact match to a notification in this binding only. */
+      replyToWork?: string;
       choice?: MessageChoice;
     }
   /** The program's report on jobs other computers were given, quoting what those said. */
   | {
       from: "node";
+      /** Only present when this report concerns exactly one work. */
+      workId?: string;
       deliveries?: {
         workId: string;
         version: number;
@@ -104,5 +108,9 @@ export function envelope(text: string, source: MessageSource, at: Date, files: M
     )
     .join("");
   const via = source.from === "owner" ? ` via="${source.via}"` : "";
-  return `<message from="${source.from}"${via} at="${localTime(at)}">\n${body}${attached}\n</message>`;
+  const reply =
+    source.from === "owner" && source.via === "channel" && source.replyToWork
+      ? ` replyToWork="${xmlAttribute(source.replyToWork)}"`
+      : "";
+  return `<message from="${source.from}"${via}${reply} at="${localTime(at)}">\n${body}${attached}\n</message>`;
 }

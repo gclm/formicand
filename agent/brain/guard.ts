@@ -59,6 +59,13 @@ export function brainToolRefusal(
     (skills !== undefined && containsFilePath(skills, target));
   for (const text of callStrings(input)) {
     // A path into the working folder may spell the home; the rest of the text is checked without it.
+    if (
+      (toolName === "bash" || toolName === "powershell") &&
+      /(?:\bqueen(?:\.cmd|\.exe)?["']?\s+channels\b|(?:^|[\s\x22\x27\x60]|https?:\/\/(?:agent|localhost|127\.0\.0\.1)(?::\d+)?)\/(?:channels|pairing\/answer|proposals\/\d+\/answer)\b)/i.test(
+        text
+      )
+    )
+      return "Channel settings and local approvals require the owner on this computer.";
     let rest = text;
     for (const { spelled, target } of namedPaths(text, root, userHome)) {
       if (!allowed(target)) return ownDataReason(spelled, work);

@@ -26,6 +26,7 @@ export const AGENT_PACKAGES = [
   "yauzl",
   "linkedom",
   "pngjs",
+  "protobufjs",
   "playwright-core",
   "turndown",
   "typebox",

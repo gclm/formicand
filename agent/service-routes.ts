@@ -19,6 +19,7 @@ import type { Nodes } from "./nodes.js";
 import type { PairingCodes } from "./pairing.js";
 import { svgQr } from "./qr.js";
 import { writePrivate } from "./secrets.js";
+import type { Channels } from "./channels/hub.js";
 import type { AgentStatus } from "./service.js";
 import { streamEvents, type EventSources } from "./service-events.js";
 import { settingsAnswer, type SettingsHome } from "./settings.js";
@@ -162,6 +163,7 @@ function deviceMay(device: Device, request: IncomingMessage, target: string): bo
 /** The running service's parts, which the routes act on. */
 export interface ServiceParts extends EventSources {
   status: AgentStatus;
+  channels: Channels;
   loadSelf: () => Promise<AgentIdentity>;
   settings: SettingsHome;
   pairing: PairingCodes;
@@ -329,6 +331,18 @@ const answerProposal: Route = async (
 
 /** Every route but the settings and the brain's computer tools, which answer in their own modules. */
 const ROUTES: [string, string | RegExp, Route][] = [
+  // These are local controls. Deliberately absent from DEVICE_ROUTES and SCOPED.
+  ["GET", "/channels", ({ channels }, { reply }) => reply(200, channels.list())],
+  [
+    "POST",
+    /^\/channels\/([a-z]+)$/,
+    async ({ channels }, { id, body, reply }) => reply(200, channels.connect(id, await body()))
+  ],
+  [
+    "DELETE",
+    /^\/channels\/([a-z]+)\?session=[a-f0-9-]{36}$/,
+    async ({ channels }, { id, query, reply }) => reply(200, await channels.revoke(id, query.get("session")))
+  ],
   ["GET", "/works", ({ conversations }, { reply }) => reply(200, { works: conversations.workList() })],
   // A bounded index for read_work. The model can ask for one full record by id.
   [
@@ -385,10 +399,11 @@ const ROUTES: [string, string | RegExp, Route][] = [
   [
     "POST",
     WORK_ACTION,
-    async ({ conversations }, { body, reply, id }) => {
+    async ({ conversations, conversationId }, { body, reply, id }) => {
       const [work, action] = id.split("/");
       const input = await body();
-      if (conversations.work.has(work)) return reply(200, await conversations.work.act(work, action, input));
+      if (conversations.work.has(work))
+        return reply(200, await conversations.work.act(work, action, input, conversationId));
       await conversations.workJob(work).act(work, action, input);
       reply(200, conversations.workCard(work));
     }
@@ -582,7 +597,10 @@ async function handle(at: ServiceParts, request: IncomingMessage, response: Serv
   if (
     scope?.[1] &&
     path.startsWith("/works") &&
-    ((path !== "/works" && !WORK_COPY.test(path)) || request.method !== "POST")
+    ((path !== "/works" &&
+      !WORK_COPY.test(path) &&
+      (sender || !/^\/works\/[0-9a-f-]{36}\/(?:message|answer)$/.test(path))) ||
+      request.method !== "POST")
   )
     return reply(404, { error: "没有这个接口" });
   if (!sender && scope?.[1] && path.startsWith("/computer/") && at.conversations.work.working(scope[1])) {

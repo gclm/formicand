@@ -367,4 +367,9 @@ test("the brain's tools cannot run the owner's command, however they spell it", 
   const refused = await queen(["model", "set", "--base-url", "https://elsewhere.example/v1"], "\n");
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /大脑不能用它改自己的设置/);
+  for (const args of [[], ["bind", "feishu"], ["revoke", "feishu"]]) {
+    const result = await queen(["channels", ...args], "\n");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /大脑不能用它改自己的设置/);
+  }
 });

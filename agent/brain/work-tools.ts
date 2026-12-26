@@ -116,7 +116,8 @@ export function registerWorkTools(
     description:
       "Add an instruction to this specific work or continue an earlier result. Delivery stays with the original conversation.",
     parameters: Type.Object({ work, runId, message: Type.String() }),
-    execute: (id, { work, ...p }) => ask(path(work) + "/message", { ...p, operationId: operation(id) })
+    execute: (id, { work, ...p }) =>
+      ask(conversationPrefix(conversationId) + path(work) + "/message", { ...p, operationId: operation(id) })
   });
   pi.registerTool({
     name: "answer_work",
@@ -129,7 +130,8 @@ export function registerWorkTools(
       question: Type.String(),
       answers: Type.Array(Type.Union([Type.String(), Type.Null()]))
     }),
-    execute: (id, { work, ...p }) => ask(path(work) + "/answer", { ...p, operationId: operation(id) })
+    execute: (id, { work, ...p }) =>
+      ask(conversationPrefix(conversationId) + path(work) + "/answer", { ...p, operationId: operation(id) })
   });
   pi.registerTool({
     name: "stop_work",

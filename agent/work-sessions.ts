@@ -185,7 +185,7 @@ export class WorkSessions {
     return creating;
   }
 
-  async act(id: string, action: string, input: Record<string, unknown>) {
+  async act(id: string, action: string, input: Record<string, unknown>, source?: string) {
     if (this.closing) throw new AgentTransitionError();
     const work = this.get(id);
     if (action === "check") return workCard(work);
@@ -241,7 +241,7 @@ export class WorkSessions {
       const answer = requiredText(input.answers[0], 16000);
       text = `问题：${question.parts[0].question}\n主人的答复：${answer}`;
       work.questions = [];
-      workStep(work, "answered", answer);
+      workStep(work, "answered", answer, source);
     } else if (action === "message") {
       if (work.state === "asking") throw new RequestInputError("请先答复正在等待的问题");
       text = requiredText(input.message);
@@ -249,7 +249,7 @@ export class WorkSessions {
         work.runId = randomUUID();
         work.error = undefined;
       }
-      workStep(work, "message", text);
+      workStep(work, "message", text, source);
     } else throw new RequestInputError("不支持这个工作操作");
     const next = { id: randomUUID(), text, files: [] };
     if (action === "answer") work.queue.unshift(next);

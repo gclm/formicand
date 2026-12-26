@@ -1,0 +1,172 @@
+import protobuf from "protobufjs";
+import { z } from "zod";
+import { api, listen, post, type Provider, type Session } from "./transport.js";
+
+const host = "https://open.feishu.cn";
+// Feishu's long-connection wire format (larksuite/oapi-sdk-go, ws/pbbp2).
+// Keep the two uint64 correlation ids in protobuf's lossless representation.
+const frame = protobuf
+  .parse(
+    `
+  syntax = "proto2";
+  message Header { required string key=1; required string value=2; }
+  message Frame {
+    required uint64 seqID=1; required uint64 logID=2;
+    required int32 service=3; required int32 method=4;
+    repeated Header headers=5; optional string encoding=6;
+    optional string payloadType=7; optional bytes payload=8; optional string logIDNew=9;
+  }`
+  )
+  .root.lookupType("Frame");
+const id = z.string().min(1).max(256);
+const endpoint = z.object({
+  code: z.literal(0),
+  data: z.object({
+    URL: z.string(),
+    ClientConfig: z.object({ PingInterval: z.number().int().min(1).max(600) }).optional()
+  })
+});
+const event = z.object({
+  header: z.object({ event_type: z.literal("im.message.receive_v1"), app_id: id }),
+  event: z.object({
+    sender: z.object({ sender_type: z.literal("user"), sender_id: z.object({ open_id: id }) }),
+    message: z.object({
+      message_id: id,
+      chat_type: z.literal("p2p"),
+      message_type: z.literal("text"),
+      chat_id: id,
+      content: z.string(),
+      parent_id: z.string().optional(),
+      forwarded: z.literal(false).optional(),
+      is_forwarded: z.literal(false).optional(),
+      merge_forward: z.never().optional()
+    })
+  })
+});
+const payload = z.object({ text: z.string() });
+
+async function receive(io: Session, bytes: Buffer) {
+  const parsed = event.safeParse(JSON.parse(bytes.toString("utf8")));
+  if (!parsed.success || parsed.data.header.app_id !== io.keys.appId) return;
+  const { message, sender } = parsed.data.event;
+  const text = payload.safeParse(JSON.parse(message.content));
+  if (!text.success) return;
+  await io.accept({
+    id: message.message_id,
+    peer: sender.sender_id.open_id,
+    chat: message.chat_id,
+    text: text.data.text,
+    reply: message.parent_id
+  });
+}
+
+const tenant = z.object({ code: z.literal(0), tenant_access_token: id, expire: z.number().optional() });
+const sent = z.object({ code: z.number(), data: z.object({ message_id: id }).nullish() });
+export const feishu: Provider = {
+  id: "feishu",
+  name: "飞书",
+  limit: 3800,
+  hint: "企业自建应用开启机器人，订阅长连接的接收消息事件，并授予读取单聊和发送消息权限。",
+  fields: [
+    { key: "appId", label: "App ID" },
+    { key: "appSecret", label: "App Secret", secret: true }
+  ],
+  async run(io) {
+    const { appId, appSecret } = io.keys;
+    const { data } = endpoint.parse(
+      await api(io, host + "/callback/ws/endpoint", post({ AppID: appId, AppSecret: appSecret }))
+    );
+    const url = new URL(data.URL);
+    const service = Number(url.searchParams.get("service_id"));
+    if (!url.hostname.endsWith(".feishu.cn") || !Number.isSafeInteger(service) || !service)
+      throw new Error("无效的飞书长连接");
+    let token = "";
+    let expires = 0;
+    let waiting = false;
+    const parts = new Map<string, Map<number, Buffer>>();
+    const ping = frame
+      .encode({ seqID: 0, logID: 0, service, method: 0, headers: [{ key: "type", value: "ping" }] })
+      .finish();
+    await listen(io, data.URL, {
+      open() {
+        io.ready(appId, async (address, body, signal) => {
+          if (Date.now() >= expires) {
+            const auth = tenant.parse(
+              await api(
+                io,
+                host + "/open-apis/auth/v3/tenant_access_token/internal",
+                post({ app_id: appId, app_secret: appSecret }, undefined, signal)
+              )
+            );
+            token = auth.tenant_access_token;
+            expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
+          }
+          signal.throwIfAborted();
+          const result = sent.parse(
+            await api(
+              io,
+              host + "/open-apis/im/v1/messages?receive_id_type=chat_id",
+              post(
+                { receive_id: address.chat, msg_type: "text", content: JSON.stringify({ text: body }) },
+                token,
+                signal
+              )
+            )
+          );
+          if (result.code !== 0) {
+            expires = 0;
+            return { state: "failed" };
+          }
+          return result.data ? { state: "sent", message: result.data.message_id } : { state: "unknown" };
+        });
+      },
+      interval: (data.ClientConfig?.PingInterval ?? 120) * 1000,
+      heartbeat(send) {
+        if (waiting) throw new Error("飞书心跳超时");
+        waiting = true;
+        send(ping);
+      },
+      async message(raw, send) {
+        if (!(raw instanceof ArrayBuffer) || raw.byteLength > 1024 * 1024) return;
+        const item = frame.decode(new Uint8Array(raw)) as protobuf.Message & {
+          method: number;
+          headers: { key: string; value: string }[];
+          payload: Uint8Array;
+        };
+        const h = new Map(item.headers.map((x) => [x.key, x.value]));
+        if (item.method === 0) {
+          if (h.get("type") === "pong") waiting = false;
+          return;
+        }
+        if (item.method !== 1 || h.get("type") !== "event") return;
+        let bytes = Buffer.from(item.payload);
+        const sum = Number(h.get("sum") ?? 1);
+        if (sum > 1) {
+          const key = h.get("message_id");
+          const index = Number(h.get("seq"));
+          if (
+            !key ||
+            !Number.isInteger(sum) ||
+            sum > 32 ||
+            !Number.isInteger(index) ||
+            index < 0 ||
+            index >= sum ||
+            parts.size > 32
+          )
+            throw new Error("无效的飞书消息分片");
+          const chunks = parts.get(key) ?? new Map<number, Buffer>();
+          parts.set(key, chunks);
+          chunks.set(index, bytes);
+          if (chunks.size !== sum) return;
+          parts.delete(key);
+          bytes = Buffer.concat(Array.from({ length: sum }, (_, i) => chunks.get(i) ?? Buffer.alloc(0)));
+        }
+        const start = Date.now();
+        await receive(io, bytes);
+        item.headers.push({ key: "biz_rt", value: String(Date.now() - start) });
+        item.payload = Buffer.from(JSON.stringify({ code: 200 }));
+        send(frame.encode(item).finish());
+      }
+    });
+  }
+};

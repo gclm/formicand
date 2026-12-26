@@ -2,6 +2,7 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { ChannelRecords } from "../channels/records.js";
 import { WorkRecords } from "../work-records.js";
 import { choiceSchema, MAX_MESSAGE_CHARS } from "./incoming.js";
 import { MAX_MESSAGE_FILES } from "./uploads.js";
@@ -13,7 +14,8 @@ const message = z.object({
   at: z.iso.datetime().transform((iso) => new Date(iso)),
   source: z.object({
     from: z.literal("owner"),
-    via: z.enum(["terminal", "client", "confirmation"]),
+    via: z.enum(["terminal", "client", "confirmation", "channel"]),
+    replyToWork: z.uuid().optional(),
     choice: choiceSchema.optional()
   }),
   files: z
@@ -41,8 +43,10 @@ export type OwnerMessage = z.infer<typeof message>;
  */
 export class Inbox {
   readonly work: WorkRecords;
+  readonly channels: ChannelRecords;
   private constructor(private readonly db: DatabaseSync) {
     this.work = new WorkRecords(db);
+    this.channels = new ChannelRecords(db);
   }
 
   static async open(home: string) {
@@ -86,12 +90,16 @@ export class Inbox {
       });
   }
 
-  accept(id: string, turn: OwnerMessage) {
+  accept(id: string, turn: OwnerMessage, receipt?: string) {
     const value = message.safeParse({ ...turn, at: turn.at.toISOString() });
     if (!value.success) throw new Error("消息格式不符合 Queen 排队记录要求");
-    this.db
-      .prepare("INSERT INTO inbox(conversation, attempt, message) VALUES(?, ?, ?)")
-      .run(id, turn.attemptId, JSON.stringify(value.data));
+    const insert = () => {
+      this.db
+        .prepare("INSERT INTO inbox(conversation, attempt, message) VALUES(?, ?, ?)")
+        .run(id, turn.attemptId, JSON.stringify(value.data));
+    };
+    if (receipt) return this.channels.receive(receipt, turn.id, insert);
+    insert();
   }
 
   start(id: string, attempt: string) {

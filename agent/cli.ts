@@ -12,6 +12,7 @@ import { agentHome, AgentNotRunningError, AgentTransitionError } from "../src/ki
 import { RequestInputError } from "../src/kit/request-input-error.js";
 import { ensureBrowserHost } from "./browser-host.js";
 import { chat } from "./chat.js";
+import { channelsCommand } from "./commands/channels.js";
 import { configCommand } from "./commands/config.js";
 import { CommandContext } from "./commands/context.js";
 import { devicesCommand, pairCommand } from "./commands/devices.js";
@@ -120,6 +121,7 @@ const COMMANDS: Record<string, (ctx: CommandContext, args: string[]) => Promise<
   memory: memoryCommand,
   config: configCommand,
   pair: pairCommand,
+  channels: channelsCommand,
   devices: devicesCommand,
   status: statusCommand,
   doctor: async (ctx, args) => {

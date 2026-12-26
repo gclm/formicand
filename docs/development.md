@@ -174,6 +174,8 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 #### Queen 派活与对话
 
+- **本人私聊。** 本机 [Queen 窗口](../agent/window/window.js)和 [`queen channels`](../agent/commands/channels.ts)通过 `GET /channels`、`POST /channels/<平台>` 和 `DELETE /channels/<平台>?session=<本次绑定编号>` 访问[通道服务](../agent/channels/hub.ts)。[飞书](../agent/channels/feishu.ts)等适配器校验平台事件，凭据只由 SecretStore 保存。每次绑定有独立对话。`inbox.sqlite` 中的[通道记录](../agent/channels/records.ts)与收件队列在同一事务写入，提交后才确认收件。回报按原对话入队，领取后中断标为待核对。按绑定内的投递编号解析 `replyToWork`。本机模型的 `message_work` 和 `answer_work` 经 `POST /conversations/<来源>/works/<工作>/{message|answer}` 保留补充来源和原交付地址。
+
 - **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传，归入发起派活的对话。
 - **工作与对话。** 本机控制接口 `POST /conversations/<id>/works` 发起工作，私有 Pi 会话在独立目录执行，通过 `POST /works/<work>/report` 记录进度、问题或交付。最多同时执行两件本地工作。等待回答会让出名额。工作结束后，[工作记录](../agent/work-records.ts)按发起对话保存待发回执，写入对话历史后标为已送达。重启时先核对已领取的执行，无法确认的操作留给用户核对。
 - **跨对话跟进。** 支持 `work` 的 Queen 在连接和重连时向已配对的桌面端发送 `works` 快照，合并本地工作和 Maestro 派活。后续 `delta: true` 的事件按工作编号更新，`removed` 指出要移除的编号。`GET /works` 与快照使用同一份摘要，只含最新一步和最近可用的文件。打开详情时用 `GET /works/<work>` 取步骤、完整问题和各版交付。`POST /works/<work>/{message,answer,stop}` 带执行编号 `runId` 和操作编号 `operationId`，回答还需问题编号。多端同时作答时只接受第一份有效答复。`check` 核对节点和交付，`retry-message` 重用原消息编号，`redeliver` 重投缺失的原对话回执。旧版设备仍可读取当前对话的 `/jobs` 和原有产出。
