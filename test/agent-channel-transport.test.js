@@ -66,3 +66,37 @@ test("a rate-limit deadline survives restart, blocks the next message and expire
     db.close();
   }
 });
+
+test("passive reply slots survive interruption and only definitive non-delivery releases a slot", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const id = randomUUID();
+    let queue = new ChannelRecords(db);
+    queue.bind({ conversation: id, provider: "sample", account: "bot", chat: "direct", peer: "me" });
+    queue.offerReply(id, "original", Date.now() + 60000);
+    for (const name of ["a", "b", "c", "d"]) queue.enqueue(id, name, name);
+    const send = (index, state) => {
+      const row = queue.claim(id);
+      assert.deepEqual(
+        queue.reserveReply(id, row.sequence, 2),
+        index ? { id: "original", index } : undefined
+      );
+      if (state) queue.finish(row.sequence, row.attempt, { state });
+      else queue = new ChannelRecords(db);
+    };
+    send(1, "retry");
+    db.exec("UPDATE channel_retry SET due=0");
+    send(1, "failed");
+    send(1, "unknown");
+    send(2);
+    queue.offerReply(id, "original", Date.now() + 120000);
+    send(undefined, "sent");
+    queue.offerReply(id, "new", Date.now() + 60000);
+    queue.offerReply(id, "original", Date.now() + 120000);
+    queue.enqueue(id, "e", "e");
+    const row = queue.claim(id);
+    assert.deepEqual(queue.reserveReply(id, row.sequence, 2), { id: "new", index: 1 });
+  } finally {
+    db.close();
+  }
+});

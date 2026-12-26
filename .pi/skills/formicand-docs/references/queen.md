@@ -80,7 +80,8 @@ Queen 是独立于项目的常驻个人助手。在一台电脑上运行 Queen�
 
 - 飞书 `feishu` 使用企业自建机器人、App ID 和 App Secret。申请读取单聊和以机器人身份发送的权限，长连接订阅 `im.message.receive_v1`，发布并授权本人。
 - 微信 Bot `weixin` 要求本人账号已开通 ClawBot，扫码并在本机完成手机验证码，再发私聊口令。
-- QQBot `qqbot` 使用 QQ 开放平台的 AppID、AppSecret 和 WebSocket 单聊事件，测试账号需授权。超过回复窗口的通知受主动消息权限限制。
+- QQBot `qqbot` 使用 QQ 开放平台的 AppID、AppSecret 和 WebSocket 单聊事件，测试账号需授权。单聊每条消息 60 分钟内最多被动回复 4 次，Queen 预留 1 分钟，超过时限或次数后按主动消息权限发送。
+- Telegram（`telegram`）用 @BotFather 创建专用机器人，填 Bot Token，关闭原 webhook 和其他轮询程序，在私聊中按「开始」再发口令。
 
 由主人在本机操作 `queen channels`、`queen channels bind <平台>`、`queen channels revoke <平台>`。不代办绑定、撤销或审批，不在聊天里索取凭据和口令。微信登录失效请撤销后重新扫码。取令牌失败和限流会按序重试，最多七次。待核对时先查私聊，服务不自动重发。撤销取消未发回报，保留本机历史。
 

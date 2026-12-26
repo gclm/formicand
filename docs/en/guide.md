@@ -147,7 +147,8 @@ Configure the model first. On the computer running Queen, open the menu bar or t
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
 - **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
-- **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. Delayed reports require permission for proactive messages outside the reply window.
+- **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. QQ allows four replies per direct message within 60 minutes. Queen reserves the final minute and sends further reports as proactive messages, subject to platform and recipient permissions.
+- **Telegram** (`telegram`). Create a dedicated bot with @BotFather and enter the Bot Token. Turn off its webhook and other polling clients so Queen can use long polling. Open a private chat, press Start and send the code.
 
 Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
 

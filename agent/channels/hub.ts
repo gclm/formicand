@@ -9,6 +9,7 @@ import type { Conversations } from "../conversations.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
 import { svgQr, terminalQr } from "../qr.js";
+import { telegram } from "./telegram.js";
 import { qqbot } from "./qqbot.js";
 import { weixin } from "./weixin.js";
 import { feishu } from "./feishu.js";
@@ -26,7 +27,7 @@ import {
   type Send
 } from "./transport.js";
 
-const providers: Provider[] = [feishu, weixin, qqbot];
+const providers: Provider[] = [feishu, weixin, qqbot, telegram];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 function reconnectDelay(previous: number, connectedMs: number) {
   return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
@@ -200,10 +201,10 @@ export class Channels {
             link.problem = undefined;
             this.flush(link);
           },
-          accept: async (message, replyContext) => {
+          accept: async (message) => {
             signal.throwIfAborted();
             if (!link.account || !link.send) throw new Error("通道尚未连接");
-            await this.receive(link, message, keys, link.account, replyContext);
+            await this.receive(link, message, keys, link.account);
           }
         });
       } catch (error) {
@@ -227,13 +228,7 @@ export class Channels {
     }
   }
 
-  private async receive(
-    link: Link,
-    m: PrivateText,
-    keys: Record<string, string>,
-    account: string,
-    replyContext?: Record<string, string>
-  ) {
+  private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
     if (!m.id || !m.peer || !m.chat || (!m.media && !m.text.trim()) || m.text.length > MAX_MESSAGE_CHARS)
       return;
     if (!link.binding) {
@@ -245,7 +240,6 @@ export class Channels {
         Date.now() >= (link.expires ?? 0)
       )
         return;
-      Object.assign(keys, replyContext);
       link.bindingNow ??= this.bind(link, m, keys, account).finally(() => {
         link.bindingNow = undefined;
       });
@@ -261,17 +255,18 @@ export class Channels {
       /^绑定 [a-f0-9]{20}$/.test(m.text.trim())
     )
       return;
-    Object.assign(keys, replyContext);
     const receipt = fingerprint(account, m.peer, m.chat, m.id);
     if (m.media) {
-      this.records.receive(receipt, randomUUID(), () =>
-        this.records.enqueue(binding.conversation, "media/" + receipt, "目前只能处理文字")
-      );
+      this.records.receive(receipt, randomUUID(), () => {
+        this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+        this.records.enqueue(binding.conversation, "media/" + receipt, "目前只能处理文字");
+      });
       this.flush(link);
       return;
     }
     const work = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
     brain.receiveChannel(m.text, receipt, work);
+    this.records.offerReply(binding.conversation, m.id, m.replyUntil);
   }
 
   private async bind(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
@@ -291,6 +286,7 @@ export class Channels {
     link.binding = binding;
     link.code = link.expires = undefined;
     this.watch(link, brain);
+    this.records.offerReply(id, m.id, m.replyUntil);
     this.records.enqueue(id, "bound", "已绑定 Queen。你可以在这里直接交办工作。");
     this.flush(link);
   }
@@ -366,7 +362,9 @@ export class Channels {
         }
         let outcome: Outcome;
         try {
-          outcome = await link.send(address, String(row.body), link.stop.signal);
+          outcome = await link.send(address, String(row.body), link.stop.signal, (limit) =>
+            this.records.reserveReply(address.conversation, row.sequence, limit)
+          );
         } catch (error) {
           outcome =
             error instanceof RetryLater

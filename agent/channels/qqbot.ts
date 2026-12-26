@@ -14,6 +14,7 @@ const result = z.object({
 const direct = z.object({
   id,
   content: z.string().default(""),
+  timestamp: z.string().optional(),
   author: z.object({ user_openid: id, bot: z.literal(false).optional() }),
   group_openid: z.never().optional(),
   group_id: z.never().optional(),
@@ -60,19 +61,19 @@ export const qqbot: Provider = {
       token: "QQBot " + token,
       identify: { intents: 1 << 25, shard: [0, 1] },
       ready() {
-        io.ready(appId, async (address, text, signal) => {
+        io.ready(appId, async (address, text, signal, reserveReply) => {
           let headers;
           try {
             headers = await authorize();
           } catch (error) {
             return unsent(error);
           }
-          const active = io.keys.lastPeer === address.peer && Number(io.keys.until) > Date.now();
+          const passive = reserveReply(4);
           const data = {
             msg_type: 0,
             content: text,
-            msg_seq: randomInt(1, 65536),
-            ...(active ? { msg_id: io.keys.lastId } : {})
+            msg_seq: passive?.index ?? randomInt(1, 65536),
+            ...(passive ? { msg_id: passive.id } : {})
           };
           const ack = result.parse(
             await api(io, base + "/v2/users/" + encodeURIComponent(address.peer) + "/messages", {
@@ -97,17 +98,17 @@ export const qqbot: Provider = {
           ext?.slice("ref_msg_idx=".length) ||
           (m.message_type === 103 ? m.msg_elements?.find((x) => x.msg_idx)?.msg_idx : undefined) ||
           m.message_reference?.message_id;
-        await io.accept(
-          {
-            id: m.id,
-            peer,
-            chat: peer,
-            text: m.content,
-            media: Boolean(m.attachments?.length) || !m.content.trim(),
-            reply
-          },
-          { lastPeer: peer, lastId: m.id, until: String(Date.now() + 270000) }
-        );
+        const now = Date.now();
+        const sentAt = m.timestamp === undefined ? now : Date.parse(m.timestamp);
+        await io.accept({
+          id: m.id,
+          peer,
+          chat: peer,
+          text: m.content,
+          media: Boolean(m.attachments?.length) || !m.content.trim(),
+          reply,
+          replyUntil: Number.isFinite(sentAt) ? Math.min(now, sentAt) + 59 * 60000 : 0
+        });
       }
     });
   }

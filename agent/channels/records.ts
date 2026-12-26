@@ -36,6 +36,10 @@ export class ChannelRecords {
       CREATE TABLE IF NOT EXISTS channel_quote (
         sequence INTEGER PRIMARY KEY, reference TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_passive (
+        conversation TEXT NOT NULL, message TEXT NOT NULL, expires INTEGER NOT NULL,
+        used INTEGER NOT NULL DEFAULT 0, reserved INTEGER UNIQUE, PRIMARY KEY(conversation,message)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_retry (
         sequence INTEGER PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL
       ) STRICT;
@@ -62,6 +66,7 @@ export class ChannelRecords {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.db.prepare("DELETE FROM channel_binding WHERE conversation=?").run(conversation);
+      this.db.prepare("DELETE FROM channel_passive WHERE conversation=?").run(conversation);
       this.db
         .prepare(
           "DELETE FROM channel_retry WHERE sequence IN (SELECT sequence FROM channel_delivery WHERE conversation=?)"
@@ -109,6 +114,28 @@ export class ChannelRecords {
       .run(notice, body, work ?? null, conversation);
   }
 
+  offerReply(conversation: string, message: string, expires?: number) {
+    if (expires === undefined) return;
+    // Replayed messages cannot extend the deadline, reset usage or displace a later request.
+    this.db
+      .prepare(
+        "INSERT INTO channel_passive(conversation,message,expires) VALUES(?,?,?) ON CONFLICT DO NOTHING"
+      )
+      .run(conversation, message, expires);
+  }
+
+  reserveReply(conversation: string, sequence: number, limit: number) {
+    // Reserve before POST. Interrupted and ambiguous sends conservatively consume a slot.
+    const row = this.db
+      .prepare(
+        `UPDATE channel_passive SET used=used+1,reserved=?
+      WHERE rowid=(SELECT rowid FROM channel_passive WHERE conversation=? ORDER BY rowid DESC LIMIT 1)
+      AND expires>? AND used<? RETURNING message,used`
+      )
+      .get(sequence, conversation, Date.now(), limit);
+    return row ? { id: String(row.message), index: Number(row.used) } : undefined;
+  }
+
   claim(conversation: string) {
     // Don't let a later answer overtake a delayed head of the queue.
     const row = this.db
@@ -136,6 +163,10 @@ export class ChannelRecords {
         WHERE sequence=? AND state='sending'`
         )
         .run(state, result.state === "sent" ? (result.message ?? null) : null, state, sequence);
+      if (changes && (result.state === "failed" || result.state === "retry"))
+        this.db
+          .prepare("UPDATE channel_passive SET used=used-1,reserved=NULL WHERE reserved=?")
+          .run(sequence);
       if (changes && result.state === "sent" && result.reference)
         this.db
           .prepare("INSERT INTO channel_quote(sequence,reference) VALUES (?,?)")

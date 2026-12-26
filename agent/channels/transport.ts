@@ -58,9 +58,15 @@ export interface PrivateText {
   text: string;
   media?: boolean;
   reply?: string;
+  replyUntil?: number;
 }
 
-export type Send = (address: Binding, body: string, signal: AbortSignal) => Promise<Outcome>;
+export type Send = (
+  address: Binding,
+  body: string,
+  signal: AbortSignal,
+  reserveReply: (limit: number) => { id: string; index: number } | undefined
+) => Promise<Outcome>;
 export interface Session {
   keys: Record<string, string>;
   network: Network;
@@ -71,7 +77,7 @@ export interface Session {
   save(fields: Record<string, string>): Promise<void>;
   ready(account: string, send: Send): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
-  accept(message: PrivateText, replyContext?: Record<string, string>): Promise<void>;
+  accept(message: PrivateText): Promise<void>;
 }
 
 export interface Provider {
@@ -90,7 +96,7 @@ export async function api(
   init: RequestInit = {},
   timeout = 15000,
   parse?: (text: string) => unknown,
-  limited?: (data: unknown) => boolean
+  limited?: (data: unknown) => boolean | number
 ): Promise<unknown> {
   const response = await io.network.fetch(url, {
     ...init,
@@ -99,24 +105,27 @@ export async function api(
   });
   if (!response.ok) {
     const retry = Number(response.headers.get("retry-after"));
-    if (response.status === 429) {
-      await response.body?.cancel();
-      throw new RetryLater(Number.isFinite(retry) ? retry * 1000 : 0);
-    }
-    if (response.status === 400 && limited) {
+    if ((response.status === 400 || response.status === 429) && limited) {
       let data: unknown;
       try {
         data = await response.json();
       } catch (error) {
+        if (response.status === 429) throw new RetryLater(Number.isFinite(retry) ? retry * 1000 : 0);
         if (!(error instanceof SyntaxError)) throw error;
       }
-      if (limited(data)) throw new RetryLater();
+      const seconds = limited(data);
+      if (seconds)
+        throw new RetryLater(
+          1000 * Math.max(typeof seconds === "number" ? seconds : 0, Number.isFinite(retry) ? retry : 0)
+        );
     } else await response.body?.cancel();
+    if (response.status === 429) throw new RetryLater(Number.isFinite(retry) ? retry * 1000 : 0);
     if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求");
     throw new Error("通道请求失败");
   }
   const result: unknown = parse ? parse(await response.text()) : await response.json();
-  if (limited?.(result)) throw new RetryLater();
+  const seconds = limited?.(result);
+  if (seconds) throw new RetryLater(typeof seconds === "number" ? seconds * 1000 : 0);
   return result;
 }
 

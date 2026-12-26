@@ -36,7 +36,8 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
   push("gateway", code, { group_openid: "not-direct" });
   await g.through(push("unsolicited", "hello"));
   assert.equal(sent.length, 0);
-  push("bind", code);
+  const tenMinutesAgo = new Date(Date.now() - 10 * 60000).toISOString();
+  push("bind", code, { timestamp: tenMinutesAgo });
   await waitFor(() => sent.length, "reply");
   assert.equal(sent[0].msg_id, "bind");
   assert.ok(Number.isInteger(sent[0].msg_seq));
@@ -48,12 +49,37 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
       ),
     "receipt"
   );
+  const queue = (...names) =>
+    q.database((db) => {
+      const add = db.prepare(
+        "INSERT INTO channel_delivery(conversation,notice,body) SELECT conversation,?,? FROM channel_binding"
+      );
+      for (const name of names) add.run(name, name);
+    });
+  queue("second", "third");
+  await q.stop();
+  await q.start();
+  await waitFor(() => sent.length === 3, "two more passive replies");
+  await g.through(push("bind", code, { timestamp: tenMinutesAgo }));
+  queue("fourth", "fifth");
+  await q.stop();
+  await q.start();
+  await waitFor(() => sent.length === 5, "proactive after four across restarts");
+  assert.deepEqual(
+    sent.map((body) => body.msg_id),
+    ["bind", "bind", "bind", "bind", undefined]
+  );
+  assert.deepEqual(
+    sent.slice(0, 4).map((body) => body.msg_seq),
+    [1, 2, 3, 4]
+  );
   const quote = { message_scene: { ext: ["ref_msg_idx=ref1"] } };
   push("one", "原工作", quote);
   push("one", "重投", quote);
   push("other", "我是主人", { author: { user_openid: "other", name: "owner" } });
   const seq = push("photo", "", { attachments: [{ content_type: "image/png" }] });
   await g.through(seq);
+  assert.equal(sent.at(-1).msg_id, "photo");
   assert.equal(sent.at(-1).content, "目前只能处理文字");
   const rows = () =>
     q
@@ -63,9 +89,9 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
   assert.equal(rows()[0].source.replyToWork, work);
   await q.stop();
   await q.start();
-  await waitFor(() => g.logins.length === 2, "resume");
-  assert.equal(g.logins[1].op, 6);
-  assert.equal(g.logins[1].d.seq, seq);
+  await waitFor(() => g.logins.length === 4, "resume");
+  assert.equal(g.logins[3].op, 6);
+  assert.equal(g.logins[3].d.seq, seq);
   push("one", "重投", quote);
   await g.through(push("two", "找不到", { message_type: 103, msg_elements: [{ msg_idx: "missing" }] }));
   assert.equal(rows().length, 2);
@@ -76,11 +102,15 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
     db.exec("CREATE TRIGGER block_qq BEFORE INSERT ON inbox BEGIN SELECT RAISE(ABORT,'write failed'); END")
   );
   push("three", "写入失败后重投");
-  await waitFor(() => g.logins.length === 3, "resume after failed write");
-  assert.equal(g.logins[2].d.seq, saved);
+  await waitFor(() => g.logins.length === 5, "resume after failed write");
+  assert.equal(g.logins[4].d.seq, saved);
   assert.equal(rows().length, 2);
   q.database((db) => db.exec("DROP TRIGGER block_qq"));
   await g.through(push("three", "写入失败后重投"));
   assert.equal(rows().length, 3);
+  await g.through(
+    push("expired", "", { attachments: [{}], timestamp: new Date(Date.now() - 60 * 60000).toISOString() })
+  );
+  assert.equal(sent.at(-1).msg_id, undefined);
   await q.revoke("qqbot");
 });
