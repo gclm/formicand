@@ -61,11 +61,21 @@ export const slack: Provider = {
     if (!url.hostname.endsWith(".slack.com") || url.username || url.password)
       throw new Error("无效的 Slack 网关");
     let app: string | undefined;
-    const deadline = Date.now() + 15000;
+    let started = 0,
+      previous = 0;
     await listen(io, connection.url, {
+      open() {
+        started = previous = Date.now();
+      },
       interval: 5000,
+      keepAlive: { pingTimeout: 35000, pongTimeout: 20000 },
       heartbeat() {
-        if (!app && Date.now() >= deadline) throw new Error("Slack 登录超时");
+        const now = Date.now();
+        if (!app && now - started >= 15000) throw new Error("Slack 登录超时");
+        // Timers stop while the host sleeps. Rotate the URL on wake, even if the
+        // OS still reports OPEN. Also refresh periodically without a close event.
+        if (now < previous || now - previous >= 15000 || now - started >= 600000) return "reconnect";
+        previous = now;
       },
       async message(data, send) {
         if (typeof data !== "string" || data.length > 1024 * 1024) throw new Error("无效的 Slack 消息");
@@ -76,7 +86,9 @@ export const slack: Provider = {
           io.ready(JSON.stringify([app, bot.team_id, bot.bot_id]), async (address, text, signal) => {
             const receipt = posted.parse(
               await api(
-                io,
+                // A new Socket Mode URL must not cancel the independent HTTP receipt.
+                // Revoking the binding or stopping Queen still aborts this send.
+                { network: io.network, signal },
                 base + "chat.postMessage",
                 post(
                   {
@@ -87,8 +99,7 @@ export const slack: Provider = {
                     unfurl_links: false,
                     unfurl_media: false
                   },
-                  botToken,
-                  signal
+                  botToken
                 ),
                 15000,
                 undefined,

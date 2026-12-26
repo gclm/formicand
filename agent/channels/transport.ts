@@ -1,4 +1,5 @@
-import { ProxyAgent, WebSocket as ProxySocket } from "undici";
+import { channel } from "node:diagnostics_channel";
+import { ping, ProxyAgent, WebSocket as UndiciSocket } from "undici";
 import { createHttpTransport, proxyFor } from "../../src/kit/model/http-transport.js";
 import type { Binding, Outcome } from "./records.js";
 
@@ -19,7 +20,7 @@ export function unsent(error: unknown): Outcome {
 
 export interface Network {
   fetch(url: string, init: RequestInit): Promise<Response>;
-  socket(url: string): WebSocket;
+  socket(url: string, options?: { controlFrames: boolean }): WebSocket;
   close?(): Promise<void>;
 }
 
@@ -28,13 +29,15 @@ export function channelNetwork(env: NodeJS.ProcessEnv = process.env): Network {
   let http: ReturnType<typeof createHttpTransport> | undefined;
   return {
     fetch: (url, init) => (http ??= createHttpTransport(env)).fetch(url, init),
-    socket(url) {
+    socket(url, options) {
       const target = new URL(url);
       target.protocol = target.protocol === "wss:" ? "https:" : "http:";
       const proxy = proxyFor(target, env);
-      if (!proxy) return new WebSocket(url);
+      // The bundled Node 22 WebSocket does not identify its socket in ping/pong diagnostics.
+      if (!proxy)
+        return options?.controlFrames ? (new UndiciSocket(url) as unknown as WebSocket) : new WebSocket(url);
       const dispatcher = new ProxyAgent({ uri: proxy, proxyTunnel: true });
-      const socket = new ProxySocket(url, { dispatcher });
+      const socket = new UndiciSocket(url, { dispatcher });
       const release = () => {
         void dispatcher
           .destroy()
@@ -91,7 +94,7 @@ export interface Provider {
 
 /** Never forward a platform response, URL, or request exception to a client or log. */
 export async function api(
-  io: Session,
+  io: Pick<Session, "network" | "signal">,
   url: string,
   init: RequestInit = {},
   timeout = 15000,
@@ -138,6 +141,41 @@ export function post(body: unknown, token?: string, signal?: AbortSignal): Reque
   };
 }
 
+type KeepAlive = { pingTimeout: number; pongTimeout: number };
+
+/** Control frames are not messages. Match their socket identity, never a global activity timestamp. */
+function probeConnection(socket: UndiciSocket, limits: KeepAlive) {
+  const pings = channel("undici:websocket:ping");
+  const pongs = channel("undici:websocket:pong");
+  let lastPing: number | undefined;
+  let lastPong = Date.now();
+  const own = (value: unknown) =>
+    typeof value === "object" && value !== null && "websocket" in value && value.websocket === socket;
+  const onPing = (value: unknown) => {
+    if (own(value)) lastPing = Date.now();
+  };
+  const onPong = (value: unknown) => {
+    if (own(value)) lastPong = Date.now();
+  };
+  pings.subscribe(onPing);
+  pongs.subscribe(onPong);
+  return {
+    check() {
+      const now = Date.now();
+      if (
+        now - lastPong >= limits.pongTimeout ||
+        (lastPing !== undefined && now - lastPing >= limits.pingTimeout)
+      )
+        throw new Error("通道心跳超时");
+      ping(socket);
+    },
+    close() {
+      pings.unsubscribe(onPing);
+      pongs.unsubscribe(onPong);
+    }
+  };
+}
+
 /** Keep events ordered, including the time needed to save the owner's first message. */
 export function listen(
   io: Session,
@@ -146,18 +184,20 @@ export function listen(
     closed?(code: number): void;
     open?(send: (frame: string | Uint8Array) => void): void;
     message(data: unknown, send: (frame: string | Uint8Array) => void): Promise<void>;
-    heartbeat?: (send: (frame: string | Uint8Array) => void) => void;
+    heartbeat?: (send: (frame: string | Uint8Array) => void) => void | "reconnect";
+    keepAlive?: KeepAlive;
     interval?: number;
   }
 ): Promise<void> {
   io.signal.throwIfAborted();
   if (new URL(url).protocol !== "wss:") throw new Error("通道地址无效");
-  const socket = io.network.socket(url);
+  const socket = io.network.socket(url, { controlFrames: Boolean(handlers.keepAlive) });
   socket.binaryType = "arraybuffer";
   return new Promise<void>((resolve, reject) => {
     let pending = Promise.resolve();
     let closed = false;
     let beat: NodeJS.Timeout | undefined;
+    let probe: ReturnType<typeof probeConnection> | undefined;
     const opening = setTimeout(() => finish(true), 15000);
     const abort = () => finish(false);
     function finish(failed: boolean, error?: unknown) {
@@ -166,6 +206,7 @@ export function listen(
       io.signal.removeEventListener("abort", abort);
       clearTimeout(opening);
       clearInterval(beat);
+      probe?.close();
       socket.close();
       if (failed) reject(new Error(channelProblem(error, "通道连接中断")));
       else resolve();
@@ -184,10 +225,20 @@ export function listen(
     io.signal.addEventListener("abort", abort, { once: true });
     socket.onopen = () =>
       safe(() => {
+        if (closed) return;
         clearTimeout(opening);
         handlers.open?.(send);
-        if (handlers.heartbeat && handlers.interval)
-          beat = setInterval(() => safe(() => handlers.heartbeat?.(send)), handlers.interval);
+        if (handlers.keepAlive && socket instanceof UndiciSocket)
+          probe = probeConnection(socket, handlers.keepAlive);
+        if ((handlers.heartbeat || probe) && handlers.interval)
+          beat = setInterval(
+            () =>
+              safe(() => {
+                if (handlers.heartbeat?.(send) === "reconnect") finish(false);
+                else probe?.check();
+              }),
+            handlers.interval
+          );
       });
     socket.onmessage = ({ data }) => {
       pending = pending

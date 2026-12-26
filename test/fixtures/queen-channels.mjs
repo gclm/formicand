@@ -5,13 +5,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocketServer } from "ws";
+import { channelNetwork } from "../../dist/agent/channels/transport.js";
 import { startAgentService } from "../../dist/agent/service.js";
 import { controlAddress, controlRequest } from "../../dist/src/kit/link/local.js";
 import { modelProtocolFixture } from "../model-protocol-fixture.mjs";
 import { waitFor } from "./queen.mjs";
 
 /** All requests, including authenticated HTTP and websocket handshakes, end on loopback. */
-export async function platform(t, handle) {
+export async function platform(t, handle, { autoPong = true } = {}) {
   const errors = [];
   const server = createServer(async (req, res) => {
     try {
@@ -32,7 +33,8 @@ export async function platform(t, handle) {
       res.destroy();
     }
   });
-  const sockets = new WebSocketServer({ server });
+  const sockets = new WebSocketServer({ server, autoPong });
+  const loopback = channelNetwork({});
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = "127.0.0.1:" + server.address().port;
   const local = (input) => {
@@ -50,7 +52,7 @@ export async function platform(t, handle) {
     sockets,
     network: {
       fetch: (url, init) => fetch("http://" + local(url), init),
-      socket: (url) => new WebSocket("ws://" + local(url))
+      socket: (url, options) => loopback.socket("ws://" + local(url), options)
     }
   };
 }
