@@ -378,3 +378,56 @@ test("short connections back off until one stays up for a minute", async (t) => 
     assert.ok(i === 1 ? duration >= 1900 : duration < 1900);
   }
 });
+
+test("private binding codes have eight unambiguous characters, expire and never enter the model", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const f = await fixture(t);
+  const code = await f.begin();
+  assert.match(code, /^绑定 [A-HJKMNP-Z2-9]{8}$/);
+  t.mock.timers.tick(600000);
+  await f.send(code);
+  assert.equal((await f.status()).conversation, undefined);
+  await f.revoke();
+  const fresh = await f.begin();
+  const topic = await f.bind(fresh.toLowerCase());
+  assert.ok(topic);
+  await f.send(fresh);
+  await f.send(fresh.toLowerCase());
+  await f.send("绑定 1234567890abcdefabcd");
+  assert.equal(f.received(), 0);
+});
+
+test("private binding invalidates the challenge on five distinct wrong submissions across reconnects", async (t) => {
+  const f = await fixture(t);
+  const code = await f.begin();
+  const bad = "绑定 00000000";
+  await f.send("普通聊天");
+  await f.send(bad, { chat_type: "group" });
+  await f.send(bad, { is_forwarded: true });
+  await f.send(bad, { parent_id: "quote" });
+  await f.send(bad, {}, "visitor", "one");
+  await f.send(bad, {}, "visitor", "one");
+  await f.send(code, {}, "visitor", "one");
+  assert.equal((await f.status()).conversation, undefined);
+  await f.send(bad, {}, "owner", "two");
+  f.offline();
+  f.online();
+  await waitFor(async () => (await f.status()).status !== "等待私聊验证", "disconnected");
+  await waitFor(async () => (await f.status()).status === "等待私聊验证", "reconnected");
+  await f.send(bad);
+  await f.send(bad);
+  assert.equal((await f.status()).code, code);
+  await f.send(bad);
+  const locked = await f.status();
+  assert.match(locked.status, /重新绑定/);
+  assert.equal(locked.code, undefined);
+  assert.equal(locked.session, undefined);
+  assert.equal(locked.conversation, undefined);
+  assert.equal(f.sent.length, 0);
+  const next = await f.begin();
+  await f.send(code);
+  assert.equal((await f.status()).conversation, undefined);
+  for (let i = 0; i < 3; i++) await f.send(bad);
+  assert.ok(await f.bind(next));
+  assert.equal(f.received(), 0);
+});

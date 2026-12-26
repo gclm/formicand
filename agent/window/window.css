@@ -1448,6 +1448,12 @@ input::placeholder {
   text-align: right;
   color: var(--color-text);
 }
+#channel-copy {
+  min-width: 78px;
+}
+#channel-copy .icon {
+  display: block;
+}
 #channel-code {
   -webkit-user-select: text;
   user-select: text;

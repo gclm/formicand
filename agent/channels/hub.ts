@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
@@ -35,6 +35,11 @@ function reconnectDelay(previous: number, connectedMs: number) {
   return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
 }
 const lifetime = 10 * 60_000;
+const maxWrongCodes = 5;
+const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function bindingCode() {
+  return "绑定 " + Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join("");
+}
 const keyName = (id: string) => "channel-" + id;
 const saved = z.record(z.string(), z.string());
 type Source = Extract<KeptEvent, { type: "work-notice" | "settled" }>;
@@ -45,6 +50,7 @@ type Link = {
   qr?: { svg: string; terminal: string };
   pin?: (digits: string) => void;
   code?: string;
+  wrongCodes?: Set<string>;
   expires?: number;
   timer?: NodeJS.Timeout;
   binding?: Binding;
@@ -63,6 +69,7 @@ type Link = {
  * accepts a command, a file path, a device approval or a target conversation. */
 export class Channels {
   private readonly links = new Map<string, Link>();
+  private readonly exhausted = new Set<string>();
   constructor(
     private readonly records: ChannelRecords,
     private readonly store: SecretStore,
@@ -99,7 +106,9 @@ export class Channels {
         session: link?.id,
         conversation,
         status: !link
-          ? "未绑定"
+          ? this.exhausted.has(id)
+            ? "口令错误次数过多，请重新绑定"
+            : "未绑定"
           : (link.problem ?? (!link.send ? "连接中" : conversation ? "已连接" : "等待私聊验证")),
         qr: link?.qr,
         pin: Boolean(link?.pin),
@@ -141,19 +150,23 @@ export class Channels {
       provider,
       id: randomUUID(),
       stop: new AbortController(),
-      code: "绑定 " + randomBytes(10).toString("hex"),
+      code: bindingCode(),
       expires: Date.now() + lifetime
     };
+    this.exhausted.delete(id);
     this.links.set(id, link);
-    link.timer = setTimeout(() => {
-      if (!link.binding)
-        void this.revoke(id, link.id).catch((error: unknown) =>
-          console.error(channelProblem(error, "[channels] 无法清理过期绑定"))
-        );
-    }, lifetime);
+    link.timer = setTimeout(() => this.expire(link), lifetime);
     link.timer.unref();
     link.running = this.run(link, keys);
     return this.list();
+  }
+
+  private expire(link: Link) {
+    const id = link.provider.id;
+    if (link.binding || this.links.get(id) !== link) return;
+    void this.revoke(id, link.id).catch((error: unknown) =>
+      console.error(channelProblem(error, "[channels] 无法清理过期绑定"))
+    );
   }
 
   private async run(link: Link, keys: Record<string, string>) {
@@ -233,15 +246,26 @@ export class Channels {
   private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
     if (!m.id || !m.peer || !m.chat || (!m.media && !m.text.trim()) || m.text.length > MAX_MESSAGE_CHARS)
       return;
+    const text = m.text.trim();
     if (!link.binding) {
-      if (
-        m.media ||
-        !link.code ||
-        m.text.trim() !== link.code ||
-        m.reply ||
-        Date.now() >= (link.expires ?? 0)
-      )
+      if (m.media || m.reply || !link.code || Date.now() >= (link.expires ?? 0)) return;
+      const attempt = /^绑定\s+(\S+)$/.exec(text);
+      if (!attempt) return;
+      const submission = fingerprint(account, m.peer, m.chat, m.id);
+      if (link.wrongCodes?.has(submission)) return;
+      if (!/^[a-z0-9]{8}$/i.test(attempt[1]) || "绑定 " + attempt[1].toUpperCase() !== link.code) {
+        // One budget per challenge, across senders and reconnects. Retries of
+        // the same platform message count once and we never retain guesses.
+        link.wrongCodes ??= new Set();
+        link.wrongCodes.add(submission);
+        if (link.wrongCodes.size >= maxWrongCodes) {
+          link.code = undefined;
+          this.exhausted.add(link.provider.id);
+          // Refuse any further guesses immediately, then let the adapter ACK this event.
+          setImmediate(() => this.expire(link));
+        }
         return;
+      }
       link.bindingNow ??= this.bind(link, m, keys, account).finally(() => {
         link.bindingNow = undefined;
       });
@@ -254,7 +278,7 @@ export class Channels {
       binding.account !== account ||
       binding.peer !== m.peer ||
       binding.chat !== m.chat ||
-      /^绑定 [a-f0-9]{20}$/.test(m.text.trim())
+      /^绑定\s+(?:[a-z0-9]{8}|[a-f0-9]{20})$/i.test(text)
     )
       return;
     const receipt = fingerprint(account, m.peer, m.chat, m.id);
@@ -287,6 +311,7 @@ export class Channels {
     clearTimeout(link.timer);
     link.binding = binding;
     link.code = link.expires = undefined;
+    link.wrongCodes = undefined;
     this.watch(link, brain);
     this.records.offerReply(id, m.id, m.replyUntil);
     this.records.enqueue(id, "bound", "已绑定 Queen。你可以在这里直接交办工作。");
@@ -414,6 +439,7 @@ export class Channels {
   async close() {
     await Promise.all(Array.from(this.links.values(), (link) => this.stop(link)));
     this.links.clear();
+    this.exhausted.clear();
     await this.transport.close?.();
   }
 }

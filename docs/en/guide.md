@@ -143,7 +143,7 @@ The `queen chat` command and older clients use the main conversation. If the new
 
 ### Connect a private chat
 
-Configure the model first. On the computer running Queen, open the menu bar or tray window and choose **通道** (Channels). Select a platform, enter the application details and click **开始绑定**. Send the complete code in a private message to the bot from your own account. It expires in ten minutes. Keep it private. The linked account can direct Queen to operate your computer as you. Queen ignores groups, other accounts, bots and messages marked as forwarded.
+Configure the model first. On the computer running Queen, open the menu bar or tray window and choose **通道** (Channels). Select a platform, enter the application details and click **开始绑定**. Click **复制** (Copy) and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Queen ignores groups, other accounts, bots and messages marked as forwarded.
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
 - **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
@@ -151,6 +151,8 @@ Configure the model first. On the computer running Queen, open the menu bar or t
 - **Telegram** (`telegram`). Create a dedicated bot with @BotFather and enter the Bot Token. Turn off its webhook and other polling clients so Queen can use long polling. Open a private chat, press Start and send the code.
 - **Discord** (`discord`). Create a bot in the Developer Portal, enter its Bot Token and invite it to a shared server. Allow direct messages and send the code in a one-to-one DM with the bot. Queen subscribes to direct messages only and does not require the privileged Message Content intent.
 - **Slack** (`slack`). Create a dedicated app in Socket Mode with an App-Level Token scoped to `connections:write`. Grant the bot `im:history` and `chat:write`, subscribe to `message.im` and allow messages in App Home. Install or reinstall the app in the workspace and enter its App-Level Token and Bot User OAuth Token.
+
+When launched from the Dock or at login, Queen does not inherit proxy environment variables set only in your terminal, so channels that rely on them may fail to connect.
 
 Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
 

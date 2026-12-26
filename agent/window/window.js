@@ -175,13 +175,28 @@ function showTailscale({ host, address }) {
   }
 }
 
-let copyTimer;
-function resetCopy() {
-  clearTimeout(copyTimer);
-  $("copy").className = "copy";
-  $("copy").disabled = false;
-  show($("copy"), "copy", "复制配对码");
+function copyButton(button, label, value) {
+  let timer;
+  function reset() {
+    clearTimeout(timer);
+    button.classList.remove("done");
+    button.disabled = false;
+    show(button, "copy", label);
+  }
+  button.addEventListener("click", () => {
+    const text = value();
+    if (!text || !native) return;
+    native.postMessage({ action: "copy", text });
+    button.classList.add("done");
+    show(button, "check", "已复制");
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!button.disabled) reset();
+    }, 1500);
+  });
+  return reset;
 }
+const resetCopy = copyButton($("copy"), "复制配对码", () => $("code").dataset.code);
 
 function renew() {
   renewing ??= request("/api/pairing", "POST")
@@ -707,6 +722,13 @@ function stopPolling() {
 
 // Only this machine's native window can reach the channel controls.
 const platform = $("channel-platform");
+const resetChannelCopy = copyButton($("channel-copy"), "复制", () => $("channel-code").textContent);
+function showChannelCode(code = "") {
+  $("channel-challenge").hidden = !code;
+  if ($("channel-code").textContent === code) return;
+  $("channel-code").textContent = code;
+  resetChannelCopy();
+}
 let channelList = [],
   channelTimer,
   channelSequence = 0,
@@ -718,7 +740,7 @@ function pauseChannels() {
   $("channel-fields").replaceChildren();
   delete $("channel-fields").dataset.platform;
   $("channel-confirm").close();
-  $("channel-code").textContent = "";
+  showChannelCode();
   $("channel-qr").replaceChildren();
 }
 function drawChannel() {
@@ -735,14 +757,13 @@ function drawChannel() {
   $("channel-revoke").hidden = !item.session;
   $("channel-revoke").disabled = channelBusy;
   $("channel-revoke").textContent = item.conversation ? "撤销绑定" : "取消绑定";
-  $("channel-code").hidden = !item.code;
-  $("channel-code").textContent = item.code ?? "";
+  showChannelCode(item.code);
   $("channel-counts").hidden = !item.conversation;
   $("channel-counts").textContent = item.conversation
     ? `待发 ${item.pending} · 待核对 ${item.unknown} · 失败 ${item.failed}`
     : "";
   $("channel-hint").textContent = item.code
-    ? "十分钟内用本人账号私聊机器人，发送以下口令。请勿转发。"
+    ? "用本人账号私聊机器人，发送完整口令。10 分钟有效，输错 5 次作废，请勿转发。"
     : item.conversation
       ? `本人私聊已绑定。工作回报发回原对话，文件在桌面查看。`
       : item.hint;
@@ -883,15 +904,6 @@ $("request-deny").addEventListener("click", () => answerRequest(false));
 $("request").addEventListener("cancel", (event) => {
   event.preventDefault();
   answerRequest(false);
-});
-$("copy").addEventListener("click", () => {
-  native?.postMessage({ action: "copy", text: $("code").dataset.code });
-  $("copy").className = "copy done";
-  show($("copy"), "check", "已复制");
-  clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    if (!$("copy").disabled) resetCopy();
-  }, 1500);
 });
 for (const row of document.querySelectorAll("[data-permission]"))
   row.querySelector("button").addEventListener("click", () => {

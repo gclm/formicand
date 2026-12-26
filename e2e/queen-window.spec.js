@@ -132,6 +132,14 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   page
 }) => {
   await page.setViewportSize({ width: 365, height: 625 });
+  await page.addInitScript(() => {
+    window.chrome ??= {};
+    window.chrome.webview = {
+      postMessage(message) {
+        window.lastQueenAction = message;
+      }
+    };
+  });
   const adapters = await Promise.all(
     ["weixin", "qqbot", "telegram", "discord", "slack"].map(async (name) => {
       const module = await import(`../dist/agent/channels/${name}.js`);
@@ -160,7 +168,7 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
     if (!path.startsWith("/api/")) return route.fulfill({ path: join("dist/agent/window", path) });
     if (path === "/api/channels/feishu" && req.method() === "POST") {
       submitted = Object.keys(req.postDataJSON()).join(",") === "appId,appSecret";
-      channel = { ...channel, status: "等待私聊验证", session, code: "绑定 测试口令" };
+      channel = { ...channel, status: "等待私聊验证", session, code: "绑定 A2B3C4D5" };
     }
     if (path === "/api/channels/feishu" && req.method() === "DELETE") {
       expect(url.searchParams.get("session")).toBe(session);
@@ -173,7 +181,7 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
       "/api/devices": { devices: [] },
       "/api/model": { hasKey: false, keyStore: "file" },
       "/api/pairing": {
-        code: "test",
+        code: "formicand-agent://pair?t=fixture",
         qrSvg: "",
         host: { name: "Mac" },
         expiresAt: new Date(Date.now() + 60000)
@@ -182,6 +190,11 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
     return route.fulfill({ json: responses[path] ?? {} });
   });
   await page.goto("https://queen.test/index.html");
+  await page.getByRole("button", { name: "复制配对码" }).click({ timeout: 4000 });
+  expect(await page.evaluate(() => window.lastQueenAction)).toEqual({
+    action: "copy",
+    text: "formicand-agent://pair?t=fixture"
+  });
   await page.getByRole("tab", { name: "通道" }).click();
   const picker = page.locator("#channel-platform");
   await expect(picker.locator("option")).toHaveCount(6);
@@ -204,7 +217,21 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   await expect(field).toHaveAttribute("type", "password");
   await field.fill("fixture");
   await page.getByRole("button", { name: "开始绑定" }).click();
-  await expect(page.getByText("绑定 测试口令")).toBeVisible();
+  await expect(page.getByText("绑定 A2B3C4D5")).toBeVisible();
+  const copy = page.getByRole("button", { name: "复制绑定口令" });
+  await expect(copy.locator("svg")).toBeVisible();
+  await expect(copy.locator("use")).toHaveAttribute("href", "#i-copy");
+  await copy.click();
+  expect(await page.evaluate(() => window.lastQueenAction)).toEqual({
+    action: "copy",
+    text: "绑定 A2B3C4D5"
+  });
+  await expect(page.locator("#channel-copy")).toHaveText("已复制");
+  await picker.selectOption("slack");
+  await expect(page.locator("#channel-copy")).toBeHidden();
+  await picker.selectOption(id);
+  await expect(page.locator("#channel-copy")).toHaveText("复制");
+  expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(field).toHaveCount(0);
   expect(submitted).toBe(true);
   channel = {
@@ -217,6 +244,7 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
     code: undefined
   };
   await expect(page.getByText(/待核对 1/)).toBeVisible();
+  await expect(page.locator("#channel-copy")).toBeHidden();
   const revoke = page.getByRole("button", { name: "撤销绑定", exact: true });
   await revoke.click();
   await page.getByRole("button", { name: "取消", exact: true }).click();
