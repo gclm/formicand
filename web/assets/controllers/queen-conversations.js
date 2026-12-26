@@ -234,6 +234,10 @@ export function createQueenConversations({ sidebar, topbar, client, onSelect, pa
     busy,
     pending,
     selected: () => current,
+    options: () => entries.map((item) => ({ id: item.id, name: name(item) })),
+    open: (id) => {
+      if (entries.some((item) => item.id === id)) choose(id);
+    },
     leave() {
       revision++;
       close();

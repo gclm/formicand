@@ -85,6 +85,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **配对或重连**　[配对页](../web/assets/controllers/personal-agent-pairing.js) → [桌面连接](../desktop/personal-agent.cjs)或[服务器版连接](../src/server-edition/queen-link.ts) → [共用设备连接](../src/kit/link/paired-device.ts) → [配对测试](../test/agent-pairing.test.js)。
 - **切换电脑**　[电脑标签](../web/assets/controllers/computer-tabs.js) → [电脑列表](../web/assets/controllers/computers.js) → [桌面宿主](../desktop/personal-agent.cjs) → [电脑直连](../src/kit/link/computers.ts)。新电脑返回目录后，[项目列表](../web/assets/controllers/project-controller.js)整体入场。见[直连测试](../test/computer-window.test.js)和[切换用例](../e2e/computers.spec.js)。
 - **多电脑侧栏**　宽屏「工作」视图里，[选中的电脑标签和会话列表](../web/assets/styles/work/computers.css)与主面板共用底色。[侧栏调宽](../web/assets/sidebar-layout.js)只在列表上方露出的右边缘响应拖动。
+- **让 Queen 在后台工作**　[工作工具](../agent/brain/work-tools.ts) → [独立执行与回报](../agent/work-sessions.ts) → [工作侧栏](../web/assets/controllers/queen-work.js)与[本机草稿](../web/assets/controllers/queen-work-drafts.js) → [后台工作回归](../test/agent-work.test.js)、[Queen 界面用例](../e2e/personal-agent.spec.js)和[双桌面答复与恢复用例](../e2e/queen-node-desktop.spec.js)。
 - **让 Queen 派活**　[派活工具](../agent/brain/node-tools.ts) → [派活记录](../agent/node-jobs.ts) → [目标节点](../src/dashboard/node-jobs.ts) → [节点任务测试](../test/node-jobs.test.js)和 [Queen 侧栏用例](../e2e/queen-side.spec.js)。
 - **分话题聊天**　[对话列表](../web/assets/controllers/queen-conversations.js) → [客户端路由](../web/assets/controllers/personal-agent-client.js) → [会话目录](../agent/conversations.ts) → [消息队列](../agent/brain/inbox.ts) → [Pi 会话恢复](../agent/brain/session-binding.ts) → [并发与恢复回归](../test/agent-conversations.test.js)。
 - **对话和交互回复**　[发送区](../web/assets/controllers/personal-agent-composer.js) → [服务接口](../agent/service-routes.ts) → [大脑](../agent/brain/brain.ts) → [消息视图](../web/assets/controllers/personal-agent-view.js) → [跨端对话用例](../e2e/personal-agent.spec.js)。
@@ -174,6 +175,9 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 #### Queen 派活与对话
 
 - **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传，归入发起派活的对话。
+- **工作与对话。** 本机控制接口 `POST /conversations/<id>/works` 发起工作，私有 Pi 会话在独立目录执行，通过 `POST /works/<work>/report` 记录进度、问题或交付。最多同时执行两件本地工作。等待回答会让出名额。工作结束后，[工作记录](../agent/work-records.ts)按发起对话保存待发回执，写入对话历史后标为已送达。重启时先核对已领取的执行，无法确认的操作留给用户核对。
+- **跨对话跟进。** 支持 `work` 的 Queen 在连接和重连时向已配对的桌面端发送 `works` 快照，合并本地工作和 Maestro 派活。后续 `delta: true` 的事件按工作编号更新，`removed` 指出要移除的编号。`GET /works` 与快照使用同一份摘要，只含最新一步和最近可用的文件。打开详情时用 `GET /works/<work>` 取步骤、完整问题和各版交付。`POST /works/<work>/{message,answer,stop}` 带执行编号 `runId` 和操作编号 `operationId`，回答还需问题编号。多端同时作答时只接受第一份有效答复。`check` 核对节点和交付，`retry-message` 重用原消息编号，`redeliver` 重投缺失的原对话回执。旧版设备仍可读取当前对话的 `/jobs` 和原有产出。
+- **交付文件。** [节点文件读取](../src/dashboard/node-job-files.ts)只选择答复中点名、属于本次执行的任务产物，按摘要分块提供给 Queen。每次交付最多 10 个文件，每个最多 20 MiB。[版本副本](../agent/work-files.ts)校验后独立保存，桌面用 `GET /works/<work>/files/<file>` 预览或下载当时的文件，同名新文件不覆盖旧版本。重连和例行核对会补收连接中断的文件，明确缺失的文件由用户恢复后手动重取。Queen 的 `read_work` 接受工作编号、从 1 起的版本号和文件编号，通过当前对话本地控制接口 `POST /works/<work>/copy` 把核验过的交付副本放入 `work/inputs/`。返回的 `path` 可供 `read` 读取，`input` 可交给 `start_work`。
 - **执行名额。** 新活和后续回答、补充分别使用[常驻与接续名额](../src/domain/main-capacity.ts)，默认 3 和 2。接续设为 0 时共用常驻名额。本机主动开的会话不计入。只剩提问待答时释放名额。复用会话时，未合入的工作树和提问仍归原任务，见[常驻会话测试](../test/node-job-residents.test.js)。
 - **对话选择。** 声明 `conversations` 能力后，桌面通过 `GET /conversations` 读取目录，`POST /conversations` 新建话题，`PUT /conversations/<id>` 改名、归档或恢复。选择保存在每个窗口中。客户端将 `/brain`、`/jobs`、`/proposals` 路径加上 `/conversations/<id>` 前缀，设备权限仍按原路径检查。无前缀的旧接口和 [Queen 命令](../agent/commands/) 始终指向 `main`。配对和设置见 [Queen 使用说明](guide.md#formicand-queen)。
 - **服务启停。** [Queen 服务](../agent/service.ts)在恢复记录前占用本机控制通道。退出时停止接收新的对话读写，等已开始的加载、记录修复、目录写入和设备改名完成，再关闭收件队列并释放通道。设备改名会同步更新各段对话的派活记录。过渡期间服务返回 503，桌面端暂不提供本机配对。[启停命令](../agent/commands/run.ts)查询状态或[命令行](../agent/commands/context.ts)读取设置时，遇到 503 或连接中断会在一分钟内重试，每次重新验证连接，写入请求只发一次。[安装命令](../agent/commands/setup.ts)等新进程就绪后再读设置，超时处理见 [Queen 启动排查](guide.md#formicand-queen)。
@@ -234,7 +238,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。主对话沿用原路径，其他话题位于 `conversations/<id>/`。每段对话有自己的 `brain/session.json`、`brain/sessions/`、`brain/transcript.jsonl`、`brain/work/`、`references/`、`jobs.json` 和 `outputs.json`。归档只改变目录状态。
 
-[收件队列](../agent/brain/inbox.ts)用 Queen 数据目录下的 `inbox.sqlite` 暂存已接收的用户消息。服务先写入队列再确认收到，按对话和执行 ID 标记开始后才调用 Pi。对话记录写入磁盘后清除对应的队列条目。重启时，各对话继续处理未开始的消息，已经开始的一轮保留完成或中断记录，避免重做有外部影响的操作。节点报告仍按 `jobs.json` 的回执恢复。
+[收件队列](../agent/brain/inbox.ts)用 Queen 数据目录下的 `inbox.sqlite` 暂存已接收的用户消息。服务先写入队列再确认收到，按对话和执行 ID 标记开始后才调用 Pi。对话记录写入磁盘后清除对应的队列条目。重启时，各对话继续处理未开始的消息，已经开始的一轮保留完成或中断记录，避免重做有外部影响的操作。同库的 `queen_work` 表保存工作、执行队列、问题、版本和原对话回执。当前话题尚未送入 Pi 的工作提问和交付通知按序作为数据附在用户消息末尾。已接收的轮次在结束记录中保存通知序号，避免重启后重发。私有会话使用 `conversations/<工作编号>/brain`，不加入对话目录。交付副本按 `deliveries/<工作编号>/<文件编号>` 存放。各对话的 `jobs.json` 继续保存节点报告回执，新增的执行编号、待确认消息、版本和文件传输清单均为可选字段。
 
 ### 单个任务
 
@@ -254,7 +258,7 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 以下路径相对数据根目录。
 
 - **后端状态**　在 `runtime/` 下查实例 `backend-instance.json`、[项目库](#项目数据) `project-data.sqlite`、开发现场 `development-workspaces/` 及其 `direct/` 草稿。`events/` 存事件账本，`operations/` 存写操作回执。
-- **队列与限额**　`runtime/main-capacity/state.json` 记录运行名额与排队情况，`runtime/node-jobs.json` 记录 Queen 派来的活。因限流或额度耗尽而暂停使用的搜索服务见 `runtime/web-search-rests.json`。
+- **队列与限额**　`runtime/main-capacity/state.json` 记录运行名额与排队情况，`runtime/node-jobs.json` 记录 Queen 派来的活和每次实际开始时的文件基线。节点在返回文件清单前，把已点名且校验过的文件按工作编号、文件编号和内容摘要保存在 `runtime/node-deliveries/`。后续工作覆盖同名文件时，Queen 仍可补取早先的版本。因限流或额度耗尽而暂停使用的搜索服务见 `runtime/web-search-rests.json`。
 - **桌面状态**　`client-sessions.json` 保存[会话凭据](../desktop/session-credentials.cjs)，`composer-drafts.json` 保存[输入草稿](../desktop/composer-drafts.cjs)，`ui-preferences.json` 保存[界面偏好](../desktop/ui-preferences.cjs)。
 - **配对**　`personal-agent.json` 保存配对记录、通讯录和设备密钥。桌面加密保存密钥，服务器版以文件权限 `0600` 保护原始密钥。两者互换时重新配对。
 - **运行记录**　`pi/` 保存 Pi 状态，`memory/` 按用户和项目保存[记忆](adr/0003-memory-is-user-and-project-scoped.md)，`logs/` 保存[启动和后端日志](#定位故障)。
@@ -297,7 +301,7 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 
 ### 工具详情与图片
 
-- Queen 的对话记录保留约 4000 字符的工具输出。命令保留末尾，改文件保留差异，派活和搜索只记录展示字段，整份列表共用长度上限。可选的 `toolSummary` 保存截短前的统计，`clipped` 标记内容不全。旧记录没有计数且正文以「…」结束时，界面省略行数。回归见[会话工具详情](../test/tool-activity-details.test.js)。
+- Queen 的对话记录保留约 4000 字符的工具输出。命令保留末尾，改文件保留差异，后台工作、派活和搜索只记录展示字段，整份列表共用长度上限。开始后台工作的回执保留工作编号以关联对话卡片，完整交付版本只保存在工作记录里。可选的 `toolSummary` 保存截短前的统计，`clipped` 标记内容不全。旧记录没有计数且正文以「…」结束时，界面省略行数。回归见[会话工具详情](../test/tool-activity-details.test.js)。
 - 客户端展开工具行时，按需从[会话服务](../src/dashboard/task-conversation-service.ts)读取 `GET /api/tasks/:taskId/tool-call?callId=…&runId=…`。详情中的图片保留说明，二进制内容单独读取。旧记录请求文字详情时可省略 `runId`。
 - `GET /api/tasks/:taskId/tool-call/image?runId=…&callId=…&index=0` 从[指定 Run](../src/runtime/tool-image.ts)中查找唯一匹配的已结束调用。`index` 从 0 开始，只计图片。图片列表或未变动的截图可以沿用该工具结果登记的本任务图片引用，并核对摘要。Run 凭据不能调用这个接口。
 - 支持 `tool-images` 的 Queen 通过 [`GET /conversations/:id/brain/tool-image`](../agent/service-routes.ts) 向所有者和配对的客户端提供图片，旧路径 `GET /brain/tool-image` 读取主对话。同样传这三个参数，`runId` 填本轮对话的 ID。每段对话只能读取自身历史中仍保留的调用。所有对话共用一份[内存缓存](../agent/brain/tool-images.ts)，最多保留 128 次调用、32 MiB 编码内容，重启后清空。

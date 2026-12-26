@@ -47,7 +47,7 @@ function isKept(value: unknown): value is KeptOutput {
 }
 
 /** The last thing a turn said. */
-function replyOf(events: KeptEvent[], id: string): string {
+export function replyOf(events: KeptEvent[], id: string): string {
   let reply = "";
   for (const event of events) {
     if (event.id !== id || event.type !== "activity" || event.record.type !== "message_end") continue;
@@ -95,13 +95,17 @@ function fromFileUrl(url: string): string[] {
 }
 
 /** The files a reply names in its links and code, as paths they may be at on this machine. */
-export function namedFiles(reply: string, work: string, home = homedir()): string[] {
+export function namedFiles(reply: string, work: string, home = homedir(), strictLinks = false): string[] {
   const named = [...reply.matchAll(/\]\(|`([^`\n]+)`/g)].flatMap((match) => {
     const code = match[1] as string | undefined;
     const text = (code ?? linkTarget(reply, match.index + match[0].length)).trim();
     if (text.startsWith("file:")) return fromFileUrl(text);
     if (/^[a-z][a-z0-9+.-]+:/i.test(text) || text.includes("\0")) return [];
-    return code === undefined ? spellings(text) : [text];
+    if (code !== undefined) return [text];
+    const paths = spellings(text);
+    // A delivery link selects exactly one file. Older directory listings also
+    // searched for the literal spelling of URL-encoded characters.
+    return strictLinks ? paths.slice(-1) : paths;
   });
   const files = named
     .map((path) => (/^~[\\/]/.test(path) ? join(home, path.slice(2)) : path))

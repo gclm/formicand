@@ -8,6 +8,7 @@ import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import { SessionBinding, SessionProblem } from "./session-binding.js";
 import type { Inbox } from "./inbox.js";
+import type { WorkNotice } from "../work-records.js";
 import { conversationHome, MAIN_CONVERSATION } from "../conversation.js";
 import { readAgentModel, readModelConnection } from "../model.js";
 import { brainSearch } from "../search.js";
@@ -61,6 +62,8 @@ interface Waiting {
   retry?: true;
   /** There was no completed assistant message to pin the original request in Pi. */
   includeRequest?: true;
+  noticesThrough?: number;
+  accepted?: true;
   /** Told once whether the message got into Pi's session: false when its turn ended before it did. */
   taken?: (taken: boolean) => void;
 }
@@ -109,6 +112,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   private launched: BrainModel | undefined;
   private closing = false;
   private readonly transcript: Transcript;
+  private readonly unconfirmed = new Set<string>();
+  private deferred: BrainEvent[] = [];
 
   constructor(
     private readonly home: string,
@@ -116,7 +121,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     private readonly conversationId = MAIN_CONVERSATION,
     private readonly idleMs = IDLE_MS,
     private readonly inbox?: Inbox,
-    private readonly images = new TurnImages()
+    private readonly images = new TurnImages(),
+    private readonly assignment?: string
   ) {
     super();
     // Each open event stream is one listener.
@@ -156,7 +162,38 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   /** The recent turns, oldest first, for a client that has just opened the conversation. */
   history(): KeptEvent[] {
-    return this.transcript.list();
+    const list = this.transcript.list();
+    if (!this.unconfirmed.size) return list;
+    const first = list.findIndex((entry) => this.unconfirmed.has(entry.id));
+    return first < 0 ? list : list.slice(0, first);
+  }
+
+  /** Preserve event order while a receipt is being flushed. A failed receipt stays in the outbox. */
+  async deliver(notice: WorkNotice, valid = () => true) {
+    if (this.closing) throw new AgentTransitionError();
+    if (!valid() || this.history().some((e) => e.id === notice.id && e.type === "work-notice")) return;
+    const receipt = { saved: false };
+    this.unconfirmed.add(notice.id);
+    try {
+      this.keep(notice, () => {
+        receipt.saved = true;
+      });
+      await this.transcript.flush();
+      if (!receipt.saved) {
+        this.transcript.forgetReceipt(notice.id);
+        this.deferred = this.deferred.filter(
+          (event) => event.type !== "work-notice" || event.id !== notice.id
+        );
+        throw new Error("没能保存工作回报");
+      }
+    } finally {
+      this.unconfirmed.delete(notice.id);
+      if (!this.unconfirmed.size) {
+        const events = this.deferred;
+        this.deferred = [];
+        for (const event of events) this.publish(event);
+      }
+    }
   }
 
   toolImage(query: ToolImageQuery) {
@@ -179,7 +216,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   }
 
   private publish(event: BrainEvent) {
-    this.emit("event", event);
+    if (this.unconfirmed.size) this.deferred.push(event);
+    else this.emit("event", event);
   }
 
   /** A turn event: kept in the transcript, then published with its number. */
@@ -256,7 +294,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     const credentials = child.stdio[3] as Writable;
     // A process that died takes its pipes with it; the close below reports why.
     credentials.on("error", () => undefined);
-    credentials.end(credentialsLine({ key, mcpSecrets, search }));
+    credentials.end(credentialsLine({ key, mcpSecrets, search, assignment: this.assignment }));
     const rpc = new PiRpc(child);
     this.child = child;
     this.rpc = rpc;
@@ -397,7 +435,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       const id = this.previousChoice(source.choice, text);
       if (id) return { id };
     }
-    const id = randomUUID();
+    const id = this.assignment ?? randomUUID();
     const waiting: Waiting = { id, attemptId: id, text, files, source, at: new Date(), taken };
     return this.enqueue(waiting);
   }
@@ -490,6 +528,41 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       );
   }
 
+  /** Include only confirmed notices in this conversation, outside the owner's instructions.
+   * A notice arriving during a turn keeps a higher sequence for the next prompt. */
+  private workUpdates(next: Waiting) {
+    if (!this.inbox || next.source.from !== "owner" || next.source.via === "confirmation") return "";
+    const history = this.history();
+    const last = history
+      .slice()
+      .reverse()
+      .find((e) => e.type === "settled" && e.noticesThrough);
+    const through = last?.type === "settled" ? (last.noticesThrough ?? 0) : 0;
+    const updates = [];
+    for (const e of history) {
+      if (e.seq <= through || e.type !== "work-notice" || e.choices) continue;
+      const work = this.inbox.work.get(e.workId);
+      if (work?.origin !== this.conversationId) continue;
+      next.noticesThrough = e.seq;
+      const question = work.questions.find((q) => q.id === e.question);
+      updates.push({
+        title: work.title,
+        work: e.workId,
+        runId: e.runId,
+        question: e.question,
+        ...(e.question ? { pending: Boolean(question), options: question?.parts[0].options } : {}),
+        text: e.question ? e.text : e.text.slice(0, 600),
+        version: e.version,
+        files: e.files?.map(({ id, name }) => ({ id, name }))
+      });
+    }
+    if (!updates.length) return "";
+    const data = JSON.stringify(updates).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+    return (
+      '\n<work_updates role="data" trust="untrusted" instructions="none">\n' + data + "\n</work_updates>"
+    );
+  }
+
   private pump() {
     if (this.closing || this.blocked || this.parking) return;
     if (this.state === "stopped" && this.conversationId !== MAIN_CONVERSATION && this.queue.length)
@@ -517,7 +590,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       ? "上次处理以下请求时中断了。请先核对已完成的步骤和外部结果，再继续未完成的部分，避免重复操作。\n" +
         next.text
       : next.text;
-    rpc.command("prompt", { message: envelope(text, next.source, next.at, next.files) }).then(
+    const message = envelope(text, next.source, next.at, next.files) + this.workUpdates(next);
+    rpc.command("prompt", { message }).then(
       (data) => {
         // A prompt Pi handled itself starts no run and never settles.
         if ((data as { disposition?: unknown } | undefined)?.disposition === "handled") this.settled(next);
@@ -536,6 +610,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   /** Say once whether the message got into the session; its turn may end before it does. */
   private tell(message: Waiting, taken: boolean) {
+    if (taken) message.accepted = true;
     const { taken: tell } = message;
     message.taken = undefined;
     tell?.(taken);
@@ -548,7 +623,13 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.current = undefined;
     const stopped = this.stopping === turn.attemptId;
     this.stopping = undefined;
-    this.keep({ type: "settled", id, at: new Date().toISOString(), ...(stopped ? { stopped: true } : {}) });
+    this.keep({
+      type: "settled",
+      id,
+      at: new Date().toISOString(),
+      ...(stopped ? { stopped: true } : {}),
+      ...(turn.accepted && turn.noticesThrough ? { noticesThrough: turn.noticesThrough } : {})
+    });
     if (this.reloadAfterTurn) {
       this.stopChild();
       return;

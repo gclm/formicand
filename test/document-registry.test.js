@@ -138,6 +138,7 @@ async function project(t) {
     taskProject: async (id) => (id === "task-r" ? info : undefined),
     call: async (_taskId, callId) => calls[callId]
   });
+  deferCleanup(t, () => service.developmentSitesIdle());
   await service.setMergeConfig(projectId, { repository: repo, targetBranch: "main" });
   return { repo, gateway, projectId, calls, developmentRoot, service };
 }

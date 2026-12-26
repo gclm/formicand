@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
@@ -463,6 +464,380 @@ test("a memory that cannot be read late does not close the one opened since", as
     await expect(body).toHaveValue("第二条的正文");
   } finally {
     gate.resolve();
+    await side.stop();
+  }
+});
+
+test("Queen work keeps approvals on their computer and ties retries and open menus to the shown run", async ({
+  page
+}, info) => {
+  const side = await withQueen(page);
+  const panel = pane(page);
+  const actions = [];
+  const approval = asking("approval", "office-one", {
+    kind: "maestro",
+    runId: "secure-run",
+    origin: "main",
+    versions: [],
+    online: true
+  });
+  const notice = job("notice", {
+    title: "网络调研",
+    kind: "queen",
+    origin: "main",
+    state: "done",
+    questions: [],
+    runId: "prior",
+    delivery: "blocked",
+    versions: [
+      {
+        runId: "prior",
+        summary: "定稿已保留。",
+        at: ago(6),
+        files: [{ name: "报告.md", id: "file", size: 402 }]
+      }
+    ],
+    blocked: [{ id: "receipt", version: 1, runId: "prior" }]
+  });
+  const active = job("active", {
+    title: "适配实测",
+    kind: "queen",
+    origin: "main",
+    runId: "old",
+    questions: [],
+    versions: []
+  });
+  const sync = () => side.queen.say({ type: "works", works: [approval, notice, active] });
+  const act = (name) => panel.locator('[data-work-action="' + name + '"]');
+  const back = panel.locator("[data-queen-back]");
+  const snapshot = (name) =>
+    page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+  try {
+    await page.route("**/personal-agent/works/**", async (route) => {
+      const req = route.request();
+      actions.push([new URL(req.url()).pathname, req.postDataJSON()]);
+      await route.fulfill({ json: notice });
+    });
+    await page.goto(side.here.base);
+    await openQueen(page);
+    await expect(panel.getByRole("tab", { name: "动态" })).toBeVisible();
+    sync();
+    await panel.locator('[data-queen-job="notice"]').click();
+    await expect(panel).toContainText("原对话暂时打不开");
+    await expect(panel.locator(".qw-file")).toHaveCount(1);
+    await snapshot("blocked");
+    await act("redeliver").click();
+    await expect.poll(() => actions.length).toBe(1);
+    expect(actions[0]).toEqual([
+      "/personal-agent/works/notice/redeliver",
+      { runId: "prior", receipt: "receipt" }
+    ]);
+    await back.click();
+    await panel.locator('[data-queen-job="active"]').click();
+    await act("menu").click();
+    await expect(act("stop")).toBeVisible();
+    active.runId = "next";
+    sync();
+    await expect(act("stop")).toHaveCount(0);
+    await back.click();
+    await panel.locator('[data-queen-job="approval"]').click();
+    await expect(panel).toContainText("请在执行电脑上亲自处理");
+    await expect(act("answer")).toHaveCount(0);
+    await expect(panel.locator("textarea, [data-option]")).toHaveCount(0);
+    await snapshot("owner-only");
+    await panel.getByRole("button", { name: "去公司电脑处理" }).click();
+    await expect(page.getByRole("tab", { name: /^公司电脑/ })).toHaveAttribute("aria-selected", "true");
+    expect(actions.length).toBe(1);
+  } finally {
+    await side.stop();
+  }
+});
+
+test("Maestro editors keep focus and selection through summary refreshes and offline changes", async ({
+  page
+}) => {
+  const side = await withQueen(page);
+  const panel = pane(page);
+  const sample = job("refresh", {
+    kind: "maestro",
+    origin: "main",
+    runId: "r1",
+    online: true,
+    questions: [],
+    versions: []
+  });
+  let held;
+  let release;
+  let reads = 0;
+  await page.route("**/personal-agent/works/refresh", async (route) => {
+    reads++;
+    const json = structuredClone(sample);
+    await held;
+    await route.fulfill({ json });
+  });
+  const report = (delta = true) =>
+    side.queen.say({
+      type: "works",
+      delta,
+      works: [
+        {
+          ...sample,
+          compact: true,
+          steps: sample.steps.slice(-1),
+          questions: sample.questions.map(({ id }) => ({ id, parts: [] }))
+        }
+      ]
+    });
+  async function refresh(selector, online) {
+    const input = panel.locator(selector);
+    await input.fill("正在编辑补充");
+    await input.evaluate((el) => {
+      el.setSelectionRange(1, 4);
+      window.workEditor = el;
+    });
+    const check = async () =>
+      expect(
+        await page.evaluate(() => [
+          document.activeElement === window.workEditor,
+          window.workEditor.selectionStart,
+          window.workEditor.selectionEnd
+        ])
+      ).toEqual([true, 1, 4]);
+    const prior = reads;
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    sample.online = online;
+    sample.title = "同步 " + prior;
+    report(online);
+    await expect.poll(() => reads).toBe(prior + 1);
+    await check();
+    release();
+    await expect(panel.locator(".qw-status")).toContainText(sample.title);
+    await check();
+    await expect(input).toHaveValue("正在编辑补充");
+    const send = panel.locator('[data-work-action="message"],[data-work-action="answer"]');
+    await expect(send).toBeEnabled({ enabled: online });
+  }
+  try {
+    await page.goto(side.here.base);
+    await openQueen(page);
+    await expect(panel.getByRole("tab", { name: "动态" })).toBeVisible();
+    report(false);
+    await panel.locator('[data-queen-job="refresh"]').click();
+    await panel.locator('[data-work-action="compose"]').click();
+    await refresh("[data-work-message]", false);
+    await refresh("[data-work-message]", true);
+    sample.runId = "r2";
+    report();
+    await expect(panel.locator("[data-work-message]")).toHaveCount(0);
+    await expect(panel).toContainText("复制草稿");
+    sample.state = "asking";
+    sample.questions = [{ id: "q1", parts: [{ question: "核对范围", required: true }] }];
+    report();
+    await refresh("[data-work-text]", false);
+    await refresh("[data-work-text]", true);
+    sample.questions[0].id = "q2";
+    report();
+    await expect(panel.locator('[data-work-question="q2"] textarea')).toHaveValue("");
+    await expect(panel.locator('[data-work-question="q1"]')).toHaveCount(0);
+  } finally {
+    release?.();
+    await side.stop();
+  }
+});
+
+test("Queen progress updates keep the editor, caret and chat fixed under CPU throttling", async ({
+  page
+}, info) => {
+  const side = await withQueen(page);
+  const panel = pane(page);
+  const cdp = await page.context().newCDPSession(page);
+  const sample = job("progress", {
+    title: "验证安装",
+    origin: "main",
+    kind: "queen",
+    runId: "run",
+    questions: [],
+    versions: []
+  });
+  const other = Array.from({ length: 80 }, (_, index) =>
+    job(String(index), {
+      title: "之前的任务" + index,
+      state: "done",
+      kind: "maestro",
+      runId: "old" + index,
+      online: true,
+      origin: "main",
+      versions: [],
+      questions: []
+    })
+  );
+  let detailReads = 0;
+  await page.route("**/personal-agent/works/progress", async (route) => {
+    detailReads++;
+    await route.fulfill({ json: sample });
+  });
+  const report = (completed) => {
+    sample.stepCount = completed + 1;
+    sample.steps = [
+      { at: sample.createdAt, what: "sent", text: "五十台设备" },
+      { at: sample.updatedAt, runId: "run", what: "progress", completed, total: 50, text: "核对启动情况" }
+    ];
+    const row = { ...sample, compact: true, steps: sample.steps.slice(-1) };
+    side.queen.say(
+      completed === 1
+        ? { type: "works", works: [row, ...other] }
+        : { type: "works", delta: true, works: [row] }
+    );
+  };
+  try {
+    await page.goto(side.here.base);
+    await openQueen(page);
+    await expect(panel.getByRole("tab", { name: "动态" })).toBeVisible();
+    report(1);
+    await panel.locator('[data-queen-job="progress"]').click();
+    await panel.locator('[data-work-action="compose"]').click();
+    const input = panel.locator("[data-work-message]");
+    await input.fill("保持光标位置");
+    await input.evaluate((el) => el.setSelectionRange(2, 3));
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    const initial = await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const long = [],
+        shifts = [];
+      const observer = new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          if (e.entryType === "longtask") long.push(e.duration);
+          if (e.entryType === "layout-shift" && !e.hadRecentInput) shifts.push(e.value);
+        }
+      });
+      observer.observe({ entryTypes: ["longtask", "layout-shift"] });
+      const start = performance.now();
+      const element = document.querySelector("[data-work-message]");
+      const measure = () => [
+        element.getBoundingClientRect().top,
+        document.querySelector("#personal-agent-input").getBoundingClientRect().left
+      ];
+      window.finishSample = () => {
+        observer.disconnect();
+        return {
+          rate: 4,
+          durationMs: Math.round(performance.now() - start),
+          long,
+          shifts,
+          coords: measure(),
+          same: element === document.activeElement,
+          selection: [element.selectionStart, element.selectionEnd]
+        };
+      };
+      return measure();
+    });
+    for (let i = 2; i <= 21; i++) {
+      report(i);
+      await page.waitForFunction((n) => document.querySelector("#queen-pane progress")?.value === n, i);
+    }
+    const metrics = await page.evaluate(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return window.finishSample();
+    });
+    await writeFile(info.outputPath("work-progress-4x.json"), JSON.stringify(metrics, null, 2));
+    expect(metrics.coords).toEqual(initial);
+    expect(metrics.same).toBe(true);
+    expect(metrics.selection).toEqual([2, 3]);
+    await expect(input).toHaveValue("保持光标位置");
+    expect(detailReads).toBe(21);
+    await panel.locator("[data-queen-back]").click();
+    await panel.getByRole("button", { name: "查看全部" }).click();
+    await expect(panel.locator('[data-queen-job="0"]')).toBeVisible();
+    side.queen.say({ type: "works", delta: true, removed: "0", works: [] });
+    await expect(panel.locator('[data-queen-job="0"]')).toHaveCount(0);
+  } finally {
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+    await cdp.detach();
+    await side.stop();
+  }
+});
+
+test("Queen submits English multi-part answers in order from a compact drawer", async ({ page }, info) => {
+  await page.setViewportSize({ width: 752, height: 700 });
+  await page.addInitScript(() => {
+    localStorage.setItem("formicand.appearance", "light");
+    localStorage.setItem("formicand.language", "en");
+  });
+  const side = await withQueen(page);
+  const calls = [];
+  const panel = pane(page);
+  try {
+    await page.route("**/personal-agent/works/**", async (route) => {
+      calls.push(route.request().postDataJSON());
+      await route.fulfill({ json: {} });
+    });
+    await page.goto(side.here.base);
+    await openQueen(page);
+    await page.locator("#queen-pane-toggle").click();
+    await expect(panel.locator('[data-queen-tab="jobs"]')).toBeVisible();
+    side.queen.say({
+      type: "works",
+      works: [
+        job("remote", {
+          kind: "maestro",
+          title: "Review desktop builds",
+          computerName: "Build Mac",
+          origin: "main",
+          runId: "build-1",
+          versions: [],
+          online: true,
+          state: "asking",
+          questions: [
+            {
+              id: "platform",
+              parts: [
+                {
+                  question: "What should I cover?",
+                  multiple: true,
+                  required: true,
+                  options: ["Windows", "macOS", "Linux"]
+                },
+                { question: "Which installer?", required: true, options: ["Store", "Signed package"] },
+                { question: "Reviewer notes?" }
+              ]
+            }
+          ]
+        })
+      ]
+    });
+    await panel.locator('[data-queen-job="remote"]').click();
+    const send = panel.getByRole("button", { name: "Send reply" });
+    await expect(send).toBeDisabled();
+    for (const name of ["Windows", "Linux"]) await panel.getByText(name, { exact: true }).click();
+    await expect(send).toBeDisabled();
+    await panel.getByText("Other answer", { exact: true }).last().click();
+    await panel.getByLabel("Which installer?", { exact: true }).fill("Portable");
+    await expect(send).toBeDisabled();
+    const skip = panel.getByLabel("Skip this question");
+    await expect(skip).toHaveCount(1);
+    const notes = panel.getByLabel("Reviewer notes?", { exact: true });
+    await notes.fill("Unfinished note");
+    await skip.check();
+    await expect(notes).toBeDisabled();
+    await skip.uncheck();
+    await expect(notes).toHaveValue("Unfinished note");
+    await notes.fill("");
+    await expect(send).toBeDisabled();
+    await skip.check();
+    await expect(send).toBeEnabled();
+    await expect(panel).toContainText("Reply to Maestro");
+    await page.screenshot({ path: info.outputPath("english-compact.png"), animations: "disabled" });
+    await send.click();
+    await expect.poll(() => calls.length).toBe(1);
+    expect(calls[0]).toMatchObject({
+      runId: "build-1",
+      question: "platform",
+      answers: ["Windows, Linux", "Portable", null]
+    });
+  } finally {
     await side.stop();
   }
 });

@@ -61,6 +61,7 @@ export async function chat(home: string, words: string[]) {
   const later = new Set<string>();
   const show = (event: BrainEvent, shown: Turn) => {
     if (event.type === "activity") step(event.record, shown);
+    else if (event.type === "work-notice") console.log("\n" + event.text);
     else if (event.type === "error") console.error(`\n出错了：${event.message}`);
     else if (event.type === "settled") {
       process.stdout.write("\n");
@@ -88,6 +89,7 @@ export async function chat(home: string, words: string[]) {
     else if (
       event.type === "update" ||
       event.type === "devices" ||
+      event.type === "works" ||
       event.type === "jobs" ||
       event.type === "job" ||
       event.type === "job-gone" ||

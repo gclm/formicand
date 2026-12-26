@@ -288,6 +288,25 @@ test(
       });
       assert.equal(models.status, 400);
       assert.equal(JSON.parse(models.text).field, "apiKey");
+      // The owner can follow work on a desktop. Only the local Pi control
+      // channel can dispatch a worker or report a result for an assignment.
+      const work = "c3eea4fa-ccb9-46e6-8de1-ae22a45aedad";
+      assert.equal((await linkRequest(link, { path: "/works" })).status, 200);
+      for (const path of [
+        "/works",
+        "/conversations/main/works",
+        "/works/" + work + "/report",
+        "/works/" + work + "/copy",
+        "/conversations/main/works/" + work + "/copy",
+        "/conversations/main/works/" + work + "/stop"
+      ]) {
+        assert.equal(
+          (await linkRequest(link, { method: "POST", path, body: { title: "task", message: "test" } }))
+            .status,
+          404,
+          path
+        );
+      }
       // Pairing stays with this machine.
       assert.equal((await linkRequest(link, { method: "POST", path: "/pairing" })).status, 404);
       assert.equal(
@@ -588,6 +607,13 @@ test(
           ["PUT", `/devices/${boxId}/name`, { name: "x" }],
           ["GET", `/devices/${macId}/resources`],
           ["GET", "/brain/history"],
+          ["GET", "/works"],
+          ["GET", "/works/c3eea4fa-ccb9-46e6-8de1-ae22a45aedad"],
+          [
+            "GET",
+            "/works/c3eea4fa-ccb9-46e6-8de1-ae22a45aedad/files/c3eea4fa-ccb9-46e6-8de1-ae22a45aedad?raw=1"
+          ],
+          ["POST", "/works/c3eea4fa-ccb9-46e6-8de1-ae22a45aedad/stop", {}],
           ["GET", "/brain/tool-image?runId=turn&callId=call&index=0"],
           ["GET", "/brain/events"],
           ["POST", "/brain/messages", { text: "hi" }],

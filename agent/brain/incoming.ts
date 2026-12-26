@@ -48,7 +48,15 @@ export type MessageSource =
       choice?: MessageChoice;
     }
   /** The program's report on jobs other computers were given, quoting what those said. */
-  | { from: "node" };
+  | {
+      from: "node";
+      deliveries?: {
+        workId: string;
+        version: number;
+        runId: string;
+        files?: { id: string; name: string; size: number }[];
+      }[];
+    };
 
 export const MAX_MESSAGE_CHARS = 32_000;
 

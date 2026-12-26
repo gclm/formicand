@@ -1,3 +1,4 @@
+import { workReceipt } from "../ui/queen-work.js";
 import { createQueenConversations } from "./queen-conversations.js";
 import { installQueenHostMenu, installQueenShortcuts, queenWelcome } from "./personal-agent-welcome.js";
 import { queenAuthor } from "../ui/reply-author.js";
@@ -40,10 +41,15 @@ const JOB_TICK_MS = 30_000;
 /** Turns kept in the page; the Agent's history holds about as many. */
 const KEPT_TURNS = 200;
 
-/** The job a step sent to a computer, from what the tool answered. */
+/** Work started in this step, on Queen or on a paired computer. */
 function sentJob(record) {
-  if (record.type !== "tool_execution_end" || record.toolName !== "dispatch_job" || record.isError)
+  if (
+    record.type !== "tool_execution_end" ||
+    !["dispatch_job", "start_work"].includes(record.toolName) ||
+    record.isError
+  )
     return undefined;
+  if (typeof record.result?.details?.id === "string") return record.result.details.id;
   const text = record.result?.content?.find((part) => part.type === "text")?.text;
   // A long answer is cut short in the record; its id comes first.
   return /"id":"([^"]+)"/.exec(text ?? "")?.[1];
@@ -132,7 +138,15 @@ export function createTurns() {
       if (event.type === "state") return syncQueue(event.pendingChoices);
       if (typeof event.id !== "string") return false;
       const current = turn(event.id);
-      if (event.type === "message") {
+      if (event.type === "work-notice") {
+        current.notice = event;
+        current.settled = true;
+        current.settledAt = event.at;
+        current.message = event.request
+          ? { text: event.request, files: [], from: "owner", via: "client", at: event.at, pending: false }
+          : undefined;
+      } else if (event.type === "message") {
+        current.deliveries = event.source?.deliveries;
         remember(event.source?.choice);
         current.message = {
           text: event.text,
@@ -181,6 +195,7 @@ export function createTurns() {
     /** A message sent from here, shown until the Agent starts its turn. */
     sent(id, text, files = [], choice) {
       const current = turn(id);
+      if (current.notice) return false;
       current.message ??= { text, files, via: "client", at: new Date().toISOString(), pending: true };
       if (current.message.pending) remember(choice, true);
       return current.message.pending;
@@ -279,6 +294,13 @@ export function createTurnView({
       parts.push(
         `<article class="chat-message user${message.pending ? " is-pending" : ""}" data-view-key="${esc(`${key}:user`)}"><div class="message-copy">${filesMarkup(message.files)}${text ? `<div class="user-message-bubble"><div class="markdown-body">${userText(esc(text))}</div></div>` : ""}</div></article>`
       );
+    }
+    if (turn.notice) {
+      const text = turn.notice.choices ? ui("你想答复哪件工作？") : turn.notice.text;
+      parts.push(
+        `<article class="chat-message main" data-view-key="${esc(key)}:notice" data-answer-kind="final"><div class="message-copy">${queenAuthor}<div class="markdown-body">${renderMarkdown(text, { linkify: true })}</div>${jobsOf(turn)}${replyActions(turn, latest, key)}</div></article>`
+      );
+      return parts.join("");
     }
     const active = !turn.settled && Boolean(message) && !message.pending;
     if (!active && !turn.settled) return parts.join("");
@@ -381,6 +403,8 @@ export function createPersonalAgentView({
         input,
         pane,
         side: $("#queen-pane"),
+        workById: (id) => side.pick([id])[0],
+        continueWork: (id, compose) => side.show(id, { compose }),
         client,
         isBusy: () => Boolean(brain?.busy),
         onChange: () => paintComposer(),
@@ -393,6 +417,10 @@ export function createPersonalAgentView({
     toggle: $("#queen-pane-toggle"),
     layout,
     request: client.request,
+    topics: () => topics.options(),
+    currentTopic: () => topics.selected(),
+    openTopic: (id) => topics.open(id),
+    showToast,
     computerOf,
     openSession: openJobSession,
     hydrate: (root) => extras?.hydrate(root)
@@ -449,7 +477,7 @@ export function createPersonalAgentView({
     isActivityOpen: (key) => Boolean(activityOpen.get(key)),
     isErrorOpen: (id) => errorOpen.has(id),
     canRetry: () => agentOffers(agentStatus, "retry"),
-    jobsOf: (turn) => jobsCard(side.pick(turn.jobs), side.look())
+    jobsOf: (turn) => jobsCard(side.pick(turn.jobs), side.look()) + workReceipt(turn, side.pick)
   });
 
   const paired = () => Boolean(status?.agent);
@@ -479,7 +507,7 @@ export function createPersonalAgentView({
     const agent = status.agent;
     const online = agent.connected && !offline;
     const asking = side.asking();
-    const pending = proposals.size + asking + topics.pending();
+    const pending = proposals.size + side.askingHere() + topics.pending();
     const waiting = asking || topics.pending() ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
     reconcileMarkup(
       sidebar,
@@ -714,13 +742,13 @@ export function createPersonalAgentView({
   });
   list.addEventListener("click", (event) => {
     const job = event.target.closest?.("[data-queen-job]");
-    if (job) side.show(job.dataset.queenJob);
+    if (job) side.show(job.dataset.queenJob, { question: job.dataset.workChoice });
   });
   /** What the turns say of the jobs they sent changed: the jobs, the computers they are on, or just the time. */
   function paintJobs() {
     let any = false;
     for (const turn of turns.turns.values()) {
-      if (!turn.jobs.length) continue;
+      if (!turn.jobs.length && !turn.notice && !turn.deliveries) continue;
       any = true;
       settledMarkup.delete(turn.id);
     }
@@ -900,6 +928,7 @@ export function createPersonalAgentView({
   function event(value) {
     if (value.type === "conversations") {
       topics.receive(value.conversations);
+      if (side.hasWork()) side.paint();
       onVersion();
     } else if (value.type === "state") {
       if (brain?.activeId !== value.activeId) stopping = false;
@@ -930,7 +959,7 @@ export function createPersonalAgentView({
       renderSidebar();
     } else if (turns.apply(value)) {
       if (value.type === "settled") settledMarkup.delete(value.id);
-      if (value.type === "message" && turns.turns.size > KEPT_TURNS) {
+      if ((value.type === "message" || value.type === "work-notice") && turns.turns.size > KEPT_TURNS) {
         turns.trim(KEPT_TURNS);
         for (const id of settledMarkup.keys()) if (!turns.turns.has(id)) settledMarkup.delete(id);
       }
@@ -966,10 +995,13 @@ export function createPersonalAgentView({
       if (previous !== topics.selected()) clearTopic();
       extras?.select(status.agent, topics.selected());
       extras?.setAgent(mismatch ? null : agentStatus);
-      side.setOffered({
-        jobs: !mismatch && agentOffers(agentStatus, "jobs"),
-        outputs: !mismatch && agentOffers(agentStatus, "outputs")
-      });
+      side.setOffered(
+        {
+          jobs: !mismatch && agentOffers(agentStatus, "jobs"),
+          outputs: !mismatch && agentOffers(agentStatus, "outputs")
+        },
+        status.agent.fingerprint
+      );
       if (mismatch) {
         await versionsDiffer(controller);
         return;

@@ -50,7 +50,7 @@ export async function localReference(value: unknown, maxBytes: number) {
     await handle.close();
   }
 }
-function validateText(bytes: Buffer, stream = false) {
+export function validateText(bytes: Buffer, stream = false) {
   try {
     if (new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream }).includes("\0"))
       throw new RequestInputError("文本文件包含二进制字符");

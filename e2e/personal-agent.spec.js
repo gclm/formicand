@@ -8,7 +8,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import JSZip from "jszip";
-import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
+import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { fixtureBackend } from "../test/fixtures/backend-credentials.mjs";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
 import { twoPagePdf } from "../test/fixtures/two-page-pdf.mjs";
@@ -1728,5 +1728,497 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await provider.close();
     await dashboard.stop();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** A paired desktop, the actual local service and a local model endpoint. */
+async function queenWorkspace(page, model, run) {
+  const root = await mkdtemp("/tmp/fpa-work-");
+  const home = join(root, "home");
+  const dashboard = await startConfiguredDashboard();
+  const provider = await modelProtocolFixture("openai-completions", model);
+  let host, bridge, service, nonce;
+  try {
+    await writeFile(join(root, "tailscale"), '#!/bin/sh\necho \'{"BackendState":"NeedsLogin"}\'\n');
+    await chmod(join(root, "tailscale"), 0o755);
+    service = await startService({
+      ...process.env,
+      PATH: root + ":/usr/bin:/bin",
+      FORMICAND_AGENT_HOME: home,
+      FORMICAND_AGENT_SECRET_STORE: "file",
+      FORMICAND_AGENT_MODEL_CATALOG_URL: "",
+      FORMICAND_AGENT_LINK_PORT: "0",
+      FORMICAND_AGENT_RELEASES_URL: "http://127.0.0.1:1"
+    });
+    await control(home, "/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: provider.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-agent"
+    });
+    host = createPersonalAgentHost({
+      userData: join(root, "desktop"),
+      appRoot: process.cwd(),
+      storage,
+      hostname: () => "Test desktop",
+      agentHome: home
+    });
+    await waitFor(async () => (await host.local()).running);
+    await host.pairLocal();
+    bridge = await hostServer(host, () => nonce);
+    await page.context().grantPermissions(["local-network-access"]);
+    await page.route("**/personal-agent/**", (route) => {
+      const url = new URL(route.request().url());
+      return route.continue({ url: "http://127.0.0.1:" + bridge.port + url.pathname + url.search });
+    });
+    await page.exposeFunction("__queenTarget", () => host.status());
+    await page.addInitScript(() => {
+      window.formicandDesktop = {
+        personalAgent: { status: () => window.__queenTarget(), onPairing: () => () => {} }
+      };
+    });
+    await page.goto(dashboard.base);
+    nonce = await page.evaluate(() => window.formicandDesktop.transportNonce);
+    await page.locator("#personal-agent-sidebar .pa-heading").click();
+    await expect(page.locator("#personal-agent-input")).toBeVisible();
+    await run({ home, request: (path, body) => control(home, path, body ? "POST" : "GET", body) });
+  } finally {
+    host?.close();
+    bridge?.close();
+    if (service) {
+      service.child.kill("SIGTERM");
+      await service.exited;
+    }
+    await provider.close();
+    await dashboard.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("Queen work follows the original topic, handles competing replies and keeps both file versions", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const snapshot = async (name) => {
+    await page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+    expect(
+      await page.locator("#queen-pane").evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+    ).toBe(true);
+  };
+  const model = async (body) => {
+    const last = body.messages.at(-1);
+    const content = JSON.stringify(last.content);
+    const worker = body.tools.some((t) => t.function.name === "deliver_work");
+    if (!worker && last.role === "user" && content.includes("可以")) {
+      const messages = JSON.stringify(body.messages);
+      if (messages.includes("要加跑桌面用例吗") && messages.includes("按 10 人团队估算费用吗"))
+        return { text: "你说的「可以」是指加跑桌面用例，还是按 10 人估算费用？" };
+    }
+    if (!worker && last.role === "user" && content.includes("选型"))
+      return { name: "start_work", arguments: { title: "编程 Agent 选型报告", message: "团队规模" } };
+    if (!worker) return { text: "我会整理选型报告，做好后发回这里。" };
+    const other = body.messages.some(
+      (m) => m.role === "user" && JSON.stringify(m.content).includes("回归问题")
+    );
+    const costs = body.messages.some(
+      (m) => m.role === "user" && JSON.stringify(m.content).includes("单独交付预算")
+    );
+    if (last.role === "tool") {
+      if (content.includes("Successfully wrote") || last.name === "write")
+        return {
+          name: "deliver_work",
+          arguments: other
+            ? { summary: "回归已完成。", files: ["回归结果.txt"] }
+            : costs
+              ? { summary: "预算已更新。", files: ["预算.md"] }
+              : { summary: "选型报告整理好了。", files: ["选型报告.md"] }
+        };
+      return { text: "已记录" };
+    }
+    if (content.includes("团队规模") || content.includes("回归问题"))
+      return {
+        name: "ask_owner",
+        arguments: content.includes("回归问题")
+          ? { question: "要加跑桌面用例吗？", options: ["加跑", "不用"] }
+          : { question: "按 10 人团队估算费用吗？", options: ["按 10 人估算", "按现有的 6 人估算"] }
+      };
+    return {
+      name: "write",
+      arguments: other
+        ? { path: "回归结果.txt", content: "已按答复完成回归。" }
+        : costs
+          ? { path: "预算.md", content: "新增预算" }
+          : {
+              path: "选型报告.md",
+              content: content.includes("Linux") ? "# 第二版\n含 Linux 实测" : "# 第一版\n按 6 人预算"
+            }
+    };
+  };
+  await queenWorkspace(page, model, async ({ request }) => {
+    const pane = page.locator("#queen-pane");
+    const list = page.locator("#personal-agent-conversation");
+    const input = page.locator("#personal-agent-input");
+    const submit = page.locator("[data-pa-send]");
+    const byWork = (w) => pane.locator('[data-queen-job="' + w.id + '"]').first();
+    const act = (name) => pane.locator('[data-work-action="' + name + '"]');
+    const main = page.locator('#personal-agent-sidebar [data-pa-topic="main"]');
+    const back = pane.locator("[data-queen-back]");
+    const start = await request("/works", { title: "Formicand 回归测试", message: "回归问题" });
+    await input.fill("做一份编程 Agent 选型报告");
+    await submit.click();
+    await expect(pane.locator(".qw-row.is-waiting")).toHaveCount(2, { timeout: 20000 });
+    await expect(list.locator(".queen-job-row")).toContainText("选型报告");
+    const history = list.locator(".execution-history").first();
+    await history.locator(":scope > summary").click();
+    const segment = history.locator(".process-segment").first();
+    await expect(segment).toBeVisible();
+    await segment.locator(":scope > summary").click();
+    const workTool = history.locator(".tool-step").first();
+    await expect(workTool).toBeVisible();
+    await expect(workTool).toContainText("开始后台工作");
+    await expect(workTool).toContainText("编程 Agent 选型报告");
+    await expect(workTool).not.toContainText("start_work");
+    await snapshot("start-tool");
+    await history.locator(":scope > summary").click();
+    const target = (await request("/works")).works.find((w) => w.id !== start.id);
+    await input.fill("可以");
+    await submit.click();
+    await expect(list).toContainText("你说的「可以」是指加跑桌面用例，还是按 10 人估算费用？");
+    await expect(pane.locator(".qw-row.is-waiting")).toHaveCount(2);
+    await snapshot("two-questions");
+    await main.locator('[data-pa-topic-action="create"]').click();
+    await expect(
+      page.locator('#personal-agent-sidebar [data-pa-topic]:not([data-pa-topic="main"]) .pa-topic-select')
+    ).toHaveAttribute("aria-current", "page");
+    await input.fill("周三下午留空");
+    await expect(pane.locator(".qw-row.is-waiting")).toHaveCount(2);
+    await byWork(start).click();
+    await pane.getByText("加跑", { exact: true }).click();
+    await request("/works/" + start.id + "/answer", {
+      question: start.questions[0]?.id ?? (await request("/works/" + start.id)).questions[0].id,
+      runId: start.runId,
+      answers: ["不用"]
+    });
+    await expect(pane).toContainText("已在另一台设备上处理");
+    await expect(act("answer")).toHaveCount(0);
+    await back.click();
+    await byWork(target).click();
+    await pane.getByText("按现有的 6 人估算").click();
+    await snapshot("answer");
+    await act("answer").click();
+    await expect(pane.locator(".qw-file").first()).toBeVisible({ timeout: 15000 });
+    await expect(input).toHaveValue("周三下午留空");
+    await expect(list).not.toContainText("选型报告整理好了");
+    await act("compose").click();
+    const edit = pane.locator("[data-work-message]");
+    await edit.fill("再加上 Linux 实测");
+    await back.click();
+    await byWork(target).click();
+    await act("compose").click();
+    await expect(edit).toHaveValue("再加上 Linux 实测");
+    await act("message").click();
+    await expect(pane.locator(".qw-version")).toHaveCount(2, { timeout: 15000 });
+    await snapshot("versions");
+    await back.click();
+    await pane.locator('[data-queen-tab="outputs"]').click();
+    await pane.locator("[data-work-scope]").selectOption("main");
+    await expect(pane.locator(".qw-group")).toHaveCount(2);
+    await expect(pane).toContainText("回归结果.txt");
+    await snapshot("outputs");
+    await main.locator(".pa-topic-select").click();
+    const old = list.locator('[data-work-file="' + target.id + '"][data-work-version="1"]');
+    await old.click();
+    const preview = page.locator(".att-modal:visible");
+    await expect(preview).toContainText("按 6 人预算");
+    await snapshot("original");
+    await preview.locator("[data-work-latest]").click();
+    await expect(preview).toContainText("含 Linux 实测");
+    await snapshot("latest");
+    const download = page.waitForEvent("download");
+    await preview.locator("[data-work-download]").click();
+    expect(await readFile(await (await download).path(), "utf8")).toContain("含 Linux 实测");
+    await preview.locator("[data-work-continue]").click();
+    await expect(edit).toBeFocused();
+    await page.setViewportSize({ width: 752, height: 700 });
+    const toggle = page.locator("#queen-pane-toggle");
+    await toggle.click();
+    await expect(pane).toBeVisible();
+    await snapshot("narrow");
+    await page.keyboard.press("Escape");
+    await expect(toggle).toBeFocused();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await edit.fill("单独交付预算");
+    await act("message").click();
+    await expect(pane.locator(".qw-version")).toHaveCount(3, { timeout: 15000 });
+    await old.click();
+    await expect(preview).toContainText("按 6 人预算");
+    await preview.locator("[data-work-latest]").click();
+    // A different file in the latest result should be chosen from the work, not substituted in the reader.
+    await expect(preview).toHaveCount(0);
+    await expect(pane.locator(".qw-file").first()).toContainText("预算.md");
+    await snapshot("changed-files");
+  });
+});
+
+test("Queen and a paired Maestro ask together, reconnect and deliver to their own topics", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(100000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const text = ({ content }) =>
+    (typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("\n"))
+      .replace(/<formicand_main_context>[\s\S]*?<\/formicand_main_context>/g, "")
+      .trim();
+  const nodeModel = await modelProtocolFixture("openai-completions", ({ messages }) => {
+    const said = messages.map(text).findLast(Boolean) ?? "";
+    if (said.includes("human.answer"))
+      return {
+        text: said.includes("全部平台") ? "已通过，[下载回归记录](artifacts/regression.txt)" : "收到其他答复"
+      };
+    if (said.includes("运行桌面回归"))
+      return {
+        name: "askhuman",
+        arguments: {
+          questions: [
+            { question: "要测哪些平台？", options: ["全部平台", "只测本机"], required: true },
+            { question: "需要附上录屏吗？", options: ["附上录屏", "只要记录"] }
+          ]
+        }
+      };
+    return { text: "等待选择" };
+  });
+  const model = ({ messages, tools }) => {
+    const last = messages.at(-1);
+    if (!tools.some((tool) => tool.function.name === "deliver_work")) {
+      if (text(last).includes('state="asking"')) return { text: "开发电脑需要你确认测试范围。" };
+      if (text(last).includes('state="done"')) return { text: "开发电脑完成了回归。" };
+      if (last.role === "user" && text(last).includes("调研"))
+        return { name: "start_work", arguments: { title: "交互调研", message: "准备交互调研材料" } };
+      return { text: "我会在后台调研。" };
+    }
+    if (last.role === "tool") {
+      if (last.name === "write" || text(last).includes("Successfully wrote"))
+        return { name: "deliver_work", arguments: { summary: "调研已完成。", files: ["research.md"] } };
+      return { text: "已记录" };
+    }
+    if (text(last).includes("准备交互调研材料"))
+      return {
+        name: "ask_owner",
+        arguments: { question: "要包含窄窗吗？", options: ["包含窄窗", "只看宽窗"] }
+      };
+    return {
+      name: "write",
+      arguments: {
+        path: "research.md",
+        content: "调研范围：" + (text(last).includes("包含窄窗") ? "包含窄窗" : "仅宽窗")
+      }
+    };
+  };
+  const computer = await startDashboard({
+    modelEndpoint: new URL(nodeModel.baseUrl).origin,
+    model: "protocol-fixture"
+  });
+  let peer;
+  try {
+    await queenWorkspace(page, model, async ({ home, request }) => {
+      const connect = async () => {
+        peer = createPersonalAgentHost({
+          userData: join(home, "..", "other-device"),
+          appRoot: process.cwd(),
+          storage,
+          hostname: () => "开发电脑",
+          agentHome: home,
+          getBackend: () => ({ url: computer.base, token: fixtureBackend(computer.base).token })
+        });
+        await peer.start();
+        if (!(await peer.status()).agent) await peer.pairLocal();
+        return waitFor(async () =>
+          (await request("/nodes")).nodes.find((n) => n.online && n.projects?.length)
+        );
+      };
+      const node = await connect();
+      const pane = page.locator("#queen-pane"),
+        list = page.locator("#personal-agent-conversation"),
+        input = page.locator("#personal-agent-input");
+      const toggle = page.locator("#queen-pane-toggle");
+      const snapshot = async (name) =>
+        page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+      const { conversation: topic } = await request("/conversations", { title: "桌面回归" });
+      const remote = await request("/conversations/" + topic.id + "/jobs", {
+        computer: node.id,
+        project: node.projects[0].id,
+        title: "桌面回归测试",
+        message: "运行桌面回归"
+      });
+      expect(remote.id).toBeTruthy();
+      await input.fill("调研交互设计");
+      await page.locator("[data-pa-send]").click();
+      const waiting = pane.locator(".qw-row.is-waiting");
+      await expect(waiting).toHaveCount(2, { timeout: 20000 });
+      const cards = async () => (await request("/works")).works;
+      const local = (await cards()).find((w) => w.kind === "queen");
+      const find = (w) => pane.locator('.qw-row[data-queen-job="' + w.id + '"]');
+      const localDetail = await request("/works/" + local.id);
+      const remoteDetail = await request("/works/" + remote.id);
+      expect(localDetail.origin).toBe("main");
+      expect(remoteDetail.origin).toBe(topic.id);
+      expect(remoteDetail.kind).toBe("maestro");
+      const folder = join(computer.workspaceRoot, remoteDetail.taskId, "artifacts");
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, "regression.txt"), "桌面端三平台均通过");
+      await writeFile(join(folder, "scratch.txt"), "内部草稿");
+      await snapshot("mixed-work");
+      await find(remote).click();
+      await expect(pane).toContainText("答复 Maestro");
+      await pane.getByText("全部平台", { exact: true }).click();
+      const answer = pane.locator('[data-work-action="answer"]');
+      await expect(answer).toBeDisabled();
+      await pane.getByLabel("跳过此题").check();
+      await expect(answer).toBeEnabled();
+      peer.close();
+      await expect(pane).toContainText("电脑离线");
+      await expect(answer).toBeDisabled();
+      await pane.locator('[data-work-action="check"]').click();
+      await snapshot("node-offline");
+      expect((await connect()).id).toBe(node.id);
+      await expect(answer).toBeEnabled({ timeout: 10000 });
+      expect((await cards()).length).toBe(2);
+      await expect(pane.getByLabel("跳过此题")).toBeChecked();
+      await snapshot("node-answer");
+      await answer.click();
+      await expect(answer).toHaveCount(0);
+      await pane.locator("[data-queen-back]").click();
+      await expect(waiting).toHaveCount(1);
+      await expect(find(remote)).toContainText("regression.txt", { timeout: 20000 });
+      await input.fill("周三下午留空");
+      await page
+        .locator("[data-pa-file-input]")
+        .setInputFiles({ name: "日程.txt", mimeType: "text/plain", buffer: Buffer.from("周三") });
+      const draft = page.locator("[data-pa-files]");
+      await expect(draft).toContainText("日程.txt");
+      await page.setViewportSize({ width: 752, height: 700 });
+      await expect(toggle).toHaveAttribute("data-work-count", "1");
+      await snapshot("narrow-draft");
+      await toggle.click();
+      await find(local).click();
+      await pane.getByText("包含窄窗", { exact: true }).click();
+      await snapshot("narrow-answer");
+      await answer.click();
+      await expect(pane.locator(".qw-file")).toContainText("research.md", { timeout: 15000 });
+      await page.keyboard.press("Escape");
+      await expect(toggle).toBeFocused();
+      await expect(input).toHaveValue("周三下午留空");
+      await expect(draft).toContainText("日程.txt");
+      await expect(list).toContainText("调研已完成。");
+      await expect(list).not.toContainText("开发电脑完成了回归");
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await pane.locator("[data-queen-back]").click();
+      await pane.locator('[data-queen-tab="outputs"]').click();
+      await expect(pane.locator(".qw-group")).toHaveCount(2);
+      await expect(pane).not.toContainText("scratch.txt");
+      await pane.locator("[data-work-scope]").selectOption(topic.id);
+      await expect(pane.locator(".qw-group")).toHaveCount(1);
+      await expect(pane).toContainText("regression.txt");
+      await snapshot("remote-only");
+      await pane.locator("[data-work-scope]").selectOption("");
+      await pane.locator('[data-work-action="search"]').click();
+      await pane.locator("[data-work-search]").fill("research");
+      await expect(pane.locator(".qw-group")).toHaveCount(1);
+      await expect(pane).not.toContainText("regression.txt");
+      await expect(input).toHaveValue("周三下午留空");
+      await page
+        .locator('#personal-agent-sidebar [data-pa-topic="' + topic.id + '"] .pa-topic-select')
+        .click();
+      const receipt = list.locator('[data-work-file="' + remote.id + '"]');
+      await expect(receipt).toHaveCount(1, { timeout: 15000 });
+      await expect(list).toContainText("开发电脑完成了回归");
+      await expect(list).not.toContainText("调研已完成。");
+      await receipt.click();
+      await expect(page.locator(".att-modal:visible")).toContainText("桌面端三平台均通过");
+      await snapshot("maestro-file");
+      expect((await cards()).map((w) => w.versions.length)).toEqual([1, 1]);
+      peer.close();
+    });
+  } finally {
+    peer?.close();
+    await computer.stop();
+    await nodeModel.close();
+  }
+});
+
+test("Queen stops a measured run and resumes the same work without losing its progress or first version", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(90000);
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const hold = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const model = async ({ messages }) => {
+    const last = messages.at(-1);
+    const prompt = JSON.stringify(messages.findLast((m) => m.role === "user").content);
+    if (prompt.includes("先交付")) return { text: "兼容性清单已经整理好。" };
+    const resume = prompt.includes("后三项");
+    if (last.role === "user")
+      return {
+        name: "work_progress",
+        arguments: {
+          text: resume ? "已完成通知检查" : "已完成安装和启动检查",
+          completed: resume ? 3 : 2,
+          total: 5
+        }
+      };
+    if (resume) {
+      await release.promise;
+      return { text: "五项检查都已完成。" };
+    }
+    await hold.promise;
+    return { text: "这一轮不该交付" };
+  };
+  try {
+    await queenWorkspace(page, model, async ({ request }) => {
+      const item = await request("/works", { title: "桌面兼容性实测", message: "先交付清单" });
+      const pane = page.locator("#queen-pane");
+      const act = (name) => pane.locator('[data-work-action="' + name + '"]');
+      const snapshot = (name) =>
+        page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+      const editor = pane.locator("[data-work-message]");
+      await pane.locator('.qw-row[data-queen-job="' + item.id + '"]').click();
+      await expect(pane).toContainText("兼容性清单已经整理好", { timeout: 15000 });
+      await act("compose").click();
+      await editor.fill("增加五项实测");
+      await act("message").click();
+      await expect(pane.locator("progress")).toHaveAttribute("value", "2", { timeout: 15000 });
+      await act("menu").click();
+      await expect(act("stop")).toContainText("已完成的记录和版本会保留");
+      await snapshot("stop-menu");
+      await act("stop").click();
+      await expect(pane.locator(".queen-job-state")).toContainText("已停止", { timeout: 12000 });
+      hold.resolve();
+      await expect(pane).toContainText("2 / 5");
+      await expect(pane).toContainText("兼容性清单已经整理好");
+      await expect(pane).not.toContainText("已停止：已停止");
+      await expect(act("compose")).toHaveText("继续这件事");
+      await snapshot("stopped");
+      const stopped = await request("/works/" + item.id);
+      expect(stopped.versions.length).toBe(1);
+      await act("compose").click();
+      await editor.fill("接着做后三项");
+      await act("message").click();
+      await expect(pane.locator("progress")).toHaveAttribute("value", "3", { timeout: 15000 });
+      await snapshot("resume-progress");
+      release.resolve();
+      await expect(pane.locator(".qw-version")).toHaveCount(2);
+      const done = await request("/works/" + item.id);
+      expect(done.runId).not.toBe(stopped.runId);
+      expect(done.versions.map((v) => v.summary)).toEqual(["兼容性清单已经整理好。", "五项检查都已完成。"]);
+    });
+  } finally {
+    hold.resolve();
+    release.resolve();
   }
 });

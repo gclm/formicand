@@ -41,7 +41,7 @@ export function argumentSummary(name: unknown, args: unknown) {
 
 /** Keep display fields only. Charge the entire serialized list against one
  * budget, including keys and escaping. Never turn a cut-off URL into a link. */
-function listResult(key: "jobs" | "sources", items: unknown[]) {
+function listResult(key: "jobs" | "works" | "sources", items: unknown[]) {
   const rows: Record<string, string>[] = [];
   let remaining = TOOL_CHARS - 20;
   let clipped = false;
@@ -55,7 +55,8 @@ function listResult(key: "jobs" | "sources", items: unknown[]) {
       if (field !== "url" || text === value) row[field] = text;
     };
     add("title", item.title, 160);
-    if (key === "jobs") {
+    if (key === "jobs" || key === "works") {
+      if (key === "works") add("kind", item.kind, 20);
       add("state", item.state, 40);
       add("computerName", item.computerName, 80);
       add("projectName", item.projectName, 80);
@@ -82,6 +83,24 @@ function structuredResult(name: unknown, details: Record<string, unknown>) {
       return { details: { [key]: clipText(patch, TOOL_CHARS) }, clipped: patch.length > TOOL_CHARS };
   }
   if (name === "read_jobs" && Array.isArray(details.jobs)) return listResult("jobs", details.jobs);
+  if (name === "read_work" && Array.isArray(details.works)) return listResult("works", details.works);
+  // Keep the title and visible status. Files, versions and the full work log
+  // belong in the panel, even when the model inspected them from chat.
+  if (
+    typeof name === "string" &&
+    ["start_work", "read_work", "message_work", "answer_work", "stop_work"].includes(name) &&
+    typeof details.title === "string"
+  ) {
+    const title = clipLabel(details.title, 160);
+    const state = typeof details.state === "string" ? clipLabel(details.state, 40) : undefined;
+    const id =
+      name === "start_work" && typeof details.id === "string" ? clipLabel(details.id, 80) : undefined;
+    const last: unknown =
+      name === "read_work" && Array.isArray(details.steps) ? details.steps.at(-1) : undefined;
+    const text = isRecord(last) && typeof last.text === "string" ? last.text : "";
+    const latest = clipLabel(text, 600);
+    return { details: { title, state, id, latest }, clipped: title !== details.title || text !== latest };
+  }
   if (name === "search" || name === "web_search") {
     const sources = details.sources ?? details.results;
     if (Array.isArray(sources)) return listResult("sources", sources);
@@ -110,7 +129,7 @@ function shorten(name: unknown, text: string) {
 // Older tool implementations can supply the list only as JSON text. Read it
 // while it is intact, before a length limit would make it invalid JSON.
 function listDetails(name: unknown, result: unknown) {
-  if (name !== "read_jobs" && name !== "search" && name !== "web_search") return;
+  if (name !== "read_jobs" && name !== "read_work" && name !== "search" && name !== "web_search") return;
   if (isRecord(result) && isRecord(result.structuredContent)) return result.structuredContent;
   const text = extractTextContent(result);
   if (!text.trimStart().startsWith("{")) return;

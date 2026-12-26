@@ -127,7 +127,7 @@ Queen is a personal assistant that runs on one of your computers. Keep separate 
   </picture>
 </p>
 
-Move the slider to update the threshold and the line on the chart together. In **Activity** on the right, select a job from this conversation to read Maestro’s latest reply or open its session. **Files** lists what Queen made in this conversation.
+Move the slider to update the threshold and the line on the chart together. Use **Activity** and **Files** on the right to [follow work across conversations](#follow-background-work).
 
 ### Chat about separate topics
 
@@ -140,6 +140,17 @@ Click **Queen** in the sidebar. Your existing history stays in **Main conversati
 - **Organize conversations**. Hover over a topic and click the pencil to rename it or the archive icon to hide it. Archiving keeps the history and leaves ongoing work running. Expand **Archived conversations** and click the restore icon to return a topic to the list.
 
 The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
+
+### Follow background work
+
+In the main conversation, ask Queen to compare three coding assistants in the background and write a report. You can keep chatting or switch to another topic. Questions and results for the report go back to the main conversation. You can answer there, ask Queen to read a specific version of the report, or use it as input for another assignment.
+
+- **Check progress**. Open the right panel. **Activity** lists work that Queen handles herself and work she sends to Maestro on your computers. Select **All conversations** to filter by the original topic, or search by work or file name.
+- **Answer a question**. Open an item under **Waiting for you**, then select or type an answer for each question. For optional Maestro questions, you can choose **Skip this question**. Choose **Send reply** when ready. If two devices answer the same question, the first valid reply counts. Handle credentials and authorizations in the session on the computer doing the work.
+- **Add instructions or stop**. Choose **Add instructions** and ask for a Linux comparison. Your chat draft stays in place. Unsent replies and follow-ups are saved on this device. Reopen the work after a restart to finish writing. To stop just this run, open the menu at the top of the details pane and choose **Stop this run**. Completed steps and delivered versions are kept.
+- **Read or resume**. Select a delivered file in **Files** or in the conversation to preview or download that version. **View latest** opens the matching file by name. If the file was renamed or multiple files share the name, choose a file in the work details. Use **Continue this work** to add a new request. **Version history** keeps earlier results. Files created directly in an ordinary chat stay with that conversation.
+
+An offline computer shows its last known progress. Queen resumes interrupted file transfers when the computer reconnects. If a source file is missing, restore it and select **Retrieve files again**. If delivery of a follow-up is uncertain, choose **Check status** and use **Retry this message** if needed. If the original conversation was unavailable, **Retry delivery** sends the saved result there.
 
 <details>
 <summary>What happens to choices in an interactive reply?</summary>

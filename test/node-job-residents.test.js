@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -362,7 +362,11 @@ test("new jobs and follow-ups wait in separate lines", async (t) => {
   ]);
 
   letGo("等返工");
-  assert.equal((await becomes(also.id, "done")).reply, "做完：再改一点");
+  const continued = await becomes(also.id, "done");
+  assert.equal(continued.reply, "做完：再改一点");
+  assert.ok(second.messageId);
+  assert.equal(second.continuationId, second.messageId);
+  assert.equal(continued.finishedMessageId, second.messageId);
   assert.equal((await read(inLine.id)).state, "queued");
   letGo("等新活");
   assert.equal((await becomes(inLine.id, "done")).reply, "做完：丙");
@@ -491,4 +495,128 @@ test("a job taken out of the project list while in line does not start", async (
   await becomes(busy.id, "done");
   await until(async () => (await capacity()).running.length === 0);
   assert.equal((await conversations()).length, 1);
+});
+
+test("a Queen job exposes only artifacts explicitly handed over in its own last reply", async (t) => {
+  const f = await computer(t, { resident: 1, continuation: 1 });
+  const name = "等交付资料 [导出](artifacts/final.md) [artifacts/a%20b.md](artifacts/a%20b.md)";
+  t.after(() => letGo(name));
+  const job = await f.send(name);
+  const { taskId } = await f.becomes(job.id, "working");
+  const next = await f.send("另一项 [重名](artifacts/final.md)");
+  await f.becomes(next.id, "queued");
+  const folder = join(f.dashboard.workspaceRoot, taskId, "artifacts");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "final.md"), "public report");
+  await writeFile(join(folder, "scratch.md"), "private draft");
+  await writeFile(join(folder, "a b.md"), "exact name");
+  await writeFile(join(folder, "a%20b.md"), "literal percent");
+  letGo(name);
+  const finished = await f.becomes(job.id, "done");
+  assert.deepEqual(finished.outputs?.map((file) => file.name).sort(), ["a b.md", "final.md"]);
+  const file = finished.outputs.find((f) => f.name === "final.md");
+  const url = "/api/node/jobs/" + job.id + "/output/" + file.key + "?sha256=" + file.sha256 + "&offset=0";
+  const bytes = await f.call(url);
+  assert.equal(Buffer.from(bytes.data, "base64").toString(), "public report");
+
+  const again = await f.becomes(next.id, "done");
+  assert.equal(again.taskId, taskId);
+  assert.equal(again.outputs, undefined);
+  const ask = (path) => fixtureFetch(f.dashboard.base + path);
+  assert.equal((await ask(url.replace(job.id, next.id))).status, 404);
+  assert.equal((await ask(url.replace(file.sha256, "0".repeat(64)))).status, 404);
+  assert.equal((await ask(url.replace("offset=0", "offset=1"))).status, 400);
+  await writeFile(join(folder, "final.md"), "different");
+  assert.equal(Buffer.from((await f.call(url)).data, "base64").toString(), "public report");
+  assert.equal((await f.read(job.id)).outputs.find((f) => f.name === "final.md").sha256, file.sha256);
+});
+
+test("a node can still send the old version after continuation overwrites the same path", async (t) => {
+  const f = await computer(t, { resident: 1, continuation: 1 });
+  const prompts = ["等第一份 [报告](artifacts/report.txt)", "等第二份 [报告](artifacts/report.txt)"];
+  t.after(() => prompts.forEach(letGo));
+  const { id } = await f.send(prompts[0]);
+  const { taskId } = await f.becomes(id, "working");
+  const folder = join(f.dashboard.workspaceRoot, taskId, "artifacts");
+  await mkdir(folder, { recursive: true });
+  const urls = [];
+  for (const [i, prompt] of prompts.entries()) {
+    if (i) await f.say(id, prompt);
+    await f.becomes(id, "working");
+    await writeFile(join(folder, "report.txt"), "version " + i);
+    letGo(prompt);
+    const { outputs } = await f.becomes(id, "done");
+    const file = outputs[0];
+    urls.push("/api/node/jobs/" + id + "/output/" + file.key + "?sha256=" + file.sha256 + "&offset=0");
+  }
+  assert.notEqual(urls[0], urls[1]);
+  for (const [i, url] of urls.entries()) {
+    const bytes = await f.call(url);
+    assert.equal(Buffer.from(bytes.data, "base64").toString(), "version " + i);
+  }
+});
+
+test("a resident pins the previous job before reuse even if Queen never inspected the first answer", async (t) => {
+  const f = await computer(t, { resident: 1, continuation: 1 });
+  const first = "等首件 [报告](artifacts/later.md)",
+    next = "等次件 [报告](artifacts/later.md)";
+  t.after(() => {
+    letGo(first);
+    letGo(next);
+  });
+  const a = await f.send(first);
+  const { taskId } = await f.becomes(a.id, "working");
+  const b = await f.send(next);
+  await f.becomes(b.id, "queued");
+  const folder = join(f.dashboard.workspaceRoot, taskId, "artifacts");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "later.md"), "A");
+  letGo(first);
+  // Queen was offline: no GET of A until after B overwrites the file in the reused task.
+  assert.equal((await f.becomes(b.id, "working")).taskId, taskId);
+  await writeFile(join(folder, "later.md"), "B");
+  letGo(next);
+  await f.becomes(b.id, "done");
+  for (const [id, expected] of [
+    [a.id, "A"],
+    [b.id, "B"]
+  ]) {
+    const card = await f.read(id);
+    assert.equal(card.outputs?.length, 1);
+    const [file] = card.outputs;
+    const result = await f.call(
+      "/api/node/jobs/" + id + "/output/" + file.key + "?sha256=" + file.sha256 + "&offset=0"
+    );
+    assert.equal(Buffer.from(result.data, "base64").toString(), expected);
+  }
+});
+
+test("a resident whose delivery cannot be preserved stays intact and the next job starts elsewhere", async (t) => {
+  const f = await computer(t, { resident: 1, continuation: 1 });
+  const first = "等保全失败 [结果](artifacts/keep.md)",
+    next = "等切换新会话";
+  t.after(() => {
+    letGo(first);
+    letGo(next);
+  });
+  const a = await f.send(first);
+  const { taskId } = await f.becomes(a.id, "working");
+  const b = await f.send(next);
+  await f.becomes(b.id, "queued");
+  const folder = join(f.dashboard.workspaceRoot, taskId, "artifacts");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "keep.md"), "first");
+  const blocked = join(f.dashboard.root, "node-deliveries");
+  await writeFile(blocked, "cannot store here", { flag: "wx" });
+  letGo(first);
+  await f.until(async () => ["working", "failed"].includes((await f.read(b.id)).state));
+  const current = await f.read(b.id);
+  assert.equal(current.state, "working");
+  assert.notEqual(current.taskId, taskId);
+  await rm(blocked);
+  const prior = await f.read(a.id);
+  assert.equal(prior.taskId, taskId);
+  assert.equal(prior.outputs[0].name, "keep.md");
+  letGo(next);
+  await f.becomes(b.id, "done");
 });

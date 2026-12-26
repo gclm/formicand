@@ -26,6 +26,8 @@ const CREDENTIALS_FD = 3;
  * readable to every command its tools run, even after it deletes them.
  */
 export interface BrainCredentials {
+  /** Present only in a private worker process, for this invocation of the work session. */
+  assignment?: string;
   /** The model's key. */
   key: string;
   /** The secrets of the installed MCP servers, as stored; empty when there are none. */

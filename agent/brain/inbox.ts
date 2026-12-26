@@ -2,6 +2,7 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { WorkRecords } from "../work-records.js";
 import { choiceSchema, MAX_MESSAGE_CHARS } from "./incoming.js";
 import { MAX_MESSAGE_FILES } from "./uploads.js";
 
@@ -39,7 +40,10 @@ export type OwnerMessage = z.infer<typeof message>;
  * the claim. A claimed message is never dispatched a second time.
  */
 export class Inbox {
-  private constructor(private readonly db: DatabaseSync) {}
+  readonly work: WorkRecords;
+  private constructor(private readonly db: DatabaseSync) {
+    this.work = new WorkRecords(db);
+  }
 
   static async open(home: string) {
     const { DatabaseSync } = await import("node:sqlite");

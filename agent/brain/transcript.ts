@@ -3,8 +3,9 @@ import { replaceFile } from "../../src/kit/replace-file.js";
 import type { ActivityRecord } from "./activity.js";
 import type { MessageSource } from "./incoming.js";
 import type { MessageFile } from "./uploads.js";
+import type { WorkNotice } from "../work-records.js";
 
-const TURN_TYPES = new Set(["message", "retry", "activity", "error", "settled"]);
+const TURN_TYPES = new Set(["message", "retry", "activity", "error", "settled", "work-notice"]);
 
 /** A line the service wrote: an object with a known type, a turn id and a number. */
 function isKept(value: unknown): value is KeptEvent {
@@ -27,11 +28,12 @@ function isKept(value: unknown): value is KeptEvent {
  * runs on from where it broke off and ends again.
  */
 export type TurnEvent =
+  | WorkNotice
   | { type: "message"; id: string; source: MessageSource; text: string; files?: MessageFile[]; at: string }
   | { type: "retry"; id: string; at: string }
   | { type: "activity"; id: string; record: ActivityRecord }
   | { type: "error"; id: string; message: string }
-  | { type: "settled"; id: string; at: string; stopped?: true };
+  | { type: "settled"; id: string; at: string; stopped?: true; noticesThrough?: number };
 
 /** A turn event as it was kept, numbered in the order it happened. */
 export type KeptEvent = TurnEvent & { seq: number };
@@ -151,6 +153,11 @@ export class Transcript {
   /** The recent events, oldest first. */
   list(): KeptEvent[] {
     return [...this.entries];
+  }
+
+  /** An unsuccessful program notification can be retried under the same id. */
+  forgetReceipt(id: string) {
+    this.entries = this.entries.filter((event) => event.type !== "work-notice" || event.id !== id);
   }
 
   /** Wait for the writes so far. */

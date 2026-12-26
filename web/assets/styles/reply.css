@@ -1000,9 +1000,13 @@ html[data-theme="light"] :is(.ansi-cyan, .ansi-bright-cyan) {
 
 /* Shorten the directory before the filename in both inline and listed locations. */
 .file-chip[data-code-reference] {
-  & .file-chip-name:has(.file-chip-dir) {
-    display: flex;
-    min-width: 0;
+  & .file-chip-name {
+    /* Keep :has() off the selectors that end in span. Otherwise streaming a
+       reply makes Chromium revisit every syntax token in the conversation. */
+    &:has(.file-chip-dir) {
+      display: flex;
+      min-width: 0;
+    }
     & > span {
       overflow: hidden;
       text-overflow: ellipsis;

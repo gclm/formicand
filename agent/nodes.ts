@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { JOB_CHUNK, jobOutputs, type JobOutput } from "../src/kit/link/job-outputs.js";
 import { NODE_API } from "../src/kit/link/api.js";
 import { linkRequest } from "../src/kit/link/http.js";
 import { LinkError } from "../src/kit/link/link.js";
@@ -39,12 +42,25 @@ export interface NodeView {
 }
 
 /** Something Maestro asks about a job; its parts are answered together, one answer each. */
-export interface NodeJobQuestion {
-  id: string;
+const nodeQuestion = z.object({
+  id: z.string().min(1),
   /** Only the person at that computer may answer it. */
-  ownerOnly?: true;
-  parts: { question: string }[];
-}
+  ownerOnly: z.literal(true).optional(),
+  parts: z
+    .array(
+      z.object({
+        question: z.string(),
+        label: z.string().optional(),
+        required: z.boolean().optional(),
+        multiple: z.boolean().optional(),
+        context: z.string().optional(),
+        options: z.array(z.string()).optional(),
+        recommended: z.array(z.number().int().nonnegative()).optional()
+      })
+    )
+    .min(1)
+});
+export type NodeJobQuestion = z.infer<typeof nodeQuestion>;
 
 const JOB_STATES = [
   "queued",
@@ -69,9 +85,12 @@ export interface NodeJobAnswer {
   error?: string;
   /** The id of what was last said in it there. */
   messageId?: string;
+  continuationId?: string;
+  finishedMessageId?: string;
   questions?: NodeJobQuestion[];
   /** What Maestro last said, where one job was asked for. */
   reply?: string;
+  outputs?: JobOutput[];
 }
 
 /** The request went out and nothing clear came back, so it may have been carried out. */
@@ -80,34 +99,18 @@ export class NodeUnsureError extends LinkError {}
 /** The node was not there to be asked: nothing reached it, and the same request may later. */
 export class NodeAwayError extends LinkError {}
 
-const isParts = (value: unknown): boolean =>
-  Array.isArray(value) &&
-  value.every(
-    (part: unknown) =>
-      typeof part === "object" &&
-      part !== null &&
-      typeof (part as { question?: unknown }).question === "string"
-  );
-
 function isJobAnswer(value: unknown): value is NodeJobAnswer {
   if (typeof value !== "object" || value === null) return false;
   const job = value as Record<string, unknown>;
   return (
     typeof job.id === "string" &&
     JOB_STATES.some((state) => state === job.state) &&
-    ["title", "taskId", "error", "messageId", "reply"].every(
+    ["title", "taskId", "error", "messageId", "continuationId", "finishedMessageId", "reply"].every(
       (field) => job[field] === undefined || typeof job[field] === "string"
     ) &&
+    (job.outputs === undefined || jobOutputs.safeParse(job.outputs).success) &&
     (job.position === undefined || Number.isSafeInteger(job.position)) &&
-    (job.questions === undefined ||
-      (Array.isArray(job.questions) &&
-        job.questions.every(
-          (question: unknown) =>
-            typeof question === "object" &&
-            question !== null &&
-            typeof (question as { id?: unknown }).id === "string" &&
-            isParts((question as { parts?: unknown }).parts)
-        )))
+    (job.questions === undefined || nodeQuestion.array().safeParse(job.questions).success)
   );
 }
 
@@ -191,15 +194,47 @@ export class Nodes {
   async jobs(id: string, jobs: string[]): Promise<Map<string, NodeJobAnswer>> {
     const query = new URLSearchParams(jobs.map((job) => ["id", job]));
     const { jobs: answers } = (await this.ask(id, `/node/jobs?${query.toString()}`)) as { jobs?: unknown };
-    if (!Array.isArray(answers) || !answers.every(isJobAnswer))
+    if (
+      !Array.isArray(answers) ||
+      !answers.every(isJobAnswer) ||
+      answers.some((a) => !jobs.includes(a.id)) ||
+      new Set(answers.map((a) => a.id)).size !== answers.length
+    )
       throw new LinkError("这台电脑给出的活的状态格式不对");
     return new Map(answers.map((answer) => [answer.id, answer]));
+  }
+
+  async output(computer: string, jobId: string, file: JobOutput) {
+    const bytes = Buffer.alloc(file.size);
+    for (let offset = 0; offset < file.size; offset += JOB_CHUNK) {
+      const path =
+        "/node/jobs/" +
+        encodeURIComponent(jobId) +
+        "/output/" +
+        file.key +
+        "?offset=" +
+        offset +
+        "&sha256=" +
+        file.sha256;
+      const chunk = (await this.ask(computer, path)) as { data?: unknown; offset?: unknown };
+      if (typeof chunk.data !== "string" || chunk.offset !== offset)
+        throw new LinkError("电脑返回的文件分段无效");
+      const part = Buffer.from(chunk.data, "base64");
+      if (part.length !== Math.min(JOB_CHUNK, file.size - offset))
+        throw new LinkError("没有收到完整的文件分段");
+      part.copy(bytes, offset);
+    }
+    if (createHash("sha256").update(bytes).digest("hex") !== file.sha256)
+      throw new LinkError("交付的文件内容不匹配");
+    return bytes;
   }
 
   /** Read one job, or with a body send it or something about it. */
   async jobRequest(id: string, path: string, body?: object): Promise<NodeJobAnswer> {
     const answer = await this.ask(id, `/node/jobs${path}`, body);
-    if (!isJobAnswer(answer)) throw new NodeUnsureError("这台电脑给出的活的状态格式不对");
+    const expected = path ? path.split("/")[1] : (body as { id?: unknown } | undefined)?.id;
+    if (!isJobAnswer(answer) || answer.id !== expected)
+      throw new NodeUnsureError("这台电脑给出的活的状态格式不对");
     return answer;
   }
 

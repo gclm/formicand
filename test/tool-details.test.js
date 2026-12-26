@@ -150,7 +150,15 @@ test("job progress and simple failures stay on the row; new tool names are bilin
     "read",
     "memory",
     "read_image",
-    "dispatch_job"
+    "dispatch_job",
+    "start_work",
+    "message_work",
+    "answer_work",
+    "read_work",
+    "stop_work",
+    "work_progress",
+    "deliver_work",
+    "ask_owner"
   ]) {
     assert.match(toolLabel(name, "zh-CN"), /\p{Script=Han}/u);
     assert.match(toolLabel(name, "en"), /^[A-Z][^\p{Script=Han}]+$/u);

@@ -13,6 +13,8 @@ export function createQueenAttachments({
   pane,
   /** Beside the conversation, where files she made are opened from too. */
   side,
+  workById,
+  continueWork,
   client,
   strip,
   attach,
@@ -31,7 +33,15 @@ export function createQueenAttachments({
       agent?.localReferences && client.reference && enabled() && agentOffers(features, "local-references")
     );
   const canDownload = () => enabled() && agentOffers(features, "archive-download");
-  const preview = createQueenPreview({ panes: [pane, side], client, canRead, canDownload, showToast });
+  const preview = createQueenPreview({
+    panes: [pane, side],
+    client,
+    workById,
+    continueWork,
+    canRead,
+    canDownload,
+    showToast
+  });
   const cards = createDraftCards({
     strip,
     input,

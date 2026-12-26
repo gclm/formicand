@@ -18,6 +18,7 @@ import { JOB_CHECK_MS, NodeJobs } from "./node-jobs.js";
 import type { Nodes } from "./nodes.js";
 import { Outputs } from "./outputs.js";
 import type { Proposals } from "./proposals.js";
+import { WorkSessions } from "./work-sessions.js";
 import type { SecretStore } from "./secrets.js";
 
 const TITLE_LENGTH = 80;
@@ -51,7 +52,8 @@ function title(value: unknown) {
  * Routes by a durable id. Selection belongs to each client. The service shares owner
  * settings and devices, but each conversation owns its queue, work and callbacks.
  */
-export class Conversations extends EventEmitter<{ change: [] }> {
+export class Conversations extends EventEmitter<{ change: []; work: [id: string] }> {
+  readonly work: WorkSessions;
   private readonly file: string;
   private entries: Entry[] = [{ id: MAIN_CONVERSATION, title: "", archived: false }];
   private readonly slots = new Map<string, Slot>();
@@ -72,6 +74,15 @@ export class Conversations extends EventEmitter<{ change: [] }> {
     super();
     this.setMaxListeners(0);
     this.file = join(home, "conversations.json");
+    this.work = new WorkSessions({
+      home,
+      store,
+      records: inbox.work,
+      images: this.images,
+      changed: this.workChanged,
+      release: (id) => this.computer.finishTask(this.workerTask(id)),
+      deliver: async (origin, notice, valid) => (await this.get(origin)).brain.deliver(notice, valid)
+    });
   }
 
   async open() {
@@ -99,6 +110,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
       await slot.jobs.open();
       if (id === MAIN_CONVERSATION || slot.jobs.cards().length || queued.has(id)) await this.get(id);
     }
+    await this.work.recover();
     this.proposals.on("proposal", this.changed);
     this.proposals.on("closed", this.changed);
     return this.get(MAIN_CONVERSATION);
@@ -106,10 +118,45 @@ export class Conversations extends EventEmitter<{ change: [] }> {
 
   private readonly changed = () => this.emit("change");
 
+  private readonly workChanged = (id: string, pendingChanged = true) => {
+    this.emit("work", id);
+    if (pendingChanged) this.changed();
+  };
+
+  workerTask(id: string) {
+    return BRAIN_TASK + ":work:" + id;
+  }
+
+  workCard(id: string) {
+    const local = this.work.card(id);
+    if (local) return local;
+    for (const { jobs, conversationId } of this.slots.values()) {
+      const job = jobs.workCards(conversationId, id).at(0);
+      if (job) return job;
+    }
+    return undefined;
+  }
+
+  workList() {
+    return this.workCards().map(workSummary);
+  }
+
+  workCards() {
+    return [
+      ...this.work.cards(),
+      ...Array.from(this.slots.values()).flatMap(({ jobs, conversationId }) => jobs.workCards(conversationId))
+    ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  workJob(id: string) {
+    for (const { jobs } of this.slots.values()) if (jobs.cards().some((job) => job.id === id)) return jobs;
+    throw new RequestInputError("找不到这件工作");
+  }
+
   private make(id: string): Slot {
     const brain = new Brain(this.home, this.store, id, undefined, this.inbox, this.images);
     const outputs = new Outputs(this.home, id);
-    const jobs = new NodeJobs(conversationHome(this.home, id), this.nodes, brain);
+    const jobs = new NodeJobs(conversationHome(this.home, id), this.nodes, brain, Date.now, this.home);
     const task = id === MAIN_CONVERSATION ? BRAIN_TASK : `${BRAIN_TASK}:${id}`;
     brain.on("event", (event) => {
       if (event.type === "settled" || (event.type === "state" && event.state !== "ready"))
@@ -123,8 +170,8 @@ export class Conversations extends EventEmitter<{ change: [] }> {
       if (event.type === "message" && event.source.from === "owner" && event.source.via !== "confirmation")
         this.suggestTitle(id, event.text || event.files?.[0]?.name);
     });
-    jobs.on("job", this.changed);
-    jobs.on("gone", this.changed);
+    jobs.on("job", (job) => this.workChanged(job.id));
+    jobs.on("gone", this.workChanged);
     return { conversationId: id, task, brain, jobs, outputs };
   }
 
@@ -159,7 +206,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
       return {
         ...item,
         busy: status.busy || status.queued > 0,
-        pending: (proposals.get(item.id) ?? 0) + slot.jobs.awaitingOwner()
+        pending: (proposals.get(item.id) ?? 0) + slot.jobs.awaitingOwner() + this.work.awaitingOwner(item.id)
       };
     });
   }
@@ -232,6 +279,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
     if (!main) throw new Error("主对话尚未加载");
     for (const slot of this.slots.values())
       if (slot === main || slot.brain.status().queued) void slot.brain.start();
+    this.work.start();
     this.timer = setInterval(() => this.look(), JOB_CHECK_MS);
     this.timer.unref();
     this.look();
@@ -257,7 +305,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
       const status = brain.status();
       if (status.busy || status.queued) return false;
     }
-    return true;
+    return this.work.idle();
   }
 
   reload(change?: "model") {
@@ -268,7 +316,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
   async rethink(model: BrainModel) {
     if (this.closing) return;
     const active = [...this.slots.values()].filter((slot) => slot.opened !== undefined);
-    await Promise.all(active.map((slot) => slot.brain.rethink(model)));
+    await Promise.all([this.work.rethink(model), ...active.map((slot) => slot.brain.rethink(model))]);
   }
 
   private async closeBrain(slot: Slot) {
@@ -289,6 +337,7 @@ export class Conversations extends EventEmitter<{ change: [] }> {
     this.proposals.off("closed", this.changed);
     await this.writing;
     try {
+      await this.work.close();
       // One failing close must not release the database under another topic.
       const work = [...this.slots.values()].flatMap((slot) => [slot.jobs.close(), this.closeBrain(slot)]);
       const results = await Promise.allSettled(work);
@@ -298,4 +347,53 @@ export class Conversations extends EventEmitter<{ change: [] }> {
       this.inbox.close();
     }
   }
+}
+
+/** Lists and changes carry one step and the most recent available files.
+ * Resolve questions, full history and older versions only when opening the work. */
+export function workSummary(w: ReturnType<Conversations["workCards"]>[number]) {
+  const node = w.kind === "maestro" ? w : undefined;
+  const step = w.steps.at(-1);
+  let index = w.versions.length - 1;
+  while (index >= 0 && !w.versions[index].files.length) index--;
+  const output = index >= 0 ? w.versions[index] : undefined;
+  return {
+    compact: true,
+    id: w.id,
+    origin: w.origin,
+    kind: w.kind,
+    title: w.title,
+    runId: w.runId,
+    createdAt: w.createdAt,
+    updatedAt: w.updatedAt,
+    state: w.state,
+    delivery: w.delivery,
+    online: node?.online,
+    computer: node?.computer,
+    computerName: node?.computerName,
+    projectName: node?.projectName,
+    taskId: node?.taskId,
+    since: node?.since,
+    position: node?.position,
+    collection: node?.collection,
+    uncertain: node?.uncertain,
+    stopping: w.kind === "queen" ? w.stopping : undefined,
+    stepCount: w.kind === "queen" ? w.stepCount : w.steps.length,
+    steps: step ? [{ ...step, text: step.text?.slice(0, 512) }] : [],
+    questions: w.questions.map((q, i) => ({
+      id: q.id,
+      ownerOnly: "ownerOnly" in q && q.ownerOnly,
+      parts: i ? [] : [{ question: q.parts[0]?.question.slice(0, 240) }]
+    })),
+    versionCount: w.versions.length,
+    versions: output
+      ? [
+          {
+            number: index + 1,
+            at: output.at,
+            files: output.files.map(({ id, name, size }) => ({ id, name, size }))
+          }
+        ]
+      : []
+  };
 }

@@ -1,6 +1,11 @@
 import type { ServerResponse } from "node:http";
 import type { Updater, UpdateStatus } from "../src/kit/install/updater.js";
-import type { Conversation, Conversations, ConversationView } from "./conversations.js";
+import {
+  workSummary,
+  type Conversation,
+  type Conversations,
+  type ConversationView
+} from "./conversations.js";
 import type { BrainEvent } from "./brain/brain.js";
 import type { Device } from "./devices.js";
 import type { LinkServer } from "./link-server.js";
@@ -10,6 +15,7 @@ import type { Proposal, Proposals } from "./proposals.js";
 
 /** What the event stream carries besides the brain's own events. */
 export type ServiceEvent =
+  | { type: "works"; works: ReturnType<Conversations["workList"]>; delta?: true; removed?: string }
   | { type: "conversations"; conversations: ConversationView[] }
   | { type: "proposal"; proposal: Proposal }
   | { type: "proposal-closed"; id: string; approved: boolean }
@@ -76,6 +82,23 @@ export function streamEvents(
   }) => {
     if (source === conversationId) write({ type: "proposal-closed", id, approved });
   };
+  const online = new Map<string, boolean>();
+  const changed = (id: string) => {
+    const item = conversations.workCard(id);
+    if (!item) {
+      online.delete(id);
+      write({ type: "works", delta: true, works: [], removed: id });
+      return;
+    }
+    if (item.kind === "maestro") online.set(id, item.online);
+    write({ type: "works", delta: true, works: [workSummary(item)] });
+  };
+  const presence = () => {
+    for (const [id, wasOnline] of online) {
+      const item = conversations.workCard(id);
+      if (item?.kind === "maestro" && item.online !== wasOnline) changed(id);
+    }
+  };
   const listed = () => write({ type: "conversations", conversations: conversations.list() });
   const updated = (update: UpdateStatus) => write({ type: "update", ...update });
   const present = () => write({ type: "devices", devices: deviceViews() });
@@ -89,6 +112,11 @@ export function streamEvents(
   made(outputs.list());
   if (scoped) {
     listed();
+    const works = conversations.workList();
+    for (const w of works) if (w.online !== undefined) online.set(w.id, w.online);
+    write({ type: "works", works });
+    conversations.on("work", changed);
+    link.on("presence", presence);
     conversations.on("change", listed);
   }
   brain.on("event", write);
@@ -102,6 +130,8 @@ export function streamEvents(
   response.once("close", () => {
     brain.off("event", write);
     conversations.off("change", listed);
+    conversations.off("work", changed);
+    link.off("presence", presence);
     proposals.off("proposal", proposed);
     proposals.off("closed", closed);
     updater.off("change", updated);

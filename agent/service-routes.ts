@@ -22,6 +22,7 @@ import { writePrivate } from "./secrets.js";
 import type { AgentStatus } from "./service.js";
 import { streamEvents, type EventSources } from "./service-events.js";
 import { settingsAnswer, type SettingsHome } from "./settings.js";
+import { copyDelivery, deliveryFile } from "./work-files.js";
 import { tailscaleName } from "./tailscale.js";
 
 function json(response: ServerResponse, status: number, body: unknown) {
@@ -74,7 +75,11 @@ function givenName(raw: unknown): string {
 }
 
 const CONVERSATION = /^\/conversations\/([^/?]+)$/;
-const SCOPED = /^\/conversations\/([^/?]+)(\/(?:brain|proposals|jobs|computer)(?:\/.*)?)$/;
+const SCOPED = /^\/conversations\/([^/?]+)(\/(?:brain|proposals|jobs|computer|works)(?:\/.*)?)$/;
+const WORK_COPY = /^\/works\/([0-9a-f-]{36})\/copy$/;
+const WORK_ITEM = /^\/works\/([0-9a-f-]{36})$/;
+const WORK_ACTION = /^\/works\/([0-9a-f-]{36}\/(?:message|answer|stop|check|redeliver|retry-message))$/;
+const WORK_FILE = /^\/works\/([0-9a-f-]{36}\/files\/[0-9a-f-]{36})(?:\?.*)?$/;
 const PROPOSAL_ANSWER = /^\/proposals\/(\d+)\/answer$/;
 const DEVICE = /^\/devices\/([0-9a-f]{4}(?:-[0-9a-f]{4}){3})$/;
 const DEVICE_NAME = /^\/devices\/([0-9a-f]{4}(?:-[0-9a-f]{4}){3})\/name$/;
@@ -128,7 +133,11 @@ const DEVICE_ROUTES: [string, RegExp][] = [
   ["GET", DIRECTORY],
   ["PUT", REACH],
   ["GET", DEVICE_RESOURCES],
-  // Sending, answering and stopping are the brain's; the owner does these in the conversation itself.
+  ["GET", /^\/works$/],
+  ["GET", WORK_ITEM],
+  ["GET", WORK_FILE],
+  ["POST", WORK_ACTION],
+  // The legacy job operations remain private to the brain.
   ["GET", /^\/jobs\/[^/?]+\/reply$/],
   // Every computer with a client is the owner's, so any of them may name or remove any other, as on this machine.
   ["PUT", DEVICE_NAME],
@@ -251,6 +260,27 @@ const reachComputer: Route = async ({ devices, link }, { sender, body, reply }) 
   reply(200, {});
 };
 
+const previewDelivery: Route = async ({ status, conversations }, { id, query, response, reply }) => {
+  const [workId, , key] = id.split("/");
+  const work = conversations.workCard(workId);
+  const item = work?.versions.flatMap((v) => v.files).find((f) => f.id === key);
+  if (!item) throw new RequestInputError("找不到这一版交付的文件");
+  const input = await deliveryFile(status.home, workId, item);
+  const { file, bytes } = input;
+  if (query.get("raw") !== "1") return reply(200, { file, ...(await attachmentPreview(input, query)) });
+  const inline = ["audio", "video", "image"].includes(file.kind) && file.mimeType !== "image/svg+xml";
+  response.writeHead(200, {
+    "content-type": inline ? file.mimeType : "application/octet-stream",
+    ...(!inline || query.has("download")
+      ? { "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(file.name) }
+      : {}),
+    "cache-control": "private, no-store",
+    "x-content-type-options": "nosniff",
+    "content-length": bytes.length
+  });
+  response.end(bytes);
+};
+
 const previewFile: Route = async ({ status, conversationId }, { query, response, reply }) => {
   const input = await queenAttachment(status.home, query.get("path") ?? "", conversationId);
   const { file, bytes } = input;
@@ -299,6 +329,85 @@ const answerProposal: Route = async (
 
 /** Every route but the settings and the brain's computer tools, which answer in their own modules. */
 const ROUTES: [string, string | RegExp, Route][] = [
+  ["GET", "/works", ({ conversations }, { reply }) => reply(200, { works: conversations.workList() })],
+  // A bounded index for read_work. The model can ask for one full record by id.
+  [
+    "GET",
+    /^\/works\?offset=(\d{1,9})$/,
+    ({ conversations }, { id, reply }) => {
+      const offset = Number(id);
+      const all = conversations.workCards();
+      const works = all.slice(offset, offset + 20).map((work) => {
+        const { id, origin, kind, title, runId, state, updatedAt, questions, versions, steps } = work;
+        return {
+          id,
+          origin,
+          kind,
+          ...(kind === "maestro" ? { computerName: work.computerName, projectName: work.projectName } : {}),
+          title,
+          runId,
+          state,
+          updatedAt,
+          versions: versions.length,
+          questions: questions.length,
+          latest: (questions.at(0)?.parts.at(0)?.question ?? steps.at(-1)?.text)?.slice(0, 240)
+        };
+      });
+      const next = offset + works.length;
+      reply(200, { works, ...(next < all.length ? { nextOffset: next } : {}) });
+    }
+  ],
+  [
+    "GET",
+    WORK_ITEM,
+    ({ conversations }, { id, reply }) => {
+      const work = conversations.workCard(id);
+      if (!work) throw new RequestInputError("找不到这件工作");
+      reply(200, work);
+    }
+  ],
+  [
+    "POST",
+    "/works",
+    async ({ conversations, conversationId, brain }, { body, reply }) => {
+      const input = await body();
+      const turn = brain.status().activeId;
+      if (turn && typeof input.operationId === "string") input.operationId = turn + "/" + input.operationId;
+      reply(200, await conversations.work.create(conversationId, input));
+    }
+  ],
+  [
+    "POST",
+    /^\/works\/([0-9a-f-]{36})\/report$/,
+    async ({ conversations }, { body, reply, id }) =>
+      reply(200, await conversations.work.report(id, await body()))
+  ],
+  [
+    "POST",
+    WORK_ACTION,
+    async ({ conversations }, { body, reply, id }) => {
+      const [work, action] = id.split("/");
+      const input = await body();
+      if (conversations.work.has(work)) return reply(200, await conversations.work.act(work, action, input));
+      await conversations.workJob(work).act(work, action, input);
+      reply(200, conversations.workCard(work));
+    }
+  ],
+  [
+    "POST",
+    WORK_COPY,
+    async ({ status, conversations, conversationId }, { id, body, reply }) => {
+      const { version, file } = await body();
+      const work = conversations.workCard(id);
+      const item =
+        typeof version === "number" && Number.isSafeInteger(version) && version > 0
+          ? work?.versions[version - 1]?.files.find((f) => f.id === file)
+          : undefined;
+      if (!item) throw new RequestInputError("找不到这一版交付的文件");
+      reply(200, await copyDelivery(status.home, conversationId, id, item));
+    }
+  ],
+  ["GET", WORK_FILE, previewDelivery],
   [
     "GET",
     "/conversations",
@@ -470,6 +579,27 @@ async function handle(at: ServiceParts, request: IncomingMessage, response: Serv
   const reply = (status: number, body: unknown) => json(response, status, body);
   const body = () => readBody(request);
   if (sender && !deviceMay(sender.device, request, path)) return reply(404, { error: "没有这个接口" });
+  if (
+    scope?.[1] &&
+    path.startsWith("/works") &&
+    ((path !== "/works" && !WORK_COPY.test(path)) || request.method !== "POST")
+  )
+    return reply(404, { error: "没有这个接口" });
+  if (!sender && scope?.[1] && path.startsWith("/computer/") && at.conversations.work.working(scope[1])) {
+    if (
+      await handleComputer(
+        at.computer,
+        request,
+        response,
+        body,
+        reply,
+        path,
+        at.conversations.workerTask(scope[1])
+      )
+    )
+      return;
+    return reply(404, { error: "没有这个接口" });
+  }
   if (scope?.[1]) {
     at = { ...at, ...(await at.conversations.get(scope[1])), scoped: true };
     // Loading a cold transcript can outlive the window that requested the stream.

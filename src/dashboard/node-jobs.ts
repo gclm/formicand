@@ -16,6 +16,8 @@ import {
   type MainCapacityWaiting
 } from "./main-capacity-service.js";
 import { runCommand } from "./management-commands.js";
+import type { JobOutput } from "../kit/link/job-outputs.js";
+import { jobChunk, pinOutputs, outputBaseline } from "./node-job-files.js";
 import { createJobBoard, type JobBoard, type JobRecord, type Resident } from "./node-job-board.js";
 import { hasUnreadTurn } from "./resident-main.js";
 import type { DashboardRoutePorts } from "./routes.js";
@@ -71,6 +73,10 @@ export interface NodeJob {
   updatedAt: string;
   /** The id of what was last said in it, once something was. */
   messageId?: string;
+  /** A follow-up started a new run rather than joining an existing turn. */
+  continuationId?: string;
+  /** A new ending reply was observed after this continuation, even if it ran between two polls. */
+  finishedMessageId?: string;
   error?: string;
   questions?: NodeJobQuestion[];
 }
@@ -257,7 +263,14 @@ export function createNodeJobs(
 
   async function view(id: string, { record, waiting: inLine, location }: FoundJob): Promise<NodeJob> {
     const { projectId, title, taskId, ended } = record;
-    const job = { id, projectId, title, taskId, messageId: record.said };
+    const job = {
+      id,
+      projectId,
+      title,
+      taskId,
+      messageId: record.said,
+      ...(record.said && record.said === record.outputBase?.messageId ? { continuationId: record.said } : {})
+    };
     if (ended) return { ...job, state: "done", updatedAt: ended.at };
     if (record.dropped) return { ...job, state: "stopped", updatedAt: record.at };
     const task: TaskRecord | undefined = location?.task;
@@ -302,16 +315,62 @@ export function createNodeJobs(
   }
 
   /** One job with what Main last said in answer to it. */
-  async function read(id: string): Promise<NodeJob & { reply?: string }> {
+  async function snapshot(id: string) {
     const found = await required(id);
     const { record, location } = found;
     // Read after the state, so an answer that ends the job is not missed.
     const job = await view(id, found);
-    const reply =
-      location &&
-      (await latestMainReply(location.workspaceRoot, location.task.taskId, record.ended?.messageId));
+    const ending =
+      record.ended?.messageId ??
+      (location && job.state === "done"
+        ? await lastEndingReply(location.workspaceRoot, location.task.taskId)
+        : undefined);
+    const reply = location && (await latestMainReply(location.workspaceRoot, location.task.taskId, ending));
+    // A resident may have moved on while its transcript was read. Read the newly pinned
+    // end instead of giving the second job's text or files to the first one.
+    const current = await board.job(id);
+    if (
+      !current ||
+      current.taskId !== record.taskId ||
+      current.said !== record.said ||
+      current.ended?.messageId !== record.ended?.messageId ||
+      current.outputBase?.at !== record.outputBase?.at
+    )
+      return;
+    const base = record.outputBase;
+    if (ending && reply && base?.messageId && base.messageId === record.said && ending !== base.priorReply)
+      job.finishedMessageId = base.messageId;
+    const result =
+      location && reply && job.state === "done" && record.outputBase?.taskId === location.task.taskId
+        ? {
+            workspaceRoot: location.workspaceRoot,
+            taskId: location.task.taskId,
+            base: record.outputBase,
+            ending,
+            ended: job.updatedAt,
+            reply
+          }
+        : undefined;
+    return { job, reply, result };
+  }
+
+  async function inspect(id: string) {
+    const view = (await snapshot(id)) ?? (await snapshot(id));
+    if (!view) throw new HttpError(409, "工作已更新，请重新查看进度", "job_changed");
+    return view;
+  }
+
+  async function output(id: string, key: string, sha256: string, offset: number) {
+    await required(id);
+    return jobChunk(ports.path, id, key, sha256, offset);
+  }
+
+  async function read(id: string): Promise<NodeJob & { reply?: string; outputs?: JobOutput[] }> {
+    const { job, reply, result } = await inspect(id);
+    const files = result ? await pinOutputs(ports.path, id, result) : [];
     return {
       ...job,
+      ...(files.length ? { outputs: files } : {}),
       ...(reply
         ? {
             reply:
@@ -319,6 +378,24 @@ export function createNodeJobs(
           }
         : {})
     };
+  }
+
+  /** Queen can be offline when the next job acquires this conversation.
+   * Preserve the last delivery before anyone can change its working files. */
+  async function preserve(id: string, record: JobRecord, location: TaskLocation, ending: string) {
+    const { workspaceRoot, task } = location;
+    const base = record.outputBase;
+    if (!base || base.taskId !== task.taskId) return;
+    const reply = await latestMainReply(workspaceRoot, task.taskId, ending);
+    if (reply)
+      await pinOutputs(ports.path, id, {
+        workspaceRoot,
+        taskId: task.taskId,
+        base,
+        ended: record.ended?.at ?? task.updatedAt,
+        ending,
+        reply
+      });
   }
 
   /** Whether a resident's last job is over and left nothing open. */
@@ -366,6 +443,7 @@ export function createNodeJobs(
         );
       }
     }
+    const unavailable = new Set<string>();
     for (const { resident, location, reply, over } of free) {
       const { task } = location;
       const { taskId } = task;
@@ -379,7 +457,20 @@ export function createNodeJobs(
         continue;
       const before = jobs.get(resident.jobId);
       // It is not what ended here if it was called off before it began.
-      if (before?.taskId === taskId) before.ended = { messageId: reply, at: task.updatedAt, goal: task.goal };
+      if (before?.taskId === taskId) {
+        try {
+          await preserve(resident.jobId, before, location, reply);
+        } catch (error) {
+          // Leave the old job and its files in place. Do not fork this resident either.
+          unavailable.add(taskId);
+          console.error(
+            `[formicand] Cannot preserve delivery for ${resident.jobId} in ${taskId}, selecting another conversation`,
+            error
+          );
+          continue;
+        }
+        before.ended = { messageId: reply, at: task.updatedAt, goal: task.goal };
+      }
       resident.jobId = id;
       record.taskId = taskId;
       return { taskId, opened: false };
@@ -387,7 +478,8 @@ export function createNodeJobs(
     const taskId = requestOf(id);
     await discard(taskId);
     await ports.mainCapacity.assign(requestId, unplaced(id));
-    const from = free.find(({ reply }) => reply) ?? free.at(0);
+    const reusable = free.filter(({ resident }) => !unavailable.has(resident.taskId));
+    const from = reusable.find(({ reply }) => reply) ?? reusable.at(0);
     if (from?.reply)
       await ports.forkConversation(from.resident.taskId, {
         taskId,
@@ -430,8 +522,10 @@ export function createNodeJobs(
         const chosen = record.taskId && (await conversation(record.taskId)) ? record.taskId : undefined;
         if (chosen) await ports.closeIdleMain(chosen);
         const { taskId, opened } = chosen ? { taskId: chosen, opened: false } : await place(id, entry, kept);
+        const { task, store, workspaceRoot } = await ports.locateTask(taskId);
+        if (!chosen || record.outputBase?.taskId !== taskId)
+          record.outputBase = await outputBaseline(workspaceRoot, taskId);
         await save();
-        const { task, store } = await ports.locateTask(taskId);
         // A name the person gave the conversation stays; that of a job goes with it.
         const named = [...kept.jobs.values()].some((job) => job.title === task.title);
         const title = task.title && !named ? task.title : record.title;
@@ -617,17 +711,35 @@ export function createNodeJobs(
               "job_failed"
             );
           if (waiting) throw new HttpError(409, "这件活还在排队，等它开始后才能补充", "job_queued");
+          const previous = await view(id, job);
+          if (previous.state === "done" && job.location) {
+            const end =
+              job.record.ended?.messageId ??
+              (await lastEndingReply(job.location.workspaceRoot, job.location.task.taskId));
+            if (end) await preserve(id, job.record, job.location, end);
+          }
           const location = await resumed(id, kept, job);
           requireNotPaused(location);
-          await save();
           const { taskId } = location.task;
+          const record = kept.jobs.get(id)!;
+          const before = record.outputBase;
+          if (!before || before.taskId !== taskId || ["stopped", "failed", "done"].includes(previous.state))
+            record.outputBase = {
+              ...(await outputBaseline(location.workspaceRoot, taskId)),
+              messageId: input.messageId as string,
+              priorReply: await lastEndingReply(location.workspaceRoot, taskId)
+            };
+          await save();
           // The turn may end while this is on its way to it; then it starts the next one.
           if (!(await interject(taskId, said)))
             try {
               await launch(location, said);
             } catch (error) {
               // Main was on its way up, too early to be reached; by now it is.
-              if (!(await interject(taskId, said))) return { taskId, failure: { error } };
+              if (!(await interject(taskId, said))) {
+                record.outputBase = before;
+                return { taskId, failure: { error } };
+              }
             }
           // Not before it is there: its id beside the end that came before would pass that for its own.
           kept.jobs.get(id)!.said = input.messageId as string;
@@ -757,7 +869,7 @@ export function createNodeJobs(
     for (const id of calledOff) await leaveLine(id);
   }
 
-  return { list, read, start, message, answer, stop, take, leaveProject };
+  return { list, read, output, start, message, answer, stop, take, leaveProject };
 }
 
 export type NodeJobs = ReturnType<typeof createNodeJobs>;

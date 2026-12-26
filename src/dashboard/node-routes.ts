@@ -36,7 +36,7 @@ export async function handleNodeRequest(
     return true;
   }
   const jobs = ports.nodeJobs;
-  const path = /^\/api\/node\/jobs(?:\/([^/]+)(?:\/(message|stop|answer)(?:\/([^/]+))?)?)?$/.exec(
+  const path = /^\/api\/node\/jobs(?:\/([^/]+)(?:\/(message|stop|answer|output)(?:\/([^/]+))?)?)?$/.exec(
     url.pathname
   );
   if (!jobs || !path) {
@@ -50,7 +50,13 @@ export async function handleNodeRequest(
     if (ids.length > LISTED_JOBS) throw new HttpError(400, `一次最多查询 ${LISTED_JOBS} 件活`);
     sendJson(response, 200, { jobs: await jobs.list(ids) });
   } else if (route === "GET id") sendJson(response, 200, await jobs.read(id));
-  else if (route === "POST") sendJson(response, 200, await jobs.start(await readJsonBody(request)));
+  else if (route === "GET id output question") {
+    const offset = url.searchParams.get("offset");
+    const hash = url.searchParams.get("sha256");
+    if (!offset || !/^\d+$/.test(offset) || !hash || !/^[a-f0-9]{64}$/.test(hash))
+      throw new HttpError(400, "交付文件的分段参数无效");
+    sendJson(response, 200, await jobs.output(id, questionId, hash, Number(offset)));
+  } else if (route === "POST") sendJson(response, 200, await jobs.start(await readJsonBody(request)));
   else if (route === "POST id message")
     sendJson(response, 200, await jobs.message(id, await readJsonBody(request)));
   else if (route === "POST id stop") sendJson(response, 200, await jobs.stop(id));

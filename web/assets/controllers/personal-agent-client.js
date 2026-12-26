@@ -181,6 +181,12 @@ export function createPersonalAgentClient({
       if (!response.ok) await refused(response);
       return { blob: await response.blob() };
     },
+    async workMedia(id, file, signal) {
+      const path = "/works/" + encodeURIComponent(id) + "/files/" + encodeURIComponent(file) + "?raw=1";
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + path, { headers: headers(), signal });
+      if (!response.ok) await refused(response);
+      return response.blob();
+    },
     async media(path, signal) {
       const query = new URLSearchParams({ path, raw: "1" });
       const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/preview?") + query, {

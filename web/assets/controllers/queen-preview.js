@@ -1,3 +1,5 @@
+import { escapeHtml as esc } from "../ui/html.js";
+import { workTime, workVersion } from "../ui/queen-work.js";
 import { ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
 import { createModal } from "../ui/modal.js";
@@ -5,7 +7,15 @@ import { imageSource, mountInspector } from "./attachment-inspector.js";
 import { attachmentType, fileSymbol } from "../ui/attachment-cards.js";
 
 /** Previews and downloads of files Queen keeps, for the cards in `panes`. */
-export function createQueenPreview({ panes, client, canRead, canDownload, showToast }) {
+export function createQueenPreview({
+  panes,
+  client,
+  workById,
+  continueWork,
+  canRead,
+  canDownload,
+  showToast
+}) {
   const panel = document.createElement("div");
   panel.className = "modal-backdrop att-modal";
   panel.hidden = true;
@@ -14,10 +24,11 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
     <button class="app-button is-icon" type="button" data-step="-1" aria-label="上一张">${icon("chevron-left")}</button>
     <span></span><button class="app-button is-icon" type="button" data-step="1" aria-label="下一张">${icon("chevron-right")}</button></div>
     <button class="app-button is-icon" type="button" data-close aria-label="关闭附件预览">${icon("close")}</button>
-    </header><div class="att-queen-content"></div></section>`;
+    </header><div class="qw-file-bar" hidden></div><div class="att-queen-content"></div></section>`;
   document.body.append(panel);
   const title = panel.querySelector("strong");
   const area = panel.querySelector(".att-queen-content");
+  const versions = panel.querySelector(".qw-file-bar");
   const nav = panel.querySelector(".att-nav");
   let current, unmount, source;
   let group = [];
@@ -41,7 +52,32 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
   async function open(delta) {
     release();
     index = (index + delta + group.length) % group.length;
-    const { path, name } = group[index];
+    const { path, name, workId, version } = group[index];
+    const work = workId && workById?.(workId);
+    const latest = work?.versionCount ?? work?.versions.length;
+    const shown = work?.compact
+      ? work.versions.find((v) => v.number === version)
+      : work?.versions[version - 1];
+    const known = shown || (work?.compact && version > 0 && version <= latest);
+    versions.hidden = !known;
+    versions.innerHTML = known
+      ? `<span><strong>${esc(work.title)}</strong> · ${esc(workVersion(version))}${shown ? " · " + esc(workTime(shown.at)) : ""}</span>
+      ${version < latest ? `<button type="button" class="app-button" data-work-latest>${esc(ui("查看最新版"))}</button>` : `<small>${esc(ui("最新"))}</small>`}
+      <button type="button" class="app-button" data-work-download>${icon("download")}${esc(ui("下载"))}</button>
+      <button type="button" class="app-button" data-work-continue>${esc(ui("继续这件事"))}</button>`
+      : "";
+    const readFile = (params, signal) =>
+      workId
+        ? client.request(
+            "/works/" +
+              encodeURIComponent(workId) +
+              "/files/" +
+              encodeURIComponent(path) +
+              "?" +
+              new URLSearchParams(params),
+            { signal }
+          )
+        : read(path, params, signal);
     const controller = new AbortController();
     current = controller;
     const { signal } = controller;
@@ -55,11 +91,11 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
     try {
       let initial;
       if (kind === "video" || kind === "audio") {
-        const blob = await client.media(path, signal);
+        const blob = workId ? await client.workMedia(workId, path, signal) : await client.media(path, signal);
         if (signal.aborted) return;
         source = URL.createObjectURL(blob);
         initial = {};
-      } else initial = await read(path, query, signal);
+      } else initial = await readFile(query, signal);
       if (signal.aborted) return;
       const node = document.createElement("div");
       area.replaceChildren(node);
@@ -68,7 +104,7 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
         kind,
         source,
         query,
-        read: (options, signal) => read(path, options, signal)
+        read: readFile
       });
     } catch (error) {
       if (!signal.aborted) area.textContent = ui(error.message);
@@ -80,12 +116,48 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
     // Older Queen versions send the listing as JSON even for a raw request.
     if (!["application/zip", "application/gzip"].includes(blob.type))
       throw new Error(ui("当前 Queen 不支持下载压缩包，请升级后重试"));
+    saveFile(blob, button.title);
+  }
+  function saveFile(blob, name) {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(blob);
-    link.download = button.title;
+    link.download = name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   }
+  versions.addEventListener("click", (event) => {
+    const item = group[index];
+    const work = item && workById?.(item.workId);
+    if (!work) return;
+    if (event.target.closest("[data-work-latest]")) {
+      const number = work.versionCount ?? work.versions.length;
+      const latest = work.compact ? work.versions.find((v) => v.number === number) : work.versions.at(-1);
+      // A new delivery can have a different set of files. Only switch the
+      // reader in place when the same name still identifies one file.
+      const matches = latest?.files.filter((file) => file.name === item.name) ?? [];
+      if (matches.length === 1) {
+        const [file] = matches;
+        group[index] = { ...item, path: file.id, name: file.name, version: number };
+        void open(0);
+      } else {
+        modal.close({ restoreFocus: false });
+        continueWork(work.id, false);
+      }
+    } else if (event.target.closest("[data-work-continue]")) {
+      modal.close({ restoreFocus: false });
+      continueWork(work.id, true);
+    } else if (event.target.closest("[data-work-download]")) {
+      const { signal } = current;
+      client
+        .workMedia(work.id, item.path, signal)
+        .then((blob) => {
+          if (!signal.aborted) saveFile(blob, item.name);
+        })
+        .catch((error) => {
+          if (!signal.aborted) showToast(error.message);
+        });
+    }
+  });
   const onClick = (event) => {
     const download = event.target.closest("[data-queen-download]");
     if (download) {
@@ -104,7 +176,12 @@ export function createQueenPreview({ panes, client, canRead, canDownload, showTo
     }
     const pictures = button.closest(".att-pictures");
     const buttons = pictures ? [...pictures.querySelectorAll("[data-queen-preview]")] : [button];
-    group = buttons.map((item) => ({ name: item.title, path: item.dataset.queenPreview }));
+    group = buttons.map((item) => ({
+      name: item.title,
+      path: item.dataset.queenPreview,
+      workId: item.dataset.workFile,
+      version: Number(item.dataset.workVersion)
+    }));
     index = buttons.indexOf(button);
     void open(0);
   };

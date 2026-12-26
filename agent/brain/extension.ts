@@ -31,6 +31,7 @@ import { brainMemoryIndex, memoryDirectory, registerMemoryTool } from "./memory.
 import { readProfile } from "../profile.js";
 import { registerAttachmentTool } from "./attachments.js";
 import { JOB_TOOLS, registerNodeTools } from "./node-tools.js";
+import { registerWorkTools, WORK_TOOLS, WORKER_INSTRUCTIONS } from "./work-tools.js";
 import { registerSetupTools } from "./setup-tools.js";
 import { brainSkills, registerSkillTool } from "./skills.js";
 import { registerUiReference } from "./ui-reference.js";
@@ -56,6 +57,7 @@ const OWN_TOOLS = [
   "remove_mcp_server",
   "list_nodes",
   ...JOB_TOOLS,
+  ...WORK_TOOLS,
   ...HISTORY_TOOLS,
   ...COMPUTER_TOOLS,
   ...ISOLATED_BROWSER_TOOLS,
@@ -83,7 +85,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
   const home = process.env[BRAIN_HOME_ENV];
   const conversationId = process.env[BRAIN_CONVERSATION_ENV];
   if (!saved || !home || !conversationId) throw new Error("personal Agent 的大脑只能由它的服务启动");
-  const { key: apiKey, mcpSecrets, search } = takeCredentials();
+  const { key: apiKey, mcpSecrets, search, assignment } = takeCredentials();
   // Commands the brain runs inherit this environment: nothing points them at the data home.
   delete process.env[BRAIN_MODEL_ENV];
   delete process.env[BRAIN_HOME_ENV];
@@ -113,7 +115,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
   const memories = memoryDirectory(home);
   // This switch controls only the built-in pair. The owner's MCP tools load separately.
   if (search) registerWebSearchTools(pi, search);
-  registerMemoryTool(pi, memories);
+  if (!assignment) registerMemoryTool(pi, memories);
   // Its own session only: the way back to results cleared or archived and to windows left behind.
   registerHistoryTools(pi);
   registerAttachmentTool(pi, home, settings.images, conversationId);
@@ -121,8 +123,11 @@ export default async function brainExtension(pi: ExtensionAPI) {
   const skills = await brainSkills(home);
   registerSkillTool(pi, skills);
   registerUiReference(pi);
-  registerSetupTools(pi, home, work, conversationId);
-  registerNodeTools(pi, home, conversationId);
+  registerWorkTools(pi, home, conversationId, assignment);
+  if (!assignment) {
+    registerSetupTools(pi, home, work, conversationId);
+    registerNodeTools(pi, home, conversationId);
+  }
   registerComputer(pi, home, work, conversationId);
   const browser = registerIsolatedBrowser(pi, work, settings.images);
   pi.on("session_shutdown", () => browser.dispose());
@@ -154,10 +159,12 @@ export default async function brainExtension(pi: ExtensionAPI) {
   });
   /** The memory index, or why it could not be read: memory adds to a turn and never stops one. */
   const memoryText = () =>
-    brainMemoryIndex(memories).catch(
-      (error: unknown) =>
-        `The memory index could not be read: ${error instanceof Error ? error.message : String(error)}`
-    );
+    assignment
+      ? Promise.resolve("")
+      : brainMemoryIndex(memories).catch(
+          (error: unknown) =>
+            `The memory index could not be read: ${error instanceof Error ? error.message : String(error)}`
+        );
   // Read once per process, so the prompt a provider caches stays the same;
   // memories saved later are in the conversation, and each handoff page lists them again.
   let promptMemory: Promise<string> | undefined;
@@ -171,6 +178,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
     const index = await (promptMemory ??= memoryText());
     const sections = [
       event.systemPrompt,
+      ...(assignment ? [WORKER_INSTRUCTIONS] : []),
       WEB_RESEARCH_GUIDANCE,
       webToolGuidance(pi.getActiveTools()),
       ...(instructions

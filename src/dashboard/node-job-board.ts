@@ -10,6 +10,8 @@ export interface JobRecord {
   taskId?: string;
   /** The reply it ended with and what it was for, once that conversation has gone on with another job. */
   ended?: { messageId: string; at: string; goal?: string };
+  /** Content already present when this job actually acquired its resident or resumed. */
+  outputBase?: { at: string; taskId: string; files: string[]; messageId?: string; priorReply?: string };
   /** Taken out of line before it began. */
   dropped?: true;
   /** The id of what was last said in it, by which Queen knows that it arrived. */
@@ -33,6 +35,18 @@ const strings = (value: unknown, ...fields: string[]) =>
   value !== null &&
   fields.every((field) => typeof (value as Record<string, unknown>)[field] === "string");
 
+function validBase(base: JobRecord["outputBase"]) {
+  return (
+    base === undefined ||
+    (strings(base, "at", "taskId") &&
+      Number.isFinite(Date.parse(base.at)) &&
+      (base.priorReply === undefined || typeof base.priorReply === "string") &&
+      (base.messageId === undefined || typeof base.messageId === "string") &&
+      Array.isArray(base.files) &&
+      base.files.every((file) => typeof file === "string"))
+  );
+}
+
 async function read(path: string): Promise<JobBoard> {
   let saved: string;
   try {
@@ -49,6 +63,7 @@ async function read(path: string): Promise<JobBoard> {
     !Object.values(jobs).every(
       (job: unknown) =>
         strings(job, "projectId", "title", "at") &&
+        validBase((job as JobRecord).outputBase) &&
         ((job as JobRecord).ended === undefined || strings((job as JobRecord).ended, "messageId", "at"))
     ) ||
     !Array.isArray(residents) ||
