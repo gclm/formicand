@@ -130,7 +130,7 @@ export class Groups {
   }
 
   receive(m: GroupEvent, receipt: string) {
-    const { conversation, peer } = this.b;
+    const { conversation } = this.b;
     const room = this.records.room(conversation, m.chat);
     if ("migrateTo" in m) {
       if (!room || m.chat === m.migrateTo) return;
@@ -146,6 +146,18 @@ export class Groups {
       return;
     }
     const removed = "removed" in m;
+    const peer = this.records.owner(room, this.b.peer);
+    if (!removed && m.activationCode !== undefined) {
+      if (m.forwarded || m.text !== "启用" || (room && m.peer !== peer)) return;
+      const code = m.activationCode;
+      this.services.channels.receive(receipt, randomUUID(), () => {
+        if (!this.records.codes.consume(conversation, code)) return;
+        this.records.rememberMessage(conversation, m);
+        this.records.enable(this.b, m);
+      });
+      this.services.flush();
+      return;
+    }
     const command = !removed && (m.text === "启用" || m.text === "停用");
     if (command && (m.peer !== peer || m.forwarded)) return;
     if (!removed && (!m.text || m.text.length > MAX_MESSAGE_CHARS)) return;
@@ -215,18 +227,14 @@ export class Groups {
       const t = this.records.next(room);
       if (!t) return;
       const plan = this.records.planned(t);
+      const owner = t.peer === this.records.owner(t.room, this.b.peer);
       if (!plan) {
-        const decision = await discuss(
-          this.services,
-          this.records,
-          this.adapter,
-          t,
-          t.peer === this.b.peer,
-          signal
-        ).catch((error: unknown) => {
-          signal.throwIfAborted();
-          return { answer: channelProblem(error, "暂时无法回答，请稍后再问。") };
-        });
+        const decision = await discuss(this.services, this.records, this.adapter, t, owner, signal).catch(
+          (error: unknown) => {
+            signal.throwIfAborted();
+            return { answer: channelProblem(error, "暂时无法回答，请稍后再问。") };
+          }
+        );
         signal.throwIfAborted();
         if ("answer" in decision) this.records.answer(t, decision.answer);
         else {
@@ -243,14 +251,12 @@ export class Groups {
           );
         }
       } else {
-        const result = await dispatch(this.services, t, plan, t.peer === this.b.peer, signal).catch(
-          (error: unknown) => {
-            signal.throwIfAborted();
-            return this.services.conversations.workCard(t.id)
-              ? { work: t.id }
-              : { reason: channelProblem(error, "请在桌面检查目标电脑和工作状态。") };
-          }
-        );
+        const result = await dispatch(this.services, t, plan, owner, signal).catch((error: unknown) => {
+          signal.throwIfAborted();
+          return this.services.conversations.workCard(t.id)
+            ? { work: t.id }
+            : { reason: channelProblem(error, "请在桌面检查目标电脑和工作状态。") };
+        });
         signal.throwIfAborted();
         const label =
           plan.source.platform + "群 · " + plan.source.location + " · " + plan.source.author + "\n";
@@ -261,7 +267,7 @@ export class Groups {
             t,
             result.work,
             label + (chosen ? "已交办到 " + projectLabel(chosen) + "。" : "已交办。"),
-            t.peer === this.b.peer && plan.project ? chosen : undefined
+            owner && plan.project ? chosen : undefined
           );
           this.changed(result.work);
         } else this.records.started(t, undefined, label + "未派活。" + result.reason);
@@ -285,8 +291,9 @@ export class Groups {
               : conversations.work.resultSummary(t.work);
           // Node list updates announce 'done' before the individual report is fetched.
           if (card.kind === "maestro" && !summary && !card.delivery) continue;
-          let message = conclusion(summary, t.peer === this.b.peer);
-          if (card.kind === "maestro" && t.peer === this.b.peer) {
+          const owner = t.peer === this.records.owner(t.room, this.b.peer);
+          let message = conclusion(summary, owner);
+          if (card.kind === "maestro" && owner) {
             message = message
               .replaceAll(card.computerName, "目标电脑")
               .replaceAll(card.projectName, "该项目");

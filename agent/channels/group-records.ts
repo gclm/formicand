@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { externalSource } from "../brain/incoming.js";
+import { GroupCodes } from "./codes.js";
 import { destination, projectMenu, selectedProject, type Destination } from "./group-projects.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import type { GroupDetails, GroupReply, Mention } from "./transport.js";
@@ -54,16 +55,21 @@ const selectionPrefix = "group-select/";
 /** A new room id on every activation fences off unfinished turns from an earlier membership.
  * Neither this queue nor its transcript can ever be opened as a personal conversation. */
 export class GroupRecords {
+  readonly codes: GroupCodes;
   constructor(
     private readonly db: DatabaseSync,
     private readonly channels: ChannelRecords
   ) {
+    this.codes = new GroupCodes(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS channel_group (
         id TEXT PRIMARY KEY, conversation TEXT NOT NULL, chat TEXT NOT NULL, UNIQUE(conversation,chat)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_group_project (
         room TEXT PRIMARY KEY, computer TEXT NOT NULL, project TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_group_member (
+        room TEXT PRIMARY KEY, peer TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_group_turn (
         sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, room TEXT NOT NULL, topic TEXT NOT NULL,
@@ -146,13 +152,24 @@ export class GroupRecords {
 
   /** Called in the same transaction as the platform receipt. */
   enable(binding: Binding, m: Mention) {
-    this.db
+    const room = randomUUID();
+    const { changes } = this.db
       .prepare("INSERT OR IGNORE INTO channel_group(id,conversation,chat) VALUES(?,?,?)")
-      .run(randomUUID(), binding.conversation, m.chat);
+      .run(room, binding.conversation, m.chat);
+    if (changes && binding.peer !== m.peer)
+      this.db.prepare("INSERT INTO channel_group_member(room,peer) VALUES(?,?)").run(room, m.peer);
     this.reply(binding.conversation, m, "已启用。需要我时请在群里 @ 我。");
   }
 
+  owner(room: string | undefined, bound: string) {
+    const row = room
+      ? this.db.prepare("SELECT peer FROM channel_group_member WHERE room=?").get(room)
+      : undefined;
+    return row ? String(row.peer) : bound;
+  }
+
   clear(conversation: string, chat?: string) {
+    if (chat === undefined) this.codes.clear(conversation);
     const args = [conversation, chat ?? null, chat ?? null];
     const where = "conversation=? AND (? IS NULL OR chat=?)";
     const outgoing = "SELECT notice FROM channel_group_out WHERE " + where;
@@ -177,6 +194,9 @@ export class GroupRecords {
       .prepare(
         `DELETE FROM channel_group_project WHERE room IN (SELECT id FROM channel_group WHERE ${where})`
       )
+      .run(...args);
+    this.db
+      .prepare(`DELETE FROM channel_group_member WHERE room IN (SELECT id FROM channel_group WHERE ${where})`)
       .run(...args);
     this.db.prepare("DELETE FROM channel_group WHERE " + where).run(...args);
   }
@@ -325,6 +345,10 @@ export class GroupRecords {
 
   /** Runs inside ChannelRecords.finish, after a definitive send result. */
   delivered(notice: string, body: string, result: Outcome, work?: string) {
+    if (notice.startsWith("group-code/") && result.state !== "sent" && result.state !== "unknown") {
+      this.db.prepare("DELETE FROM channel_group_code WHERE notice=?").run(notice);
+      return;
+    }
     if (
       !notice.startsWith(publicPrefix) &&
       !notice.startsWith(askPrefix) &&

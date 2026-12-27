@@ -1,4 +1,4 @@
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
@@ -17,6 +17,7 @@ import { qqbot } from "./qqbot.js";
 import { weixin } from "./weixin.js";
 import { feishu } from "./feishu.js";
 import { Groups } from "./groups.js";
+import { channelCode, lifetime, maxWrongCodes } from "./codes.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import {
   channelProblem,
@@ -36,12 +37,6 @@ const providers: Provider[] = [feishu, weixin, qqbot, telegram, discord, slack];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 function reconnectDelay(previous: number, connectedMs: number) {
   return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
-}
-const lifetime = 10 * 60_000;
-const maxWrongCodes = 5;
-const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-function bindingCode() {
-  return "绑定 " + Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join("");
 }
 const keyName = (id: string) => "channel-" + id;
 const saved = z.record(z.string(), z.string());
@@ -156,7 +151,7 @@ export class Channels {
       provider,
       id: randomUUID(),
       stop: new AbortController(),
-      code: bindingCode(),
+      code: "绑定 " + channelCode(),
       expires: Date.now() + lifetime
     };
     this.exhausted.delete(id);
@@ -326,6 +321,16 @@ export class Channels {
       this.records.receive(receipt, randomUUID(), () => {
         this.records.offerReply(binding.conversation, m.id, m.replyUntil);
         this.records.enqueue(binding.conversation, "media/" + receipt, "目前只能处理文字");
+      });
+      this.flush(link);
+      return;
+    }
+    if (m.requestGroupCode && !m.reply && link.groups) {
+      this.records.receive(receipt, randomUUID(), () => {
+        const notice = "group-code/" + receipt;
+        this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+        this.records.groups.codes.request(binding.conversation, notice);
+        this.records.enqueue(binding.conversation, notice, "");
       });
       this.flush(link);
       return;

@@ -95,6 +95,7 @@ Queen 是独立于项目的常驻个人助手。在一台电脑上运行 Queen�
 
 - 飞书保留 `im.message.receive_v1`，增加 `im:message.group_at_msg:readonly`、`im:chat.members:bot_access` 和 `im:chat:read`，订阅 `im.chat.member.bot.deleted_v1` 和 `im.chat.disbanded_v1`，重新发布应用。无需申请读取全部群消息。
 - QQBot 开启群聊和群内收发，沙箱将目标群加入测试名单。原 WebSocket 的 `GROUP_AND_C2C_EVENT` 已含 `GROUP_AT_MESSAGE_CREATE` 和 `GROUP_DEL_ROBOT`，无需全量群消息。每条群消息最多回复 5 次，60 分钟留 1 分钟余量。开始时群里有提示，超时或达到次数后结论只发本人私聊。
+- QQ 群里 @ 机器人说「启用」没有回应时，可能是本人群内编号和私聊编号不同。本人在私聊发送「启用群」，回到目标群 @ 它发送「启用 口令」，填入收到的 8 位字符。口令不分大小写，10 分钟一次有效，输错 5 次或重新领取后失效。只在该群记住本人的成员编号，停用、移出或解绑后清除。
 - Telegram 在 @BotFather 开启 `/setjoingroups`，`/setprivacy` 保持启用。以普通成员身份加入并允许发消息，沿用原 Token。发 `/queen@实际机器人用户名 启用`，前缀后也可接问题或「停用」。支持收到的直接提及，直接回复机器人可以提问，不能用无提及的回复启停。升级超级群后保留原对话、待处理请求。
 
 邀请机器人后，由已绑定的本人从群里的 @ 列表选中它，发送「启用」。同样 @ 它发送「停用」即可关闭。停用、移出机器人、群解散或撤销绑定后，清除相应群的对话和待批准请求，桌面上的工作仍保留。

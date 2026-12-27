@@ -168,7 +168,11 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 
 **飞书。** 给应用增加[接收群内 @ 消息](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive)的 `im:message.group_at_msg:readonly` 权限，保留长连接的 `im.message.receive_v1`。无需开通读取全部群消息。增加 `im:chat.members:bot_access` 和 `im:chat:read`，订阅[机器人被移出群](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat-member-bot/events/deleted)的 `im.chat.member.bot.deleted_v1` 和[群解散](https://open.feishu.cn/document/server-docs/group/chat/events/disbanded)的 `im.chat.disbanded_v1`，重新发布应用。
 
-**QQ 群。** 在 QQ 开放平台为同一机器人开放群聊和群内收发，沙箱把目标群加入测试名单。保留 WebSocket 接入，单聊和[群内 @ 事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html)共用 `GROUP_AND_C2C_EVENT`。无需开启群全量消息。Queen 按[普通群回复额度](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html)处理，每条原消息 60 分钟内最多 5 次，预留最后 1 分钟。开始处理时会在群里提示，超过时限或次数后只向本人私聊发结论。
+**QQ 群。** 在 QQ 开放平台为同一机器人开放群聊和群内收发，沙箱把目标群加入测试名单。保留 WebSocket 接入，单聊和[群内 @ 事件](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html)共用 `GROUP_AND_C2C_EVENT`。无需开启群全量消息。
+
+如果本人在 QQ 群 @ 机器人发送「启用」后没有回应，群内编号可能与私聊编号不同。请本人私聊机器人发送「启用群」，再回目标群 @ 它发送「启用 口令」，把口令换成收到的 8 位字符。口令不区分大小写，10 分钟内一次有效，累计输错 5 次作废，重新领取会替换旧口令。只在该群认这个账号为本人，停用、移出机器人或解绑后清除。
+
+Queen 按[普通群回复额度](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html)处理，每条原消息 60 分钟内最多 5 次，预留最后 1 分钟。开始处理时会在群里提示，超过时限或次数后只向本人私聊发结论。
 
 **Telegram。** 通过 @BotFather 的 `/setjoingroups` 允许加入群，`/setprivacy` 保持 [Group Privacy](https://core.telegram.org/bots/features#privacy-mode) 开启。把机器人作为普通成员加入，允许发消息，无需管理员权限或更换 Token。可发 `/queen@你的机器人用户名 启用`，将用户名替换为实际值。提问时在同样的前缀后写问题，或直接回复机器人的消息。平台投递的普通 @ 提及也会响应。单独回复「启用」「停用」无效。群升级为超级群时会延续原对话和待处理请求，升级前的工作会在新群发结论。
 

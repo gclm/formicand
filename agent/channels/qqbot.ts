@@ -9,6 +9,7 @@ const auth = z.object({ access_token: z.string().min(1), expires_in: z.coerce.nu
 const result = z.object({
   id: id.optional(),
   code: z.number().optional(),
+  err_code: z.number().optional(),
   ext_info: z.object({ ref_idx: id.optional() }).optional()
 });
 const direct = z.object({
@@ -61,8 +62,13 @@ function replyInfo(m: z.infer<typeof direct> | z.infer<typeof group>) {
 }
 class ReplyExpired extends Error {}
 function checkReply(value: unknown) {
-  const code = result.safeParse(value).data?.code;
-  if (code === 304103 || code === 40034005 || code === 40034128) throw new ReplyExpired();
+  const response = result.safeParse(value).data;
+  if (
+    [response?.err_code, response?.code].some(
+      (code) => code === 304103 || code === 40034005 || code === 40034128
+    )
+  )
+    throw new ReplyExpired();
   return false;
 }
 
@@ -127,7 +133,7 @@ export const qqbot: Provider = {
               checkReply
             )
           );
-          if (ack.code) return { state: "failed" };
+          if (ack.err_code || ack.code) return { state: "failed" };
           return ack.id
             ? { state: "sent", message: ack.id, reference: ack.ext_info?.ref_idx }
             : { state: "unknown" };
@@ -164,7 +170,7 @@ export const qqbot: Provider = {
                 headers
               })
             );
-            if (ack.code) return { state: "failed" };
+            if (ack.err_code || ack.code) return { state: "failed" };
             return ack.id
               ? { state: "sent", message: ack.id, reference: ack.ext_info?.ref_idx }
               : { state: "unknown" };
@@ -193,12 +199,16 @@ export const qqbot: Provider = {
           )
             return;
           const { reference, reply, replyUntil } = replyInfo(m);
+          const text = m.content.trim();
+          const activationCode = /^启用\s+(.+)$/s.exec(text)?.[1];
+          if (activationCode && (reply || m.attachments?.length)) return;
           io.group({
             chat: m.group_openid,
             peer: m.author.member_openid,
             id: m.id,
             topic: "",
-            text: m.content.trim(),
+            text: activationCode ? "启用" : text,
+            activationCode,
             reply,
             details: {
               reference,
@@ -221,6 +231,10 @@ export const qqbot: Provider = {
           peer,
           chat: peer,
           text: m.content,
+          requestGroupCode:
+            m.content.trim() === "启用群" &&
+            !m.attachments?.length &&
+            (!m.message_type || m.message_type === 0),
           media: Boolean(m.attachments?.length) || !m.content.trim(),
           reply,
           replyUntil

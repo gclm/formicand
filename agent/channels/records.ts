@@ -154,11 +154,15 @@ export class ChannelRecords {
     if (!row || row.held) return;
     const due = Number(row.due) - Date.now();
     if (due > 0) return { wait: due };
-    const group = this.groups.address(String(row.notice));
+    const notice = String(row.notice);
+    const group = this.groups.address(notice);
+    const body = notice.startsWith("group-code/")
+      ? this.groups.codes.issue(conversation, notice)
+      : String(row.body);
     this.db.prepare("UPDATE channel_delivery SET state='sending' WHERE sequence=?").run(row.sequence);
     return {
       sequence: Number(row.sequence),
-      body: String(row.body),
+      body,
       attempt: Number(row.attempts) + 1,
       ...(group ? { group } : {})
     };

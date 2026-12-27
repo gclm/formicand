@@ -116,7 +116,7 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
   await q.revoke("qqbot");
 });
 
-async function qqRoom(t, handle) {
+async function qqRoom(t, handle, privateResponse) {
   const sent = [],
     dm = [],
     token = randomUUID();
@@ -128,7 +128,7 @@ async function qqRoom(t, handle) {
     if (url.pathname === "/v2/users/owner/messages") {
       const ref = "private" + dm.length;
       dm.push({ ...body, ref });
-      return { id: "dm-" + ref, ext_info: { ref_idx: ref } };
+      return privateResponse?.(body, res) ?? { id: "dm-" + ref, ext_info: { ref_idx: ref } };
     }
     const chat = /^\/v2\/groups\/(\w+)\/messages$/.exec(url.pathname)?.[1];
     assert.ok(chat);
@@ -261,7 +261,7 @@ test("QQ keeps expired or exhausted group conclusions in the owner DM, including
   const q = await qqRoom(t, (body, res) => {
     if (body.msg_id === "remote" && body.msg_seq === 2) {
       res.statusCode = 400;
-      return { code: 40034128 };
+      return { err_code: 40034005, message: "回复消息msg_id已过期", trace_id: "mock" };
     }
   });
   q.group("start", "启用");
@@ -294,5 +294,143 @@ test("QQ keeps expired or exhausted group conclusions in the owner DM, including
     assert.equal(q.sent.filter((m) => m.msg_id === id).length, 1);
   }
   assert.deepEqual(q.rows("SELECT notice FROM channel_delivery WHERE state='failed' OR state='unknown'"), []);
+  await q.revoke("qqbot");
+});
+
+async function invite(q) {
+  const count = q.dm.length;
+  q.direct("启用群");
+  const message = await waitFor(() => q.dm[count], "private activation code");
+  assert.match(message.content, /启用 [A-HJKMNP-Z2-9]{8}」.*10 分钟.*5 次/);
+  return /启用 ([A-HJKMNP-Z2-9]{8})/.exec(message.content)[1];
+}
+
+test("QQ maps a different member_openid only in the activated room and erases it when disabled, removed or unbound", async (t) => {
+  const q = await qqRoom(t);
+  q.direct("启用群", undefined, { author: { user_openid: "guest" } });
+  q.direct("启用群", undefined, { is_forwarded: true });
+  q.group("bare", "启用", "member");
+  const code = await invite(q);
+  assert.equal(q.dm.length, 2);
+  assert.equal(q.sent.length, 0);
+  const trigger = "启用 " + code.toLowerCase();
+  q.group("forward", trigger, "someone", { message_type: 102 });
+  q.group("start", trigger, "member");
+  await q.reply("start");
+  q.group("another", trigger, "member", { group_openid: "next" });
+  q.group("bare2", "启用", "member", { group_openid: "next" });
+  q.group("other", "启用", "owner", { group_openid: "other" });
+  await q.reply("other");
+  assert.deepEqual(q.rooms(), ["other", "room"]);
+  await q.stop();
+  await q.start();
+  await waitFor(async () => (await q.status("qqbot")).status === "已连接", "resumed");
+  q.group("not-owner", "停用", "owner");
+  q.group("check", "提问", "member");
+  await q.reply("check");
+  assert.equal(q.calls.at(-1).current.from, "owner");
+  q.group("no-override", "提问", "owner");
+  await q.reply("no-override");
+  assert.equal(q.calls.at(-1).current.from, "external");
+  q.group("cross", "提问", "member", { group_openid: "other" });
+  await q.reply("cross");
+  assert.equal(q.calls.at(-1).current.from, "external");
+  q.group("assignment", "请写报告", "member");
+  await waitFor(
+    () => q.sent.find((r) => r.msg_id === "assignment" && r.content === "已整理报告"),
+    "direct owner dispatch",
+    800
+  );
+  assert.equal(q.assignments.length, 1);
+  assert.ok(!q.dm.some((r) => r.content.includes("请求交办")));
+  q.group("stop", "停用", "member");
+  await q.reply("stop");
+  assert.deepEqual(q.rooms(), ["other"]);
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_member"), []);
+  q.group("stale", trigger, "member");
+  q.group("reuse", "启用", "member");
+  const second = await invite(q);
+  q.group("new", "启用 " + second, "member");
+  await q.reply("new");
+  const count = () => q.rows("SELECT * FROM channel_group_member").length;
+  assert.equal(count(), 1);
+  q.g.event("GROUP_DEL_ROBOT", { group_openid: "room", timestamp: 123 });
+  await waitFor(() => count() === 0, "removed");
+  const third = await invite(q);
+  q.group("third", "启用 " + third, "member");
+  await q.reply("third");
+  assert.equal(count(), 1);
+  const current = await invite(q);
+  assert.ok(
+    !JSON.stringify([
+      ...q.sent,
+      ...q.calls,
+      ...q.privateMessages,
+      ...q.rows("SELECT * FROM channel_group_code"),
+      ...q.rows("SELECT body FROM channel_delivery")
+    ]).includes(current)
+  );
+  assert.ok(!JSON.stringify(q.calls).toUpperCase().includes(code));
+  assert.equal(q.privateMessages.length, 0);
+  await q.revoke("qqbot");
+  assert.equal(count(), 0);
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_code"), []);
+});
+
+test("QQ activates once within ten minutes and counts five distinct wrong codes across retries and restarts", async (t) => {
+  const q = await qqRoom(t);
+  const first = await invite(q);
+  const active = () => q.rows("SELECT wrong,expires FROM channel_group_code")[0];
+  assert.ok(active().expires - Date.now() <= 600000 && active().expires - Date.now() > 580000);
+  const wrong = "启用 00000000";
+  for (const id of ["bad1", "bad1", "bad2", "bad3", "bad4"]) q.group(id, wrong, "anyone");
+  await waitFor(() => active()?.wrong === 4, "redelivery counted once");
+  await q.stop();
+  await q.start();
+  await waitFor(async () => (await q.status("qqbot")).status === "已连接", "reconnected");
+  q.group("bad5", wrong, "another");
+  q.group("locked", "启用 " + first, "member");
+  await waitFor(() => !active(), "fifth miss");
+  const expired = await invite(q);
+  q.database((db) => db.prepare("UPDATE channel_group_code SET expires=?").run(Date.now() - 1));
+  q.group("expired", "启用 " + expired, "member");
+  await waitFor(() => !active(), "expired");
+  const old = await invite(q);
+  const fresh = await invite(q);
+  q.group("old", "启用 " + old, "member");
+  q.group("good", "启用 " + fresh, "member");
+  await q.reply("good");
+  assert.deepEqual(
+    q.sent.map((m) => m.msg_id),
+    ["good"]
+  );
+  assert.equal(active(), undefined);
+  assert.deepEqual(q.calls, []);
+  assert.deepEqual(q.privateMessages, []);
+  await q.revoke("qqbot");
+});
+
+test("QQ handles err_code and code on successful HTTP responses without accepting an invalid receipt", async (t) => {
+  const q = await qqRoom(
+    t,
+    (body) => {
+      if (body.msg_id === "job" && body.msg_seq === 2)
+        return { code: 40034128, message: "被动回复时间或次数超限" };
+    },
+    (body) =>
+      body.content.includes("口令")
+        ? { err_code: 40034005, message: "回复消息msg_id已过期", trace_id: "t" }
+        : undefined
+  );
+  q.direct("启用群");
+  await waitFor(
+    () => q.rows("SELECT 1 FROM channel_delivery WHERE notice LIKE 'group-code/%' AND state='failed'").length,
+    "confirmed private failure"
+  );
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_code"), []);
+  q.group("start", "启用");
+  await q.reply("start");
+  q.group("job", "请写报告");
+  await waitFor(() => q.dm.some((r) => r.content.includes("结论仅发给本人")), "legacy code", 800);
   await q.revoke("qqbot");
 });

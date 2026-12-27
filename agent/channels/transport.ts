@@ -62,6 +62,7 @@ export interface PrivateText {
   media?: boolean;
   reply?: string;
   replyUntil?: number;
+  requestGroupCode?: boolean;
 }
 
 /** Already checked by the adapter against the bot's platform identity. */
@@ -74,6 +75,7 @@ export interface Mention {
   reply?: string;
   forwarded?: boolean;
   details?: GroupDetails;
+  activationCode?: string;
 }
 
 /** Only normalized display and reply data can cross the durable group queue. */
