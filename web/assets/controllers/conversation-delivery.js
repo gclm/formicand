@@ -146,7 +146,7 @@ export function createConversationDelivery({
         if (error.status !== 409 || !/没有正在运行/.test(error.message)) throw error;
         // An explicit stop supersedes this request, even after cancellation settles.
         if (isTaskStopping(taskId) || (stopEpochs.get(taskId) || 0) !== stopEpoch) {
-          showToast(ui("补充内容未发送，草稿已保留"), rejectedDraftNotice(draft));
+          if (!draft.review) showToast(ui("补充内容未发送，草稿已保留"), rejectedDraftNotice(draft));
           return;
         }
         await launchPrompt(taskId, text, {
@@ -173,6 +173,7 @@ export function createConversationDelivery({
           state.localMessages = [...state.localMessages, { ...message, id: result.messageId }];
       }
     } catch (error) {
+      if (draft.review && !draft.accepted) throw error;
       showToast(ui`补充失败：${requestErrorMessage(error)}`, rejectedDraftNotice(draft));
     } finally {
       finishSubmission(submission);
@@ -237,6 +238,7 @@ export function createConversationDelivery({
     const input = $("#composer-input");
     const sent = Boolean(
       draft &&
+      !draft.review &&
       !draft.replaced &&
       composerSession.currentToken === draft.token &&
       input.value === draft.input &&
@@ -274,6 +276,7 @@ export function createConversationDelivery({
 
   function clearSubmittedDraft(taskId, draft) {
     draft.accepted = true;
+    if (draft.review) return;
     const input = $("#composer-input");
     if (
       !draft.replaced &&
@@ -585,16 +588,27 @@ export function createConversationDelivery({
     }
   }
 
-  async function sendMessage({ queue = false } = {}) {
+  async function sendPrototypeComments(taskId, text) {
+    if (!taskId || taskId !== state.selected || state.detail?.task?.taskId !== taskId) return false;
+    // Comments have their own draft. Never quote unrelated browser context,
+    // upload attachments or consume the text still in the composer.
+    const review = { review: true, input: text, uploads: [], token: composerSession.currentToken };
+    await sendMessage({ review });
+    return review.accepted === true;
+  }
+
+  async function sendMessage({ queue = false, review } = {}) {
     if (firstUse.blocksSending()) return;
     const input = $("#composer-input");
     // Attachments alone are a message: nothing is typed on the person's behalf.
-    const text = input.value.trim();
+    const text = review?.input ?? input.value.trim();
     if (!text && !state.attachments.length) return;
     if (currentSubmission() || attachments.busy || !state.online) return;
     if (isTaskStopping()) return;
     if (composerSession.editing) {
-      return showToast(ui("请先保存或取消正在编辑的消息，底部草稿会保留。"));
+      const message = ui("请先保存或取消正在编辑的消息，底部草稿会保留。");
+      if (review) throw new Error(message);
+      return showToast(message);
     }
     if (text === "/compact") {
       composerMenu.close();
@@ -608,12 +622,12 @@ export function createConversationDelivery({
     composerMenu.close();
     // Reading the menus' lists is a pause in which a second Enter must not send again;
     // a message without `/` or `@` words sends without it.
-    const draft = submissionDraft();
+    const draft = review ?? submissionDraft();
     const selectedTask = state.selected;
-    draft.browserReference = browserSessions?.reference(selectedTask);
+    if (!review) draft.browserReference = browserSessions?.reference(selectedTask);
     if (resolvingReferences.has(draft.token)) return;
     let references = [];
-    if (hasReferenceWords(text)) {
+    if (!review && hasReferenceWords(text)) {
       resolvingReferences.add(draft.token);
       updateSendButton();
       try {
@@ -643,7 +657,7 @@ export function createConversationDelivery({
       try {
         return interject(
           state.selected,
-          composePrompt(text, state.attachments),
+          review ? text : composePrompt(text, state.attachments),
           queue ? "followUp" : "steer",
           references,
           draft
@@ -670,7 +684,7 @@ export function createConversationDelivery({
     };
     let prompt;
     try {
-      prompt = composePrompt(text, state.attachments);
+      prompt = review ? text : composePrompt(text, state.attachments);
     } catch (error) {
       finishSubmission(submission);
       updateSendButton();
@@ -699,6 +713,8 @@ export function createConversationDelivery({
       await refresh();
     } catch (error) {
       removeMessage(creatingMessage);
+      // The comment editor owns both the retained draft and its one notice.
+      if (draft.review && !draft.accepted) throw error;
       showToast(ui`发送失败：${requestErrorMessage(error)}`, rejectedDraftNotice(draft));
     } finally {
       finishSubmission(submission);
@@ -804,6 +820,7 @@ export function createConversationDelivery({
   }
 
   return {
+    sendPrototypeComments,
     currentSubmission,
     /** Whether anything is still on its way, also from a conversation no longer on screen. */
     submitting: () => sending.size > 0,

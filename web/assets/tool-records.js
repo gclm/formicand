@@ -313,6 +313,16 @@ function records({ name, args, result, hint }) {
       if (data.length === 0) return flat(ui("笔记已清空"));
     }
   }
+  if (name === "design_prototype") {
+    if (args.action === "icons") return flat(ui("查看原型图标"));
+    const viewing = args.action === "inspect" || args.action === "list";
+    const title = firstString(data.displayName, data.title, args.title);
+    return {
+      title: args.action === "revise" ? ui("更新原型") : viewing ? ui("查看原型") : ui("设计原型"),
+      subject: [title, data.version ? "V" + data.version : ""].filter(Boolean).join(" · "),
+      sections: []
+    };
+  }
   if (name === "publish_artifact") {
     const title = firstString(data.displayName, data.relativePath, args.sourcePath).split(/[\\/]/).at(-1);
     if (title) return { subject: title, sections: [rows([fileRow({ name: title, size: data.size })])] };
@@ -372,6 +382,7 @@ const groupLabels = {
   computer: ui("电脑"),
   chrome: "Chrome",
   cua: ui("操作脚本"),
+  design: ui("原型设计"),
   delivery: ui("产出物"),
   setup: ui("设置"),
   project_development: ui("项目开发"),

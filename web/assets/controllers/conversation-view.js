@@ -1,3 +1,4 @@
+import { deliveredNow, prototypeCard, reviewTarget } from "../prototype/messages.js";
 import { createConversationViewport } from "./conversation-viewport.js";
 import { patchStreamingAnswer } from "./conversation-stream-view.js";
 import { stoppedRequestFailure } from "./conversation-failure.js";
@@ -61,6 +62,7 @@ export function createConversationView({
   edit,
   messageEdit,
   openArtifact,
+  designs,
   openFiles,
   fork,
   resolveFile,
@@ -129,6 +131,7 @@ export function createConversationView({
     if (state.subagent) return renderMarkdown(source, options);
     return renderMarkdown(source, {
       resolveLocalLink: (path) => resolveArtifactLink(state.detail, path),
+      renderArtifactCard: (link) => (deliveredNow(link, state.detail) ? "" : prototypeCard(link)),
       resolveArtifactPath: (path) => artifactReferencePath(state.detail, path),
       resolveFile,
       codeReferences: true,
@@ -295,6 +298,7 @@ export function createConversationView({
   };
   const hasOpenHistory = (cacheKey) => isHistoryOpenFor(cacheKey);
   const roundRenderer = createConversationRounds({
+    designs,
     state,
     messageEdit,
     markdown,
@@ -402,7 +406,7 @@ export function createConversationView({
         button.addEventListener("click", () => openFiles(""));
         list.after(button);
       }
-    queryInRoots(roots, "[data-message-artifact]").forEach((link) => {
+    queryInRoots(roots, "[data-message-artifact],[data-prototype-draft]").forEach((link) => {
       if (boundNodes.has(link)) return;
       boundNodes.add(link);
       link.addEventListener("click", (event) => {
@@ -411,6 +415,8 @@ export function createConversationView({
         event.preventDefault();
         const path = link.dataset.messageArtifact;
         const taskId = link.dataset.messageTask;
+        if (link.dataset.prototypeDraft && state.selected === taskId)
+          return designs?.open(link.dataset.prototypeDraft);
         if (
           state.selected === taskId &&
           state.detail?.task?.taskId === taskId &&
@@ -420,7 +426,8 @@ export function createConversationView({
         )
           openArtifact?.(path, {
             inApp: event.metaKey || event.ctrlKey,
-            line: Number(link.dataset.fileLine) || undefined
+            line: Number(link.dataset.fileLine) || undefined,
+            review: reviewTarget(link)
           });
       });
     });
@@ -716,6 +723,7 @@ export function createConversationView({
       if (task?.taskId === state.selected) lastRenderArgs = { messages, task };
       return;
     }
+    if (state.detail?.task?.taskId === state.selected) designs?.sync(state.detail);
     const scroll = $("#conversation");
     if (!keepScroll && !virtualScroll && streamRecords?.length) {
       const updatedBody = patchStreamingAnswer({

@@ -1,0 +1,411 @@
+@import "./prototype-comments.css";
+
+.prototype-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+  background: light-dark(#edf0ef, #24282c);
+}
+.prototype-canvas {
+  contain: layout paint style;
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  touch-action: none;
+  overscroll-behavior: contain;
+  background-image: radial-gradient(circle, light-dark(#bfc7c8, #485156) 0.75px, transparent 0.9px);
+  cursor: grab;
+  outline: none;
+}
+#artifact-drawer .prototype-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  width: 0;
+  height: 0;
+}
+.prototype-caption[hidden] {
+  display: none;
+}
+.prototype-caption {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+  color: light-dark(#525d69, #e2e3e6);
+  line-height: 1.4;
+  white-space: nowrap;
+  position: absolute;
+  transform-origin: 0 0;
+  transform: translateY(calc(-100% - 8px));
+  pointer-events: none;
+  overflow: hidden;
+  & b {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+  }
+  & span {
+    flex: none;
+    font-size: 12px;
+    opacity: 0.7;
+  }
+}
+.prototype-space[data-mode="comment"] .prototype-canvas {
+  cursor: crosshair;
+}
+.prototype-space .prototype-canvas.can-pan {
+  cursor: grab;
+}
+.prototype-space .prototype-canvas.is-panning {
+  cursor: grabbing;
+}
+.prototype-canvas:is(.can-pan, .is-panning) .prototype-world {
+  pointer-events: none;
+}
+
+#artifact-drawer .prototype-layer {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  line-height: 1.35;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 0;
+  margin: 0;
+  color-scheme: light;
+  & > span:not(.prototype-tick) {
+    width: 100%;
+    min-width: 0;
+  }
+  & > svg {
+    height: 100%;
+    width: 100%;
+    display: block;
+  }
+  &[data-shape="board"] {
+    box-shadow:
+      0 2px 8px rgb(24 30 44 / 6%),
+      0 0 0 1px rgb(24 30 44 / 4%);
+    cursor: default;
+  }
+  &[data-designing] {
+    box-shadow:
+      0 0 0 2px #527afa,
+      0 3px 12px rgb(40 84 190 / 13%) !important;
+  }
+  &[data-arrival="change"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 2px #527afa;
+    background: rgb(70 110 255 / 9%);
+    pointer-events: none;
+  }
+  &[role] {
+    cursor: pointer;
+  }
+  &[role]:active:not([aria-disabled="true"]) {
+    filter: brightness(0.94);
+  }
+  &[role]:focus-visible {
+    outline: 2px solid #365fe0;
+    outline-offset: -2px;
+  }
+  &[aria-disabled="true"] {
+    opacity: 0.42 !important;
+    cursor: default;
+  }
+  &[data-shape="input"] input {
+    display: block;
+    background: transparent;
+    width: 100%;
+    height: 100%;
+    color: inherit;
+    border: 0;
+    padding: 0 12px;
+    margin: 0;
+    font: inherit;
+    text-align: inherit;
+    box-shadow: none;
+    &:focus {
+      outline: 2px solid #365fe0;
+      outline-offset: -2px;
+      border-radius: inherit;
+    }
+  }
+  &:is([role="checkbox"], [role="radio"], [role="switch"]) {
+    padding: 0 0.85em;
+    gap: 0.65em;
+  }
+  &:is([role="checkbox"], [role="radio"])[aria-checked="true"] {
+    color: #214cca !important;
+    outline: 1px solid #7c9dfd;
+    outline-offset: -1px;
+    background: #f6f8ff !important;
+  }
+  & .prototype-tick {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.05em;
+    height: 1.05em;
+    border: 1.5px solid #c3c9d3;
+    border-radius: 4px;
+  }
+  & .prototype-tick .ui-icon {
+    color: white;
+    width: 0.75em;
+    height: 0.75em;
+    visibility: hidden;
+  }
+  &[aria-checked="true"] .prototype-tick {
+    background: #365fe0;
+    border-color: #365fe0;
+  }
+  &[aria-checked="true"] .prototype-tick .ui-icon {
+    visibility: visible;
+  }
+  &[role="radio"] .prototype-tick {
+    border-radius: 50%;
+  }
+  &[role="radio"][aria-checked="true"] .prototype-tick::after {
+    content: "";
+    display: block;
+    width: 0.43em;
+    height: 0.43em;
+    background: white;
+    border-radius: 50%;
+  }
+  &[role="switch"] .prototype-tick {
+    width: 2.2em;
+    height: 1.25em;
+    display: flex;
+    padding: 0.13em;
+    border: 0;
+    background: #bfc4cc;
+    border-radius: 99px;
+  }
+  &[role="switch"] .prototype-tick::after {
+    content: "";
+    width: 1em;
+    height: 1em;
+    background: white;
+    border-radius: 50%;
+  }
+  &[role="switch"][aria-checked="true"] .prototype-tick {
+    justify-content: flex-end;
+    background: #365fe0;
+  }
+}
+
+/* The stream uses native flex. Once Taffy boxes arrive, one attribute
+   switches the same elements to absolute, inspectable coordinates. */
+#artifact-drawer .prototype-layer[data-typeset] {
+  font-family: var(--ui-font);
+  font-kerning: none;
+  font-variant-ligatures: none;
+  text-rendering: geometricPrecision;
+  text-spacing-trim: space-all;
+  text-autospace: no-autospace;
+}
+#artifact-drawer .prototype-layer[data-preview] {
+  & [data-shape="text"][data-width-mode="hug"] {
+    max-width: 100%;
+  }
+  & [data-width-mode="hug"] > input {
+    field-sizing: content;
+    width: auto;
+    letter-spacing: inherit;
+  }
+  & [data-height-mode="hug"] > input {
+    height: auto;
+  }
+  & [data-width-mode] {
+    width: auto !important;
+  }
+  & [data-height-mode] {
+    height: auto !important;
+  }
+  &:is([data-layout]),
+  & [data-layout] {
+    & > .prototype-layer:not([data-absolute]) {
+      position: relative;
+      top: auto !important;
+      left: auto !important;
+      min-width: 0;
+      min-height: 0;
+      flex: none;
+      &[hidden] {
+        display: flex !important;
+        visibility: hidden;
+      }
+    }
+    &[data-layout="row"] > [data-shape="text"][data-width-mode="hug"] {
+      flex-shrink: 1;
+    }
+    &[data-layout="row"] > [data-width-mode="fill"],
+    &[data-layout="column"] > [data-height-mode="fill"] {
+      flex: 1 0 0;
+    }
+    &[data-layout="row"] > [data-height-mode="fill"],
+    &[data-layout="column"] > [data-width-mode="fill"] {
+      align-self: stretch;
+    }
+  }
+}
+
+#artifact-drawer .prototype-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 19px;
+  transform: translateX(-50%);
+  padding: 7px 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--popup-shadow);
+  & button {
+    padding: 6px 8px;
+    min-height: 32px;
+  }
+  & .ui-icon {
+    width: 17px;
+    height: 17px;
+  }
+  & .prototype-modes {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 9px;
+    padding: 3px;
+    background: var(--color-raised);
+  }
+  & .prototype-modes button {
+    min-height: 28px;
+    padding: 5px 12px;
+  }
+  & .prototype-modes .ui-icon {
+    width: 15px;
+    height: 15px;
+  }
+  & [aria-pressed="true"] {
+    background: var(--paper);
+    box-shadow: 0 1px 3px rgb(19 22 33 / 10%);
+    color: var(--ink);
+  }
+  & :is([data-studio="pan"], [data-studio="comment"])[aria-pressed="true"] {
+    background: #365fe0;
+    color: white;
+  }
+  & [data-studio="zoom"] {
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    min-width: 47px;
+    padding-inline: 3px;
+  }
+}
+.prototype-space:not([data-mode="history"]) .prototype-dock [data-studio="history"],
+.prototype-space[data-mode="history"] .prototype-dock :is(.prototype-modes, [data-studio="restart"]) {
+  display: none !important;
+}
+.prototype-map {
+  contain: layout paint style;
+  position: absolute;
+  right: 18px;
+  bottom: 19px;
+  display: flex;
+  cursor: crosshair;
+  touch-action: none;
+  width: 108px;
+  height: 96px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--color-line-strong);
+  background: color-mix(in srgb, var(--paper) 95%, transparent);
+  box-shadow: 0 2px 6px rgb(19 22 33 / 10%);
+  & svg {
+    width: 100%;
+    height: 100%;
+  }
+  & rect {
+    fill: light-dark(#dce1e6, #49505c);
+    stroke: light-dark(#c9ced6, #5a6371);
+    stroke-width: 0.6;
+  }
+  & .prototype-map-view {
+    fill: #416afb12;
+    stroke: var(--blue);
+    stroke-width: 1.2;
+  }
+  & circle {
+    fill: #365fe0;
+    stroke: white;
+    stroke-width: 0.7;
+  }
+}
+
+@container reader (max-width:750px) {
+  .prototype-map {
+    bottom: 88px;
+    width: 90px;
+    height: 80px;
+    right: 12px;
+  }
+}
+@container reader (max-width:610px) {
+  #artifact-drawer .prototype-head {
+    gap: 5px;
+    padding-inline: 10px;
+    & [data-studio="boards"] span,
+    & .prototype-update > span,
+    & [data-studio="pending"] span {
+      display: none;
+    }
+  }
+  #artifact-drawer .prototype-dock {
+    padding: 5px;
+    gap: 1px;
+    & i {
+      margin: 0 2px;
+    }
+    & .prototype-modes button {
+      padding-inline: 8px;
+    }
+  }
+}
+@container reader (max-width:455px) {
+  #artifact-drawer .prototype-head .prototype-mark {
+    width: 24px;
+    height: 24px;
+  }
+  #artifact-drawer .prototype-dock {
+    & button {
+      padding-inline: 5px;
+    }
+    & .prototype-modes button span,
+    & i,
+    & [data-studio="history"] span {
+      display: none;
+    }
+    & [data-studio="zoom"] {
+      min-width: 42px;
+    }
+  }
+}
+@media (max-width: 900px) {
+  #artifact-drawer .prototype-head [data-studio="expand"] {
+    display: none;
+  }
+}

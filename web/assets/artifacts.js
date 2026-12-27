@@ -145,7 +145,10 @@ export function artifactReferencePath(detail, path) {
 
 /** Resolve only files already indexed for this Task, never arbitrary local paths. */
 export function resolveArtifactLink(detail, absolutePath) {
-  const artifact = indexedArtifact(detail, absolutePath);
+  return indexedArtifactLink(indexedArtifact(detail, absolutePath));
+}
+
+export function indexedArtifactLink(artifact) {
   if (!artifact) return;
   const { taskId } = artifact;
   return {

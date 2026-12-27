@@ -23,6 +23,11 @@ sharedModules.set(
   fileURLToPath(new URL("../src/kit/tool-text.js", import.meta.url))
 );
 
+sharedModules.set(
+  "/src/kit/prototype/reference.js",
+  fileURLToPath(new URL("../src/kit/prototype/reference.js", import.meta.url))
+);
+
 const authorizationGates = new WeakMap();
 
 /** Pause the next host authorization for this page before a session is minted. */

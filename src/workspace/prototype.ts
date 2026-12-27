@@ -1,0 +1,239 @@
+import { constants } from "node:fs";
+import { open, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { Check, Errors } from "typebox/value";
+import { prototypePath, prototypeReference } from "../kit/prototype/reference.js";
+import {
+  boardSchema,
+  designParameters,
+  iconCatalog,
+  type DesignRequest,
+  type PrototypeDocument
+} from "../kit/prototype/schema.js";
+import { boxedLayer, paintError } from "../kit/prototype/layout.js";
+import {
+  maxPrototypeBytes,
+  parsePrototype,
+  validateElementCount,
+  validateStructure
+} from "../kit/prototype/scene.js";
+import { withFileLock } from "../storage/file-lock.js";
+import { listTaskArtifacts, publishTaskArtifact, resolveTaskArtifact } from "./artifact-store.js";
+
+interface Task {
+  workspaceRoot: string;
+  taskId: string;
+  runId: string;
+}
+
+async function prototypeIcons() {
+  const names: unknown = JSON.parse(
+    await readFile(new URL("./prototype-icons.json", import.meta.url), "utf8")
+  );
+  if (!Check(iconCatalog, names)) throw new Error("Invalid Formicand icon catalog.");
+  return names;
+}
+
+async function versions(task: Task) {
+  const entries = await listTaskArtifacts(task);
+  return entries
+    .flatMap((entry) => {
+      const ref = prototypeReference(entry.relativePath);
+      return ref ? [ref] : [];
+    })
+    .sort((a, b) => b.version - a.version);
+}
+
+async function readScene(task: Task, relativePath: string) {
+  const { absolutePath, stat } = await resolveTaskArtifact({ ...task, relativePath });
+  if (stat.size > maxPrototypeBytes) throw new Error("Prototype exceeds 1 MiB.");
+  const file = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const buffer = Buffer.alloc(stat.size);
+    const read = await file.read(buffer, 0, stat.size, 0);
+    if (read.bytesRead !== stat.size || (await file.stat()).size !== stat.size)
+      throw new Error("Prototype changed while reading.");
+    return parsePrototype(buffer.toString("utf8"), relativePath);
+  } finally {
+    await file.close();
+  }
+}
+
+type InputBoard = NonNullable<DesignRequest["boards"]>[number];
+type InputDocument = Omit<PrototypeDocument, "boards"> & { boards: InputBoard[] };
+
+function revise(doc: PrototypeDocument, request: DesignRequest) {
+  if (!request.boards && !request.changes && !request.remove?.length && !request.title)
+    throw new Error("Specify changes, boards, remove or a new title.");
+  const remove = new Set(request.remove);
+  const known = new Set(doc.boards.flatMap((b) => [b.id, ...b.layers.map((l) => l.id)]));
+  for (const id of remove) if (!known.has(id)) throw new Error(`Unknown id: ${id}`);
+  const boards: InputBoard[] = doc.boards.filter((b) => !remove.has(b.id));
+  const changed = new Set(request.changes?.map((patch) => patch.id));
+  const affected = new Set<string>();
+  for (const board of boards) {
+    if (changed.has(board.id)) affected.add(board.id);
+    board.layers = board.layers.filter((l) => {
+      if (l.parent && remove.has(l.parent)) remove.add(l.id);
+      if (changed.has(l.id) || remove.has(l.id)) affected.add(board.id);
+      return !remove.has(l.id);
+    });
+  }
+  const replacements = new Set<string>();
+  for (const next of request.boards ?? []) {
+    if (replacements.has(next.id)) throw new Error(`Duplicate board: ${next.id}`);
+    replacements.add(next.id);
+    affected.add(next.id);
+    const index = boards.findIndex((b) => b.id === next.id);
+    if (index < 0) boards.push(next);
+    else boards[index] = { x: boards[index].x, y: boards[index].y, ...next };
+  }
+  const nodes = new Map(boards.flatMap((b) => [b, ...b.layers]).map((n) => [n.id, n]));
+  for (const patch of request.changes ?? []) {
+    const node = nodes.get(patch.id);
+    if (!node) throw new Error(`Unknown id: ${patch.id}`);
+    if ("layers" in node) {
+      const invalid = Object.keys(patch).find((key) => !Object.hasOwn(boardSchema.properties, key));
+      if (invalid)
+        throw new Error(`Board ${node.id} does not support ${invalid}. Apply it to a layer instead.`);
+    }
+    Object.assign(node, patch);
+  }
+  return { draft: { ...doc, version: doc.version + 1, title: request.title ?? doc.title, boards }, affected };
+}
+
+function prepareBoard(board: InputBoard) {
+  const problem = paintError(board);
+  if (problem) throw new Error(problem);
+  const layouts = new Map([[board.id, board.layout]]);
+  const layers = board.layers.map((input) => {
+    const parent = input.parent ?? board.id;
+    if (!layouts.has(parent))
+      throw new Error(
+        `Layer ${input.id}: parent ${parent} not found. Use an earlier frame on the same board.`
+      );
+    const layer = boxedLayer(input, layouts.get(parent));
+    if (typeof layer === "string") throw new Error(layer);
+    if (layer.type === "frame") layouts.set(layer.id, layer.layout);
+    return layer;
+  });
+  return { ...board, layers };
+}
+
+async function publish(task: Task, draft: InputDocument, affected?: ReadonlySet<string>) {
+  validateElementCount(draft.boards);
+  const doc: PrototypeDocument = { ...draft, boards: draft.boards.map(prepareBoard) };
+  doc.title = doc.title.trim();
+  if (
+    !doc.title ||
+    Buffer.byteLength(doc.title + ".prototype.json") > 255 ||
+    /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(doc.title)
+  )
+    throw new Error("Choose a short, non-empty title suitable for a filename.");
+  const relativePath = prototypePath(doc);
+  const flexible = doc.boards.filter(
+    (b) =>
+      (!affected || affected.has(b.id)) &&
+      (b.layout || b.layers.some((l) => l.layout || l.widthMode === "hug" || l.heightMode === "hug"))
+  );
+  const { layoutBoards, layoutIssues } = await import("./prototype-layout.js");
+  if (flexible.length) {
+    if (Buffer.byteLength(JSON.stringify(draft)) > maxPrototypeBytes)
+      throw new Error("Prototype exceeds 1 MiB.");
+    // Bound size, nesting, references and ids before entering the layout engine.
+    validateStructure(doc);
+    await layoutBoards(flexible);
+  }
+  const scene = parsePrototype(JSON.stringify(doc), relativePath);
+  const icons = [...scene.layers.values()].filter((layer) => layer.type === "icon");
+  if (icons.length) {
+    const available = new Set(await prototypeIcons());
+    for (const layer of icons) {
+      if (!layer.icon || !available.has(layer.icon))
+        throw new Error(
+          `Unknown Formicand icon for ${layer.id}: ${layer.icon}. Use action "icons" for available names.`
+        );
+    }
+  }
+  // Pin automatically positioned boards so later edits cannot shift their neighbours.
+  const boards = scene.boards.map(({ id, x, y, name, width, height }, i) => {
+    const board = doc.boards[i];
+    board.x = x;
+    board.y = y;
+    return { id, x, y, name, width, height, layers: board.layers.length };
+  });
+  const content = JSON.stringify(doc);
+  if (Buffer.byteLength(content) > maxPrototypeBytes) throw new Error("Prototype exceeds 1 MiB.");
+  const issues = layoutIssues(doc.boards);
+  const artifact = await publishTaskArtifact({
+    ...task,
+    relativePath,
+    content,
+    displayName: doc.title,
+    producerAgentId: "main"
+  });
+  return {
+    id: doc.id,
+    version: doc.version,
+    displayName: doc.title,
+    artifactId: artifact.artifactId,
+    artifactPath: relativePath,
+    absolutePath: join(task.workspaceRoot, task.taskId, "artifacts", artifact.relativePath),
+    ...(issues.length ? { layoutIssues: issues } : {}),
+    boards,
+    size: artifact.size,
+    sha256: artifact.sha256
+  };
+}
+
+export async function designPrototype(task: Task, request: unknown) {
+  if (!Check(designParameters, request)) {
+    const error = Errors(designParameters, request)[0];
+    let item = request,
+      element = "";
+    for (const part of error.instancePath.split("/").slice(1)) {
+      if (!item || typeof item !== "object") break;
+      item = Reflect.get(item, part);
+      if (item && typeof item === "object" && "id" in item && typeof item.id === "string")
+        element = " (" + item.id.slice(0, 64) + ")";
+    }
+    throw new Error(
+      `Invalid prototype parameters${element} at ${error.instancePath}: ${error.message}. Check the field and allowed values in design_prototype.`
+    );
+  }
+  const args = structuredClone(request);
+  if (args.action === "icons") return { icons: await prototypeIcons() };
+  if (args.action === "list") {
+    const entries = await versions(task);
+    return { prototypes: entries.map(({ path, ...ref }) => ({ ...ref, artifactPath: path })) };
+  }
+  if (args.action === "create") {
+    if (!args.title?.trim() || !args.boards) throw new Error("create requires a title and boards.");
+    return publish(task, {
+      format: "formicand.open-pencil/1",
+      id: randomBytes(10).toString("hex"),
+      version: 1,
+      title: args.title.trim(),
+      boards: args.boards
+    });
+  }
+  const path = args.artifactPath;
+  if (!path || !prototypeReference(path))
+    throw new Error("Use the exact task-relative artifactPath from design_prototype.");
+  const { doc } = await readScene(task, path);
+  if (args.action === "inspect") {
+    const boards = doc.boards.filter((b) => !args.boardId || b.id === args.boardId);
+    if (!boards.length) throw new Error("Unknown board.");
+    return { ...doc, boards, artifactPath: path };
+  }
+  // Task containment (including .runtime) was checked by resolveTaskArtifact above.
+  // Serialize the version check and publish across windows/resumed turns.
+  return withFileLock(join(task.workspaceRoot, task.taskId, ".runtime", `prototype-${doc.id}`), async () => {
+    const newer = (await versions(task)).find((v) => v.id === doc.id && v.version > doc.version);
+    if (newer)
+      throw new Error(`A newer version exists. Inspect the latest version before revising: ${newer.path}`);
+    const { draft, affected } = revise(doc, args);
+    return publish(task, draft, affected);
+  });
+}

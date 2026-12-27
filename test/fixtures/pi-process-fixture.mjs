@@ -48,7 +48,13 @@ export async function startLocalProvider({ model = "p46-fixture-model", handle }
       requests.push(JSON.parse(await readFixtureRequestBody(request)));
       const reply = (await handle?.(requests.at(-1), requests)) ?? { text: "ok" };
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end(protocolStream("openai-completions", reply));
+      if (reply.chunks) {
+        for await (const chunk of reply.chunks) {
+          if (response.destroyed) break;
+          response.write(chunk);
+        }
+        response.end();
+      } else response.end(protocolStream("openai-completions", reply));
     } catch (error) {
       failure ??= error;
       response.writeHead(400, { "content-type": "application/json" });

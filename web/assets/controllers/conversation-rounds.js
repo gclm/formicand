@@ -1,3 +1,11 @@
+import {
+  readReview,
+  reviewBubble,
+  designCard,
+  prototypeCard,
+  prototypeReply,
+  publishedPrototypes
+} from "../prototype/messages.js";
 import { sentAttachments } from "../ui/attachment-cards.js";
 import { userText } from "./conversation-user-text.js";
 import { criteriaReceipt } from "./requirement-sections.js";
@@ -76,6 +84,7 @@ function renderUserText(source, markdown, key, localUploads) {
 
 export function createConversationRounds({
   state,
+  designs,
   messageEdit,
   markdown,
   visibleText,
@@ -143,6 +152,7 @@ export function createConversationRounds({
       storageRoot: detail?.storageRoot,
       workspaceRoot: detail?.workspaceRoot,
       artifacts: detail?.artifacts,
+      hasPrototypes: detail?.artifacts?.some((item) => item?.relativePath?.startsWith("prototypes/")),
       humanRequests: detail?.humanRequests,
       editableMessage: detail?.editableMessage,
       coordination: detail?.coordination,
@@ -237,9 +247,35 @@ export function createConversationRounds({
       round.isCurrent &&
       !state.detail?.parked &&
       Boolean(state.detail?.runtime?.active || state.submittingTaskId === task.taskId || frame.resendActive);
-    const markup = singleExchange
-      ? renderSingleRound(frame, round, roundIndex, { active, historyOpen })
-      : renderCombinedRound(frame, round, cacheKey, { active, historyOpen });
+    const deliveries =
+      !state.subagent && cachedContext.hasPrototypes
+        ? publishedPrototypes(round.events, task.taskId, cachedContext.artifacts)
+        : undefined;
+    const streamed =
+      !state.subagent && designs
+        ? designs
+            .inRound(round.events)
+            .map((card) => designCard(card, deliveries))
+            .join("")
+        : "";
+    // Keep the same keyed article (and its card) as the final text arrives.
+    const designKey = streamed ? ` data-view-key="${esc(cacheKey)}:design"` : "";
+    const options = { active, historyOpen, deliveries, streamed, designKey };
+    let markup = singleExchange
+      ? renderSingleRound(frame, round, roundIndex, options)
+      : renderCombinedRound(frame, round, cacheKey, options);
+    if (options.streamed)
+      markup += `<article class="chat-message main"${designKey}><div class="message-copy">${options.streamed}</div></article>`;
+    // A successful publish can outlive the final answer (e.g. interrupted
+    // during compaction). Keep its card in the originating round.
+    if (deliveries?.size) {
+      const cards = [...deliveries.values()]
+        .filter((link) => !markup.includes(`data-message-artifact="${esc(link.artifactPath)}"`))
+        .map(prototypeCard)
+        .join("");
+      if (cards)
+        markup += `<article class="chat-message main" data-view-key="${esc(cacheKey)}:prototypes"><div class="message-copy"><div class="markdown-body">${cards}</div></div></article>`;
+    }
     const partFingerprint = fingerprint(markup);
     if (cacheable)
       nextHistoryMarkup.set(cacheKey, {
@@ -323,8 +359,11 @@ export function createConversationRounds({
     }
     const editor = messageEdit?.markup(task.taskId, message.id) || "";
     if (editor) frame.inlineEditorRendered = true;
-    const editable = message.id && message.id === state.detail?.editableMessage?.messageId;
-    const typed = renderUserText(text, markdown, viewKey + ":attachments", message.localUploads);
+    const review = !message.localUploads?.length && readReview(text);
+    const editable = !review && message.id && message.id === state.detail?.editableMessage?.messageId;
+    const typed = review
+      ? { body: reviewBubble(review, task.taskId), uploads: "", hasText: true }
+      : renderUserText(text, markdown, viewKey + ":attachments", message.localUploads);
     // Upload IDs already exist before the request and survive its acknowledgement.
     // Keep the decoded thumbnails and any expanded list when the message ID arrives.
     if (typed.uploadKey) viewKey = `${task.taskId}:uploads:${typed.uploadKey}`;
@@ -332,18 +371,22 @@ export function createConversationRounds({
     const bubble = editor
       ? `<div class="markdown-body">${typed.body}</div>${editor}${messageEdit.actions?.(task.taskId, message.id) || ""}`
       : typed.body && `<div class="markdown-body">${typed.body}</div>`;
-    const cls = `chat-message user${editor ? " is-editing" : ""}${extraClass ? ` ${extraClass}` : ""}`;
+    const cls = `chat-message user${review ? " has-prototype-review" : ""}${editor ? " is-editing" : ""}${extraClass ? ` ${extraClass}` : ""}`;
     return `<article class="${cls}" data-history-message="${esc(`user:${message.id || message.timestamp}`)}" data-view-key="${esc(viewKey)}"><div class="message-copy">${editor ? "" : typed.uploads}${editor ? "" : browserQuotes(message.browserSources?.filter((page) => page.selection))}${bubble ? `<div class="user-message-bubble">${bubble}</div>` : ""}${editor ? "" : userActions(message, editable, typed.hasText)}</div></article>`;
   }
 
-  function renderFinalBubble(task, message, active, round, receipt = "") {
+  function renderFinalBubble(task, message, options, round, receipt = "") {
+    const { active, deliveries, streamed, designKey } = options;
     const text = visibleText(message.content);
     if (!text.trim()) return "";
-    return `<article class="chat-message main" data-history-message="${esc(`assistant:${message.id || message.timestamp}`)}" data-answer-kind="final"${message.id ? ` data-message-id="${esc(message.id)}"` : ""}><div class="message-copy">${mainAuthor(message.timestamp)}${task.browserSession ? pageLinks(browserReads(round)) : ""}<div class="markdown-body">${markdown(text)}</div>${browserQuotes(message.browserSources)}${receipt}${active ? "" : replyActions(message, round)}</div></article>`;
+    const body = deliveries?.size ? prototypeReply(markdown, text, deliveries) : markdown(text);
+    options.streamed = "";
+    return `<article class="chat-message main"${designKey} data-history-message="${esc(`assistant:${message.id || message.timestamp}`)}" data-answer-kind="final"${message.id ? ` data-message-id="${esc(message.id)}"` : ""}><div class="message-copy">${mainAuthor(message.timestamp)}${task.browserSession ? pageLinks(browserReads(round)) : ""}<div class="markdown-body">${body}</div>${browserQuotes(message.browserSources)}${receipt}${streamed}${active ? "" : replyActions(message, round)}</div></article>`;
   }
 
   /** One request and its reply: standard L0 -> L1 -> L2 -> L3 rendering. */
-  function renderSingleRound(frame, round, roundIndex, { active, historyOpen }) {
+  function renderSingleRound(frame, round, roundIndex, options) {
+    const { active, historyOpen } = options;
     const { task, windowDividers, failure, paused } = frame;
     const { isCurrent, lead: exchange } = round;
     const execution = exchangeExecutionState(exchange.events);
@@ -385,7 +428,7 @@ export function createConversationRounds({
           if (message.role === "user")
             return renderUserBubble(frame, message, `${historyKey}:user:${message.id || index}`);
           if (index !== finalIndex) return "";
-          return `${index === workflowIndex ? workflow : ""}${renderFinalBubble(task, message, active, round, index === workflowIndex ? criteriaReceipt(criteriaRecords) : "")}`;
+          return `${index === workflowIndex ? workflow : ""}${renderFinalBubble(task, message, options, round, index === workflowIndex ? criteriaReceipt(criteriaRecords) : "")}`;
         })
         .map((markup, index) => markup + (windowDividers.get(exchange.messages[index]) ?? ""))
         .join("") +
@@ -404,7 +447,8 @@ export function createConversationRounds({
    * interjected user bubbles, and expanding it interleaves each segment's L1 back
    * into its exact chronological position.
    */
-  function renderCombinedRound(frame, round, roundKey, { active, historyOpen }) {
+  function renderCombinedRound(frame, round, roundKey, options) {
+    const { active, historyOpen } = options;
     const { task, windowDividers, failure, paused, currentExchangeIndex } = frame;
     const { isCurrent } = round;
     const tail = round.tail;
@@ -491,7 +535,7 @@ export function createConversationRounds({
         renderFinalBubble(
           task,
           finalMessage,
-          false,
+          options,
           round,
           criteriaReceipt(segmentResults.flatMap((result) => result.criteriaRecords ?? []))
         ) + (windowDividers.get(finalMessage) ?? "");

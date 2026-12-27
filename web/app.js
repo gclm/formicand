@@ -415,6 +415,7 @@ const humanQuestions = createHumanQuestions($("#human-questions"), {
 });
 const computerUse = installComputerUse(window.formicandDesktop.computerUse);
 const artifacts = createArtifactController({
+  sendPrototypeComments: (taskId, text) => delivery.sendPrototypeComments(taskId, text),
   hasMedia: backendFiles.hasMedia,
   getBackend: () => management.state().backendId,
   state,
@@ -447,6 +448,7 @@ const requirementPanel = createRequirementPanel({
   onRendered: () => workView.paintTopbarContext()
 });
 const conversationView = createConversationView({
+  designs: artifacts.designs,
   retryDetail: (taskId) => loadDetail(taskId),
   state,
   $,
@@ -478,7 +480,11 @@ const runControl = createRunControl({
   api,
   showToast,
   onChanged: () => refresh(),
-  interruptRun: (taskId) => delivery.stopRound(taskId),
+  interruptRun: (taskId) => {
+    if (state.selected === taskId && artifacts.designs.cancel() && state.detail?.task?.taskId === taskId)
+      conversationView.renderConversation(state.detail.messages || [], state.detail.task);
+    return delivery.stopRound(taskId);
+  },
   continueRun: (taskId) => delivery.continuePausedRun(taskId),
   isStopping: (taskId) => delivery.isTaskStopping(taskId),
   isContinuing: (taskId) => delivery.isContinuing(taskId)
@@ -491,6 +497,7 @@ const windowWatch = createWindowWatch({
   renderList: () => projectController.render()
 });
 const connection = createConnectionController({
+  designs: artifacts.designs,
   state,
   renderConversation,
   loadDetail,

@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { cleanCompiled } from "./clean-compiled.mjs";
+import { readUiIcons } from "./ui-icons.mjs";
+import { prototypeAdvances } from "./prototype-fonts.mjs";
 
 // Compile the backend and the shared Agent runtime.
 await cleanCompiled();
@@ -12,6 +14,16 @@ await rm(resolve("dist/src/tools/science"), { recursive: true, force: true });
 execFileSync(process.execPath, [resolve("node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"], {
   stdio: "inherit"
 });
+// A remote Maestro has no renderer files. Ship the exact symbol names from
+// the desktop sprite alongside the design tool, without a second icon list.
+await writeFile(
+  resolve("dist/src/workspace/prototype-icons.json"),
+  JSON.stringify([...(await readUiIcons()).keys()])
+);
+await writeFile(
+  resolve("dist/src/workspace/prototype-advances.json"),
+  JSON.stringify(await prototypeAdvances())
+);
 // Both the desktop backend and the standalone Queen ship the shared kit.
 await cp("src/kit/attachments/fonts", "dist/src/kit/attachments/fonts", { recursive: true });
 await cp("src/kit/search", "dist/src/kit/search", { recursive: true });

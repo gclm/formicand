@@ -114,6 +114,17 @@ Drag the divider to resize the reader, or double-click to reset it. Use `⌘F` o
 
 </details>
 
+### Try a prototype and send comments together
+
+Ask Maestro to design an interactive dashboard with an overview, a reply form and a confirmation on the same canvas. A progress card shows which board Maestro is drawing. When the first board starts, the canvas opens by itself and layers appear one by one. It stays closed while you’re reading a file, writing a comment or trying another prototype. In a narrow window, where the canvas covers the conversation, it also stays closed while the composer has unsent text. Select **Open prototype** on the card to watch, or to reopen a canvas you closed. A blue outline marks the active board. New boards fit into view automatically until you pan or zoom. Switching conversations closes the canvas. Return to the progress card to keep watching a design in progress. When the version number appears on the same card below the reply, you can try the prototype and leave comments. Use the thumbnails at the top to focus a board, or drag empty space to pan. Hold Space and drag to pan over controls. Select **Expand canvas** for more room and **Split view** to bring back the conversation. If the canvas stylesheet fails to load, select the same card to retry.
+
+1. Use **Try** to interact with buttons, inputs and options. **Restart** resets the controls and returns to the first board.
+2. In **Comment**, click an element or drag a rectangle. Write a suggestion and choose **Save draft**. Selecting another element automatically saves a non-empty draft. You can collect comments across boards. Open **Drafts** to locate, edit or delete a comment.
+3. Send the batch to Maestro as one message. The composer keeps its own draft and attachments. If sending fails, retry the saved comments from **Drafts**. Select a comment in the conversation to revisit the version and location it referred to.
+4. When you request changes in chat or comments and stay on the latest version, edits appear in place with a brief highlight. The new version keeps your position, zoom and tool mode. Select **View previous** to compare. If you’re writing a comment, have unsent drafts, have used a prototype control or are viewing an older version, the canvas stays put. Select **View new version V2** to open V2. If you stop the run or the design fails, the previous version is preserved.
+
+Ask Maestro to use auto layout for a booking button and its price. A longer label expands the button and moves adjacent items. You can specify gradients, shadows, line height and letter spacing. Text sized to its content wraps at the container’s inner edge. Auto layout frames show their children’s shadows by default. You can request clipping. Boards always clip. When creating or revising a prototype, Maestro receives up to ten warnings about overflow or clipped text to help correct the layout.
+
 ## Formicand Queen
 
 Queen is a personal assistant that runs on one of your computers. Connect from another computer and pick up the same conversation with the same memory, model settings and tools. Ask Queen to [send a task to Maestro](#send-work-to-a-computer-or-switch-to-it), or give her a report to analyze directly.

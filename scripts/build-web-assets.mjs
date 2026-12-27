@@ -46,9 +46,31 @@ const notices = await Promise.all(
   )
 );
 await writeFile(resolve(destination, "queen-jsx-LICENSE.txt"), notices.join("\n\n"));
+// The prototype chunk also runs in desktop packages with only bundled web assets.
+const prototypeNotices = await Promise.all(
+  [
+    "@open-pencil/scene-graph",
+    "@open-pencil/std",
+    "culori",
+    "es-toolkit",
+    "image-size",
+    "nanoevents",
+    "typebox",
+    "valibot"
+  ].map(async (name) => {
+    const file = name === "typebox" ? "license" : name === "valibot" ? "LICENSE.md" : "LICENSE";
+    return name + "\n\n" + (await readFile(resolve(web, "../node_modules", name, file), "utf8"));
+  })
+);
+await writeFile(resolve(destination, "prototype-LICENSE.txt"), prototypeNotices.join("\n\n"));
 const options = {
   absWorkingDir: web,
-  entryPoints: ["app.js", "shell.css", { in: "assets/genui/jsx-worker.js", out: "queen-jsx-worker" }],
+  entryPoints: [
+    "app.js",
+    "shell.css",
+    { in: "assets/genui/jsx-worker.js", out: "queen-jsx-worker" },
+    { in: "assets/styles/work/prototype-canvas.css", out: "prototype-canvas" }
+  ],
   // Existing desktop source updaters publish this generated tree on upgrade and rollback.
   outdir,
   bundle: true,

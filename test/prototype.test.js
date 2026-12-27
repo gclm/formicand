@@ -1,0 +1,522 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, symlink, writeFile, unlink } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { prepareToolResult } from "../dist/src/kit/session/tool-results.js";
+import { summarizeToolResult } from "../dist/src/runtime/tool-event-summary.js";
+import { recordContent } from "../web/assets/tool-records.js";
+import { designPrototype } from "../dist/src/workspace/prototype.js";
+import { parsePrototype, maxPrototypeBytes } from "../dist/src/kit/prototype/scene.js";
+import { prototypeReference } from "../dist/src/kit/prototype/reference.js";
+import { TEXT_PREVIEW_BYTES } from "../dist/src/workspace/file-preview.js";
+import {
+  reviewPrompt,
+  readReview,
+  reviewBubble,
+  prototypeCard,
+  publishedPrototypes
+} from "../web/assets/prototype/messages.js";
+import { envelope, selectionBox, localBox } from "../web/assets/prototype/viewport.js";
+
+async function fixture(t) {
+  const workspaceRoot = await mkdtemp(join(tmpdir(), "formicand-prototype-"));
+  t.after(() => rm(workspaceRoot, { recursive: true, force: true }));
+  const task = { workspaceRoot, taskId: "design-task", runId: "design-1" };
+  const run = (args, override) => designPrototype({ ...task, ...override }, args);
+  const inspect = (ref, boardId) => run({ action: "inspect", artifactPath: ref.artifactPath, boardId });
+  const revise = (ref, edit) =>
+    run({ action: "revise", artifactPath: ref.artifactPath, ...edit }, { runId: "design-2" });
+  return { run, inspect, revise };
+}
+const box = (id, type = "rect", props = {}) => ({ id, type, x: 10, y: 12, width: 150, height: 46, ...props });
+const board = (id, layers = []) => ({ id, name: id, width: 350, height: 260, layers });
+const create = (...boards) => ({ action: "create", title: "订单 详情", boards });
+
+test("OpenPencil hit testing, negative world offsets and clipped selections use board-local coordinates", async (t) => {
+  const { run } = await fixture(t);
+  const input = create(
+    {
+      ...board("main", [
+        box("group", "frame", { x: 24, y: 26, width: 280, height: 200 }),
+        box("title", "text", { parent: "group", text: "总计", fontSize: 16, color: "#00449980" }),
+        box("cover", "rect", { parent: "group", fill: "#222", hidden: true })
+      ]),
+      x: -420,
+      y: 100
+    },
+    board("receipt")
+  );
+  const snapshot = structuredClone(input);
+  const ref = await run(input);
+  assert.deepEqual(input, snapshot, "the tool call record is unchanged");
+  const scene = parsePrototype(await readFile(ref.absolutePath, "utf8"), ref.artifactPath);
+  const { graph, boards, page } = scene;
+  assert.deepEqual(
+    boards.map((b) => b.type),
+    ["FRAME", "FRAME"]
+  );
+  assert.equal(graph.hitTestDeep(-375, 155, page.id).id, "title");
+  assert.deepEqual(localBox(graph.getAbsoluteBounds("title"), boards[0]), {
+    x: 34,
+    y: 38,
+    width: 150,
+    height: 46
+  });
+  graph.updateNode("cover", { visible: true });
+  assert.equal(graph.hitTestDeep(-375, 155, page.id).id, "cover");
+  const boxOnBoard = selectionBox({ x: -320, y: 128 }, { x: -520, y: 412 }, boards[0]);
+  assert.deepEqual(localBox(boxOnBoard, boards[0]), { x: 0, y: 28, width: 100, height: 232 });
+  assert.deepEqual(envelope(boards), { x: -420, y: 0, width: 804, height: 360 });
+  const meta = prototypeReference(ref.artifactPath);
+  assert.equal(meta.title, "订单 详情");
+  assert.equal(meta.count, 2);
+  assert.equal(maxPrototypeBytes, TEXT_PREVIEW_BYTES);
+});
+
+test("published icons come from the shipped Formicand catalog and can be targeted without a painted box", async (t) => {
+  const { run } = await fixture(t);
+  const { icons } = await run({ action: "icons" });
+  const { readUiIcons } = await import("../scripts/ui-icons.mjs");
+  assert.deepEqual(icons, [...(await readUiIcons()).keys()]);
+  await assert.rejects(
+    run(create(board("main", [box("info", "icon", { icon: "unknown-design-icon" })]))),
+    /Unknown Formicand icon/
+  );
+  const ref = await run(create(board("main", [box("info", "icon", { icon: "check" })])));
+  const { graph, page } = parsePrototype(await readFile(ref.absolutePath, "utf8"), ref.artifactPath);
+  assert.equal(graph.hitTestDeep(72, 32, page.id).id, "info");
+  assert.equal((await run({ action: "list" })).prototypes.length, 1);
+});
+
+test("a board outline and a layer move publish together without changing the previous version", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const first = await run(create(board("home", [box("reply", "button")])));
+  const next = await revise(first, {
+    changes: [
+      { id: "home", stroke: "#365fe0", strokeWidth: 2 },
+      { id: "reply", x: 105 }
+    ]
+  });
+  const scene = parsePrototype(await readFile(next.absolutePath, "utf8"), next.artifactPath);
+  assert.equal(scene.boards[0].strokes[0].weight, 2);
+  assert.equal(scene.graph.getNode("reply").x, 105);
+  assert.equal((await inspect(first)).boards[0].stroke, undefined);
+  await assert.rejects(
+    revise(next, {
+      changes: [
+        { id: "reply", x: 80 },
+        { id: "home", text: "x" }
+      ]
+    }),
+    /home.*text/
+  );
+  assert.equal((await run({ action: "list" })).prototypes.length, 2);
+});
+
+test("layout declarations survive inspection, reflow on edits and keep hit testing local", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const layout = { direction: "column", padding: { top: 12, left: 16, right: 16 }, gap: 8 };
+  const gradient = {
+    angle: 90,
+    stops: [
+      { offset: 0, color: "#BCD" },
+      { offset: 1, color: "#AABBCC88" }
+    ]
+  };
+  const shadow = { x: 1, y: 3, blur: 10, spread: -1, color: "#00000030" };
+  const first = await run(
+    create(
+      {
+        ...board("home", [
+          {
+            id: "bar",
+            type: "frame",
+            widthMode: "fill",
+            height: 50,
+            layout: { direction: "row", align: "center", gap: 10 },
+            gradient
+          },
+          {
+            id: "pay",
+            type: "button",
+            parent: "bar",
+            widthMode: "hug",
+            heightMode: "hug",
+            text: "支付",
+            fontSize: 16,
+            lineHeight: 22,
+            padding: 8,
+            shadow
+          },
+          {
+            id: "bill",
+            type: "text",
+            parent: "bar",
+            widthMode: "fill",
+            heightMode: "hug",
+            text: "Studio 2\nB 棚",
+            lineHeight: 20,
+            letterSpacing: 0.5
+          },
+          {
+            id: "pin",
+            type: "ellipse",
+            parent: "bar",
+            position: "absolute",
+            x: 2,
+            y: 4,
+            width: 4,
+            height: 4
+          },
+          {
+            id: "wrap",
+            type: "frame",
+            widthMode: "fill",
+            heightMode: "hug",
+            layout: { direction: "row", wrap: true, gap: 8 }
+          },
+          ...["a", "b", "c"].map((id) => ({ id, type: "rect", parent: "wrap", width: 150, height: 15 })),
+          { id: "fixed", type: "frame", width: 120, height: 30 },
+          box("child", "rect", { parent: "fixed", width: 50, height: 10 })
+        ]),
+        layout
+      },
+      board("manual", [box("untouched")])
+    )
+  );
+  const orig = await inspect(first);
+  const [bar, pay, bill, pin, wrap, a, b, c, fixed, child] = orig.boards[0].layers;
+  assert.deepEqual(orig.boards[0].layout, layout);
+  assert.deepEqual(bar.gradient, gradient);
+  assert.deepEqual(pay.shadow, shadow);
+  assert.deepEqual([bar.x, bar.y, bar.width, pay.y, pay.height, bill.height], [16, 12, 318, 6, 38, 40]);
+  assert.deepEqual(
+    [pin.x, pin.y, wrap.height, a.x, b.x, c.x, c.y, fixed.y, child.x, child.y],
+    [2, 4, 38, 0, 158, 0, 23, 116, 10, 12]
+  );
+  const second = await revise(first, { changes: [{ id: "pay", text: "确认支付 ¥360" }] });
+  const doc = await inspect(second);
+  const [, long, narrow] = doc.boards[0].layers;
+  assert.equal(long.widthMode, "hug");
+  assert(long.width > pay.width + 35);
+  assert(narrow.width < bill.width - 35);
+  assert(Math.abs(narrow.x - long.width - 10) < 0.01);
+  assert.deepEqual(doc.boards[1], orig.boards[1]);
+  assert.deepEqual(await inspect(first), orig);
+  const { graph, page } = parsePrototype(await readFile(second.absolutePath, "utf8"), second.artifactPath);
+  assert.equal(graph.hitTestDeep(bar.x + long.width - 8, bar.y + 24, page.id).id, "pay");
+});
+
+test("bad layout and paint name the element and leave the task unpublished", async (t) => {
+  const { run } = await fixture(t);
+  const bad = (patch) => run(create(board("home", [box("cta", "button", { text: "确认", ...patch })])));
+  await assert.rejects(bad({ widthMode: "fill" }), /cta.*fill.*parent/);
+  await assert.rejects(bad({ layout: { direction: "row" } }), /cta.*frame/);
+  await assert.rejects(
+    bad({
+      gradient: {
+        angle: 0,
+        stops: [
+          { offset: 1, color: "#FFF" },
+          { offset: 0, color: "#333" }
+        ]
+      }
+    }),
+    /cta.*sort/
+  );
+  await assert.rejects(bad({ shadow: { x: 0, y: 1, blur: 2, color: "url(file:bad)" } }), /cta.*shadow/);
+  await assert.rejects(bad({ style: "display:none" }), /cta/);
+  await assert.rejects(
+    run(create(board("home", [{ id: "tiny", type: "text", text: "a", width: 100, height: 20 }]))),
+    /tiny.*x and y/
+  );
+  assert.deepEqual((await run({ action: "list" })).prototypes, []);
+});
+
+test("layout frames expose overflowing content to hit testing unless they explicitly clip", async (t) => {
+  const { run, revise } = await fixture(t);
+  const base = await run(
+    create(
+      board("page", [
+        box("row", "frame", { width: 80, height: 50, layout: { direction: "row" } }),
+        box("button", "button", { parent: "row", position: "absolute", x: 55, y: 5, width: 70, height: 36 }),
+        box("manual", "frame", { x: 10, y: 100, width: 80, height: 50 }),
+        box("legacy", "button", { parent: "manual", x: 55, y: 5, width: 70, height: 36 })
+      ])
+    )
+  );
+  const load = async (ref) => parsePrototype(await readFile(ref.absolutePath, "utf8"), ref.artifactPath);
+  const original = await load(base);
+  assert.equal(original.graph.hitTestDeep(110, 30, original.page.id)?.id, "button");
+  assert.notEqual(original.graph.hitTestDeep(110, 115, original.page.id)?.id, "legacy");
+  const next = await revise(base, { changes: [{ id: "row", clip: true }] });
+  const clipped = await load(next);
+  assert.notEqual(clipped.graph.hitTestDeep(110, 30, clipped.page.id)?.id, "button");
+  assert.equal(clipped.graph.hitTestDeep(75, 30, clipped.page.id)?.id, "button");
+  assert.equal(clipped.boards[0].clipsContent, true);
+});
+
+test("hug text wraps to the inner width and pushes following items without spurious warnings", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const first = await run(
+    create({
+      ...board("page", [
+        {
+          id: "card",
+          type: "frame",
+          width: 240,
+          heightMode: "hug",
+          layout: { direction: "column", padding: 20, gap: 10 }
+        },
+        {
+          id: "caption",
+          parent: "card",
+          type: "text",
+          text: "孩子的冬令营",
+          widthMode: "hug",
+          heightMode: "hug",
+          fontSize: 13,
+          lineHeight: 18
+        },
+        {
+          id: "action",
+          parent: "card",
+          type: "button",
+          widthMode: "fill",
+          height: 38,
+          text: "查看",
+          shadow: { x: 0, y: 7, blur: 35, color: "#00000033" }
+        }
+      ]),
+      layout: { direction: "column" }
+    })
+  );
+  assert(!("layoutIssues" in first));
+  const next = await revise(first, {
+    changes: [{ id: "caption", text: "孩子的冬令营，含交通、保险和两套滑雪服" }]
+  });
+  const [card, caption, action] = (await inspect(next)).boards[0].layers;
+  assert.equal(caption.width, 200);
+  assert.equal(caption.height, 36);
+  assert.equal(action.y, 66);
+  assert.equal(card.height, 124);
+  assert(!("layoutIssues" in next));
+});
+
+test("layout issues are bounded, use parent and board coordinates, and never block publication", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const v1 = await run(
+    create(
+      board("page", [
+        box("group", "frame", { x: 200, y: 0, width: 140, height: 90 }),
+        box("label", "text", {
+          parent: "group",
+          text: "超出手写坐标的边界",
+          x: 122,
+          y: 15,
+          width: 43,
+          height: 12,
+          fontSize: 16
+        }),
+        box("hidden", "text", { hidden: true, text: "Hidden", x: 600 })
+      ])
+    )
+  );
+  assert.equal(v1.layoutIssues.length, 1);
+  assert.match(v1.layoutIssues[0], /label.*group.*右25px.*page.*右15px.*文字被截断/);
+  assert(!("layoutIssues" in (await inspect(v1))));
+  const v2 = await revise(v1, { changes: [{ id: "label", x: 0, width: 130, height: 55 }] });
+  assert(!("layoutIssues" in v2));
+  const many = await revise(v2, {
+    boards: [
+      board(
+        "extra",
+        Array.from({ length: 12 }, (_, i) => box("spill" + i, "rect", { x: -5, y: 245 }))
+      )
+    ]
+  });
+  assert.equal(many.layoutIssues.length, 10);
+  assert.match(many.layoutIssues[0], /spill0.*extra.*左5px.*下31px/);
+  assert.equal(many.version, 3);
+});
+
+test("prototype progress distinguishes an incomplete call, creation, a revision and inspection", () => {
+  const label = (action) =>
+    recordContent({ name: "design_prototype", args: { action }, result: { data: {} } }).title;
+  assert.equal(label(), "设计原型");
+  assert.equal(label("create"), "设计原型");
+  assert.equal(label("revise"), "更新原型");
+  assert.equal(label("inspect"), "查看原型");
+  assert.equal(label("list"), "查看原型");
+});
+
+test("an archived publication delivers once, bound to the matching task and indexed artifact", async (t) => {
+  const { run } = await fixture(t);
+  const ref = await run(create(...Array.from({ length: 50 }, (_, i) => board("board" + i))));
+  const { replacement } = prepareToolResult(
+    {
+      toolName: "design_prototype",
+      toolCallId: "make",
+      isError: false,
+      content: [{ type: "text", text: JSON.stringify(ref) }],
+      details: ref
+    },
+    0
+  );
+  assert.doesNotMatch(replacement.content[0].text, /prototype\.json/);
+  const { result } = summarizeToolResult(replacement, false);
+  const event = { type: "tool_execution_end", toolName: "design_prototype", result, isError: false };
+  const item = {
+    taskId: "design-task",
+    relativePath: ref.artifactPath,
+    artifactId: ref.artifactId,
+    sha256: ref.sha256,
+    producerAgentId: "main"
+  };
+  const cards = (events, artifacts = [item]) => publishedPrototypes(events, item.taskId, artifacts);
+  const links = cards([event, { type: "runtime_event", payload: event }]);
+  assert.equal(links.size, 1);
+  assert.equal(links.get(ref.artifactPath).taskId, item.taskId);
+  assert.equal(cards([event], []).size, 0);
+  assert.equal(cards([event], [{ ...item, taskId: "elsewhere" }]).size, 0);
+  assert.equal(cards([event], [{ ...item, artifactId: "unrelated" }]).size, 0);
+  assert.equal(cards([event], [{ ...item, sha256: "changed" }]).size, 0);
+  assert.equal(cards([{ ...event, isError: true }]).size, 0);
+  assert.equal(cards([{ ...event, toolName: "another_tool" }]).size, 0);
+  assert.equal(cards([{ ...event, result: { details: { artifactPath: ref.artifactPath } } }]).size, 0);
+});
+
+test("revision history uses a single winner, keeps board positions, and rejects stale and cross-task edits", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const initial = await run(
+    create(
+      board("one", [box("group", "frame"), box("nested", "text", { parent: "group", text: "初稿" })]),
+      board("two")
+    )
+  );
+  const original = await inspect(initial);
+  const work = [1, 2].map((i) =>
+    revise(initial, {
+      changes: [
+        { id: "nested", text: "change " + i },
+        { id: "one", width: 380 }
+      ]
+    })
+  );
+  const results = await Promise.allSettled(work);
+  const winners = results.filter((r) => r.status === "fulfilled");
+  assert.equal(winners.length, 1);
+  assert.match(results.find((r) => r.status === "rejected").reason.message, /newer version/);
+  const next = winners[0].value;
+  assert.equal(next.version, 2);
+  assert.equal(next.id, initial.id);
+  assert.deepEqual((await inspect(next, "two")).boards, [original.boards[1]]);
+  await assert.rejects(revise(initial, { remove: ["group"] }), /newer version/);
+  const last = await revise(next, { title: "编辑后", remove: ["group"], boards: [board("three")] });
+  assert.equal(last.version, 3);
+  const after = await inspect(last);
+  assert.deepEqual(after.boards[0].layers, []);
+  assert.deepEqual(
+    after.boards.map((b) => b.id),
+    ["one", "two", "three"]
+  );
+  assert.deepEqual(await inspect(initial), original);
+  assert.deepEqual(
+    (await run({ action: "list" })).prototypes.map((p) => p.artifactPath),
+    [last.artifactPath, next.artifactPath, initial.artifactPath]
+  );
+  await assert.rejects(
+    run({ action: "inspect", artifactPath: last.artifactPath }, { taskId: "another" }),
+    /ENOENT/
+  );
+  await assert.rejects(revise(last, { changes: [{ id: "absent", y: 34 }] }), /Unknown id/);
+  await assert.rejects(run({ action: "inspect", artifactPath: "../" + last.artifactPath }), /task-relative/);
+  await assert.rejects(inspect(last, "absent"), /Unknown board/);
+});
+
+test("malformed inputs, stale identity and interaction targets are rejected without publishing", async (t) => {
+  const { run, inspect } = await fixture(t);
+  const child = { id: "child", type: "text", parent: "later", width: 100, height: 20 };
+  for (const layers of [[child], [child, box("later", "frame")]])
+    await assert.rejects(run(create(board("one", layers))), /child.*parent later not found.*earlier frame/);
+  const boards = Array.from({ length: 4 }, (_, b) =>
+    board(
+      `b${b}`,
+      Array.from({ length: 1250 }, (_, i) => box(`item${b}_${i}`))
+    )
+  );
+  await assert.rejects(run(create(...boards)), /5004 elements.*5000.*Reduce.*boards or layers/);
+  const bad = [
+    create({ ...board("edge"), x: 1_000_000 }, board("overflow")),
+    create(board("one", [box("duplicate"), box("duplicate")])),
+    create(board("one", [box("item", "button", { focusBoard: "absent" })])),
+    create(board("one", [box("item", "button", { enabledBy: "missing" })])),
+    create(board("one", [box("item", "radio")])),
+    create(board("one", [box("item", "icon", { icon: "bad<name" })])),
+    create(board("one", [box("item", "path", { path: "M0 0 url(file://host)" })])),
+    create(board("one", [box("item", "button", { onClick: "unexpected" })])),
+    create(
+      board("one", [box("frame", "frame")]),
+      board("two", [box("action", "button", { toggle: "frame" })])
+    ),
+    create(board("one", [box("item", "script")])),
+    create(board("one", [box("item", "rect", { fill: "url(https://invalid)" })])),
+    { ...create(board("one")), title: "../outside" },
+    { ...create(board("one")), title: "con" },
+    { ...create(board("one")), title: "   " },
+    create(
+      board(
+        "one",
+        Array.from({ length: 150 }, (_, i) => box("item" + i, "text", { text: "x".repeat(8000) }))
+      )
+    )
+  ];
+  for (const args of bad) await assert.rejects(run(args));
+  assert.deepEqual((await run({ action: "list" })).prototypes, []);
+  const ref = await run(create(board("first")));
+  const content = await readFile(ref.absolutePath, "utf8");
+  await writeFile(ref.absolutePath, JSON.stringify({ ...JSON.parse(content), version: 4 }));
+  await assert.rejects(inspect(ref), /identity/);
+  await writeFile(ref.absolutePath, "X".repeat(maxPrototypeBytes + 1));
+  await assert.rejects(inspect(ref), /exceeds/);
+  if (process.platform !== "win32") {
+    const sibling = await run(create(board("sibling")));
+    await unlink(ref.absolutePath);
+    await symlink(sibling.absolutePath, ref.absolutePath);
+    await assert.rejects(inspect(ref), /regular file/);
+  }
+});
+
+test("a multi-board review preserves text, version, target and region across a saved user turn", () => {
+  const path = "prototypes/aaaa0000aaaa0000aaaa/v12-2/inbox.prototype.json";
+  const ref = prototypeReference(path);
+  const comment = {
+    boardId: "one",
+    board: "首页",
+    layerId: "box",
+    target: "按钮",
+    bounds: { x: 0, y: 5, width: 32, height: 22 },
+    text: '删除「确认」\\n<img src=x onerror="bad()">\n@other'
+  };
+  const comments = [
+    comment,
+    { ...comment, board: "二", boardId: "two", target: "框选区域", layerId: undefined }
+  ];
+  const prompt = reviewPrompt(ref, comments);
+  const review = readReview(prompt);
+  assert.deepEqual(review.comments, JSON.parse(JSON.stringify(comments)));
+  const markup = reviewBubble(review, "task-id");
+  assert.doesNotMatch(markup, /<img src=x/);
+  assert.match(markup, /&lt;img/);
+  assert.match(markup, /首页 \/ 按钮/);
+  assert.match(markup, /data-review-index="1"/);
+  assert.equal(readReview(prompt.replace('"version":12', '"version":11')), undefined);
+  assert.equal(readReview(prompt + " extra"), undefined);
+  assert.equal(readReview("一般消息"), undefined);
+  assert.equal(prototypeCard({ artifactPath: "file.prototype.json" }), undefined);
+  assert.match(
+    prototypeCard({ artifactPath: path, taskId: "task-id", href: "/files/test" }),
+    /2 个画板 · V12/
+  );
+});

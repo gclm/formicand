@@ -88,6 +88,9 @@ function referenceMarkup(rows, options) {
     // Keep the first position, preferring a labelled, registered link over a bare mention.
     const unique = new Map();
     for (const row of rows) {
+      // A duplicate card has already been consumed by the reply. Its label
+      // must not replace a visible card that came from a bare path.
+      if (row.isCard && !row.html) continue;
       const { path, line, link, label } = row.reference;
       const artifact = link?.artifactPath ?? (path && options.resolveArtifactPath(path));
       const key = artifact ? `${artifact}\0${line ?? ""}` : row;
@@ -95,7 +98,10 @@ function referenceMarkup(rows, options) {
       if (!previous || (link && (!previous.link || (label && !previous.label)))) unique.set(key, row);
     }
     rows = [...unique.values()];
+    if (!rows.length) return "";
   }
+  // A dedicated artifact card already presents its own title and full-width row.
+  if (rows.length === 1 && rows[0].isCard) return rows[0].html;
   // A file keeps its full row even when deduplication leaves just one.
   return rows.length === 1 && !rows[0].reference.openable
     ? `<p class="standalone-reference">${rows[0].html}</p>`
@@ -498,8 +504,12 @@ function inlineMarkdown(value, options, row) {
   const restore = (source) =>
     source.replace(token, (_match, open, index, close) => {
       const fragment = fragments[Number(index)] || "";
-      const html =
-        typeof fragment === "string" ? fragment : renderFileChip(fragment, { ...fragment, inlineCode });
+      let html = fragment;
+      if (typeof fragment !== "string") {
+        const card = fragment.link && options.renderArtifactCard?.(fragment.link);
+        if (card !== undefined && row?.reference === fragment) row.isCard = true;
+        html = card ?? renderFileChip(fragment, { ...fragment, inlineCode });
+      }
       if (!open && !close) return html;
       const content = open + html + close;
       return isReference(fragment) ? `<span class="inline-citation">${content}</span>` : content;

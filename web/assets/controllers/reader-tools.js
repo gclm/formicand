@@ -66,19 +66,25 @@ export function createReaderTools({
       marked.nodes.every((node) => node.isConnected && node.getAttribute("aria-current") === "true")
     )
       return;
-    for (const node of marked?.nodes ?? []) node.removeAttribute("aria-current");
+    const body = $("#work-entry .chat-body");
+    // A canvas that opens by itself is on screen before its card is painted.
+    const drafts = body.querySelectorAll("[data-prototype-draft][aria-current]");
+    for (const node of [...(marked?.nodes ?? []), ...drafts]) node.removeAttribute("aria-current");
     marked = undefined;
     if (!tab?.path) return;
     const path = CSS.escape(tab.path);
-    const body = $("#work-entry .chat-body");
     const nodes = [
       ...body.querySelectorAll(
-        tab.kind === "upload"
-          ? `[data-upload-preview="${path}"]`
-          : `[data-file-ref="${path}"],[data-message-artifact="${path}"]`
+        tab.kind === "draft"
+          ? `[data-prototype-draft="${path}"]`
+          : tab.kind === "upload"
+            ? `[data-upload-preview="${path}"]`
+            : `[data-file-ref="${path}"],[data-message-artifact="${path}"]`
       )
     ].filter((node) => {
-      if (node.hasAttribute("data-message-artifact")) return tab.kind === "attachment";
+      if (node.hasAttribute("data-prototype-draft")) return tab.kind === "draft";
+      if (node.hasAttribute("data-message-artifact"))
+        return tab.kind === "attachment" && !node.hasAttribute("data-review-index");
       if (tab.kind === "upload") return true;
       const target = fileTarget(tab.path);
       if (!target) return tab.kind === "project";
@@ -384,6 +390,11 @@ export function createReaderTools({
   });
   return {
     layoutMode,
+    isExpanded: () => full,
+    togglePrototype(tab) {
+      full = !full;
+      layoutMode("file", tab);
+    },
     hide,
     describe,
     controls,

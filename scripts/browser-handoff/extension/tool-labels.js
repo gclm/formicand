@@ -82,6 +82,7 @@ const labels = {
   web_search: ["搜索资料", "Search information"],
   web_fetch: ["读取网页", "Read web page"],
   fetch: ["读取网页", "Read web page"],
+  design_prototype: ["设计原型", "Design prototype"],
   publish_artifact: ["发布产出物", "Publish output"],
   load_skill: ["读取操作指南", "Read guide"],
   ui_reference: ["查阅交互组件", "Read interactive view reference"],

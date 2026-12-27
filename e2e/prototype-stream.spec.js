@@ -1,0 +1,401 @@
+import { test, expect } from "./renderer-test.js";
+import { startDashboard } from "../test/dashboard-fixture.mjs";
+import { startLocalProvider } from "../test/fixtures/pi-process-fixture.mjs";
+import { completionChunk } from "../test/model-protocol-fixture.mjs";
+import { prototypeProvider } from "./prototype-fixture.js";
+
+async function* pauseAfter(source, id, at, resume) {
+  yield completionChunk({ role: "assistant" });
+  yield completionChunk({
+    tool_calls: [
+      {
+        index: 0,
+        id,
+        type: "function",
+        function: { name: "design_prototype", arguments: source.slice(0, at) }
+      }
+    ]
+  });
+  await resume;
+  yield completionChunk({ tool_calls: [{ index: 0, function: { arguments: source.slice(at) } }] });
+  yield completionChunk({}, "tool_calls") + "data: [DONE]\n\n";
+}
+async function send(page, text) {
+  await page.locator("#composer-input").fill(text);
+  await page.locator("#send-button").click();
+}
+test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁边的画板", async ({ page }) => {
+  test.setTimeout(60000);
+  const first = Promise.withResolvers(),
+    second = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      const creating = args.action === "create";
+      const part = creating ? args.boards[0].layers[0] : args.changes[1];
+      const end = text.indexOf(JSON.stringify(part)) + JSON.stringify(part).length;
+      return pauseAfter(text, id, end, (creating ? first : second).promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const cards = page.locator("#conversation .prototype-card");
+  const world = page.locator(".prototype-world");
+  const layer = (id) => world.locator(`[data-layer="${id}"]`);
+  const versions = page.locator('[data-studio="versions"]');
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个观测首页的原型。");
+    await expect(cards.first()).toContainText("正在设计", { timeout: 22000 });
+    const firstCard = await cards.first().elementHandle();
+    await expect(layer("heading")).toBeVisible();
+    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(page.locator("#composer-input")).toBeFocused();
+    await expect(world.locator("[data-layer]")).toHaveCount(2);
+    await expect(layer("home")).toHaveAttribute("data-designing", "");
+    await page.locator('[data-studio="plus"]').click();
+    await expect(page.locator("[data-studio-zoom]")).not.toHaveText("100%");
+    const heading = await layer("heading").elementHandle();
+    first.resolve();
+    await expect(versions).toHaveText("V1", { timeout: 15000 });
+    await expect(cards).toHaveCount(1);
+    expect(await firstCard.evaluate((c) => c.isConnected && c.textContent.includes("V1"))).toBe(true);
+    expect(await heading.evaluate((c) => c.isConnected)).toBe(true);
+    await expect(world.locator("[data-designing]")).toHaveCount(0);
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    await expect(
+      page.locator(
+        '.chat-message[data-answer-kind="final"] .markdown-body:has(.prototype-card) ~ .reply-actions [data-reply-copy]'
+      )
+    ).toHaveCount(1);
+    const other = await layer("replyBoard").elementHandle();
+    const camera = await world.evaluate((w) => w.style.transform);
+    await send(page, "把待我回复放到电脑状态上面");
+    await expect(layer("inbox")).toHaveCSS("top", "125px", { timeout: 18000 });
+    await expect(versions).toHaveText("V1");
+    expect(await other.evaluate((c) => c.isConnected)).toBe(true);
+    await page.locator("#stop-button").click();
+    await expect(cards.last()).toContainText("已停止");
+    await expect(layer("inbox")).toHaveCSS("top", "364px");
+    await expect(versions).toHaveText("V1");
+    await expect(world.locator("[data-designing]")).toHaveCount(0);
+    expect(await world.evaluate((w) => w.style.transform)).toBe(camera);
+    expect(await other.evaluate((c) => c.isConnected)).toBe(true);
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    second.resolve();
+    await page.reload();
+    await expect(cards.first()).toContainText("V1");
+    await expect(page.locator("[data-prototype-draft]")).toHaveCount(0);
+    await cards.first().click();
+    await expect(layer("inbox")).toHaveCSS("top", "364px");
+  } finally {
+    first.resolve();
+    second.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
+  test(`设计期间${scenario}后不再自动打开，仍可从卡片查看`, async ({ page }) => {
+    const gate = Promise.withResolvers();
+    const provider = await prototypeProvider({
+      stream(args, id) {
+        const text = JSON.stringify(args);
+        const at = scenario === "关闭画布" ? text.indexOf('{"id":"date"') : text.indexOf('"boards"');
+        return pauseAfter(text, id, at, gate.promise);
+      }
+    });
+    const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+    const drawer = page.locator("#artifact-drawer");
+    const world = drawer.locator(".prototype-world");
+    const card = page.locator("#conversation .prototype-card");
+    try {
+      if (scenario === "在窄窗口打字") await page.setViewportSize({ width: 860, height: 760 });
+      await page.goto(dashboard.base);
+      await send(page, "设计首页原型");
+      await expect(card).toContainText("正在设计", { timeout: 22000 });
+      if (scenario === "在窄窗口打字") await page.keyboard.type("再加一页设置");
+      else if (scenario === "关闭画布") {
+        await expect(world.locator('[data-layer="heading"]')).toBeVisible();
+        await drawer.locator("[data-close-drawer]").click();
+      } else {
+        await page.locator("#files-pane-toggle").click();
+        await expect(drawer.locator(".catalog-search")).toBeVisible();
+      }
+      await expect(world).toHaveCount(0);
+      await expect(card.locator(".prototype-current")).toBeHidden();
+      gate.resolve();
+      await expect(card).toContainText("V1", { timeout: 14000 });
+      await expect(world).toHaveCount(0);
+      if (scenario === "浏览文件") await expect(drawer.locator(".catalog-search")).toBeVisible();
+      if (scenario === "在窄窗口打字") {
+        await expect(page.locator("#composer-input")).toBeFocused();
+        await expect(page.locator("#composer-input")).toHaveValue("再加一页设置");
+      }
+      await card.click();
+      await expect(page.locator('[data-studio="versions"]')).toHaveText("V1");
+    } finally {
+      gate.resolve();
+      await dashboard.stop();
+      await provider.close();
+    }
+  });
+}
+
+test("回复逐段写出原型链接时，会话里始终只有一张卡", async ({ page }) => {
+  const link = Promise.withResolvers(),
+    rest = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    async *reply(text) {
+      const at = text.indexOf("[");
+      yield completionChunk({ role: "assistant", content: text.slice(0, at) });
+      await link.promise;
+      yield completionChunk({ content: text.slice(at) + "\n\n可以开始" });
+      await rest.promise;
+      yield completionChunk({ content: "试用了。" });
+      yield completionChunk({}, "stop") + "data: [DONE]\n\n";
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const cards = page.locator("#conversation .prototype-card");
+  const answer = page.locator("[data-streaming-answer]");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计首页原型");
+    await expect(answer).toContainText("上方是两台电脑", { timeout: 22000 });
+    link.resolve();
+    await expect(answer).toContainText("可以开始");
+    await expect(cards).toHaveText([/V1/]);
+    rest.resolve();
+    await expect(page.locator('[data-answer-kind="final"]')).toContainText("可以开始试用了。");
+    await expect(cards).toHaveText([/V1/]);
+  } finally {
+    link.resolve();
+    rest.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("切换会话只关闭画布，回到会话可继续预览和接收交付", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      return pauseAfter(text, id, text.indexOf('{"id":"date"'), gate.promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计首页原型");
+    const card = page.locator("#conversation .prototype-card");
+    await expect(card).toContainText("正在设计", { timeout: 22000 });
+    const task = await card.getAttribute("data-message-task");
+    await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible();
+    await page.locator("#new-conversation").click();
+    await expect(page.locator(".prototype-world")).toHaveCount(0);
+    await expect(card).toHaveCount(0);
+    await page.locator(`.conversation-item[data-task="${task}"]`).click();
+    await expect(card).toContainText("正在设计");
+    await expect(page.locator(".prototype-world")).toHaveCount(0);
+    await card.click();
+    await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible();
+    gate.resolve();
+    await expect(card).toContainText("V1", { timeout: 14000 });
+    await expect(card).toHaveCount(1);
+    await expect(page.locator('[data-studio="versions"]')).toHaveText("V1");
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("混排、换行、填充和绝对定位在生成与发布间保持原位", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const layers = [
+    {
+      id: "row",
+      type: "frame",
+      widthMode: "fill",
+      heightMode: "hug",
+      layout: { direction: "row", gap: 10, align: "center", padding: 8 }
+    },
+    {
+      id: "pay",
+      parent: "row",
+      type: "button",
+      text: "预约 Studio B · ¥360",
+      widthMode: "hug",
+      heightMode: "hug",
+      padding: 10,
+      fontSize: 16,
+      lineHeight: 22,
+      letterSpacing: 0.3,
+      shadow: { x: 0, y: 2, blur: 6, color: "#00000033" }
+    },
+    {
+      id: "note",
+      parent: "row",
+      type: "text",
+      text: "西岸园区 Floor 3，每场 2 小时。请于开场前 10 分钟到达。",
+      widthMode: "fill",
+      heightMode: "hug",
+      fontSize: 14,
+      lineHeight: 20
+    },
+    {
+      id: "pin",
+      type: "rect",
+      parent: "row",
+      position: "absolute",
+      x: 1,
+      y: 1,
+      width: 3,
+      height: 3,
+      fill: "#AAA"
+    },
+    {
+      id: "tags",
+      type: "frame",
+      widthMode: "fill",
+      heightMode: "hug",
+      layout: { direction: "row", wrap: true, gap: 8, justify: "center" }
+    },
+    ...["a", "b", "c"].map((id) => ({
+      id,
+      type: "rect",
+      parent: "tags",
+      width: 165,
+      height: 20,
+      fill: "#EEE"
+    })),
+    { id: "search", type: "input", text: "搜索 Studio", widthMode: "hug", heightMode: "hug", lineHeight: 22 },
+    { id: "notify", type: "checkbox", text: "开始前提醒我", widthMode: "hug", heightMode: "hug" },
+    { id: "available", type: "switch", widthMode: "hug", heightMode: "hug" }
+  ];
+  const source = JSON.stringify({
+    action: "create",
+    title: "预约",
+    boards: [
+      {
+        id: "home",
+        name: "预约",
+        width: 440,
+        height: 310,
+        layout: { direction: "column", padding: 20, gap: 12 },
+        layers
+      }
+    ]
+  });
+  const provider = await prototypeProvider({
+    stream: (_, id) => pauseAfter(source, id, source.length - 2, gate.promise)
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const world = page.locator(".prototype-world");
+  const measure = () =>
+    world.evaluate((w) => {
+      const b = w.querySelector('[data-layer="home"]').getBoundingClientRect(),
+        scale = b.width / 440;
+      return Object.fromEntries(
+        [...w.querySelectorAll("[data-layer]")].map((el) => {
+          const r = el.getBoundingClientRect();
+          return [
+            el.dataset.layer,
+            [(r.x - b.x) / scale, (r.y - b.y) / scale, r.width / scale, r.height / scale]
+          ];
+        })
+      );
+    });
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计预约表单");
+    await page.locator("[data-prototype-draft]").click({ timeout: 22000 });
+    await expect(world.locator('[data-layer="c"]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const label = await world.locator('[data-layer="pay"]').elementHandle();
+    const before = await measure();
+    expect(before.pay[3]).toBeCloseTo(42, 0);
+    expect(before.note[3]).toBeGreaterThan(20);
+    expect(before.c[1]).toBeGreaterThan(before.b[1]);
+    gate.resolve();
+    await expect(page.locator('[data-studio="versions"]')).toHaveText("V1", { timeout: 14000 });
+    const after = await measure();
+    for (const { id } of layers) {
+      for (const [i, n] of before[id].entries())
+        expect(Math.abs(after[id][i] - n), id + " axis " + i).toBeLessThanOrEqual(1);
+    }
+    expect(
+      await label.evaluate(
+        (el) =>
+          el.isConnected && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1
+      )
+    ).toBe(true);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("未闭合和无效图层不显示，发布失败移除草稿", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const layer = { id: "label", type: "text", text: "只显示这一层", x: 8, y: 4, width: 142, height: 32 };
+  const text = JSON.stringify({
+    action: "create",
+    title: "样稿",
+    boards: [
+      {
+        id: "b",
+        name: "主页",
+        width: 200,
+        height: 120,
+        layers: [
+          layer,
+          { ...layer, id: "bad", width: -1 },
+          { ...layer, id: "orphan", parent: "missing" },
+          { ...layer, id: "partial" }
+        ]
+      }
+    ]
+  });
+  let called = false;
+  const provider = await startLocalProvider({
+    model: "browser-fixture",
+    handle(body) {
+      const has = (name) => body.tools?.some((t) => t.function.name === name);
+      if (has("formicand_connection_check"))
+        return {
+          name: "formicand_connection_check",
+          arguments: { status: "connected", color: "none", code: "none" }
+        };
+      if (!has("design_prototype")) return { name: "enable_tools", arguments: { groups: ["design"] } };
+      if (called) return { text: "这次未发布。" };
+      called = true;
+      return { chunks: pauseAfter(text, "invalid", text.length - 5, gate.promise) };
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个单页原型");
+    const card = page.locator(".prototype-card");
+    await expect(card).toContainText("正在设计", { timeout: 22000 });
+    await card.click();
+    const layers = page.locator(".prototype-world [data-layer]");
+    await expect(layers).toHaveCount(2);
+    await expect(layers.last()).toHaveText(layer.text);
+    await expect(layers.last()).toHaveCSS("animation-name", "none");
+    gate.resolve();
+    await expect(card).toContainText("设计失败", { timeout: 15000 });
+    await expect(card).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator(".prototype-space")).not.toBeVisible();
+    await expect(page.locator("[data-message-artifact]")).toHaveCount(0);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});

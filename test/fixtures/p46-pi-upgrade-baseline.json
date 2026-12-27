@@ -801,6 +801,10 @@
                 },
                 {
                   "type": "string",
+                  "const": "design"
+                },
+                {
+                  "type": "string",
                   "const": "delivery"
                 },
                 {

@@ -77,6 +77,90 @@ test("a context divider keeps its chronological position and shows nothing of th
   assert.equal(document.querySelectorAll(".context-window-divider").length, 1);
 });
 
+test("a published prototype survives compaction without a final message and stays in its original round", () => {
+  const taskId = "design-archive";
+  const { document, state, render } = fixture(taskId);
+  const path = "prototypes/0123456789abcdef0123/v1-2/工作台.prototype.json";
+  const item = {
+    taskId,
+    producerAgentId: "main",
+    relativePath: path,
+    artifactId: "artifact-1",
+    sha256: "published"
+  };
+  const end = {
+    type: "tool_execution_end",
+    toolName: "design_prototype",
+    toolCallId: "publish",
+    isError: false,
+    result: { details: { artifactId: item.artifactId, artifactPath: path, sha256: item.sha256 } }
+  };
+  state.detail.runtimeEvents = [
+    { type: "message_start", message: user },
+    end,
+    { type: "compaction_start" },
+    { type: "compaction_end" }
+  ];
+  render();
+  assert.equal(document.querySelector(".prototype-card"), null);
+  state.detail.artifacts = [item];
+  render();
+  assert.equal(document.querySelectorAll(".prototype-card").length, 1);
+  const next = { role: "user", id: "later", content: "其他问题", timestamp: 6 };
+  const answer = { role: "assistant", id: "last", content: "已回答", timestamp: 7, stopReason: "stop" };
+  state.detail.runtimeEvents.push(
+    { type: "main.run_cancelled", runId: "design", payload: { reason: "ui_cancel" } },
+    { type: "message_start", message: next },
+    { type: "message_end", message: answer }
+  );
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  render([user, next, answer]);
+  assert.equal(document.querySelectorAll(".prototype-card").length, 1);
+  assert.match(document.querySelector("#conversation").textContent, /工作台[\s\S]*其他问题/);
+  state.detail.artifacts = [];
+  render([user, next, answer]);
+  assert.equal(document.querySelector(".prototype-card"), null);
+});
+
+test("a pasted path followed by a labelled link keeps the single prototype card", () => {
+  const taskId = "design-links";
+  const { document, state, render } = fixture(taskId);
+  const path = "prototypes/0123456789abcdef0123/v1-2/Home.prototype.json";
+  const absolute = `/workspace/${taskId}/artifacts/${path}`;
+  const receipt = { artifactId: "artifact-1", sha256: "published", artifactPath: path };
+  const reply = {
+    role: "assistant",
+    timestamp: 2,
+    content: `${absolute}\n[Home](<${absolute}>)`,
+    stopReason: "stop"
+  };
+  state.detail.workspaceRoot = "/workspace";
+  state.detail.artifacts = [
+    {
+      taskId,
+      producerAgentId: "main",
+      relativePath: path,
+      artifactId: receipt.artifactId,
+      sha256: receipt.sha256
+    }
+  ];
+  state.detail.runtimeEvents = [
+    { type: "message_start", message: user },
+    {
+      type: "tool_execution_end",
+      toolName: "design_prototype",
+      toolCallId: "publish",
+      result: { details: receipt }
+    },
+    { type: "message_end", message: reply }
+  ];
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  render([user, reply]);
+  assert.equal(document.querySelectorAll(".prototype-card").length, 1);
+});
+
 test("Main collects successful visits across an interjection, once per URL and only for that reply", () => {
   const { document, state, render } = fixture("visit-sources", "");
   const steer = { role: "user", id: "steer", content: "再读一篇", timestamp: 3, interjected: true };

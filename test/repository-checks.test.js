@@ -218,8 +218,12 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
     await put("web/english.js", 'export default "English";');
     await put("web/shell.css", '@import "./assets/math.css";');
     await put("web/assets/math.css", '@import "./math/generated/katex.min.css";');
-    for (const file of ["jsx-compile.js", "jsx-worker.js"]) {
-      const path = "web/assets/genui/" + file;
+    for (const path of [
+      "web/assets/genui/jsx-compile.js",
+      "web/assets/genui/jsx-worker.js",
+      "web/assets/styles/work/prototype-canvas.css",
+      "web/assets/styles/work/prototype-comments.css"
+    ]) {
       await put(path, await readFile(new URL("../" + path, import.meta.url), "utf8"));
     }
     if (actual.scripts["build:web-assets"]) scripts["build:web-assets"] = actual.scripts["build:web-assets"];
@@ -243,6 +247,8 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       "web/assets/markdown/generated/shell/app.js",
       "web/assets/markdown/generated/shell/queen-jsx-worker.js",
       "web/assets/markdown/generated/shell/queen-jsx-LICENSE.txt",
+      "web/assets/markdown/generated/shell/prototype-canvas.css",
+      "web/assets/markdown/generated/shell/prototype-LICENSE.txt",
       "web/assets/markdown/generated/shell/shell.css"
     ])
       assert.ok((await readFile(join(root, path))).length > 0, path);

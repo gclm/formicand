@@ -253,6 +253,20 @@
 .rail-grip.is-out.is-walking .rail-ant::before {
   animation: rail-ant-walk var(--motion-ant-step) steps(12) infinite;
 }
+@keyframes prototype-highlight {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.prototype-layer[data-arrival="new"] {
+  animation: motion-fade-in var(--motion-fast) var(--ease-standard);
+}
+.prototype-layer[data-arrival="change"]::after {
+  animation: prototype-highlight 650ms var(--ease-standard) both;
+}
 @keyframes motion-fade-in {
   from {
     opacity: 0;

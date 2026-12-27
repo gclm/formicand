@@ -22,6 +22,7 @@ const optional = [
   "project_ledger",
   "read_attachment",
   "publish_artifact",
+  "design_prototype",
   "start_job",
   "check_job",
   "kill_job",
@@ -101,8 +102,10 @@ test("optional groups are discoverable, explicitly loadable, and durable across 
     main = f.start();
   const discovery = await main.enable();
   assert.equal(discovery.details.groups.delivery.enabled, false);
+  assert.equal(discovery.details.groups.design.enabled, false);
   assert.equal(discovery.details.groups.attachments.enabled, false);
-  await main.enable(["delivery"]);
+  await main.enable(["delivery", "design"]);
+  assert.ok(main.pi.getActiveTools().includes("design_prototype"));
   assert.ok(main.pi.getActiveTools().includes("publish_artifact"));
   assert.equal(main.pi.getActiveTools().includes("read_attachment"), false);
   const restarted = f.start();

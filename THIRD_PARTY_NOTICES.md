@@ -134,6 +134,16 @@ Formicand applies three shell identity and output-path adaptations when loading 
 
 The bundled grilling, domain-modeling, codebase-design, and writing-for-agents skills are adapted from mattpocock/skills under the **MIT** license (copyright Matt Pocock), at the upstream commit recorded in `scripts/upstream-skills.json`. Each skill names its source and its changes at the top. The complete license and copyright notice are retained alongside the skills.
 
+## 交互原型 / Interactive prototypes
+
+Formicand 使用未修改的 [@open-pencil/scene-graph 0.19.0](https://registry.npmjs.org/@open-pencil/scene-graph/-/scene-graph-0.19.0.tgz) 和 [@open-pencil/std 0.19.0](https://registry.npmjs.org/@open-pencil/std/-/std-0.19.0.tgz) 构建原型场景图，采用 MIT 许可证，Copyright (c) 2026 Danila Poyarkov and OpenPencil contributors。Web 构建将上述包与一并打包的依赖许可写入 `prototype-LICENSE.txt`。
+
+The prototype scene graph uses the unmodified OpenPencil packages above. The [web build](scripts/build-web-assets.mjs) ships their MIT notices alongside those of culori, es-toolkit, image-size, nanoevents, TypeBox and Valibot in `prototype-LICENSE.txt`.
+
+后端使用未修改的 [@open-pencil/taffy 0.19.0](https://registry.npmjs.org/@open-pencil/taffy/-/taffy-0.19.0.tgz) 计算自动布局。原包随运行时保留 `dist/taffy.wasm`、`LICENSE`、`LICENSE-MIT` 和 Rust 依赖声明 `dist/THIRD-PARTY-NOTICES.md`。构建时使用 [fontverter 2.1.0](https://registry.npmjs.org/fontverter/-/fontverter-2.1.0.tgz) 解码字体，用 [harfbuzzjs 1.6.4](https://registry.npmjs.org/harfbuzzjs/-/harfbuzzjs-1.6.4.tgz) 提取字宽。安装包包含字宽表，两个构建工具仅供开发使用。
+
+The server uses the unmodified Taffy package and its bundled WASM for layout. Its two MIT licenses cover Visly Inc. (2018), Taffy Authors (2026), and Danila Poyarkov and OpenPencil contributors (2026). The package retains both licenses and its Rust dependency notices. The build uses unmodified fontverter 2.1.0 (BSD-3-Clause, copyright 2012 Andreas Lind Petersen) and harfbuzzjs 1.6.4 (MIT, copyright 2019–2026 The harfbuzzjs project authors). Only the resulting advance tables ship alongside the fonts. Each build tool includes its license in `LICENSE`.
+
 ## Markdown document preview
 
 App 文档预览使用 Marked 18.1.1（MIT）和 DOMPurify 3.4.17（Apache-2.0 OR MPL-2.0）。构建将浏览器依赖打包到本地静态资源，并复制上游许可证；不依赖 CDN。完整许可见 [Marked](https://registry.npmjs.org/marked/-/marked-18.1.1.tgz) 与 [DOMPurify](https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz)。
