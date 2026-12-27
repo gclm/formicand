@@ -64,6 +64,36 @@ export interface PrivateText {
   replyUntil?: number;
 }
 
+/** Already checked by the adapter against the bot's platform identity. */
+export interface Mention {
+  id: string;
+  peer: string;
+  chat: string;
+  topic: string;
+  text: string;
+  reply?: string;
+  forwarded?: boolean;
+}
+
+export interface GroupReply {
+  chat: string;
+  topic: string;
+  parent: string;
+  uuid: string;
+}
+
+export interface Quotation {
+  author: string;
+  text: string;
+  forwarded?: boolean;
+}
+
+export interface GroupAdapter {
+  reply(address: GroupReply, body: string, signal: AbortSignal): Promise<Outcome>;
+  quote(message: Mention, signal: AbortSignal): Promise<Quotation[]>;
+  describe(message: Mention, signal: AbortSignal): Promise<{ chat: string; author: string }>;
+}
+
 export type Send = (
   address: Binding,
   body: string,
@@ -78,7 +108,9 @@ export interface Session {
   pin(): Promise<string>;
   /** Updates opaque credentials or cursors. Never part of a public status. */
   save(fields: Record<string, string>): Promise<void>;
-  ready(account: string, send: Send): void;
+  ready(account: string, send: Send, groups?: GroupAdapter): void;
+  acceptsGroup(chat: string, peer: string): boolean;
+  group(event: Mention | { removed: true; chat: string; id?: string }): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
   accept(message: PrivateText): Promise<void>;
 }

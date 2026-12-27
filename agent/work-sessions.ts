@@ -131,7 +131,11 @@ export class WorkSessions {
     this.pump();
   }
 
-  async create(origin: string, input: Record<string, unknown>) {
+  async create(
+    origin: string,
+    input: Record<string, unknown>,
+    reservation?: { id: string; signal: AbortSignal }
+  ) {
     if (this.closing) throw new AgentTransitionError();
     const title = requiredText(input.title, 100);
     const message = requiredText(input.message);
@@ -141,9 +145,10 @@ export class WorkSessions {
     const prior =
       key && [...this.host.records.values()].find((w) => w.origin === origin && w.startKey === key);
     const make = async () => {
-      const id = randomUUID(),
+      const id = reservation?.id ?? randomUUID(),
         at = now();
       const files = await copyInputs(this.host.home, origin, id, inputs);
+      reservation?.signal.throwIfAborted();
       if (this.closing) throw new AgentTransitionError();
       const work: Work = {
         id,

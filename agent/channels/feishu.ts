@@ -1,5 +1,7 @@
 import protobuf from "protobufjs";
 import { z } from "zod";
+import { feishuGroups } from "./feishu-groups.js";
+import type { Outcome } from "./records.js";
 import { api, listen, post, unsent, type Provider, type Session } from "./transport.js";
 
 const host = "https://open.feishu.cn";
@@ -45,9 +47,10 @@ const event = z.object({
 });
 const payload = z.object({ text: z.string() });
 
-async function receive(io: Session, bytes: Buffer) {
-  const parsed = event.safeParse(JSON.parse(bytes.toString("utf8")));
-  if (!parsed.success || parsed.data.header.app_id !== io.keys.appId) return;
+async function receive(io: Session, raw: unknown, groups: ReturnType<typeof feishuGroups>) {
+  const parsed = event.safeParse(raw);
+  if (!parsed.success) return groups.receive(raw);
+  if (parsed.data.header.app_id !== io.keys.appId) return;
   const { message, sender } = parsed.data.event;
   const media = message.message_type !== "text";
   const text = payload.safeParse(media ? { text: "" } : JSON.parse(message.content));
@@ -70,7 +73,7 @@ export const feishu: Provider = {
   id: "feishu",
   name: "飞书",
   limit: 3800,
-  hint: "企业自建应用开启机器人，订阅长连接的接收消息事件，并授予读取单聊和发送消息权限。",
+  hint: "企业自建机器人用长连接接收消息，授权读取单聊和发送消息。群聊另开群 @ 权限，订阅移出和解散事件。绑定后在群里 @ 机器人说「启用」。",
   fields: [
     { key: "appId", label: "App ID" },
     { key: "appSecret", label: "App Secret", secret: true }
@@ -91,45 +94,74 @@ export const feishu: Provider = {
     const ping = frame
       .encode({ seqID: 0, logID: 0, service, method: 0, headers: [{ key: "type", value: "ping" }] })
       .finish();
+    async function authenticate(signal: AbortSignal) {
+      if (Date.now() >= expires) {
+        const auth = tenant.parse(
+          await api(
+            io,
+            host + "/open-apis/auth/v3/tenant_access_token/internal",
+            post({ app_id: appId, app_secret: appSecret }, undefined, signal)
+          )
+        );
+        token = auth.tenant_access_token;
+        expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
+      }
+      signal.throwIfAborted();
+      return token;
+    }
+    async function send(path: string, fields: object, body: string, signal: AbortSignal): Promise<Outcome> {
+      let access: string;
+      try {
+        access = await authenticate(signal);
+      } catch (error) {
+        return unsent(error);
+      }
+      const result = sent.parse(
+        await api(
+          io,
+          host + "/open-apis/im/v1/messages" + path,
+          post({ ...fields, msg_type: "text", content: JSON.stringify({ text: body }) }, access, signal),
+          15000,
+          undefined,
+          limited
+        )
+      );
+      if (result.code !== 0) {
+        expires = 0;
+        return { state: "failed" };
+      }
+      return result.data ? { state: "sent", message: result.data.message_id } : { state: "unknown" };
+    }
+    const groups = feishuGroups(
+      io,
+      async (path, signal) => {
+        const access = await authenticate(signal);
+        return api(
+          io,
+          host + "/open-apis" + path,
+          { headers: { Authorization: "Bearer " + access }, signal },
+          5000
+        );
+      },
+      (address, body, signal) =>
+        send(
+          "/" + encodeURIComponent(address.parent) + "/reply",
+          {
+            reply_in_thread: Boolean(address.topic),
+            uuid: address.uuid
+          },
+          body,
+          signal
+        )
+    );
     await listen(io, data.URL, {
       open() {
-        io.ready(appId, async (address, body, signal) => {
-          if (Date.now() >= expires) {
-            try {
-              const auth = tenant.parse(
-                await api(
-                  io,
-                  host + "/open-apis/auth/v3/tenant_access_token/internal",
-                  post({ app_id: appId, app_secret: appSecret }, undefined, signal)
-                )
-              );
-              token = auth.tenant_access_token;
-              expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
-            } catch (error) {
-              return unsent(error);
-            }
-          }
-          signal.throwIfAborted();
-          const result = sent.parse(
-            await api(
-              io,
-              host + "/open-apis/im/v1/messages?receive_id_type=chat_id",
-              post(
-                { receive_id: address.chat, msg_type: "text", content: JSON.stringify({ text: body }) },
-                token,
-                signal
-              ),
-              15000,
-              undefined,
-              limited
-            )
-          );
-          if (result.code !== 0) {
-            expires = 0;
-            return { state: "failed" };
-          }
-          return result.data ? { state: "sent", message: result.data.message_id } : { state: "unknown" };
-        });
+        io.ready(
+          appId,
+          (address, body, signal) =>
+            send("?receive_id_type=chat_id", { receive_id: address.chat }, body, signal),
+          groups.adapter
+        );
       },
       interval: (data.ClientConfig?.PingInterval ?? 120) * 1000,
       heartbeat(send) {
@@ -173,7 +205,7 @@ export const feishu: Provider = {
           bytes = Buffer.concat(Array.from({ length: sum }, (_, i) => chunks.get(i) ?? Buffer.alloc(0)));
         }
         const start = Date.now();
-        await receive(io, bytes);
+        await receive(io, JSON.parse(bytes.toString("utf8")), groups);
         item.headers.push({ key: "biz_rt", value: String(Date.now() - start) });
         item.payload = Buffer.from(JSON.stringify({ code: 200 }));
         send(frame.encode(item).finish());

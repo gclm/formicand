@@ -6,6 +6,7 @@ import type { Brain, BrainEvent } from "../brain/brain.js";
 import type { KeptEvent } from "../brain/transcript.js";
 import { MAX_MESSAGE_CHARS } from "../brain/incoming.js";
 import type { Conversations } from "../conversations.js";
+import type { Nodes } from "../nodes.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
 import { svgQr, terminalQr } from "../qr.js";
@@ -15,6 +16,7 @@ import { telegram } from "./telegram.js";
 import { qqbot } from "./qqbot.js";
 import { weixin } from "./weixin.js";
 import { feishu } from "./feishu.js";
+import { Groups } from "./groups.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import {
   channelProblem,
@@ -23,6 +25,7 @@ import {
   LoginExpired,
   unsent,
   network,
+  type GroupAdapter,
   type Network,
   type PrivateText,
   type Provider,
@@ -58,6 +61,8 @@ type Link = {
   detach?: () => void;
   account?: string;
   send?: Send;
+  groupAdapter?: GroupAdapter;
+  groups?: Groups;
   problem?: string;
   running?: Promise<void>;
   sending?: Promise<void>;
@@ -65,8 +70,8 @@ type Link = {
   bindingNow?: Promise<void>;
 };
 
-/** One authenticated session, owner and return route per provider. No path here
- * accepts a command, a file path, a device approval or a target conversation. */
+/** One authenticated owner DM per provider. Group mentions have their own
+ * queues and never enter the owner's brain or authorize a local confirmation. */
 export class Channels {
   private readonly links = new Map<string, Link>();
   private readonly exhausted = new Set<string>();
@@ -74,6 +79,7 @@ export class Channels {
     private readonly records: ChannelRecords,
     private readonly store: SecretStore,
     private readonly conversations: Conversations,
+    private readonly groupService: { home: string; nodes: Nodes },
     private readonly transport: Network = network
   ) {}
 
@@ -205,7 +211,7 @@ export class Channels {
             if (link.binding) await this.store.set(keyName(link.binding.conversation), JSON.stringify(next));
             Object.assign(keys, fields);
           },
-          ready: (account, send) => {
+          ready: (account, send, groups) => {
             signal.throwIfAborted();
             const identity = fingerprint(provider.id, account);
             if (!account || (link.binding && link.binding.account !== identity))
@@ -213,8 +219,26 @@ export class Channels {
             connectedAt ??= Date.now();
             link.account = identity;
             link.send = send;
+            link.groupAdapter = groups;
             link.problem = undefined;
+            this.openGroups(link);
             this.flush(link);
+          },
+          acceptsGroup: (chat, peer) => {
+            const binding = link.binding;
+            return Boolean(
+              binding &&
+              link.groupAdapter &&
+              binding.account === link.account &&
+              (binding.peer === peer || this.records.groups.room(binding.conversation, chat))
+            );
+          },
+          group: (event) => {
+            signal.throwIfAborted();
+            if (!link.account || !link.binding || link.account !== link.binding.account || !link.groupAdapter)
+              return;
+            const receipt = fingerprint(link.account, "group", event.chat, event.id ?? randomUUID());
+            link.groups?.receive(event, receipt);
           },
           accept: async (message) => {
             signal.throwIfAborted();
@@ -232,6 +256,8 @@ export class Channels {
         session.abort();
         link.qr = link.pin = undefined;
         link.send = undefined;
+        link.groups?.disconnect();
+        link.groupAdapter = undefined;
       }
       if (stopped()) break;
       backoff = reconnectDelay(backoff, connectedAt === undefined ? 0 : Date.now() - connectedAt);
@@ -241,6 +267,18 @@ export class Channels {
         if (!stopped()) throw error;
       }
     }
+  }
+
+  private openGroups(link: Link) {
+    if (!link.binding || !link.groupAdapter) return;
+    link.groups ??= new Groups(link.binding, {
+      ...this.groupService,
+      store: this.store,
+      channels: this.records,
+      conversations: this.conversations,
+      flush: () => this.flush(link)
+    });
+    link.groups.connect(link.groupAdapter);
   }
 
   private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
@@ -291,6 +329,7 @@ export class Channels {
       return;
     }
     const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
+    if (link.groups?.approval(receipt, text, quoted?.notice)) return;
     brain.receiveChannel(m.text, receipt, quoted?.work, quoted?.notice);
     this.records.offerReply(binding.conversation, m.id, m.replyUntil);
   }
@@ -313,6 +352,7 @@ export class Channels {
     link.code = link.expires = undefined;
     link.wrongCodes = undefined;
     this.watch(link, brain);
+    this.openGroups(link);
     this.records.offerReply(id, m.id, m.replyUntil);
     this.records.enqueue(id, "bound", "已绑定 Queen。你可以在这里直接交办工作。");
     this.flush(link);
@@ -397,9 +437,13 @@ export class Channels {
         }
         let outcome: Outcome;
         try {
-          outcome = await link.send(address, String(row.body), link.stop.signal, (limit) =>
-            this.records.reserveReply(address.conversation, row.sequence, limit)
-          );
+          if (row.group) {
+            if (!link.groups) throw new Rejected("此通道不支持群回复");
+            outcome = await link.groups.reply(row.group, String(row.body), link.stop.signal);
+          } else
+            outcome = await link.send(address, String(row.body), link.stop.signal, (limit) =>
+              this.records.reserveReply(address.conversation, row.sequence, limit)
+            );
         } catch (error) {
           outcome =
             error instanceof RetryLater
@@ -441,7 +485,7 @@ export class Channels {
     link.stop.abort();
     clearTimeout(link.timer);
     link.detach?.();
-    await Promise.allSettled([link.running, link.sending, link.bindingNow]);
+    await Promise.allSettled([link.running, link.sending, link.bindingNow, link.groups?.close()]);
   }
 
   async close() {

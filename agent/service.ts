@@ -139,7 +139,13 @@ async function openService(options: ServiceOptions) {
   const nodes = new Nodes(devices, link);
   const inbox = await Inbox.open(options.home);
   const conversations = new Conversations(options.home, store, nodes, computer, proposals, inbox);
-  const channels = new Channels(inbox.channels, store, conversations, options.channelNetwork);
+  const channels = new Channels(
+    inbox.channels,
+    store,
+    conversations,
+    { home: options.home, nodes },
+    options.channelNetwork
+  );
   const github = new GitHub({
     home: options.home,
     records: inbox.github,

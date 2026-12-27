@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { GroupRecords } from "./group-records.js";
 
 const binding = z.object({
   provider: z.string(),
@@ -18,6 +19,7 @@ const retrySeconds = [1, 3, 10, 30, 60, 120, 180];
 
 /** Uses the same connection as Inbox. The binding's conversation is never reused. */
 export class ChannelRecords {
+  readonly groups: GroupRecords;
   constructor(private readonly db: DatabaseSync) {
     db.exec(`
       CREATE TABLE IF NOT EXISTS channel_binding (
@@ -48,6 +50,7 @@ export class ChannelRecords {
       CREATE INDEX IF NOT EXISTS channel_reference ON channel_delivery(conversation,message);
       UPDATE channel_delivery SET state='unknown' WHERE state='sending';
     `);
+    this.groups = new GroupRecords(db, this);
   }
 
   bindings() {
@@ -66,6 +69,7 @@ export class ChannelRecords {
   revoke(conversation: string) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      this.groups.clear(conversation);
       this.db.prepare("DELETE FROM channel_binding WHERE conversation=?").run(conversation);
       this.db.prepare("DELETE FROM channel_passive WHERE conversation=?").run(conversation);
       this.db
@@ -141,7 +145,7 @@ export class ChannelRecords {
     // Don't let a later answer overtake a delayed head of the queue.
     const row = this.db
       .prepare(
-        `SELECT d.sequence,d.body,r.attempts,r.due,h.notice AS held FROM channel_delivery d
+        `SELECT d.sequence,d.body,d.notice,r.attempts,r.due,h.notice AS held FROM channel_delivery d
         LEFT JOIN channel_hold h ON h.notice=d.notice
         JOIN channel_binding USING(conversation) LEFT JOIN channel_retry r ON r.sequence=d.sequence
         WHERE conversation=? AND state='pending' ORDER BY d.sequence LIMIT 1`
@@ -150,8 +154,14 @@ export class ChannelRecords {
     if (!row || row.held) return;
     const due = Number(row.due) - Date.now();
     if (due > 0) return { wait: due };
+    const group = this.groups.address(String(row.notice));
     this.db.prepare("UPDATE channel_delivery SET state='sending' WHERE sequence=?").run(row.sequence);
-    return { sequence: Number(row.sequence), body: String(row.body), attempt: Number(row.attempts) + 1 };
+    return {
+      sequence: Number(row.sequence),
+      body: String(row.body),
+      attempt: Number(row.attempts) + 1,
+      ...(group ? { group } : {})
+    };
   }
 
   finish(sequence: number, attempt: number, result: Outcome) {
@@ -159,6 +169,13 @@ export class ChannelRecords {
     try {
       const retry = result.state === "retry" && attempt <= retrySeconds.length;
       const state = result.state === "retry" ? (retry ? "pending" : "failed") : result.state;
+      const outbound =
+        !retry &&
+        this.db
+          .prepare(
+            "SELECT notice,body FROM channel_delivery WHERE sequence=? AND state='sending' AND notice LIKE 'group-%'"
+          )
+          .get(sequence);
       const { changes } = this.db
         .prepare(
           `UPDATE channel_delivery SET state=?,message=?,body=CASE WHEN ?='sent' THEN '' ELSE body END
@@ -173,6 +190,7 @@ export class ChannelRecords {
         this.db
           .prepare("INSERT INTO channel_quote(sequence,reference) VALUES (?,?)")
           .run(sequence, result.reference);
+      if (changes && outbound) this.groups.delivered(String(outbound.notice), String(outbound.body), result);
       if (changes && result.state === "retry" && retry) {
         const wait = Math.max(1000 * retrySeconds[attempt - 1], Math.min(86400000, result.after ?? 0));
         this.db
@@ -190,7 +208,7 @@ export class ChannelRecords {
     const rows = this.db
       .prepare(
         `SELECT work, notice FROM channel_delivery LEFT JOIN channel_quote USING(sequence)
-      WHERE conversation=? AND (message=? OR reference=?) AND state='sent' LIMIT 2`
+      WHERE conversation=? AND (message=? OR reference=?) AND state='sent' AND notice NOT LIKE 'group-reply/%' LIMIT 2`
       )
       .all(conversation, message, message);
     if (rows.length !== 1) return;
