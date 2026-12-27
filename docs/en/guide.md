@@ -161,16 +161,25 @@ Click **Queen** in the sidebar. Your existing history stays in **Main conversati
 
 The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
 
+### Manage Queen’s skills and MCP servers
+
+Open **Settings → Queen** on a paired desktop and check the computer name or address at the top. Queen conversations share these settings. The Skills and MCP pages in the workspace sidebar have their own configuration. If prompted, update Queen on the computer shown.
+
+- **Skills**. Select **Add skill**. Enter a Git repository URL or an absolute folder path on Queen’s computer, or upload a ZIP from this desktop (up to 20 MB). Select **Read**, review the source, scripts and any replacements, then choose which skills to install. Disabling a skill keeps its files. Deleting it removes the installed copy on Queen’s computer.
+- **MCP**. Select **New server** and choose **Local command** or **Remote URL**, or use **Paste JSON** to import multiple servers. The command, arguments and working directory apply on Queen’s computer. A connection test runs that command or contacts the URL, so use trusted sources only. Enter credentials in environment variables or request headers. Leave a saved value blank to keep it. Re-enter credentials when changing the server host, port or protocol, or the command, arguments or working directory. Queen does not yet support browser sign-in from this page. After saving, you can inspect tools, change their visibility, or disable or remove a server.
+
+Queen reloads changes automatically after the current turn. You can also ask Queen to add or remove a skill or server in a conversation. Check the approval card there and enter secrets only in its dedicated fields.
+
 ### Connect a private chat
 
 Configure Queen’s model first. On a paired Formicand desktop, open **Settings → Queen → Channels** between **Connection** and **Version**. Check the computer name or address at the top. You can also open **通道** (Channels) from Queen’s menu bar or tray window on the computer running Queen. Both windows manage the same connections.
 
 If Channels asks you to update Queen, update Queen on the computer shown at the top. Updating Formicand locally leaves Queen on another computer unchanged.
 
-Expand a platform, enter the application details and choose **Start binding**. For Weixin Bot, choose **Start binding** and scan the QR code. Click **Copy** and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Only your own original messages enter this private conversation. Enable [group chats](#use-queen-in-a-group) individually.
+Expand a platform, enter the application details and choose **Start binding**. Weixin Bot requires no application details. Choose **Start binding** and scan the QR code on this page. Click **Copy** and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Only your own original messages enter this private conversation. Enable [group chats](#use-queen-in-a-group) individually.
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
-- **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter the code from your phone on the page where you started binding or in the terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
+- **Weixin Bot** (`weixin`). The paired desktop displays the QR code even when Queen runs on another computer. If no confirmation arrives, choose **Refresh** and try again if the status is still **Not linked**. Scan with your own Weixin account with ClawBot access. Enter the code from your phone on the page where you started binding or in the terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
 - **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. QQ allows four replies per direct message within 60 minutes. Queen reserves the final minute and sends further reports as proactive messages, subject to platform and recipient permissions.
 - **Telegram** (`telegram`). Create a dedicated bot with @BotFather and enter the Bot Token. Turn off its webhook and other polling clients so Queen can use long polling. Open a private chat, press Start and send the code.
 - **Discord** (`discord`). Create a bot in the Developer Portal, enter its Bot Token and invite it to a shared server. Allow direct messages and send the code in a one-to-one DM with the bot. Queen works without the privileged Message Content intent.
@@ -510,7 +519,7 @@ Without a model assignment, Maestro uses the first model of the first enabled pr
 
 Maestro starts with all skills and enabled MCP services. The built-in subagents start with the `domain-modeling`, `codebase-design` and `computer-use` skills and no MCP services. In the workspace, only Maestro can operate the browser and desktop.
 
-Ask Maestro or Queen to add or remove skills and MCP services. Check the source and action in the approval card, and enter secrets in the dedicated fields. After changing skills, MCP, memory, web search settings (including keys) or the project's AGENTS.md, send `/reload` on its own in an existing workspace conversation. The changes take effect on the next turn.
+Manage [Queen’s skills and MCP servers](#manage-queens-skills-and-mcp-servers) separately. In a workspace, ask Maestro to add or remove skills and MCP services. Check the source and action in the approval card, and enter secrets in the dedicated fields. After changing skills, MCP, memory, web search settings (including keys) or the project's AGENTS.md, send `/reload` on its own in an existing workspace conversation. The changes take effect on the next turn.
 
 </details>
 

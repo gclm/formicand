@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 
 /** Public synthetic source through the actual MCP protocol, for Web/native conversation acceptance. */
-export async function exaMcpFixture({ fetchPage } = {}) {
+export async function exaMcpFixture({ fetchPage, tools = [] } = {}) {
   const calls = [];
   const server = createServer(async (req, res) => {
     let raw = "";
@@ -23,7 +23,7 @@ export async function exaMcpFixture({ fetchPage } = {}) {
         capabilities: { tools: {} },
         serverInfo: { name: "source-fixture", version: "1" }
       };
-    else if (body.method === "tools/list") result = { tools: [] };
+    else if (body.method === "tools/list") result = { tools };
     else {
       calls.push(body.params);
       result = {

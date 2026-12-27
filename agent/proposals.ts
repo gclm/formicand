@@ -1,10 +1,7 @@
 import { EventEmitter } from "node:events";
-import { existsSync } from "node:fs";
-import { cp, lstat, mkdir, readdir, realpath, rename, rm } from "node:fs/promises";
-import { basename, isAbsolute, join, relative } from "node:path";
-import { containsFilePath } from "../src/kit/file-path.js";
+import { readdir, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import {
-  mcpFileText,
   parseMcpServer,
   readMcpFile,
   sameMcpServerName,
@@ -12,24 +9,14 @@ import {
 } from "../src/kit/mcp/mcp-config.js";
 import { mcpSecretLabels, mcpSecretValues } from "../src/kit/mcp/mcp-secrets.js";
 import { MAIN_CONVERSATION } from "./conversation.js";
-import { replaceFile } from "../src/kit/replace-file.js";
+import { QueenMcp } from "./mcp-settings.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
-import { discoverSkills } from "../src/kit/skills/skill-catalog.js";
-import { MCP_SECRETS_KEY, mcpFile, parseMcpSecrets, skillsDirectory } from "./brain/installed.js";
-import { brainPaths } from "./brain/launch.js";
+import { QueenSkills, folderSkills, type ProposedSkill } from "./skill-settings.js";
+import { mcpFile, skillsDirectory } from "./brain/installed.js";
+
 import type { SecretStore } from "./secrets.js";
 
-export interface ProposedSkill {
-  name: string;
-  description: string;
-  /** Its files, relative to its folder; long lists are cut short and counted in `moreFiles`. */
-  files: string[];
-  moreFiles: number;
-  /** Files in its `scripts/` folder, which the brain may run. */
-  scripts: string[];
-  /** A skill of this name is installed and would be replaced. */
-  replaces: boolean;
-}
+export type { ProposedSkill } from "./skill-settings.js";
 
 export type ProposalBody =
   | { kind: "install_skill"; folder: string; skills: ProposedSkill[]; staged: string }
@@ -49,46 +36,14 @@ export interface ProposalAnswer {
   message: string;
 }
 
-const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const PENDING_LIMIT = 10;
+const LISTED_SKILLS = 40;
 const TTL_MS = 60 * 60_000;
-const FOLDER_FILES = 2_000;
-const FOLDER_BYTES = 50 * 1024 * 1024;
-const LISTED_FILES = 40;
 
 function field(body: Record<string, unknown>, name: string): string {
   const value = body[name];
   if (typeof value !== "string" || !value.trim()) throw new RequestInputError(`缺少 ${name}`);
   return value.trim();
-}
-
-/**
- * Every file under a folder, relative to it, without `.git`; refused past the
- * size limits or at any symbolic link, whose target could change after the
- * owner looked, or lead an installed skill into the data home.
- */
-async function folderFiles(root: string): Promise<string[]> {
-  const files: string[] = [];
-  let bytes = 0;
-  const walk = async (directory: string) => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (entry.name === ".git") continue;
-      const path = join(directory, entry.name);
-      if (entry.isSymbolicLink())
-        throw new RequestInputError(`技能文件夹里不能有符号链接：${relative(root, path)}`);
-      if (entry.isDirectory()) await walk(path);
-      else {
-        files.push(relative(root, path));
-        bytes += (await lstat(path)).size;
-        if (files.length > FOLDER_FILES || bytes > FOLDER_BYTES)
-          throw new RequestInputError(
-            `文件夹太大（最多 ${String(FOLDER_FILES)} 个文件、${String(FOLDER_BYTES / 1024 / 1024)} MB）`
-          );
-      }
-    }
-  };
-  await walk(root);
-  return files.sort();
 }
 
 /**
@@ -107,13 +62,17 @@ export class Proposals extends EventEmitter<{
   private applying = Promise.resolve();
   private next = 1;
   private readonly staging: string;
+  readonly skills: QueenSkills;
+  readonly mcp: QueenMcp;
 
   constructor(
     private readonly home: string,
-    private readonly store: SecretStore
+    store: SecretStore
   ) {
     super();
     this.setMaxListeners(0);
+    this.skills = new QueenSkills(home);
+    this.mcp = new QueenMcp(home, store);
     this.staging = join(home, "staging");
   }
 
@@ -151,7 +110,7 @@ export class Proposals extends EventEmitter<{
   private close(proposal: Proposal, approved: boolean) {
     this.pending.delete(proposal.id);
     if (proposal.kind === "install_skill")
-      void rm(proposal.staged, { recursive: true, force: true }).catch((error: unknown) => {
+      void rm(dirname(proposal.staged), { recursive: true, force: true }).catch((error: unknown) => {
         console.error(`[proposals] 清理暂存失败：${error instanceof Error ? error.message : String(error)}`);
       });
     this.emit("closed", { id: proposal.id, approved, conversationId: proposal.conversationId });
@@ -175,7 +134,7 @@ export class Proposals extends EventEmitter<{
     conversationId: string
   ): Promise<ProposalBody> {
     const kind = body.kind;
-    if (kind === "install_skill") return this.stageSkills(id, field(body, "folder"), conversationId);
+    if (kind === "install_skill") return this.skills.stageSkills(id, field(body, "folder"), conversationId);
     if (kind === "remove_skill") {
       const name = field(body, "name");
       const skill = (await folderSkills(skillsDirectory(this.home))).find((found) => found.name === name);
@@ -184,7 +143,7 @@ export class Proposals extends EventEmitter<{
     }
     if (kind === "add_mcp_server") {
       const name = field(body, "name");
-      // Whether it is switched on is the owner's to decide by removing it, not the entry's.
+      // The owner can toggle saved entries separately in settings.
       const { enabled: _enabled, ...entry } = (body.config ?? {}) as Record<string, unknown>;
       const parsed = parseMcpServer(name, entry);
       if ("error" in parsed) throw new RequestInputError(`MCP 配置不对：${parsed.error}`);
@@ -208,51 +167,6 @@ export class Proposals extends EventEmitter<{
     throw new RequestInputError(
       "kind 只能是 install_skill、remove_skill、add_mcp_server 或 remove_mcp_server"
     );
-  }
-
-  private async stageSkills(id: string, folder: string, conversationId: string): Promise<ProposalBody> {
-    if (!isAbsolute(folder)) throw new RequestInputError("folder 须为绝对路径");
-    const outsideHome = (path: string, home: string) =>
-      !containsFilePath(home, path) || containsFilePath(brainPaths(home, conversationId).work, path);
-    const refused = () => new RequestInputError("只能从大脑的工作目录或主人自己的文件夹安装技能");
-    if (!outsideHome(folder, this.home)) throw refused();
-    // Where the folder really is, links in its path followed, decides as well.
-    const real = await realpath(folder).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT")
-        throw new RequestInputError(`文件夹不存在：${folder}`);
-      throw error;
-    });
-    if (!outsideHome(real, await realpath(this.home))) throw refused();
-    if (!(await lstat(real)).isDirectory()) throw new RequestInputError(`不是文件夹：${folder}`);
-    await folderFiles(real);
-    const staged = join(this.staging, id, basename(real) || "skills");
-    await mkdir(join(this.staging, id), { recursive: true, mode: 0o700 });
-    try {
-      await cp(real, staged, { recursive: true, filter: (source) => basename(source) !== ".git" });
-      // The copy is checked again: the folder may have changed while it was copied.
-      await folderFiles(staged);
-      const found = await folderSkills(staged);
-      if (found.length === 0) throw new RequestInputError("这里没有找到技能（需要包含 SKILL.md 的文件夹）");
-      const invalid = found.find((skill) => !SKILL_NAME.test(skill.name));
-      if (invalid) throw new RequestInputError(`技能名称不能用作文件夹名：${invalid.name}`);
-      const skills = await Promise.all(
-        found.map(async (skill) => {
-          const files = await folderFiles(skill.directory);
-          return {
-            name: skill.name,
-            description: skill.description,
-            files: files.slice(0, LISTED_FILES),
-            moreFiles: Math.max(0, files.length - LISTED_FILES),
-            scripts: files.filter((file) => file.split(/[\\/]/)[0] === "scripts"),
-            replaces: existsSync(join(skillsDirectory(this.home), skill.name))
-          };
-        })
-      );
-      return { kind: "install_skill", folder, skills, staged };
-    } catch (error) {
-      await rm(join(this.staging, id), { recursive: true, force: true });
-      throw error;
-    }
   }
 
   /**
@@ -285,13 +199,7 @@ export class Proposals extends EventEmitter<{
     this.pending.delete(id);
     let message: string;
     try {
-      const applied = this.applying.then(() => this.apply(proposal, secrets));
-      // Each caller receives its own failure. Later answers can still be applied.
-      this.applying = applied.then(
-        () => undefined,
-        () => undefined
-      );
-      message = await applied;
+      message = await this.change(() => this.apply(proposal, secrets));
     } catch (error) {
       this.pending.set(id, proposal);
       throw error;
@@ -300,82 +208,47 @@ export class Proposals extends EventEmitter<{
     return { proposal, approved, changed: true, message };
   }
 
+  /** Paired settings and approved proposals must not overwrite each other's read-modify-write operations. */
+  change<T>(run: () => Promise<T>) {
+    const applied = this.applying.then(run);
+    this.applying = applied.then(
+      () => undefined,
+      () => undefined
+    );
+    return applied;
+  }
+
   private async apply(proposal: Proposal, secrets: unknown): Promise<string> {
     const head = `I approved proposal #${proposal.id} (${describe(proposal)}).`;
     if (proposal.kind === "install_skill") {
       if (secrets !== undefined) throw new RequestInputError("安装技能不用填密钥");
-      const root = skillsDirectory(this.home);
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      for (const skill of await folderSkills(proposal.staged)) {
-        // Copied beside the old one first, so a failed copy leaves the installed skill as it was.
-        const into = join(root, skill.name);
-        const fresh = `${into}.${proposal.id}.tmp`;
-        await rm(fresh, { recursive: true, force: true });
-        await cp(skill.directory, fresh, { recursive: true });
-        await rm(into, { recursive: true, force: true });
-        await rename(fresh, into);
-      }
+      await this.skills.install(
+        proposal.staged,
+        proposal.skills.map((skill) => skill.name)
+      );
       return `${head} It is installed and your skill list has been reloaded; load a skill with load_skill before following it.`;
     }
     if (proposal.kind === "remove_skill") {
       if (secrets !== undefined) throw new RequestInputError("移除技能不用填密钥");
-      const skill = (await folderSkills(skillsDirectory(this.home))).find(
-        (found) => found.name === proposal.name
-      );
-      if (skill) await rm(skill.directory, { recursive: true, force: true });
+      await this.skills.remove(proposal.name);
       return `${head} It is removed and your skill list has been reloaded.`;
     }
     if (proposal.kind === "add_mcp_server") {
       const typed = mcpSecretValues(proposal.secrets, secrets);
       if ("error" in typed) throw new RequestInputError(typed.error);
-      await this.saveSecrets(proposal.name, typed.values);
-      await this.saveServers(
-        (servers) => [...servers, { name: proposal.name, config: proposal.config }],
-        proposal.name
-      );
+      await this.mcp.approve(proposal.name, proposal.config, typed.values);
       return `${head} It is saved and connects whenever you start, from now on. Its tools are found with tool_search; if it fails to connect, tell me what the error says.`;
     }
     if (secrets !== undefined) throw new RequestInputError("移除 MCP 服务不用填密钥");
-    await this.saveServers((servers) => servers, proposal.name);
-    await this.saveSecrets(proposal.name, {});
+    await this.mcp.remove(proposal.name);
     return `${head} It is removed and no longer connects.`;
   }
-
-  /** Rewrite the MCP file without the named server, then with whatever `change` adds; invalid entries stay as written. */
-  private async saveServers(
-    change: (servers: Array<{ name: string; config: unknown }>) => Array<{ name: string; config: unknown }>,
-    name: string
-  ) {
-    const kept = (await readMcpFile(mcpFile(this.home)))
-      .filter((server) => !sameMcpServerName(server.name, name))
-      .map((server) => ({ name: server.name, config: server.config ?? server.raw }));
-    await mkdir(this.home, { recursive: true, mode: 0o700 });
-    await replaceFile(mcpFile(this.home), mcpFileText(change(kept)), { mode: 0o600 });
-  }
-
-  /** Keep a server's secrets, replacing what it had; none removes its entry. */
-  private async saveSecrets(name: string, values: Record<string, string>) {
-    const all = parseMcpSecrets(await this.store.get(MCP_SECRETS_KEY));
-    for (const server of Object.keys(all)) if (sameMcpServerName(server, name)) delete all[server];
-    if (Object.keys(values).length > 0) all[name] = values;
-    if (Object.keys(all).length > 0) await this.store.set(MCP_SECRETS_KEY, JSON.stringify(all));
-    else await this.store.delete(MCP_SECRETS_KEY);
-  }
-}
-
-/**
- * The skills under a folder that are folders of their own: discovery also
- * reads a loose `.md` file as a skill, whose folder is its parent's, which
- * would install or remove the wrong folder.
- */
-async function folderSkills(root: string) {
-  return (await discoverSkills([root])).filter((skill) => basename(skill.path) === "SKILL.md");
 }
 
 /** The proposal in a few words, for the brain. */
 function describe(proposal: Proposal): string {
   if (proposal.kind === "install_skill") {
-    const names = proposal.skills.slice(0, LISTED_FILES).map((skill) => skill.name);
+    const names = proposal.skills.slice(0, LISTED_SKILLS).map((skill) => skill.name);
     const other = proposal.skills.length - names.length;
     return `install the skill${proposal.skills.length > 1 ? "s" : ""} ${names.join(", ")}${other ? " and " + String(other) + " more" : ""}`;
   }

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -8,6 +9,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Devices } from "../../dist/agent/devices.js";
 import { LinkServer } from "../../dist/agent/link-server.js";
 import { PairingCodes } from "../../dist/agent/pairing.js";
+import { linkRequest } from "../../dist/src/kit/link/http.js";
+import { dialLink } from "../../dist/src/kit/link/link.js";
 import { AgentClient } from "../../dist/src/kit/link/client.js";
 import { rawPublicKey } from "../../dist/src/kit/link/noise.js";
 
@@ -25,6 +28,31 @@ export async function waitFor(check, what, most = 400) {
 export function keyPair() {
   const { privateKey } = generateKeyPairSync("x25519");
   return { privateKey, raw: rawPublicKey(privateKey) };
+}
+
+// Join using the local fixture only once. All settings traffic then takes the actual paired link.
+export async function pairedSettings(t, queen, secrets = [], kind) {
+  const device = keyPair();
+  const { agent, port } = await queen.post("/devices", {
+    name: "Desktop",
+    kind,
+    publicKey: device.raw.toString("base64url")
+  });
+  const { link, welcome } = await dialLink({
+    host: "127.0.0.1",
+    port,
+    agentKey: Buffer.from(agent.publicKey, "base64url"),
+    deviceKey: device.privateKey,
+    hello: { name: "Desktop", kind }
+  });
+  t.after(() => link.close());
+  assert.equal(welcome.state, "ready");
+  return async (path, method = "GET", body, expected = 200) => {
+    const { status, text } = await linkRequest(link, { method, path, body });
+    for (const secret of secrets) assert.ok(secret && !text.includes(secret), "no credential in a reply");
+    assert.equal(status, expected, method + " " + path);
+    return JSON.parse(text);
+  };
 }
 
 /** The real service, in its own process. */

@@ -21,7 +21,7 @@ metadata:
 | 先试改再交付、看差异、找 Direct 草稿、按文件查需求、读懂五阶段进度、独立审查、合入、暂停或撤回开发                                                                                      | [项目工作流与需求交付](references/workflow.md)                  |
 | API 供应商排查、默认模型、搜索与全选模型、最近用过、推理强度、辅助模型、自定义 Agent、确认卡换模型、Claude、Codex 和 Antigravity 子助手                                                 | [模型与 Agent](references/models-and-agents.md)                 |
 | 项目信任、安装 ZIP 技能、技能找不到、MCP 登录或工具不可用、记忆、联网搜索、以文搜图、以图搜图、`/reload`                                                                                | [技能、MCP 与记忆](references/skills-mcp-memory.md)             |
-| 接入 Queen、跨设备配对、远端模型列表、多对话、私聊通道、群聊、GitHub 通知、推送与派活、后台工作、答复与产出版本、归档与附件、设备管理、`queen` 命令、升级或断线                         | [Queen](references/queen.md)                                    |
+| 接入 Queen、跨设备配对、远端模型列表、Queen 的技能和 MCP、多对话、私聊通道、群聊、GitHub 通知、推送与派活、后台工作、答复与产出版本、归档与附件、设备管理、`queen` 命令、升级或断线     | [Queen](references/queen.md)                                    |
 | 让 Queen 往某台电脑派活、看派出去的活、调整名额、在侧栏切换并操作另一台电脑                                                                                                             | [派活与操作其他电脑](references/other-computers.md)             |
 | 在没有桌面的服务器上安装 Formicand、`formicand` 命令、服务器接入 Queen                                                                                                                  | [服务器版](references/server-edition.md)                        |
 | 用已登录的网页、浏览器侧栏对话、读取长网页、核对引用、展开进度、扩展一直在等待、隔离浏览器、窗口权限与操作范围                                                                          | [浏览器与窗口](references/computer-and-browser.md)              |

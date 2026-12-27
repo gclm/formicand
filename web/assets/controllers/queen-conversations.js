@@ -115,7 +115,7 @@ export function createQueenConversations({ sidebar, topbar, client, onSelect, pa
     const state = item.pending
       ? `<span class="pa-topic-mark" role="img" aria-label="${ui("需要处理")}"></span>`
       : item.busy
-        ? `<formicand-spinner class="pa-activity ui-spinner" data-state="running" role="img" aria-label="${ui("运行中")}"></formicand-spinner>`
+        ? `<formicand-spinner class="pa-activity conversation-activity" data-state="running" role="img" aria-label="${ui("运行中")}"></formicand-spinner>`
         : "";
     const action = (key, title, glyph, disabled = false) =>
       `<button type="button" class="pa-topic-action" data-pa-topic-action="${key}" aria-label="${esc(title)}" title="${esc(title)}"${disabled ? " disabled" : ""}>${icon(glyph)}</button>`;

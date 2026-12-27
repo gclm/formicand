@@ -91,10 +91,14 @@ export function createPersonalAgentClient({
     // A settings form may outlive the pairing it was opened for. The host checks this same key.
     if (target && fingerprint && target !== fingerprint)
       throw new PersonalAgentError("Queen 已切换，请重新打开设置", { status: 409 });
+    const archive = body instanceof Blob;
     const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(path), {
       method,
-      headers: headers(body === undefined ? {} : { "content-type": "application/json" }, target),
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: headers(
+        body === undefined ? {} : { "content-type": archive ? "application/zip" : "application/json" },
+        target
+      ),
+      body: archive || body === undefined ? body : JSON.stringify(body),
       signal
     });
     if (!response.ok) await refused(response);

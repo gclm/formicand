@@ -614,7 +614,7 @@
 .mcp-field > .settings-link {
   justify-self: start;
 }
-.mcp-dialog :is(#mcp-command, #mcp-args, #mcp-json) {
+.mcp-dialog :is([data-mcp-command], [data-mcp-args], [data-mcp-json]) {
   font-family: var(--ui-mono);
 }
 .mcp-pairs {
@@ -942,10 +942,10 @@
 .mcp-environment:has([data-mcp-pairs]:empty) {
   margin-block: -6px;
 }
-.mcp-dialog .mcp-field:has(#mcp-cwd) small {
+.mcp-dialog .mcp-field:has([data-mcp-cwd]) small {
   font-size: 11px;
 }
-.mcp-dialog .mcp-field textarea:not(#mcp-json) {
+.mcp-dialog .mcp-field textarea:not([data-mcp-json]) {
   min-height: 44px;
   height: 52px;
 }

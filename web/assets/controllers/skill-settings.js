@@ -60,6 +60,7 @@ export function createSkillSettings({
   api,
   identity = () => "",
   projects = () => [],
+  queen = false,
   onSection,
   showToast = () => {}
 }) {
@@ -76,6 +77,7 @@ export function createSkillSettings({
     data: { skills: [] }
   };
   let requestSeq = 0;
+  let disposed = false;
   let backend = identity();
 
   const confirm = createConfirm();
@@ -83,14 +85,13 @@ export function createSkillSettings({
   const post = (path, json) => api(path, { method: "POST", json });
 
   panel.innerHTML = ui`<div class="skill-head">
-      <h1 class="settings-page-title">技能</h1>
-      ${scopeSwitchMarkup("skill", "global", "全局")}
+      ${queen ? ui`<h2>技能</h2>` : ui`<h1 class="settings-page-title">技能</h1>${scopeSwitchMarkup("skill", "global", "全局")}`}
       <span class="settings-group-spacer"></span>
       <button class="app-button is-primary skill-add" type="button" data-skill-add>${icon("plus")}<span data-skill-add-label>添加技能</span></button>
     </div>
     <div class="skill-body">
       <div class="skill-list-pane">
-        ${projectBarMarkup("skill", trustMarkup("skill"))}
+        ${queen ? "" : projectBarMarkup("skill", trustMarkup("skill"))}
         ${searchField("搜索技能", "data-skill-search")}
         <div class="skill-filters" role="radiogroup" aria-label="来源" data-skill-filters></div>
         <ul class="skill-list" data-skill-list aria-label="技能列表"></ul>
@@ -117,6 +118,7 @@ export function createSkillSettings({
   }
 
   async function load({ switching = false } = {}) {
+    if (disposed) return;
     follow();
     const seq = ++requestSeq;
     if (view.scope === "project" && !view.projectId) {
@@ -159,7 +161,7 @@ export function createSkillSettings({
     const query = view.query.trim().toLowerCase();
     return view.data.skills.filter(
       (skill) =>
-        skill.removed === view.showRemoved &&
+        (queen || skill.removed === view.showRemoved) &&
         (view.filter === "all" || skill.source === view.filter) &&
         (!query ||
           skill.name.toLowerCase().includes(query) ||
@@ -171,6 +173,10 @@ export function createSkillSettings({
   /* ---------------------------------------------------------------- render */
 
   function renderFilters() {
+    if (queen) {
+      $("[data-skill-filters]").hidden = true;
+      return;
+    }
     $("[data-skill-filters]").innerHTML = FILTERS[view.scope]
       .map(
         ([value, label]) =>
@@ -206,7 +212,7 @@ export function createSkillSettings({
             ) => `<li><button type="button" class="skill-row" data-skill-select="${esc(skill.directory)}" aria-current="${skill.directory === view.selected}">
               ${skillMark(skill)}
               <span class="skill-row-text"><span class="skill-row-name">${esc(skill.name)}</span><span class="sr-only">${esc(skillDescription(skill))}</span></span>
-              <span class="skill-tag${skill.shadowedBy ? " is-warn" : ""}">${esc(ui(SOURCE_LABEL[skill.source]))}</span>
+              <span class="skill-tag${skill.shadowedBy ? " is-warn" : ""}">${esc(queen ? (skill.enabled ? ui("已启用") : ui("已停用")) : ui(SOURCE_LABEL[skill.source]))}</span>
             </button></li>`
           )
           .join("")
@@ -233,8 +239,9 @@ export function createSkillSettings({
       `<ul class="skill-scripts">${names.map((name) => `<li>${icon("file-code")}scripts/${esc(name)}</li>`).join("")}</ul>`;
     detail.innerHTML = ui`<div class="skill-detail-head">
         ${skillMark(skill, " is-large")}
-        <span class="skill-detail-title"><h2>${esc(skill.name)}</h2><span class="skill-tag">${icon("layers")}${esc(ui(SOURCE_LABEL[skill.source]))} · ${esc(ui(SCOPE_LABEL[view.scope]))}</span></span>
+        <span class="skill-detail-title"><h2>${esc(skill.name)}</h2><span class="skill-tag">${queen ? "Queen" : icon("layers") + esc(ui(SOURCE_LABEL[skill.source])) + " · " + esc(ui(SCOPE_LABEL[view.scope]))}</span></span>
         <span class="settings-group-spacer"></span>
+        ${queen ? `<button type="button" class="ui-switch" role="switch" data-skill-action="enabled" data-skill-enabled aria-checked="${skill.enabled}" aria-label="${esc(ui("启用"))}"></button>` : ""}
         ${skill.deletable ? detailAction("delete", "trash", ui("删除"), true) : ""}
       </div>
       <section class="skill-purpose"><h3>用途</h3><p class="skill-description">${esc(skillDescription(skill))}</p></section>
@@ -253,22 +260,23 @@ export function createSkillSettings({
           }</section>`
           : ""
       }
-      <div class="skill-index-action"><button class="app-button ${skill.removed ? "is-secondary" : "is-danger"}" type="button" data-skill-action="${skill.removed ? "restore" : "remove"}">${skill.removed ? ui("恢复到索引") : ui("从索引移除")}</button></div>`;
+      ${queen ? "" : `<div class="skill-index-action"><button class="app-button ${skill.removed ? "is-secondary" : "is-danger"}" type="button" data-skill-action="${skill.removed ? "restore" : "remove"}">${skill.removed ? ui("恢复到索引") : ui("从索引移除")}</button></div>`}`;
   }
 
   function renderScope() {
     const body = $(".skill-body");
     body.inert = view.loading;
     body.setAttribute("aria-busy", String(view.loading));
-    directory.paintScope();
+    if (!queen) directory.paintScope();
     $("[data-skill-add-label]").textContent = view.scope === "project" ? ui("添加到此项目") : ui("添加技能");
     $("[data-skill-add]").disabled =
       view.loading || (view.scope === "project" && view.data.project?.trust !== "trusted");
   }
 
   function render() {
+    if (disposed) return;
     renderScope();
-    directory.paintProject(view.data.project);
+    if (!queen) directory.paintProject(view.data.project);
     renderFilters();
     renderList();
     renderDetail();
@@ -281,6 +289,21 @@ export function createSkillSettings({
     const skill = view.data.skills.find((entry) => entry.directory === view.selected);
     if (!skill) return;
     if (action === "copy") return copyFromButton(button, skill.path);
+    if (action === "enabled") {
+      button.disabled = true;
+      try {
+        await post("/api/skills/enabled", {
+          name: skill.name,
+          enabled: !skill.enabled,
+          revision: skill.revision
+        });
+        await load();
+      } catch (error) {
+        showToast(error?.message || ui("操作未完成"));
+        button.disabled = false;
+      }
+      return;
+    }
     if (action !== "restore") {
       const removing = action === "remove";
       const agreed = await confirm.ask({
@@ -289,12 +312,22 @@ export function createSkillSettings({
           ? ui("助手将无法再使用该技能，文件保持不动。可在「已从索引移除」里恢复。")
           : ui`将删除文件夹 ${skill.directory} 及其中所有文件，无法撤销。`,
         okLabel: removing ? ui("从索引移除") : ui("删除"),
-        subject: { mark: "apps", icon: "file-text", name: skill.name, note: ui(SCOPE_LABEL[view.scope]) }
+        subject: {
+          mark: "apps",
+          icon: "file-text",
+          name: skill.name,
+          note: queen ? "Queen" : ui(SCOPE_LABEL[view.scope])
+        }
       });
       if (!agreed) return;
     }
     try {
-      await post(`/api/skills/${action}`, { target: target(), directory: skill.directory });
+      await post(
+        `/api/skills/${action}`,
+        queen
+          ? { name: skill.name, revision: skill.revision }
+          : { target: target(), directory: skill.directory }
+      );
       showToast(
         action === "remove" ? ui("已从索引移除") : action === "restore" ? ui("已恢复到索引") : ui("已删除")
       );
@@ -306,31 +339,32 @@ export function createSkillSettings({
 
   /* ---------------------------------------------------------------- add dialog */
 
+  const prefix = queen ? "queen-" : "";
   const addPanel = document.createElement("div");
   addPanel.className = "modal-backdrop app-dialog-backdrop";
   addPanel.hidden = true;
-  addPanel.innerHTML = ui`<section class="modal-card app-dialog skill-add-dialog" role="dialog" aria-modal="true" aria-labelledby="skill-add-title">
+  addPanel.innerHTML = ui`<section class="modal-card app-dialog skill-add-dialog" role="dialog" aria-modal="true" aria-labelledby="${prefix}skill-add-title">
       <div class="mcp-dialog-head"><span class="dialog-mark">${icon("apps")}</span>
-        <div class="skill-add-title"><h2 id="skill-add-title" data-skill-add-title>添加技能</h2><p class="skill-add-note" data-skill-add-note></p></div>
+        <div class="skill-add-title"><h2 id="${prefix}skill-add-title" data-skill-add-title>添加技能</h2><p class="skill-add-note" data-skill-add-note></p></div>
         <button class="settings-icon-button" type="button" data-skill-add-close aria-label="关闭">${icon("close")}</button>
       </div>
       <div class="settings-segmented mcp-kinds" role="radiogroup" aria-label="来源" data-skill-kind>
         <button type="button" role="radio" data-skill-kind-value="git" aria-checked="true">${icon("git-branch")}Git 地址</button>
-        <button type="button" role="radio" data-skill-kind-value="folder" aria-checked="false">${icon("folder")}本地文件夹</button>
+        <button type="button" role="radio" data-skill-kind-value="folder" aria-checked="false">${icon("folder")}${queen ? ui("Queen 上的文件夹") : ui("本地文件夹")}</button>
         <button type="button" role="radio" data-skill-kind-value="archive" aria-checked="false">${icon("archive")}压缩包</button>
       </div>
       <form class="skill-add-source" data-skill-add-form>
         <div class="skill-add-field" data-skill-kind-panel="git">
-          <label for="skill-git">仓库地址</label><small>支持子目录，如 …/tree/main/skills</small>
-          <div class="skill-add-input"><input id="skill-git" data-skill-git placeholder="https://github.com/owner/skills" autocomplete="off" spellcheck="false"></div>
+          <label for="${prefix}skill-git">仓库地址</label><small>支持子目录，如 …/tree/main/skills</small>
+          <div class="skill-add-input"><input id="${prefix}skill-git" data-skill-git placeholder="https://github.com/owner/skills" autocomplete="off" spellcheck="false"></div>
         </div>
         <div class="skill-add-field" data-skill-kind-panel="folder" hidden>
-          <label for="skill-folder">文件夹路径</label><small>可以是一个技能，或装着多个技能的文件夹</small>
-          <div class="skill-add-input"><input id="skill-folder" data-skill-folder placeholder="/path/to/skills" autocomplete="off" spellcheck="false"><button class="app-button is-secondary" type="button" data-local-only data-skill-choose>选择…</button></div>
+          <label for="${prefix}skill-folder">文件夹路径</label><small>可以是一个技能，或装着多个技能的文件夹</small>
+          <div class="skill-add-input"><input id="${prefix}skill-folder" data-skill-folder placeholder="/path/to/skills" autocomplete="off" spellcheck="false"><button class="app-button is-secondary" type="button" data-local-only data-skill-choose>选择…</button></div>
         </div>
         <div class="skill-add-field" data-skill-kind-panel="archive" hidden>
-          <label for="skill-archive">zip 文件</label><small></small>
-          <div class="skill-add-input"><input id="skill-archive" data-skill-archive type="file" accept=".zip,application/zip"></div>
+          <label for="${prefix}skill-archive">zip 文件</label><small></small>
+          <div class="skill-add-input"><input id="${prefix}skill-archive" data-skill-archive type="file" accept=".zip,application/zip"></div>
         </div>
         <button class="app-button is-secondary" type="submit" data-skill-find>${icon("search")}<span>读取</span></button>
       </form>
@@ -347,11 +381,23 @@ export function createSkillSettings({
         <button class="app-button is-primary" type="button" data-skill-install disabled>安装</button>
       </div>
     </section>`;
+  if (queen) {
+    addPanel.querySelector("[data-skill-choose]").remove();
+    addPanel.querySelector("[data-skill-folder]").placeholder = ui("填写运行 Queen 的电脑上的绝对路径");
+    addPanel.querySelector('[data-skill-kind-panel="archive"] small').textContent =
+      ui("从本机上传，最大 20 MB");
+  }
   document.body.append(addPanel);
-  const addModal = createModal(addPanel, addPanel.querySelector("[data-skill-add-cancel]"));
+  const addModal = createModal(addPanel, addPanel.querySelector("[data-skill-add-cancel]"), {
+    onClose() {
+      previewSeq++;
+      if (queen) addPanel.querySelector("[data-skill-add-form]").reset();
+    }
+  });
   addPanel
     .querySelector("[data-skill-add-close]")
     .addEventListener("click", () => addPanel.querySelector("[data-skill-add-cancel]").click());
+  let previewSeq = 0;
   const add = { kind: "folder", preview: undefined, target: undefined, busy: false };
   const addEl = (selector) => addPanel.querySelector(selector);
 
@@ -408,14 +454,18 @@ export function createSkillSettings({
   }
 
   function openAdd() {
+    previewSeq++;
     add.kind = "git";
     add.preview = undefined;
     add.target = target();
     add.busy = false;
     addEl("[data-skill-add-title]").textContent =
       view.scope === "project" ? ui("添加技能到此项目") : ui("添加技能");
-    addEl("[data-skill-add-note]").textContent =
-      view.scope === "project" ? ui("安装到此项目的 .formicand/skills/") : ui("安装到 Formicand 的技能目录");
+    addEl("[data-skill-add-note]").textContent = queen
+      ? ui("安装到运行 Queen 的电脑，所有对话共用")
+      : view.scope === "project"
+        ? ui("安装到此项目的 .formicand/skills/")
+        : ui("安装到 Formicand 的技能目录");
     for (const input of addPanel.querySelectorAll("input")) input.value = "";
     addError("");
     renderAdd();
@@ -424,15 +474,17 @@ export function createSkillSettings({
   }
 
   async function findSkills() {
+    const seq = ++previewSeq;
     addError("");
     add.preview = undefined;
     add.busy = true;
     renderAdd();
     try {
+      let preview;
       if (add.kind === "archive") {
         const file = addEl("[data-skill-archive]").files?.[0];
         if (!file) throw new Error(ui("请选择一个 zip 文件"));
-        add.preview = await api(`/api/skills/preview-archive?${scopeQuery(add.target)}`, {
+        preview = await api(`/api/skills/preview-archive?${scopeQuery(add.target)}`, {
           method: "POST",
           headers: { "content-type": "application/zip" },
           body: file
@@ -442,19 +494,23 @@ export function createSkillSettings({
           add.kind === "folder" ? "[data-skill-folder]" : "[data-skill-git]"
         ).value.trim();
         if (!location) throw new Error(add.kind === "folder" ? ui("请填写文件夹路径") : ui("请填写仓库地址"));
-        add.preview = await post("/api/skills/preview", { target: add.target, kind: add.kind, location });
+        preview = await post("/api/skills/preview", { target: add.target, kind: add.kind, location });
       }
+      if (seq === previewSeq) add.preview = preview;
     } catch (error) {
-      addError(error?.message || ui("没有找到技能"));
+      if (seq === previewSeq) addError(error?.message || ui("没有找到技能"));
     } finally {
-      add.busy = false;
-      renderAdd();
+      if (seq === previewSeq) {
+        add.busy = false;
+        renderAdd();
+      }
     }
   }
 
   async function install() {
     const names = chosen();
     if (!add.preview || !names.length) return;
+    const seq = previewSeq;
     const replace = add.preview.skills.some((skill) => skill.exists && names.includes(skill.name));
     add.busy = true;
     syncInstall();
@@ -465,20 +521,24 @@ export function createSkillSettings({
         names,
         replace
       });
-      addModal.close();
+      if (seq === previewSeq) addModal.close();
       showToast(ui`已安装 ${result.installed.length} 个技能`);
       await load();
     } catch (error) {
-      addError(error?.message || ui("安装未完成"));
+      if (seq === previewSeq) addError(error?.message || ui("安装未完成"));
     } finally {
-      add.busy = false;
-      syncInstall();
+      if (seq === previewSeq) {
+        add.busy = false;
+        syncInstall();
+      }
     }
   }
 
   addEl("[data-skill-kind]").addEventListener("click", (event) => {
     const button = event.target.closest("[data-skill-kind-value]");
     if (!button) return;
+    previewSeq++;
+    add.busy = false;
     add.kind = button.dataset.skillKindValue;
     add.preview = undefined;
     addError("");
@@ -488,7 +548,13 @@ export function createSkillSettings({
     event.preventDefault();
     void findSkills();
   });
-  addEl("[data-skill-choose]").addEventListener("click", async () => {
+  addEl("[data-skill-add-form]").addEventListener("input", () => {
+    previewSeq++;
+    add.preview = undefined;
+    add.busy = false;
+    renderAdd();
+  });
+  addEl("[data-skill-choose]")?.addEventListener("click", async () => {
     try {
       const directory = await window.formicandDesktop.chooseProject();
       if (directory) addEl("[data-skill-folder]").value = directory;
@@ -549,7 +615,17 @@ export function createSkillSettings({
   });
   $("[data-skill-add]").addEventListener("click", openAdd);
 
-  onSection("skills", () => void load());
+  onSection?.("skills", () => void load());
 
-  return { refresh: load };
+  return {
+    refresh: load,
+    dispose() {
+      disposed = true;
+      requestSeq++;
+      previewSeq++;
+      confirm.close();
+      addModal.close({ restoreFocus: false });
+      addPanel.remove();
+    }
+  };
 }
