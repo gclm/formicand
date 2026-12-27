@@ -1,4 +1,5 @@
-import { runtimeLogIndex } from "../conversation.js";
+import { reviewForMessage } from "../../../src/kit/prototype/review.js";
+import { runtimeLogIndex, isMachineTurn } from "../conversation.js";
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { designArguments } from "./arguments.js";
 import { prototypeReceipt, publishedPrototypes } from "./messages.js";
@@ -14,6 +15,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     lastOffered = new Map();
   let taskId,
     runId,
+    request,
     highWater = -1,
     knownArtifacts,
     snapshot;
@@ -43,8 +45,15 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     writing.clear();
     calls.clear();
     cards.clear();
-    taskId = runId = snapshot = knownArtifacts = undefined;
+    taskId = runId = snapshot = knownArtifacts = request = undefined;
     highWater = -1;
+  }
+  function rememberRequest(message, position) {
+    if (!message || isMachineTurn(message)) return;
+    const review = reviewForMessage(message);
+    if (review === undefined) return;
+    request = { position, review };
+    return true;
   }
   function start(record, event, startIndex) {
     const card = {
@@ -52,6 +61,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       startIndex,
       taskId,
       runId,
+      review: request?.review,
       callId: event.id,
       index: event.contentIndex,
       status: "drawing",
@@ -60,10 +70,11 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     };
     card.read = designArguments((kind, value, index) => {
       if (kind === "action") {
-        if (value === "create" || value === "revise") card.action = value;
+        if ((value === "create" && !card.review) || value === "revise") card.action = value;
         else return;
       } else if (kind === "title") {
-        if (typeof value === "string" && value.trim() && value.length <= 64) card.title = value.trim();
+        if (!card.review && typeof value === "string" && value.trim() && value.length <= 64)
+          card.title = value.trim();
       } else if (kind === "artifactPath") {
         card.base = prototypeReference(value);
       } else {
@@ -71,6 +82,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
         card.ops.push({ kind, value, index });
         if (
           kind !== "board" ||
+          (card.review && !card.review.boards.has(value.id)) ||
           typeof value.name !== "string" ||
           !value.name.trim() ||
           value.name.length > 100
@@ -97,6 +109,8 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     if (position <= highWater) return;
     highWater = position;
     const event = record.payload;
+    if (event?.type === "message_start" || event?.type === "message_end")
+      rememberRequest(event.message, position);
     const update = event?.assistantMessageEvent;
     if (update?.type === "toolcall_start" && update.toolName === "design_prototype" && update.id) {
       start(record, update, position);
@@ -207,6 +221,8 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       resolve(detail.artifacts);
       cancel(task.status === "failed" ? "failed" : "stopped");
       runId = task.activeRunId;
+      const lastUser = detail.messages?.findLast((m) => m.role === "user" && !m.pending && !isMachineTurn(m));
+      request = { position: -1, review: reviewForMessage(lastUser) };
       highWater = -1;
     }
     if (detail !== snapshot && runId) {
@@ -223,6 +239,17 @@ export function createDesignStreams({ progress, finish, open, begin }) {
         if (entry.runId !== runId || runtimeLogIndex(entry) <= highWater) break;
         if (!calls.size && ["message_end", "turn_end", "agent_end"].includes(entry.payload?.type)) break;
         from--;
+      }
+      // A reload may resume an edit after several tool results. Recover the
+      // last user request without replaying any of those completed calls.
+      if (!calls.size && detail.runtime?.active) {
+        for (let i = from - 1; i >= 0; i--) {
+          const entry = records[i];
+          if (entry.agentId && entry.agentId !== "main") continue;
+          const position = runtimeLogIndex(entry);
+          if (entry.runId !== runId || position <= highWater || position <= request.position) break;
+          if (rememberRequest(entry.payload?.message, position)) break;
+        }
       }
       if (calls.size || detail.runtime?.active) for (; from < records.length; from++) receive(records[from]);
       offerPublished(detail, records);
@@ -245,6 +272,13 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     receive,
     cancel,
     find: (key) => cards.get(key),
+    // The reader can select a published card before any tool arguments
+    // arrive. Hold it for this request only, including follow-up repairs.
+    pinVersion() {
+      if (!snapshot?.runtime?.active && !calls.size) return;
+      const current = request;
+      return () => request === current;
+    },
     revision(path) {
       for (const card of calls.values())
         if (card.action === "revise" && card.base?.path === path) return card;
@@ -256,9 +290,9 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     inRound(records) {
       if (!cards.size) return [];
       const found = [];
-      for (const r of records) {
+      for (const [position, r] of records.entries()) {
         const card = cards.get(r.eventId);
-        if (card && card.taskId === taskId) found.push(card);
+        if (card && card.taskId === taskId) found.push({ ...card, position });
       }
       // A run left in the background can still deliver a verified artifact.
       return found.filter(

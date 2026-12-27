@@ -164,6 +164,7 @@ export function createPrototypePreview({
           draft,
           revision: session.revision,
           ref,
+          markRevision: reader.markRevision,
           taskId,
           backend,
           camera,

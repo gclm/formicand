@@ -97,6 +97,7 @@ export function mountSpace(root, options) {
   const menu = root.querySelector(".prototype-menu");
   const world = root.querySelector(".prototype-world");
   let followUpdate = false;
+  let pin = options.intent?.pin;
   let versions = options.versions,
     comments,
     opened,
@@ -140,6 +141,7 @@ export function mountSpace(root, options) {
   function canFollow() {
     return (
       !signal.aborted &&
+      !pin?.() &&
       !drawing.interacted &&
       !comments.isHistory &&
       !comments.editing &&
@@ -205,6 +207,7 @@ export function mountSpace(root, options) {
   }
   function designMode(active) {
     root.toggleAttribute("data-designing", active);
+    if (ref.version) options.markRevision(ref.path, active ? live.card : undefined);
     for (const id of ["comment", "play", "restart"]) button(id).disabled = !ref.version;
     button("pan").disabled = !ref.version;
     version.hidden = active && !ref.version;
@@ -225,6 +228,7 @@ export function mountSpace(root, options) {
   }
   function progress(card) {
     if (!card || card.status !== "drawing" || ignored === card) return;
+    if (card.review && card.review.id !== ref.id) return;
     if (ref.version && (card.base?.path !== ref.path || versions[0]?.path !== ref.path)) return;
     if (!live) {
       if (ref.version && !canFollow()) {
@@ -434,6 +438,14 @@ export function mountSpace(root, options) {
     if (versions[0]?.path !== next[0]?.path)
       followUpdate = versions[0]?.path === ref.path && next[0]?.version > ref.version;
     versions = next;
+    // A delivered card requests that exact version, even if the same
+    // attachment is currently being used as a draft's background.
+    if (intent?.pin) {
+      pin = intent.pin;
+      pauseDesign();
+    } else if (intent?.live) {
+      pin = ignored = undefined;
+    }
     if (intent?.review || (intent && comments.isHistory)) {
       closeMenu();
       if (intent.review) pauseDesign();

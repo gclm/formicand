@@ -140,6 +140,7 @@ export function liveScene(scene, drawing, layout, card) {
     const previous = slots[index];
     const id = value.id;
     const original = specs.get(id);
+    if (card.review && (!original || !card.review.boards.has(id))) return;
     const x = value.x ?? original?.x ?? boards.reduce((v, b) => Math.max(v, b.x + b.width + 104), 0);
     const spec = { ...value, x, y: value.y ?? original?.y ?? 0, layers: [] };
     if (!Check(boardSchema, spec) || !spec.name.trim() || paintError(spec)) return;
@@ -171,6 +172,7 @@ export function liveScene(scene, drawing, layout, card) {
   function revise(kind, value) {
     const id = kind === "remove" ? value : value?.id;
     if (typeof id !== "string") return;
+    if (card.review && !card.review.boards.has(specs.has(id) ? id : owner.get(id))) return;
     if (kind === "changes" && !Check(designParameters.properties.changes.items, value)) return;
     if (specs.has(id)) {
       if (kind === "remove") removeBoard(id);

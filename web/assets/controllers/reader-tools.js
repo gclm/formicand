@@ -57,8 +57,12 @@ export function createReaderTools({
     tabsObserver,
     full = false;
   const search = createReaderSearch();
-  let marked;
+  let marked, revision;
   function markActive(tab) {
+    // A revision shares the attachment tab with its base. Mark only the
+    // card whose contents are on screen, even when the chat is repainted.
+    if (revision && tab?.kind === "attachment" && tab.path === revision.base.path)
+      tab = { kind: "draft", id: "draft:" + revision.key, path: revision.key };
     if (!tab && !marked) return;
     if (
       tab?.id === marked?.id &&
@@ -298,6 +302,7 @@ export function createReaderTools({
   const findBar = ({ searchable }) => (searchable ? searchBar() : "");
 
   function leave(changing = false) {
+    revision = undefined;
     tabsObserver?.disconnect();
     tabsObserver = undefined;
     linkObserver?.disconnect();
@@ -390,6 +395,10 @@ export function createReaderTools({
   });
   return {
     layoutMode,
+    markRevision(path, card) {
+      revision = card;
+      markActive({ kind: "attachment", id: "attachment:" + path, path });
+    },
     isExpanded: () => full,
     togglePrototype(tab) {
       full = !full;

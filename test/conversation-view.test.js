@@ -123,6 +123,53 @@ test("a published prototype survives compaction without a final message and stay
   assert.equal(document.querySelector(".prototype-card"), null);
 });
 
+test("a streamed version and a fast repair keep their positions when the answer arrives", () => {
+  const taskId = "design-order";
+  const files = [2, 3].map((version) => ({
+    taskId,
+    producerAgentId: "main",
+    artifactId: "file-" + version,
+    sha256: "match-" + version,
+    relativePath: `prototypes/0123456789abcdef0123/v${version}-2/Home.prototype.json`
+  }));
+  const reply = { role: "assistant", timestamp: 2, content: "新版已完成", stopReason: "stop" };
+  let streamed = [];
+  const { document, state, render } = fixture(taskId, "", {
+    designs: { sync() {}, inRound: () => streamed }
+  });
+  const order = () =>
+    [...document.querySelectorAll(".prototype-card")].map((node) => node.dataset.messageArtifact);
+  const paths = files.map((f) => f.relativePath);
+  state.detail.artifacts = files;
+  state.detail.runtimeEvents = [
+    { type: "message_start", message: user },
+    ...files.map((f) => ({
+      type: "tool_execution_end",
+      toolName: "design_prototype",
+      toolCallId: f.artifactId,
+      result: { details: { ...f, artifactPath: f.relativePath } }
+    }))
+  ];
+  streamed = [{ key: "slow", status: "published", path: paths[0] }];
+  render();
+  const first = document.querySelector(".prototype-card");
+  assert.deepEqual(order(), paths);
+  state.detail.runtimeEvents.push({ type: "message_end", message: reply });
+  state.detail.runtime.active = false;
+  state.detail.task.status = "completed";
+  render([user, reply]);
+  assert.deepEqual(order(), paths);
+  assert.equal(document.querySelector(".prototype-card"), first);
+  streamed = [
+    { key: "interrupted", status: "stopped", position: 0, taskId, action: "revise" },
+    { key: "fast", status: "published", path: paths[1] }
+  ];
+  state.detail.artifacts = files.slice();
+  render([user, reply]);
+  assert.deepEqual(order(), [undefined, ...paths]);
+  assert.match(document.querySelector(".prototype-card").textContent, /已停止/);
+});
+
 test("a pasted path followed by a labelled link keeps the single prototype card", () => {
   const taskId = "design-links";
   const { document, state, render } = fixture(taskId);

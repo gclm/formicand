@@ -21,6 +21,7 @@ import {
   validateElementCount,
   validateStructure
 } from "../kit/prototype/scene.js";
+import type { ReviewScope } from "../kit/prototype/review.js";
 import type { Preview } from "./prototype-snapshot.js";
 import { withFileLock } from "../storage/file-lock.js";
 import { listTaskArtifacts, publishTaskArtifact, resolveTaskArtifact } from "./artifact-store.js";
@@ -70,6 +71,47 @@ async function readScene(task: Task, relativePath: string) {
 
 type InputBoard = NonNullable<DesignRequest["boards"]>[number];
 type InputDocument = Omit<PrototypeDocument, "boards"> & { boards: InputBoard[] };
+
+// The caller derives the boundary from the user's message, never from tool
+// arguments. Keep valid parts of mixed batches, including visual-check fixes.
+function scopeRevision(doc: PrototypeDocument, request: DesignRequest, review: ReviewScope) {
+  if (review.id !== doc.id)
+    throw new Error(
+      "These comments belong to a different prototype. Inspect the referenced prototype and revise its latest version."
+    );
+  const owners = new Map<string, string>();
+  for (const board of doc.boards) {
+    owners.set(board.id, board.id);
+    for (const layer of board.layers) owners.set(layer.id, board.id);
+  }
+  const skipped = new Set<string>();
+  const keep = (id: string) => {
+    const board = owners.get(id);
+    if (board && review.boards.has(board)) return true;
+    // A follow-up repair may address a layer on a skipped replacement.
+    skipped.add(board ?? id);
+    return false;
+  };
+  request.remove = request.remove?.filter(keep);
+  request.boards = request.boards?.filter((board) => {
+    if (!review.boards.has(board.id) || owners.get(board.id) !== board.id) {
+      skipped.add(board.id);
+      return false;
+    }
+    // revise applies patches after whole-board replacements.
+    for (const layer of board.layers) owners.set(layer.id, board.id);
+    return true;
+  });
+  request.changes = request.changes?.filter((change) => keep(change.id));
+  if (request.title && request.title !== doc.title) skipped.add("prototype title");
+  delete request.title;
+  if (!request.changes?.length && !request.boards?.length && !request.remove?.length)
+    throw new Error(
+      `This review only covers boards ${[...review.boards].join(", ")}. Inspect their IDs and revise only those boards.`
+    );
+  if (skipped.size)
+    return `Skipped unmarked boards or missing IDs: ${[...skipped].slice(0, 10).join(", ")}. Do not retry those edits.`;
+}
 
 function revise(doc: PrototypeDocument, request: DesignRequest) {
   if (!request.boards && !request.changes && !request.remove?.length && !request.title)
@@ -242,7 +284,11 @@ async function delivered(
   return { ...receipt, ...(await previewPrototype(workspaceRoot, scene, output, undefined, affected)) };
 }
 
-export async function designPrototype(task: Task, request: unknown, output?: Preview) {
+export async function designPrototype(
+  task: Task,
+  request: unknown,
+  output?: Preview & { review?: ReviewScope }
+) {
   if (!Check(designParameters, request)) {
     const error = Errors(designParameters, request)[0];
     let item = request,
@@ -273,6 +319,8 @@ export async function designPrototype(task: Task, request: unknown, output?: Pre
     return { prototypes: entries.map(({ path, ...ref }) => ({ ...ref, artifactPath: path })) };
   }
   if (args.action === "create") {
+    if (output?.review)
+      throw new Error("For this comment batch use revise on the referenced prototype, not create.");
     if (!args.title?.trim() || !args.boards) throw new Error("create requires a title and boards.");
     return delivered(
       task.workspaceRoot,
@@ -313,8 +361,11 @@ export async function designPrototype(task: Task, request: unknown, output?: Pre
       const newer = (await versions(task)).find((v) => v.id === doc.id && v.version > doc.version);
       if (newer)
         throw new Error(`A newer version exists. Inspect the latest version before revising: ${newer.path}`);
+      const notice = output?.review && scopeRevision(doc, args, output.review);
       const { draft, affected, changedIcons } = revise(doc, args);
-      return publish(task, draft, affected, changedIcons);
+      const published = await publish(task, draft, affected, changedIcons);
+      if (notice) return { ...published, receipt: { ...published.receipt, reviewNotice: notice } };
+      return published;
     }
   );
   return delivered(task.workspaceRoot, result, output);

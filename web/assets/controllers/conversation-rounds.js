@@ -1,8 +1,7 @@
 import {
   readReview,
   reviewBubble,
-  designCard,
-  prototypeCard,
+  designCards,
   prototypeReply,
   publishedPrototypes
 } from "../prototype/messages.js";
@@ -251,31 +250,15 @@ export function createConversationRounds({
       !state.subagent && cachedContext.hasPrototypes
         ? publishedPrototypes(round.events, task.taskId, cachedContext.artifacts)
         : undefined;
-    const streamed =
-      !state.subagent && designs
-        ? designs
-            .inRound(round.events)
-            .map((card) => designCard(card, deliveries))
-            .join("")
-        : "";
+    const cards = state.subagent ? "" : designCards(designs?.inRound(round.events), deliveries);
     // Keep the same keyed article (and its card) as the final text arrives.
-    const designKey = streamed ? ` data-view-key="${esc(cacheKey)}:design"` : "";
-    const options = { active, historyOpen, deliveries, streamed, designKey };
+    const designKey = cards ? ` data-view-key="${esc(cacheKey)}:design"` : "";
+    const options = { active, historyOpen, deliveries, cards, designKey };
     let markup = singleExchange
       ? renderSingleRound(frame, round, roundIndex, options)
       : renderCombinedRound(frame, round, cacheKey, options);
-    if (options.streamed)
-      markup += `<article class="chat-message main"${designKey}><div class="message-copy">${options.streamed}</div></article>`;
-    // A successful publish can outlive the final answer (e.g. interrupted
-    // during compaction). Keep its card in the originating round.
-    if (deliveries?.size) {
-      const cards = [...deliveries.values()]
-        .filter((link) => !markup.includes(`data-message-artifact="${esc(link.artifactPath)}"`))
-        .map(prototypeCard)
-        .join("");
-      if (cards)
-        markup += `<article class="chat-message main" data-view-key="${esc(cacheKey)}:prototypes"><div class="message-copy"><div class="markdown-body">${cards}</div></div></article>`;
-    }
+    if (options.cards)
+      markup += `<article class="chat-message main"${designKey}><div class="message-copy">${options.cards}</div></article>`;
     const partFingerprint = fingerprint(markup);
     if (cacheable)
       nextHistoryMarkup.set(cacheKey, {
@@ -376,12 +359,12 @@ export function createConversationRounds({
   }
 
   function renderFinalBubble(task, message, options, round, receipt = "") {
-    const { active, deliveries, streamed, designKey } = options;
+    const { active, deliveries, cards, designKey } = options;
     const text = visibleText(message.content);
     if (!text.trim()) return "";
     const body = deliveries?.size ? prototypeReply(markdown, text, deliveries) : markdown(text);
-    options.streamed = "";
-    return `<article class="chat-message main"${designKey} data-history-message="${esc(`assistant:${message.id || message.timestamp}`)}" data-answer-kind="final"${message.id ? ` data-message-id="${esc(message.id)}"` : ""}><div class="message-copy">${mainAuthor(message.timestamp)}${task.browserSession ? pageLinks(browserReads(round)) : ""}<div class="markdown-body">${body}</div>${browserQuotes(message.browserSources)}${receipt}${streamed}${active ? "" : replyActions(message, round)}</div></article>`;
+    options.cards = "";
+    return `<article class="chat-message main"${designKey} data-history-message="${esc(`assistant:${message.id || message.timestamp}`)}" data-answer-kind="final"${message.id ? ` data-message-id="${esc(message.id)}"` : ""}><div class="message-copy">${mainAuthor(message.timestamp)}${task.browserSession ? pageLinks(browserReads(round)) : ""}<div class="markdown-body">${body}</div>${browserQuotes(message.browserSources)}${receipt}${cards}${active ? "" : replyActions(message, round)}</div></article>`;
   }
 
   /** One request and its reply: standard L0 -> L1 -> L2 -> L3 rendering. */

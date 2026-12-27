@@ -35,6 +35,73 @@ const box = (id, type = "rect", props = {}) => ({ id, type, x: 10, y: 12, width:
 const board = (id, layers = []) => ({ id, name: id, width: 350, height: 260, layers });
 const create = (...boards) => ({ action: "create", title: "订单 详情", boards });
 
+test("a comment batch changes only its boards, including later self-checks, without restricting chat", async (t) => {
+  const { task, run, inspect, revise } = await fixture(t);
+  const home = board("home", [box("hero")]);
+  const other = board("other", [box("untouched"), box("removeMe")]);
+  const first = await run(create(home, other, board("third")));
+  const original = await inspect(first);
+  const review = { id: first.id, boards: new Set(["home"]) };
+  const edit = (ref, args) =>
+    designPrototype(task, { action: "revise", artifactPath: ref.artifactPath, ...args }, { review });
+  const second = await edit(first, {
+    boards: [
+      { ...home, fill: "#112233", layers: [...home.layers, box("newHome")] },
+      { ...other, fill: "#456789", layers: [...other.layers, box("newOther")] },
+      board("new")
+    ],
+    changes: [
+      { id: "hero", width: 125 },
+      { id: "newHome", width: 92 },
+      { id: "untouched", height: 75 }
+    ],
+    remove: ["removeMe", "third"]
+  });
+  const next = await inspect(second);
+  assert.deepEqual(next.boards.slice(1), original.boards.slice(1));
+  assert.equal(next.boards[0].fill, "#112233");
+  assert.equal(next.boards[0].layers[0].width, 125);
+  assert.equal(next.boards[0].layers[1].width, 92);
+  assert.match(second.reviewNotice, /other/);
+  const third = await edit(second, {
+    changes: [
+      { id: "hero", width: 110 },
+      { id: "untouched", height: 66 },
+      { id: "newOther", width: 92 }
+    ]
+  });
+  const repaired = await inspect(third);
+  assert.equal(repaired.boards[0].layers[0].width, 110);
+  assert.deepEqual(repaired.boards.slice(1), original.boards.slice(1));
+  assert.match(third.reviewNotice, /newOther/);
+  await assert.rejects(revise(third, { changes: [{ id: "newOther", width: 90 }] }), /Unknown id: newOther/);
+  const homeOnly = /only covers boards home\b/;
+  await assert.rejects(edit(third, { remove: ["other"] }), homeOnly);
+  await assert.rejects(edit(third, { changes: [{ id: "untouched", width: 35 }] }), homeOnly);
+  await assert.rejects(edit(third, { boards: [board("new")] }), homeOnly);
+  await assert.rejects(designPrototype(task, create(home), { review }), /revise/);
+  assert.equal((await run({ action: "list" })).prototypes.length, 3);
+  const chat = await revise(third, { changes: [{ id: "untouched", height: 89 }] });
+  assert.equal((await inspect(chat)).boards[1].layers[0].height, 89);
+  const batch = await designPrototype(
+    task,
+    {
+      action: "revise",
+      artifactPath: chat.artifactPath,
+      changes: [
+        { id: "hero", width: 80 },
+        { id: "untouched", height: 55 }
+      ]
+    },
+    { review: { id: first.id, boards: new Set(["home", "other"]) } }
+  );
+  const final = await inspect(batch);
+  assert.equal(final.boards[0].layers[0].width, 80);
+  assert.equal(final.boards[1].layers[0].height, 55);
+  assert.deepEqual(final.boards[2], original.boards[2]);
+  await assert.rejects(edit(await run(create(home)), { remove: ["hero"] }), /prototype/i);
+});
+
 test("OpenPencil hit testing, negative world offsets and clipped selections use board-local coordinates", async (t) => {
   const { run } = await fixture(t);
   const input = create(

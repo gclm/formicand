@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { designArguments } from "../web/assets/prototype/arguments.js";
 import { createDesignStreams } from "../web/assets/prototype/streams.js";
 import { viewRuntimeEvent } from "../dist/src/runtime/conversation-history.js";
-import { publishedPrototypes } from "../web/assets/prototype/messages.js";
+import { publishedPrototypes, reviewPrompt } from "../web/assets/prototype/messages.js";
 import { readPrototype } from "../dist/src/kit/prototype/scene.js";
 
 test("a partial tool argument delivers a layer on its closing brace, including escaped text", () => {
@@ -132,6 +132,53 @@ test("returning to a running design resumes its progress without stopping it", (
   assert.equal(streams.find(start.eventId).status, "drawing");
   assert.equal(streams.find(start.eventId).ops.length, 1);
   assert.deepEqual(history, []);
+});
+test("a resumed repair keeps the latest delivered comment batch until a new chat request", () => {
+  const streams = createDesignStreams({ progress() {}, finish() {} });
+  const note = {
+    boardId: "home",
+    board: "首页",
+    target: "标题",
+    text: "换成蓝色",
+    bounds: { x: 1, y: 2, width: 15, height: 7 }
+  };
+  const message = reviewPrompt({ path, version: 1 }, [note]);
+  const request = record(0, {
+    type: "message_end",
+    message: { role: "custom", customType: "formicand-user-message", details: { message } }
+  });
+  const previous = record(1, { type: "turn_end" });
+  const revision = (index, id) => [
+    update(index, { type: "toolcall_start", id, toolName: "design_prototype" }),
+    update(index + 1, {
+      type: "toolcall_delta",
+      delta: JSON.stringify({
+        action: "revise",
+        artifactPath: path,
+        boards: [{ id: "other", name: "其他", width: 100, height: 70, layers: [] }]
+      })
+    })
+  ];
+  const [first, body] = revision(2, "fix");
+  streams.sync({ task, runtime: { active: true }, runtimeEvents: [request, previous, first, body] });
+  const pin = streams.pinVersion();
+  const card = streams.find(first.eventId);
+  assert.deepEqual([...card.review.boards], ["home"]);
+  assert.equal(card.current, undefined);
+  streams.receive(record(4, { type: "message_end", message: { role: "assistant", stopReason: "toolUse" } }));
+  assert.equal(pin(), true);
+  streams.receive(
+    record(5, {
+      type: "message_end",
+      message: { role: "user", content: [{ type: "text", text: "把其他页面也改成蓝色" }] }
+    })
+  );
+  assert.equal(pin(), false);
+  const [chat, next] = revision(6, "chat");
+  streams.receive(chat);
+  streams.receive(next);
+  assert.equal(streams.find(chat.eventId).current.name, "其他");
+  assert.deepEqual([...card.review.boards], ["home"]);
 });
 test("a new design opens once with its first board, never again on return or for a revision", () => {
   const begun = [];

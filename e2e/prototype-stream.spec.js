@@ -862,6 +862,146 @@ test("未闭合和无效图层不显示，发布失败移除草稿", async ({ pa
   }
 });
 
+test("评论只改标注的画板，回看旧卡不跟稿，下一句聊天可以改另一画板", async ({ page }) => {
+  const release = Promise.withResolvers();
+  const requested = Promise.withResolvers(),
+    draw = Promise.withResolvers();
+  const board = (id, text) => ({
+    id,
+    name: id,
+    width: 320,
+    height: 200,
+    layers: [{ id: id + "Title", type: "text", x: 35, y: 60, width: 240, height: 48, fontSize: 20, text }]
+  });
+  let first,
+    second,
+    step = 0;
+  const provider = await startLocalProvider({
+    model: "browser-fixture",
+    async handle(body, requests) {
+      const has = (name) => body.tools?.some((t) => t.function.name === name);
+      if (has("formicand_connection_check"))
+        return {
+          name: "formicand_connection_check",
+          arguments: { status: "connected", color: "none", code: "none" }
+        };
+      if (!has("design_prototype")) return { name: "load_skill", arguments: { name: "prototype-design" } };
+      const callId = "edit_" + requests.length;
+      const call = (args) => ({ name: "design_prototype", arguments: args, callId });
+      const last = () =>
+        JSON.parse(withoutMainState(body.messages.findLast((m) => m.role === "tool").content));
+      switch (step++) {
+        case 0:
+          return call({
+            action: "create",
+            title: "陶器",
+            boards: [board("home", "陶器首页"), board("info", "器物介绍")]
+          });
+        case 1:
+          first = last();
+          return { text: "初稿完成" };
+        case 2: {
+          requested.resolve();
+          await draw.promise;
+          const json = JSON.stringify({
+            action: "revise",
+            artifactPath: first.artifactPath,
+            boards: [board("info", "改错的页面")],
+            changes: [
+              { id: "infoTitle", text: "越界修改" },
+              { id: "homeTitle", text: "青花瓷" }
+            ]
+          });
+          return { chunks: pauseAfter(json, callId, json.length - 1, release.promise) };
+        }
+        case 3:
+          second = last();
+          return { text: "批注改稿完成" };
+        case 4:
+          return call({
+            action: "revise",
+            artifactPath: second.artifactPath,
+            changes: [{ id: "infoTitle", text: "青花器物介绍" }]
+          });
+        default:
+          return { text: "聊天改稿完成" };
+      }
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const cards = page.locator("#conversation .prototype-card");
+  const version = page.locator(".prototype-version");
+  const layer = (id) => page.locator(`.prototype-world [data-layer="${id}Title"]`);
+  const final = page.locator('#conversation [data-answer-kind="final"]').last();
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计陶器首页和介绍页");
+    await expect(final).toContainText("初稿完成", { timeout: 24000 });
+    await page.locator('.prototype-dock [data-studio="comment"]').click();
+    const box = await layer("home").boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.locator(".prototype-editor textarea").fill("换成青花瓷");
+    await page.locator('[data-note="save"]').click();
+    await page.locator('[data-studio="pending"]').click();
+    await page.locator('[data-note="send"]').click();
+    await requested.promise;
+    await expect(page.locator("#conversation .prototype-review")).toBeVisible();
+    await cards.first().click();
+    draw.resolve();
+    await expect(cards.last()).toContainText("正在修改");
+    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(page.locator(".prototype-space")).not.toHaveAttribute("data-designing", "");
+    await cards.last().click();
+    await expect(layer("home")).toHaveText("青花瓷");
+    await expect(layer("info")).toHaveText("器物介绍");
+    const current = cards.locator(".prototype-current:visible");
+    await expect(current).toHaveCount(1);
+    await expect(cards.last().locator(".prototype-current")).toBeVisible();
+    await cards.first().click();
+    await expect(layer("home")).toHaveText("陶器首页");
+    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(current).toHaveCount(1);
+    await cards.last().click();
+    await expect(layer("home")).toHaveText("青花瓷");
+    await expect(cards.last().locator(".prototype-current")).toBeVisible();
+    await page.reload();
+    await expect(cards.last()).toContainText("正在修改");
+    await cards.last().click();
+    await expect(layer("home")).toHaveText("青花瓷");
+    await expect(layer("info")).toHaveText("器物介绍");
+    await page.locator(".prototype-head [data-close-drawer]").click();
+    await cards.first().click();
+    await expect(layer("home")).toHaveText("陶器首页");
+    release.resolve();
+    await expect(final).toContainText("批注改稿完成");
+    await expect(page.locator('[data-studio="latest"]')).toContainText("V2");
+    await expect(version).toContainText("V1");
+    await expect(layer("home")).toHaveText("陶器首页");
+    await cards.nth(1).click();
+    await expect(version).toContainText("V2");
+    await expect(layer("home")).toHaveText("青花瓷");
+    await expect(layer("info")).toHaveText("器物介绍");
+    await send(page, "再把介绍页标题也改为青花器物介绍");
+    await expect(final).toContainText("聊天改稿完成");
+    await expect(version).toContainText("V3");
+    await expect(cards.last().locator(".prototype-current")).toBeVisible();
+    await expect(current).toHaveCount(1);
+    await expect(layer("info")).toHaveText("青花器物介绍");
+    await page.reload();
+    for (const i of [2, 0, 1]) {
+      await cards.nth(i).click();
+      await expect(version).toContainText("V" + (i + 1));
+      await expect(layer("home")).toHaveText(i === 0 ? "陶器首页" : "青花瓷");
+      await expect(layer("info")).toHaveText(i === 2 ? "青花器物介绍" : "器物介绍");
+    }
+  } finally {
+    draw.resolve();
+    release.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
 test("风格查询与截图不会生成卡片，自检和会话重载沿用已发布的原型", async ({ page }) => {
   test.setTimeout(70000);
   const release = Promise.withResolvers();

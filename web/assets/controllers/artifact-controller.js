@@ -230,7 +230,7 @@ export function createArtifactController({
       });
     },
     open(card) {
-      if (card.action === "revise" && card.base) openArtifact(card.base.path);
+      if (card.action === "revise" && card.base) openArtifact(card.base.path, { live: true });
       else {
         prototypeIntent = { path: card.key };
         showTab("draft:" + card.key);
@@ -250,13 +250,13 @@ export function createArtifactController({
   let prototypeIntent;
 
   /** `inApp` (a ⌘/Ctrl click) hands the file to the system's default application where the desktop can. */
-  function openArtifact(path, { inApp = false, line, review } = {}) {
+  function openArtifact(path, { inApp = false, line, review, published, live } = {}) {
     if (!path) return;
     const artifact = state.detail?.artifacts?.find((entry) => entry.relativePath === path);
     if (!artifact) return;
     if (inApp && openWith.openDefault(state.selected, { source: "artifact", path })) return;
     drawerLine = line ? { path, line } : null;
-    prototypeIntent = { path, review };
+    prototypeIntent = { path, review, live, pin: published ? designs.pinVersion() : undefined };
     showTab(`attachment:${path}`);
   }
 
