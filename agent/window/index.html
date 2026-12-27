@@ -10,10 +10,10 @@
     <link rel="stylesheet" href="tokens.css" />
     <link rel="stylesheet" href="scrollbars.css" />
     <link rel="stylesheet" href="theme-sweep.css" />
+    <link rel="stylesheet" href="channels/logos.css" />
     <link rel="stylesheet" href="window.css" />
     <script src="controls.js" defer></script>
     <script src="presets.js" defer></script>
-    <script src="github.js" defer></script>
     <script src="window.js" defer></script>
   </head>
   <body>
@@ -175,10 +175,13 @@
 
     <main id="channels" class="page" role="tabpanel" aria-labelledby="tab-channels" hidden>
       <form id="channel-form" class="form" autocomplete="off">
-        <label class="field"
-          ><span class="label">通道</span
-          ><select id="channel-platform"></select
-        ></label>
+        <label class="field">
+          <span class="label">通道</span>
+          <span class="provider">
+            <span class="logo" aria-hidden="true"><span id="channel-logo" data-channel-logo=""></span></span>
+            <select id="channel-platform"></select>
+          </span>
+        </label>
         <section class="card channel-info">
           <div class="label-row">
             <h2 id="channel-name"></h2>

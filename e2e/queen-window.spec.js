@@ -1,6 +1,7 @@
 import { test, expect } from "./renderer-test.js";
 import { join } from "node:path";
 import { renderedFonts } from "./font-helper.js";
+import { expectChannelLogo } from "./channel-logo-helper.js";
 
 test("Queen shows the request fingerprint and names the exact device before removal", async ({ page }) => {
   await page.setViewportSize({ width: 365, height: 625 });
@@ -198,9 +199,11 @@ test("Queen channels keep credentials local and show binding, uncertain delivery
   await page.getByRole("tab", { name: "通道" }).click();
   const picker = page.locator("#channel-platform");
   await expect(picker.locator("option")).toHaveCount(6);
+  await expectChannelLogo(page.locator("#channels"), id);
   for (const app of adapters) {
     await picker.selectOption(app.id);
     await expect(page.locator("#channel-name")).toHaveText(app.name);
+    await expectChannelLogo(page.locator("#channels"), app.id);
     const inputs = page.locator("#channel-fields input");
     await expect(inputs).toHaveCount(app.fields.length);
     for (const [i, field] of app.fields.entries()) {
@@ -395,6 +398,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   await page.getByRole("tab", { name: "通道" }).click();
   const platform = page.locator("#channel-platform");
   await platform.selectOption("github");
+  await expectChannelLogo(page.locator("#channels"), "github");
   await expect(page.locator("#channel-fields input")).toHaveCount(0);
   await page.getByRole("button", { name: "登录 GitHub" }).click();
   await expect(page.getByText("ABCD-EFGH")).toBeVisible();

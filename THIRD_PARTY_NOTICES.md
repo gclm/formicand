@@ -33,6 +33,12 @@ For PDFs without embedded Chinese fonts, both readers use Formicand Sans SC Regu
 
 Provider logos on the Models & roles and Web search settings pages and in the personal Agent's model settings (including its pairing window) come from the linked `@lobehub/icons-static-svg` 1.103.0 distribution of lobe-icons under the **MIT** license (copyright LobeHub). Only the root `width`, `height` and `style` attributes were removed; the artwork is unchanged. Each logo is its vendor's trademark, used only to identify a service the person configures, and implies no affiliation or endorsement. The AnySearch logo in web search is not in lobe-icons; it is the mark from the anysearch.com site header with its clip path removed and its canvas set to the drawing's own proportions. It is AnySearch's trademark and likewise only identifies that service. The Keenable mark comes from the [console favicon](https://app.keenable.ai/favicon.svg). We removed the fixed width and height and added a title, leaving the artwork unchanged. This trademark identifies the Keenable service.
 
+## Queen 通道标志 / Queen channel logos
+
+桌面设置和 Queen 窗口共用[本地通道标志](web/assets/brand/channels/)。[飞书标志](web/assets/brand/channels/feishu.svg)提取自 [`@douyinfe/semi-icons` 2.106.0](https://registry.npmjs.org/@douyinfe/semi-icons/-/semi-icons-2.106.0.tgz) 的 `IconFeishuLogo`，保留原始路径和 MIT 许可全文。微信、QQ、Telegram、Discord、Slack 和 GitHub 标志来自 [Simple Icons 13.21.0](https://registry.npmjs.org/simple-icons/-/simple-icons-13.21.0.tgz)（CC0-1.0）。各商标归相应权利人所有，仅用于标识用户选择的服务。
+
+The desktop settings and Queen window share the same local marks. The Feishu SVG preserves the paths from `IconFeishuLogo` and includes its MIT license (Copyright © 2021 DouyinFE). The other six marks come from Simple Icons 13.21.0 (CC0-1.0). Trademarks belong to their respective owners and identify the services selected by the user.
+
 ## models.dev 模型资料 / Model catalog
 
 各模型能否思考、可选的推理档位和上下文、输出上限取自 [models.dev](https://models.dev) 的公开数据（[`api.json`](https://models.dev/api.json)，[sst/models.dev](https://github.com/sst/models.dev)），适用 **MIT** 许可，版权所有者为 SST。随应用分发的是按这几项精简后的副本（[src/kit/model/models-dev-snapshot.ts](src/kit/model/models-dev-snapshot.ts)，由 [scripts/update-models-dev.mjs](scripts/update-models-dev.mjs) 生成）；后台每天最多从 models.dev 更新一次，存在数据目录。

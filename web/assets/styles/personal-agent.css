@@ -1,5 +1,6 @@
 /* personal Agent: the sidebar group, its conversation in the main column,
    the pairing dialog and its settings page. */
+@import "../brand/channels/logos.css";
 
 /* ---------------------------------------------------------------- shell */
 
@@ -946,6 +947,136 @@ html[data-theme] .pa-avatar.is-unlinked .pa-link-mark .ui-icon {
 }
 .pa-detail > .settings-group {
   margin: 0;
+}
+.pa-channels {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.pa-channels > li {
+  border-bottom: 1px solid var(--color-line);
+  scroll-margin-block: 12px;
+}
+.pa-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  text-align: left;
+  width: 100%;
+  min-height: 58px;
+  padding: 12px 2px;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: 500 14px/1.5 var(--ui-font);
+  cursor: pointer;
+}
+.pa-channel-name {
+  margin-right: auto;
+  flex-shrink: 0;
+}
+.pa-channel-status {
+  color: var(--color-text-3);
+  font: 400 13px/1.5 var(--ui-font);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.pa-channel-status.is-connected {
+  color: var(--color-ok);
+}
+.pa-channel-row .ui-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--color-text-3);
+}
+.pa-channel-row:hover .ui-icon,
+.pa-channel-row[aria-expanded="true"] .ui-icon {
+  color: var(--color-text);
+}
+.pa-channel-row[aria-expanded="true"] .ui-icon {
+  transform: rotate(180deg);
+}
+.pa-channel-form,
+.pa-channel-form section,
+.pa-channel-form label:not(.settings-checkbox) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.pa-channel-form {
+  color: var(--color-text-2);
+  font: 400 13px/1.6 var(--ui-font);
+  max-width: 680px;
+  padding: 0 2px 20px;
+  overflow-wrap: anywhere;
+}
+.pa-channel-form p {
+  margin: 0;
+}
+.pa-channel-form [role="alert"] {
+  color: var(--color-danger);
+}
+.pa-channel-form .settings-checkbox small {
+  display: block;
+  color: var(--color-text-3);
+}
+.pa-channel-form details[open] > :not(summary) {
+  margin-top: 10px;
+}
+.pa-channel-form summary {
+  cursor: pointer;
+  color: var(--color-text);
+}
+.pa-channel-form label:not(.settings-checkbox) {
+  gap: 5px;
+}
+.pa-channel-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 12px;
+}
+.pa-channel-form :is(input:not([type="checkbox"]), select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 35px;
+  padding: 0 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  font: inherit;
+}
+.pa-channel-form :is(input:not([type="checkbox"]), select):focus-visible {
+  outline: 0;
+  border-color: var(--color-accent);
+}
+.pa-channel-qr {
+  width: min(190px, 100%);
+  height: auto;
+}
+.pa-channel-actions,
+.pa-channel-browser {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.pa-channel-actions:empty {
+  display: none;
+}
+.pa-channel-actions code {
+  user-select: text;
+  color: var(--color-text);
+  font-size: 15px;
+}
+.pa-channel-browser {
+  gap: 4px;
+  color: var(--color-text);
+}
+.pa-channel-browser .ui-icon {
+  width: 14px;
+  height: 14px;
 }
 .pa-model,
 .pa-profile {

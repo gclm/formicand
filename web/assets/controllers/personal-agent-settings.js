@@ -10,6 +10,7 @@ import { createVisiblePoll } from "../ui/visible-poll.js";
 import { agentOffers } from "./personal-agent-client.js";
 import { canUpgrade, updateNote } from "./personal-agent-update.js";
 import { createComputerQuotas } from "./queen-quotas.js";
+import { installChannelSettings } from "./queen-channels.js";
 import { installModelForm, modelGroupMarkup, presetFor } from "./personal-agent-model.js";
 import {
   bindServiceList,
@@ -37,6 +38,7 @@ const SECTIONS = [
   { id: "search", feature: "search", icon: "search", name: "搜索" },
   { id: "devices", feature: "devices", icon: "monitor-smartphone", name: "设备" },
   { id: "connection", icon: "shield-check", name: "连接" },
+  { id: "channels", icon: "plug", name: "通道" },
   { id: "version", icon: "package", name: "版本" },
   { id: "profile", feature: "profile", icon: "palette", name: "个性化" },
   { id: "memory", feature: "memory", icon: "brain", name: "记忆" }
@@ -105,6 +107,8 @@ export function installPersonalAgentSettings({
   let generation = 0;
   let modelReading = 0;
   let section = SECTIONS[0].id;
+  let channels;
+  let visible = false;
   /** What the Agent last said; null where it has not answered yet. */
   let status = null;
   let devices = null;
@@ -163,6 +167,7 @@ export function installPersonalAgentSettings({
     if (id === "memory") return { sub: memory ? ui`${memory.memories.length} 条` : "" };
     if (id === "devices") return { sub: devices ? ui`${devices.devices.length} 台设备` : "" };
     if (id === "search") return { sub: search ? searchSummary(search) : "" };
+    if (id === "channels") return { sub: "" };
     if (id === "model") {
       const saved = model?.model;
       if (!model) return { sub: "" };
@@ -389,6 +394,7 @@ export function installPersonalAgentSettings({
     search: searchMarkup,
     devices: devicesMarkup,
     connection: connectionMarkup,
+    channels: () => "<div data-pa-channels></div>",
     version: versionMarkup
   };
 
@@ -406,6 +412,20 @@ export function installPersonalAgentSettings({
 
   function paint() {
     panel.innerHTML = `${head()}<div class="pa-settings-body"><nav aria-label="${esc(ui("Queen 设置"))}"><ul data-pa-menu>${menuMarkup()}</ul></nav>${connection()}<div class="pa-detail" data-pa-detail>${DETAILS[current().id]()}</div></div>`;
+    showDetail();
+  }
+
+  function showDetail() {
+    channels?.dispose();
+    channels = undefined;
+    if (current().id === "channels" && visible) {
+      channels = installChannelSettings(panel.querySelector("[data-pa-channels]"), {
+        agent: status.agent,
+        client,
+        version,
+        openVersion: () => panel.querySelector('[data-pa-section="version"]')?.click()
+      });
+    }
     if (current().id === "model") modelForm.shown();
     if (current().id === "search") showSearch();
     watchUsage();
@@ -445,9 +465,7 @@ export function installPersonalAgentSettings({
     if (!detail) return;
     detail.innerHTML = DETAILS[current().id]();
     panel.querySelector(".pa-identity").outerHTML = connection();
-    if (current().id === "model") modelForm.shown();
-    if (current().id === "search") showSearch();
-    watchUsage();
+    showDetail();
   }
 
   function paintMemory({ list = true, editor = true } = {}) {
@@ -561,6 +579,8 @@ export function installPersonalAgentSettings({
   }
 
   function showUnpaired() {
+    channels?.dispose();
+    channels = undefined;
     usagePoll.setActive(false);
     quotas.reset();
     usage.clear();
@@ -576,6 +596,8 @@ export function installPersonalAgentSettings({
 
   async function render() {
     const mine = ++generation;
+    channels?.dispose();
+    channels = undefined;
     // A save or a read still on its way belongs to the page drawn before; this one reads anew.
     searchSaving = false;
     searchReading++;
@@ -617,8 +639,11 @@ export function installPersonalAgentSettings({
       showUnpaired();
       return;
     }
-    // The owner may already be editing a freshly loaded model while other pages finish loading.
-    if (current().id === "model" && panel.querySelector("[data-pa-model]")) paintMenu();
+    // Don't replace an active form when an unrelated settings read finishes.
+    if (channels && channels.target === status.agent.fingerprint) {
+      paintMenu();
+      panel.querySelector(".pa-identity").outerHTML = connection();
+    } else if (current().id === "model" && panel.querySelector("[data-pa-model]")) paintMenu();
     else paint();
     const failed = results.find((result) => result.status === "rejected");
     if (failed) showToast(failed.reason.message);
@@ -689,6 +714,7 @@ export function installPersonalAgentSettings({
     if (panel.hidden || !status?.agent) return;
     paintMenu();
     if (current().id === "version") paintDetail();
+    channels?.versionChanged();
   }
 
   /** The devices as they come and go; before the page has read them there is nothing to update. */
@@ -778,6 +804,7 @@ export function installPersonalAgentSettings({
     }
     const page = event.target.closest("[data-pa-section]");
     if (page) {
+      if (page.dataset.paSection === "channels" && channels) return;
       section = page.dataset.paSection;
       if (section === "model") void loadModel({ repaint: true });
       if (section === "search" && search !== undefined) void refreshSearch();
@@ -926,7 +953,16 @@ export function installPersonalAgentSettings({
     }
   });
 
-  host.onSection("personal-agent", () => void render());
+  host.onSection("personal-agent", () => {
+    visible = true;
+    void render();
+    return () => {
+      visible = false;
+      generation++;
+      channels?.dispose();
+      channels = undefined;
+    };
+  });
 
   return {
     open: (id = SECTIONS[0].id) => {

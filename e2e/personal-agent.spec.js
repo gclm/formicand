@@ -1,4 +1,5 @@
 import { fixtureRequest, test, expect } from "./renderer-test.js";
+import { expectChannelLogo } from "./channel-logo-helper.js";
 import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
@@ -1732,7 +1733,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
 });
 
 /** A paired desktop, the actual local service and a local model endpoint. */
-async function queenWorkspace(page, model, run) {
+async function queenWorkspace(page, model, run, { remoteHost, legacyChannels } = {}) {
   const root = await mkdtemp("/tmp/fpa-work-");
   const home = join(root, "home");
   const dashboard = await startConfiguredDashboard();
@@ -1767,11 +1768,21 @@ async function queenWorkspace(page, model, run) {
     await host.pairLocal();
     bridge = await hostServer(host, () => nonce);
     await page.context().grantPermissions(["local-network-access"]);
-    await page.route("**/personal-agent/**", (route) => {
+    await page.route("**/personal-agent/**", async (route) => {
       const url = new URL(route.request().url());
+      if (legacyChannels && url.pathname === "/personal-agent/status") {
+        const current = await control(home, "/status");
+        return route.fulfill({
+          json: { ...current, features: current.features.filter((feature) => feature !== "channels") }
+        });
+      }
       return route.continue({ url: "http://127.0.0.1:" + bridge.port + url.pathname + url.search });
     });
-    await page.exposeFunction("__queenTarget", () => host.status());
+    await page.exposeFunction("__queenTarget", async () => {
+      const status = await host.status();
+      if (status.agent && remoteHost) status.agent.host = remoteHost;
+      return status;
+    });
     await page.addInitScript(() => {
       window.formicandDesktop = {
         personalAgent: { status: () => window.__queenTarget(), onPairing: () => () => {} }
@@ -2221,4 +2232,242 @@ test("Queen stops a measured run and resumes the same work without losing its pr
     hold.resolve();
     release.resolve();
   }
+});
+
+test("Queen settings manage channels on the paired computer and explain older hosts", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(65000);
+  await page.setViewportSize({ width: 1360, height: 930 });
+  await page.addInitScript(() => {
+    localStorage.setItem("formicand.appearance", "light");
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (value) => (window.copied = value) }
+    });
+    window.open = (url) => {
+      window.opened = url;
+      return null;
+    };
+  });
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async ({ request }) => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      const settings = page.locator('[data-settings-panel="personal-agent"]');
+      const menu = settings.getByRole("navigation", { name: "Queen 设置" });
+      const tab = menu.getByRole("button", { name: "通道", exact: true });
+      const detail = settings.locator("[data-pa-detail]");
+      const button = (name) => detail.getByRole("button", { name, exact: true });
+      const row = (id) => detail.locator(`[data-channel="${id}"] .pa-channel-row`);
+      const snapshot = (name) =>
+        page.screenshot({ path: info.outputPath("channels-" + name + ".png"), animations: "disabled" });
+      await expect(
+        menu.locator('[data-pa-section="connection"]').locator("..").locator("+ li > button")
+      ).toHaveText("通道");
+      await tab.click();
+      // The list comes through the desktop bridge and paired link. Keep all platform traffic in this fixture.
+      await expect(detail.locator(".pa-channel-row")).toHaveCount(7);
+      const initial = await request("/channels");
+      for (const { id } of initial) await expectChannelLogo(row(id), id);
+      await snapshot("list");
+      let items = structuredClone(initial);
+      const item = (id) => items.find((entry) => entry.id === id);
+      const writes = [];
+      const targets = [];
+      let legacy = false;
+      let reads = 0;
+      await page.route(/\/personal-agent\/channels(?:\/|$)/, async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        const path = url.pathname.slice("/personal-agent/channels".length);
+        targets.push(req.headers()["x-formicand-agent"]);
+        if (legacy) return route.fulfill({ status: 404, json: { error: "没有这个接口" } });
+        if (req.method() === "GET" && !path) reads++;
+        else if (req.method() === "GET" && path === "/github/repositories")
+          return route.fulfill({
+            json: {
+              session: url.searchParams.get("session"),
+              repositories: [{ id: 71, name: "demo/one", available: true, enabled: false }],
+              targets: [{ computer: "mac", project: "proj", label: "Mac · 项目" }]
+            }
+          });
+        else {
+          const body = req.postDataJSON();
+          writes.push([path, req.method(), body, url.searchParams.get("session")]);
+          if (req.method() === "DELETE") items = structuredClone(initial);
+          else if (path === "/feishu")
+            Object.assign(item("feishu"), {
+              code: "绑定 ABCD2345",
+              status: "等待私聊验证",
+              session: "session-a"
+            });
+          else if (path === "/weixin")
+            Object.assign(
+              item("weixin"),
+              body.pin
+                ? { pin: false, code: "绑定 EFGH2345", status: "等待私聊验证" }
+                : {
+                    session: "session-b",
+                    status: "请用本人微信扫码",
+                    qr: {
+                      svg: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0,0H20V20H0Z"/></svg>'
+                    }
+                  }
+            );
+          else if (path === "/github/login")
+            Object.assign(item("github"), { session: "session-c", code: "CODE-1234", status: "等待授权" });
+          else if (path === "/github/push") item("github").push.address = body.address;
+        }
+        return route.fulfill({ json: items });
+      });
+      const refresh = async () => {
+        const before = reads;
+        await button("刷新").click();
+        await expect.poll(() => reads).toBeGreaterThan(before);
+      };
+      await row("feishu").click();
+      await detail.getByLabel("App ID").fill("test-id");
+      const secret = detail.getByLabel("App Secret");
+      await expect(secret).toHaveAttribute("type", "password");
+      await secret.fill("test-secret");
+      await detail.evaluate((node) => node.querySelector("[data-channel-refresh]").click());
+      await expect.poll(() => reads).toBeGreaterThan(0);
+      await expect(secret).toBeFocused();
+      await expect(secret).toHaveValue("test-secret");
+      await snapshot("feishu");
+      await button("开始绑定").click();
+      await expect(detail.getByText("绑定 ABCD2345")).toBeVisible();
+      expect(writes[0]).toEqual(["/feishu", "POST", { appId: "test-id", appSecret: "test-secret" }, null]);
+      await expect(secret).toHaveCount(0);
+      await button("复制绑定口令").click();
+      expect(await page.evaluate(() => window.copied)).toBe("绑定 ABCD2345");
+      await snapshot("code");
+      Object.assign(item("feishu"), {
+        conversation: "chat",
+        code: undefined,
+        status: "已连接",
+        pending: 2,
+        unknown: 1,
+        failed: 0
+      });
+      await refresh();
+      await expect(detail).toContainText("待发 2 · 待核对 1 · 失败 0");
+      await button("撤销绑定").click();
+      const dialog = page.getByRole("dialog", { name: "撤销飞书绑定？" });
+      await expect(dialog).toContainText("保留对话");
+      // Another computer replaced the binding while the question was open.
+      item("feishu").session = "session-new";
+      await detail.evaluate((node) => node.querySelector("[data-channel-refresh]").click());
+      await expect(dialog).toBeHidden();
+      expect(writes).toHaveLength(1);
+      await button("撤销绑定").click();
+      await dialog.getByRole("button", { name: "撤销绑定" }).click();
+      await expect(secret).toHaveValue("");
+      expect(writes[1].slice(0, 2)).toEqual(["/feishu", "DELETE"]);
+      expect(writes[1][3]).toBe("session-new");
+      await row("weixin").click();
+      await button("开始绑定").click();
+      const qr = detail.getByRole("img", { name: "微信绑定二维码" });
+      await expect(qr).toBeVisible();
+      await expect.poll(() => qr.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
+      Object.assign(item("weixin"), { pin: true, status: "请输入手机上的验证码" });
+      await refresh();
+      await detail.getByLabel("微信验证码").fill("153402");
+      await button("提交验证码").click();
+      await expect(detail.getByText("绑定 EFGH2345")).toBeVisible();
+      expect(writes.at(-1)[2]).toEqual({ pin: "153402", session: "session-b" });
+      await button("取消绑定").click();
+      await expect(button("开始绑定")).toBeVisible();
+      await page.setViewportSize({ width: 752, height: 700 });
+      for (const id of ["qqbot", "telegram", "discord", "slack"]) {
+        await row(id).click();
+        await expect(detail.locator("input[type=password]").first()).toBeVisible();
+        expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      }
+      await snapshot("narrow");
+      Object.assign(item("github"), { configured: true, status: "未登录" });
+      await refresh();
+      await row("github").click();
+      await button("登录 GitHub").click();
+      await expect(detail).toContainText("CODE-1234");
+      expect(await page.evaluate(() => window.opened)).toBe("https://github.com/login/device");
+      Object.assign(item("github"), {
+        connected: true,
+        code: undefined,
+        status: "已登录",
+        conversation: "chat-github",
+        hint: "已登录",
+        push: { address: "", path: "/github/webhook", port: 47823 }
+      });
+      await refresh();
+      const target = detail.getByLabel("关联项目（可选）");
+      await target.selectOption("0");
+      await detail.locator("#github-automatic").uncheck();
+      await refresh();
+      await expect(target).toHaveValue("0");
+      await button("接收通知").click();
+      await expect(detail).toContainText("已保存，不自动派活");
+      expect(writes.at(-1)[2]).toEqual({
+        session: "session-c",
+        repository: 71,
+        enabled: true,
+        automatic: false,
+        target: { computer: "mac", project: "proj" }
+      });
+      await detail.locator("summary").click();
+      await expect(detail).toContainText("运行 Queen 的电脑");
+      await detail.getByLabel("公网 HTTPS 地址").fill("https://hooks.example.test");
+      await refresh();
+      await expect(detail.getByLabel("公网 HTTPS 地址")).toHaveValue("https://hooks.example.test");
+      await button("启用推送").click();
+      await expect(button("重新测试")).toBeVisible();
+      await page.setViewportSize({ width: 1360, height: 930 });
+      await snapshot("github");
+      expect(targets.every(Boolean)).toBe(true);
+      expect(new Set(targets).size).toBe(1);
+      legacy = true;
+      await button("刷新").click();
+      await expect(detail).toContainText("请更新 windows.test 上的 Queen");
+      await expect(detail.locator("input")).toHaveCount(0);
+      await button("查看版本").click();
+      await expect(menu.locator('[data-pa-section="version"]')).toHaveAttribute("aria-current", "true");
+    },
+    { remoteHost: "windows.test" }
+  );
+});
+
+test("Queen settings keep the Channels tab on an older Queen without calling unavailable endpoints", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(45000);
+  const channelRequests = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/personal-agent/channels"))
+      channelRequests.push(req.method());
+  });
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async () => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      const settings = page.locator('[data-settings-panel="personal-agent"]');
+      await settings.getByRole("button", { name: "通道", exact: true }).click();
+      await expect(settings).toContainText("请更新 windows.test 上的 Queen");
+      await expect(settings.locator(".pa-channel-form")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("channels-old.png"), animations: "disabled" });
+      expect(channelRequests).toEqual([]);
+      await settings.getByRole("button", { name: "查看版本" }).click();
+      await expect(settings.locator('[data-pa-section="version"]')).toHaveAttribute("aria-current", "true");
+    },
+    { remoteHost: "windows.test", legacyChannels: true }
+  );
 });

@@ -118,8 +118,8 @@ const options = {
             return;
           return { contents: scaleTextMetrics(await readFile(path, "utf8")), loader: "css" };
         });
-        // Keep fonts and the working indicator at their shipped URLs.
-        builder.onResolve({ filter: /\.(woff2?|ttf|png|webp)$/ }, async ({ path, resolveDir }) => {
+        // Keep fonts, brand marks and the working indicator at their shipped URLs.
+        builder.onResolve({ filter: /\.(woff2?|ttf|png|webp|svg)$/ }, async ({ path, resolveDir }) => {
           const asset = await realpath(resolve(resolveDir, path));
           return { path: "/" + relative(web, asset).split(sep).join("/"), external: true };
         });
