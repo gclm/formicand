@@ -50,7 +50,7 @@ export type TurnEvent =
   | Notice
   | { type: "message"; id: string; source: MessageSource; text: string; files?: MessageFile[]; at: string }
   | { type: "retry"; id: string; at: string }
-  | { type: "activity"; id: string; record: ActivityRecord }
+  | { type: "activity"; id: string; record: ActivityRecord; program?: "github" }
   | { type: "error"; id: string; message: string }
   | { type: "settled"; id: string; at: string; stopped?: true; noticesThrough?: number };
 

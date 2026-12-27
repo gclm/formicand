@@ -141,6 +141,7 @@ async function openService(options: ServiceOptions) {
   const conversations = new Conversations(options.home, store, nodes, computer, proposals, inbox);
   const channels = new Channels(inbox.channels, store, conversations, options.channelNetwork);
   const github = new GitHub({
+    home: options.home,
     records: inbox.github,
     conversations,
     channels,
@@ -151,6 +152,7 @@ async function openService(options: ServiceOptions) {
     appSlug: process.env.FORMICAND_AGENT_GITHUB_APP_SLUG,
     now: options.githubNow
   });
+  inbox.githubReply = (conversation, text, source) => github.reply(conversation, text, source);
   let addressTimer: NodeJS.Timeout | undefined;
   async function close() {
     clearInterval(addressTimer);

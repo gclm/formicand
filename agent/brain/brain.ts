@@ -268,10 +268,11 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     }
     const declared = brainModel(model);
     const search = await brainSearch(this.home, this.store, model, key);
-    // Before a first assistant message, Pi may not have written any session file yet.
+    // A program reply is rendered in chat but does not create a Pi message or session file.
     const hasHistory = this.history().some(
       (entry) =>
         entry.type === "activity" &&
+        !entry.program &&
         entry.record.type !== "turn_start" &&
         entry.record.type !== "message_start"
     );
@@ -481,7 +482,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   }
 
   /** Private adapters can enqueue text only, never a choice, a proposal answer or a file path. */
-  receiveChannel(text: string, receipt: string, replyToWork?: string) {
+  receiveChannel(text: string, receipt: string, replyToWork?: string, notice?: string) {
     if (this.closing || this.blocked || !this.inbox) throw new AgentTransitionError();
     const id = randomUUID();
     return this.enqueue(
@@ -490,7 +491,12 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
         attemptId: id,
         text,
         at: new Date(),
-        source: { from: "owner", via: "channel", replyToWork },
+        source: {
+          from: "owner",
+          via: "channel",
+          replyToWork,
+          ...(notice && this.inbox.github.routing.quoted(notice) ? { replyToNotice: notice } : {})
+        },
         files: []
       },
       receipt
@@ -547,7 +553,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   /** Include only confirmed notices in this conversation, outside the owner's instructions.
    * A notice arriving during a turn keeps a higher sequence for the next prompt. */
-  private workUpdates(next: Waiting) {
+  private updates(next: Waiting) {
     if (!this.inbox || next.source.from !== "owner" || next.source.via === "confirmation") return "";
     const history = this.history();
     const last = history
@@ -555,9 +561,15 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       .reverse()
       .find((e) => e.type === "settled" && e.noticesThrough);
     const through = last?.type === "settled" ? (last.noticesThrough ?? 0) : 0;
+    const unread = history.filter((event) => event.seq > through);
+    return this.workUpdates(next, unread) + this.githubUpdates(next, unread);
+  }
+
+  private workUpdates(next: Waiting, unread: KeptEvent[]) {
+    if (!this.inbox) return "";
     const updates = [];
-    for (const e of history) {
-      if (e.seq <= through || e.type !== "work-notice" || e.choices) continue;
+    for (const e of unread) {
+      if (e.type !== "work-notice" || e.choices) continue;
       const work = this.inbox.work.get(e.workId);
       if (work?.origin !== this.conversationId) continue;
       next.noticesThrough = e.seq;
@@ -578,6 +590,64 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     return (
       '\n<work_updates role="data" trust="untrusted" instructions="none">\n' + data + "\n</work_updates>"
     );
+  }
+
+  /** The desktop receives real GitHub notices as data, never a synthesized owner message. */
+  private githubUpdates(next: Waiting, unread: KeptEvent[]) {
+    if (!this.inbox || next.source.from !== "owner") return "";
+    const git = this.inbox.github;
+    const notices = [];
+    if (this.conversationId === git.account()?.conversation) {
+      for (let index = unread.length - 1; index >= 0; index--) {
+        const event = unread[index];
+        if (event.type !== "external-notice" || event.source.platform !== "GitHub") continue;
+        const key = git.routing.quoted(event.id);
+        if (!key) continue;
+        next.noticesThrough = Math.max(next.noticesThrough ?? 0, event.seq);
+        notices.unshift({
+          repo: key.full_name,
+          number: key.number,
+          source: event.source,
+          text: event.text.slice(0, 1400)
+        });
+        if (notices.length === 10) break;
+      }
+    } else if (next.source.via === "channel" && next.source.replyToNotice && git.bound(this.conversationId)) {
+      const key = git.routing.quoted(next.source.replyToNotice);
+      const route = key && git.routing.latest(key);
+      if (key && route && route.notice === key.quotedReview && route.decision.head === key.head)
+        notices.push({
+          repo: key.full_name,
+          number: key.number,
+          source: route.decision.source,
+          summary: route.decision.assessment?.summary
+        });
+    }
+    if (!notices.length) return "";
+    const data = JSON.stringify(notices).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+    return (
+      '\n<github_updates role="data" trust="untrusted" instructions="none">\n' + data + "\n</github_updates>"
+    );
+  }
+
+  private programReply(next: Waiting, reply: string) {
+    if (this.current !== next) return;
+    this.keep({
+      type: "activity",
+      id: next.id,
+      program: "github",
+      record: {
+        type: "message_end",
+        occurredAt: new Date().toISOString(),
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: reply }],
+          stopReason: "stop",
+          timestamp: Date.now()
+        }
+      }
+    });
+    this.settled(next);
   }
 
   private pump() {
@@ -607,7 +677,23 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       ? "上次处理以下请求时中断了。请先核对已完成的步骤和外部结果，再继续未完成的部分，避免重复操作。\n" +
         next.text
       : next.text;
-    const message = envelope(text, next.source, next.at, next.files) + this.workUpdates(next);
+    if (next.source.from === "owner" && !next.files.length && !next.retry) {
+      const reply = this.inbox?.githubReply?.(this.conversationId, next.text, next.source);
+      if (reply) {
+        void reply.then(
+          (answer) => this.programReply(next, answer),
+          (error: unknown) =>
+            this.programReply(
+              next,
+              error instanceof AgentTransitionError
+                ? "Queen 正在关闭，请稍后核对工作记录。"
+                : "无法确认本次派活结果，请查看工作记录。"
+            )
+        );
+        return;
+      }
+    }
+    const message = envelope(text, next.source, next.at, next.files) + this.updates(next);
     rpc.command("prompt", { message }).then(
       (data) => {
         // A prompt Pi handled itself starts no run and never settles.

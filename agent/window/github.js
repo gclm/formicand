@@ -7,6 +7,8 @@ window.queenGitHubRepositories = function (request, changed, install) {
   const picker = $("github-repository");
   const projects = $("github-target");
   const refresh = $("github-refresh");
+  const auto = $("github-automatic");
+  const autoRow = $("github-automatic-row");
   const save = $("github-save");
   const stop = $("github-stop");
   let session,
@@ -19,17 +21,29 @@ window.queenGitHubRepositories = function (request, changed, install) {
   }
 
   function busy(value) {
-    for (const input of section.querySelectorAll("select, button")) input.disabled = value;
+    for (const input of section.querySelectorAll("input, select, button")) input.disabled = value;
+  }
+
+  function updateAction() {
+    const repo = data.repositories[picker.selectedIndex];
+    autoRow.hidden = !projects.value || !repo?.available;
+    save.disabled = projects.value === "missing" && auto.checked;
+    save.textContent = repo?.enabled
+      ? "保存关联"
+      : !autoRow.hidden && auto.checked
+        ? "接收通知并自动派活"
+        : "接收通知";
   }
 
   function select() {
     const repo = data.repositories[picker.selectedIndex];
+    autoRow.hidden = true;
+    auto.checked = repo?.automatic ?? true;
     $("github-mapping").hidden = save.hidden = !repo?.available;
     stop.hidden = !repo?.enabled;
     projects.replaceChildren(new Option("不关联项目", ""));
     if (!repo) return info("没有可选仓库。请先在 GitHub 为仓库安装此应用并授予访问权限，再刷新列表。");
     if (!repo.available) return info("已失去仓库访问权限。请检查 GitHub 上的安装设置，或停止接收通知。");
-    save.textContent = repo.enabled ? "保存关联" : "接收通知";
     for (const [index, target] of data.targets.entries()) {
       const option = new Option(target.label, String(index));
       projects.add(option);
@@ -41,10 +55,11 @@ window.queenGitHubRepositories = function (request, changed, install) {
       projects.add(missing);
       missing.selected = true;
       missing.disabled = true;
-      save.disabled = true;
-      return info("原来的电脑离线或项目不可用。可等电脑上线后刷新，或选择新的关联。");
+      updateAction();
+      return info("原来的电脑离线或项目不可用。可先关闭自动派活，或选择新的关联。");
     }
     save.disabled = false;
+    updateAction();
     info(data.targets.length ? "" : "还没有在线项目。可以先接收通知，电脑上线后刷新列表再关联。");
   }
 
@@ -81,21 +96,35 @@ window.queenGitHubRepositories = function (request, changed, install) {
   async function configure(enabled) {
     const seq = ++generation;
     const repo = data.repositories[picker.selectedIndex];
-    const target = enabled && projects.value ? data.targets[Number(projects.value)] : undefined;
+    const target =
+      enabled && projects.value
+        ? projects.value === "missing"
+          ? repo.target
+          : data.targets[Number(projects.value)]
+        : undefined;
     busy(true);
     try {
       await request("/api/channels/github/repositories", "POST", {
         session,
         repository: repo.id,
         enabled,
-        ...(target ? { target: { computer: target.computer, project: target.project } } : {})
+        ...(target
+          ? { target: { computer: target.computer, project: target.project }, automatic: auto.checked }
+          : {})
       });
       if (seq !== generation) return;
       repo.enabled = enabled;
       repo.target = target;
+      repo.automatic = target ? auto.checked : undefined;
       busy(false);
       draw(String(repo.id));
-      info(enabled ? "已保存。只通知保存后发生的变化。" : "已停止接收这个仓库的通知。");
+      info(
+        enabled
+          ? repo.automatic
+            ? "已保存，符合条件时自动派活。"
+            : "已保存，不自动派活。"
+          : "已停止接收这个仓库的通知。"
+      );
       changed();
     } catch (error) {
       if (seq === generation) {
@@ -106,8 +135,9 @@ window.queenGitHubRepositories = function (request, changed, install) {
   }
 
   picker.addEventListener("change", select);
+  auto.addEventListener("change", updateAction);
   projects.addEventListener("change", () => {
-    save.disabled = projects.value === "missing";
+    updateAction();
     info("");
   });
   $("github-install").addEventListener("click", () => {
@@ -124,6 +154,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
     data = undefined;
     section.hidden = !id;
     $("github-install").hidden = true;
+    autoRow.hidden = true;
     picker.replaceChildren();
     projects.replaceChildren();
     $("github-mapping").hidden = picker.hidden = save.hidden = stop.hidden = true;

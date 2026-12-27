@@ -290,8 +290,8 @@ export class Channels {
       this.flush(link);
       return;
     }
-    const work = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
-    brain.receiveChannel(m.text, receipt, work);
+    const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
+    brain.receiveChannel(m.text, receipt, quoted?.work, quoted?.notice);
     this.records.offerReply(binding.conversation, m.id, m.replyUntil);
   }
 

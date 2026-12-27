@@ -206,6 +206,10 @@
             <span class="label">关联项目（可选）</span>
             <select id="github-target"></select>
           </label>
+          <label id="github-automatic-row" class="label" hidden>
+            <input id="github-automatic" type="checkbox" />
+            <span>自动派发符合条件的缺陷和修复 PR<small>仅限所有者、成员和协作者，每天最多 5 件</small></span>
+          </label>
           <p id="github-info" role="status" hidden></p>
           <button id="github-install" type="button" class="primary" hidden>在 GitHub 安装</button>
           <button id="github-save" class="primary" type="button" hidden>接收通知</button>

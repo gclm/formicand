@@ -68,6 +68,8 @@ export type MessageSource =
       via: "terminal" | "client" | "confirmation" | "channel";
       /** Exact match to a notification in this binding only. */
       replyToWork?: string;
+      /** Set only from this private binding’s delivery receipts. */
+      replyToNotice?: string;
       choice?: MessageChoice;
     }
   /** The program's report on jobs other computers were given, quoting what those said. */

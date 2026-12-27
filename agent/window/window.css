@@ -1465,6 +1465,21 @@ input::placeholder {
 #channel-confirm p {
   margin-block: 12px;
 }
+#github-automatic-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+#github-automatic {
+  margin-top: 3px;
+  accent-color: var(--color-accent);
+}
+#github-automatic-row small {
+  display: block;
+  color: var(--color-text-2);
+  font: 400 var(--type-caption)/1.55 var(--ui-font);
+}
 #github-info {
   margin: 0;
   color: var(--color-text-2);

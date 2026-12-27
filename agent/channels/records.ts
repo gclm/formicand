@@ -40,6 +40,7 @@ export class ChannelRecords {
         conversation TEXT NOT NULL, message TEXT NOT NULL, expires INTEGER NOT NULL,
         used INTEGER NOT NULL DEFAULT 0, reserved INTEGER UNIQUE, PRIMARY KEY(conversation,message)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_hold (notice TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS channel_retry (
         sequence INTEGER PRIMARY KEY, attempts INTEGER NOT NULL, due INTEGER NOT NULL
       ) STRICT;
@@ -140,12 +141,13 @@ export class ChannelRecords {
     // Don't let a later answer overtake a delayed head of the queue.
     const row = this.db
       .prepare(
-        `SELECT d.sequence,d.body,r.attempts,r.due FROM channel_delivery d
+        `SELECT d.sequence,d.body,r.attempts,r.due,h.notice AS held FROM channel_delivery d
+        LEFT JOIN channel_hold h ON h.notice=d.notice
         JOIN channel_binding USING(conversation) LEFT JOIN channel_retry r ON r.sequence=d.sequence
         WHERE conversation=? AND state='pending' ORDER BY d.sequence LIMIT 1`
       )
       .get(conversation);
-    if (!row) return;
+    if (!row || row.held) return;
     const due = Number(row.due) - Date.now();
     if (due > 0) return { wait: due };
     this.db.prepare("UPDATE channel_delivery SET state='sending' WHERE sequence=?").run(row.sequence);
@@ -187,11 +189,13 @@ export class ChannelRecords {
   reference(conversation: string, message: string) {
     const rows = this.db
       .prepare(
-        `SELECT work FROM channel_delivery LEFT JOIN channel_quote USING(sequence)
+        `SELECT work, notice FROM channel_delivery LEFT JOIN channel_quote USING(sequence)
       WHERE conversation=? AND (message=? OR reference=?) AND state='sent' LIMIT 2`
       )
       .all(conversation, message, message);
-    return rows.length === 1 && typeof rows[0].work === "string" ? rows[0].work : undefined;
+    if (rows.length !== 1) return;
+    const { work, notice } = rows[0];
+    return { work: typeof work === "string" ? work : undefined, notice: String(notice) };
   }
 
   counts(conversation: string) {

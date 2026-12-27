@@ -17,6 +17,7 @@ const message = z.object({
     from: z.literal("owner"),
     via: z.enum(["terminal", "client", "confirmation", "channel"]),
     replyToWork: z.uuid().optional(),
+    replyToNotice: z.uuid().optional(),
     choice: choiceSchema.optional()
   }),
   files: z
@@ -46,6 +47,11 @@ export class Inbox {
   readonly work: WorkRecords;
   readonly channels: ChannelRecords;
   readonly github: GitHubRecords;
+  githubReply?: (
+    conversation: string,
+    text: string,
+    source: OwnerMessage["source"]
+  ) => Promise<string> | undefined;
   private constructor(private readonly db: DatabaseSync) {
     this.work = new WorkRecords(db);
     this.channels = new ChannelRecords(db);

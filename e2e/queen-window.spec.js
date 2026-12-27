@@ -331,6 +331,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   };
   let github = guest,
     installed = false,
+    offline = false,
     lists = 0,
     checks = 0;
   const edits = [];
@@ -364,7 +365,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
               session: github.session,
               repositories: installed ? [entry] : [],
               appSlug: "fixture-queen",
-              targets: [{ ...project, label: "Mac · 项目" }]
+              targets: offline ? [] : [{ ...project, label: "Mac · 项目" }]
             }
           });
         }
@@ -410,17 +411,33 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   await page.getByRole("button", { name: "刷新列表" }).click();
   await page.locator("#github-target").selectOption("0");
   await expect(install).toBeHidden();
+  const automatic = page.locator("#github-automatic");
+  await expect(automatic).toBeChecked();
+  await expect(page.getByRole("button", { name: "接收通知并自动派活" })).toBeVisible();
+  await automatic.uncheck();
   const current = checks;
   await expect.poll(() => checks).toBeGreaterThan(current);
   await expect(page.locator("#github-target")).toHaveValue("0");
+  await expect(automatic).not.toBeChecked();
   expect(lists).toBe(2);
   expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.getByRole("button", { name: "接收通知", exact: true }).click();
-  await expect(page.getByRole("button", { name: "保存关联" })).toBeVisible();
+  const save = page.getByRole("button", { name: "保存关联" });
+  await expect(save).toBeVisible();
+  offline = true;
+  Object.assign(entry, { enabled: true, target: project, automatic: true });
+  await page.getByRole("button", { name: "刷新列表" }).click();
+  await expect(page.locator("#github-target")).toHaveValue("missing");
+  await expect(automatic).toBeChecked();
+  await expect(save).toBeDisabled();
+  await automatic.uncheck();
+  await save.click();
+  await expect(page.getByText("已保存，不自动派活。")).toBeVisible();
   await page.getByRole("button", { name: "停止接收此仓库的通知" }).click();
   await expect(page.getByRole("button", { name: "接收通知", exact: true })).toBeVisible();
   expect(edits).toEqual([
-    { session: "signed-in", repository: 19, enabled: true, target: project },
+    { session: "signed-in", repository: 19, enabled: true, target: project, automatic: false },
+    { session: "signed-in", repository: 19, enabled: true, target: project, automatic: false },
     { session: "signed-in", repository: 19, enabled: false }
   ]);
   await page.getByRole("button", { name: "断开 GitHub" }).click();

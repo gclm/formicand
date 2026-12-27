@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { clarify, GitHubRouting, repairRequest } from "./github-routing.js";
+import type { OwnerMessage } from "../brain/inbox.js";
 import { z } from "zod";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import type { Conversations } from "../conversations.js";
@@ -24,6 +26,7 @@ const mapping = z.strictObject({
   session: z.uuid(),
   repository: z.number().int().positive(),
   enabled: z.boolean(),
+  automatic: z.boolean().optional(),
   target: z.strictObject({ computer: z.string().min(1), project: z.string().min(1) }).optional()
 });
 type Challenge = Awaited<ReturnType<GitHubApi["device"]>> & {
@@ -33,6 +36,7 @@ type Challenge = Awaited<ReturnType<GitHubApi["device"]>> & {
 };
 
 interface Options {
+  home: string;
   records: GitHubRecords;
   conversations: Conversations;
   channels: Channels;
@@ -49,6 +53,7 @@ export class GitHub {
   private readonly client: string;
   private readonly now: () => number;
   private readonly api: GitHubApi;
+  private readonly routing: GitHubRouting;
   private readonly records: GitHubRecords;
   private account?: GitHubAccount;
   private token?: GitHubCredentials;
@@ -71,10 +76,12 @@ export class GitHub {
     this.now = options.now ?? Date.now;
     this.api = new GitHubApi(options.network ?? network, this.now, (until) => this.pause(until));
     this.records = options.records;
+    this.routing = new GitHubRouting({ ...options, api: this.api, now: this.now });
   }
 
   async open() {
     this.account = this.records.account();
+    this.routing.recover();
     if (this.account) this.restore();
     if (this.account && !this.account.expired && this.account.client === this.client) {
       try {
@@ -342,6 +349,7 @@ export class GitHub {
           name: repo.full_name,
           enabled: Boolean(sub),
           available: repos.has(repo.id),
+          ...(sub?.project ? { automatic: this.records.routing.automatic(repo.id) } : {}),
           ...(sub?.computer && sub.project
             ? { target: { computer: sub.computer, project: sub.project } }
             : {})
@@ -375,13 +383,25 @@ export class GitHub {
       }
       const repo = this.available?.get(repository);
       if (!repo) throw new RequestInputError("请刷新列表并选择有权访问的仓库");
-      if (target) {
+      // An existing link can be switched to notifications only even if the computer has gone away.
+      const existing = this.records.subscriptions().find((sub) => sub.id === repository);
+      if (
+        target &&
+        !(
+          parsed.data.automatic === false &&
+          existing?.computer === target.computer &&
+          existing.project === target.project
+        )
+      ) {
         const node = await this.options.nodes.find(target.computer);
         if (!node?.projects?.some((p) => p.id === target.project))
           throw new RequestInputError("目标电脑不在线或项目不可用");
       }
       this.stop.signal.throwIfAborted();
-      this.records.subscribe(repo, this.now(), target);
+      const automatic =
+        parsed.data.automatic ??
+        (existing?.project ? this.records.routing.automatic(repository) : Boolean(target));
+      this.records.subscribe(repo, this.now(), target, automatic);
       if (!this.due.has(repository)) this.due.set(repository, 0);
     });
   }
@@ -419,15 +439,45 @@ export class GitHub {
         );
         signal.throwIfAborted();
         if (Date.parse(item.updated_at) < updated) throw new Error("GitHub 详情尚未更新");
-        this.records.receive({ ...repo, full_name: current.full_name }, item, this.now());
         this.pending = true;
+        await this.routing.receive({ ...repo, full_name: current.full_name }, item, access, signal);
       }
       if (older || !result.more) break;
     }
     this.records.scanned({ ...repo, full_name: current.full_name }, newest, etag);
   }
 
+  /** Invoked only for real owner turns. No model-facing tool or public approval endpoint. */
+  reply(conversation: string, text: string, source: OwnerMessage["source"]) {
+    const account = this.account;
+    if (!account || source.via === "confirmation" || source.replyToWork) return;
+    const channel = source.via === "channel";
+    if (!channel && conversation !== account.conversation) return;
+    const request = repairRequest(text);
+    if (!request) return;
+    return this.serial(async () => {
+      if (this.account?.session !== account.session || this.challenge)
+        return "GitHub 登录状态已改变，请确认当前账号。";
+      if (channel && !this.options.records.bound(conversation)) return "私聊绑定已撤销，未派活。";
+      const key = this.routing.resolve(request, source.replyToNotice);
+      if (!key) return clarify;
+      const repo = this.records.subscriptions().find((r) => r.id === key.repo);
+      if (!repo) return "该仓库已停止订阅。";
+      try {
+        const visible =
+          this.available && this.refreshListAt > this.now() ? this.available : await this.refreshList();
+        if (visible.get(repo.id)?.full_name !== repo.full_name)
+          return "仓库访问权限或名称发生变化，请刷新仓库列表。";
+        return await this.authenticated((token) => this.routing.repair(key, token, repo, this.stop.signal));
+      } catch (error) {
+        if (!this.stop.signal.aborted) this.failure(error);
+        return "未能确认 GitHub 事项。" + (this.problem ?? "请稍后重试。");
+      }
+    });
+  }
+
   private async drain() {
+    this.routing.recover();
     this.options.channels.flushNotices();
     for (let notice = this.records.next(); notice && this.account; notice = this.records.next()) {
       this.stop.signal.throwIfAborted();

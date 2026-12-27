@@ -107,7 +107,7 @@ async function github(t, customize = {}) {
       return fake.network.fetch(url, init);
     }
   };
-  const q = await channelQueen(t, network, undefined, {
+  const q = await channelQueen(t, network, customize.model, {
     githubClientId: customize.unconfigured ? "" : clientId,
     githubAppSlug: customize.appSlug,
     githubNow: () => auth.clock
@@ -131,8 +131,8 @@ async function github(t, customize = {}) {
     return signedIn();
   };
   const list = async () => q.request(repositories + "?session=" + (await status()).session);
-  const select = async (repository = repo.id, target, enabled = true) =>
-    q.post(repositories, { session: (await status()).session, repository, enabled, target });
+  const select = async (repository = repo.id, target, enabled = true, automatic) =>
+    q.post(repositories, { session: (await status()).session, repository, enabled, target, automatic });
   const sql = (query) => q.database((db) => db.prepare(query).all());
   const events = async () =>
     (await q.request("/conversations/" + (await status()).conversation + "/brain/history")).events;

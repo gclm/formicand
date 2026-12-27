@@ -42,17 +42,28 @@ const issue = z.object({
   created_at: z.iso.datetime(),
   closed_at: z.iso.datetime().nullish(),
   title: z.string(),
+  body: z.string().nullish(),
+  author_association: z.string().optional(),
   user: user.nullable(),
   state: z.enum(["open", "closed"]),
   comments: z.number().int().nonnegative()
 });
 const pull = issue.extend({
+  base: z.object({ ref: z.string() }).optional(),
+  draft: z.boolean().optional(),
+  mergeable: z.boolean().nullish(),
+  changed_files: z.number().int().nonnegative().optional(),
   merged: z.boolean().optional(),
   merged_at: z.iso.datetime().nullish(),
   head: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) })
 });
 export type GitHubItem = z.infer<typeof issue> &
-  Partial<Pick<z.infer<typeof pull>, "head" | "merged" | "merged_at">>;
+  Partial<
+    Pick<
+      z.infer<typeof pull>,
+      "head" | "merged" | "merged_at" | "base" | "draft" | "mergeable" | "changed_files"
+    >
+  >;
 const change = issue.pick({ number: true, updated_at: true }).extend({
   pull_request: z.object({}).nullish()
 });
@@ -245,6 +256,79 @@ export class GitHubApi {
     if (response.status === 304) return undefined;
     const entries = change.array().parse(await response.json());
     return { entries, etag: response.headers.get("etag"), more: more(response, page, entries.length) };
+  }
+
+  /** Review fixed API paths only. A partial or binary diff cannot qualify for automatic dispatch. */
+  async review(access: string, repo: Repository, item: GitHubItem, signal: AbortSignal) {
+    if (!item.head) throw new Error("缺少 PR 提交号");
+    const path = `/repos/${repo.full_name}`;
+    const files = [];
+    let bytes = 0,
+      complete = true;
+    for (let page = 1; ; page++) {
+      const response = await this.get(
+        access,
+        `${path}/pulls/${item.number}/files?per_page=100&page=${page}`,
+        signal
+      );
+      const rows = z
+        .array(
+          z.object({
+            filename: z.string().min(1),
+            previous_filename: z.string().optional(),
+            status: z.string(),
+            patch: z.string().nullish(),
+            additions: z.number().int().nonnegative(),
+            deletions: z.number().int().nonnegative()
+          })
+        )
+        .parse(await response.json());
+      for (const file of rows) {
+        const patch = file.patch ?? "";
+        bytes += Buffer.byteLength(patch) + file.filename.length;
+        const lines = patch.split("\n");
+        if (
+          !patch ||
+          lines.filter((l) => l.startsWith("+")).length !== file.additions ||
+          lines.filter((l) => l.startsWith("-")).length !== file.deletions
+        )
+          complete = false;
+        if (bytes > 48_000 || files.length >= 100) {
+          complete = false;
+          break;
+        }
+        files.push(file);
+      }
+      if (!more(response, page, rows.length)) break;
+      if (!rows.length || bytes > 48_000 || files.length >= 100) {
+        complete = false;
+        break;
+      }
+    }
+    complete = complete && files.length > 0 && files.length === item.changed_files;
+    const result = await this.get(access, `${path}/commits/${item.head.sha}/check-runs?per_page=100`, signal);
+    const checks = z
+      .object({
+        total_count: z.number().int().nonnegative(),
+        check_runs: z.array(
+          z.object({
+            status: z.string(),
+            conclusion: z.string().nullish(),
+            head_sha: z.string().optional()
+          })
+        )
+      })
+      .parse(await result.json());
+    const passed =
+      checks.total_count > 0 &&
+      checks.total_count === checks.check_runs.length &&
+      checks.check_runs.every(
+        (check) =>
+          check.status === "completed" &&
+          check.conclusion === "success" &&
+          (!check.head_sha || check.head_sha === item.head?.sha)
+      );
+    return { files, complete, passed };
   }
 
   async item(

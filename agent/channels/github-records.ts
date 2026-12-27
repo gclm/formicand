@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { externalSource, parseExternalSource } from "../brain/incoming.js";
+import { externalSource } from "../brain/incoming.js";
 import type { ExternalNotice } from "../brain/transcript.js";
+import { RoutingRecords, type Reservation, type Plan } from "./github-routing-records.js";
+import { githubSource, visible } from "./github-triage.js";
 import type { ChannelRecords } from "./records.js";
 import type { GitHubItem, Repository } from "./github-api.js";
 
@@ -37,10 +39,12 @@ const pending = z.object({
 
 /** The cursor moves only after a complete scan. A crash in the middle replays individual receipts. */
 export class GitHubRecords {
+  readonly routing: RoutingRecords;
   constructor(
     private readonly db: DatabaseSync,
     private readonly channels: ChannelRecords
   ) {
+    this.routing = new RoutingRecords(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS github_account (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), session TEXT NOT NULL, client TEXT NOT NULL,
@@ -75,6 +79,10 @@ export class GitHubRecords {
     }
   }
 
+  bound(conversation: string) {
+    return this.channels.bindings().some((binding) => binding.conversation === conversation);
+  }
+
   account() {
     const row = this.db.prepare("SELECT * FROM github_account").get();
     return row && account.parse(row);
@@ -101,19 +109,23 @@ export class GitHubRecords {
     return subscription.array().parse(this.db.prepare("SELECT * FROM github_repo ORDER BY id").all());
   }
 
-  subscribe(repo: Repository, now: number, target?: Target) {
-    this.db
-      .prepare(
-        `INSERT INTO github_repo(id,full_name,since,watermark,computer,project)
+  subscribe(repo: Repository, now: number, target?: Target, automatic = false) {
+    this.transaction(() => {
+      this.routing.setAutomatic(repo.id, Boolean(target) && automatic);
+      this.db
+        .prepare(
+          `INSERT INTO github_repo(id,full_name,since,watermark,computer,project)
       VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
       etag=CASE WHEN full_name=excluded.full_name THEN etag ELSE NULL END,
       full_name=excluded.full_name,computer=excluded.computer,project=excluded.project`
-      )
-      .run(repo.id, repo.full_name, now, now, target?.computer ?? null, target?.project ?? null);
+        )
+        .run(repo.id, repo.full_name, now, now, target?.computer ?? null, target?.project ?? null);
+    });
   }
 
   unsubscribe(id?: number) {
     this.transaction(() => {
+      this.routing.forget(id);
       // A private binding stays connected. Its late send result must not put a canceled notice back in the queue.
       const notices = "SELECT id FROM github_notice WHERE ? IS NULL OR repo=?";
       this.db
@@ -146,8 +158,7 @@ export class GitHubRecords {
       .run(Math.max(newest, repo.watermark), etag, repo.full_name, repo.id, repo.since);
   }
 
-  /** Queue this version for the GitHub conversation and every private binding present at receipt time. */
-  receive(repo: Subscription, item: GitHubItem, now: number) {
+  change(repo: Subscription, item: GitHubItem) {
     const updated = Date.parse(item.updated_at);
     if (updated <= repo.since) return;
     const head = item.head?.sha ?? "";
@@ -156,13 +167,6 @@ export class GitHubRecords {
       .get(repo.id, item.number);
     if (before && Number(before.updated) > updated) return;
     const state = item.merged ? "merged" : item.state;
-    const update = () =>
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO github_item(repo,number,updated,head,state,comments)
-         VALUES(?,?,?,?,?,?)`
-        )
-        .run(repo.id, item.number, updated, head, state, item.comments);
     const created = Date.parse(item.created_at) > repo.since;
     const changedState = before
       ? before.state !== state
@@ -181,32 +185,35 @@ export class GitHubRecords {
                 : !before && created
                   ? "新建"
                   : undefined;
+    return { change, updated, state, head };
+  }
+
+  /** Queue this version for the GitHub conversation and every private binding present at receipt time. */
+  receive(repo: Subscription, item: GitHubItem, now: number, plan?: Plan) {
+    const version = this.change(repo, item);
+    if (!version) return;
+    const { change, updated, state, head } = version;
+    const update = () =>
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO github_item(repo,number,updated,head,state,comments)
+         VALUES(?,?,?,?,?,?)`
+        )
+        .run(repo.id, item.number, updated, head, state, item.comments);
     if (!change) {
       update();
       return;
     }
     const kind = item.head ? "PR" : "Issue";
-    const source = parseExternalSource({
-      from: "external",
-      platform: "GitHub",
-      author: item.user?.login ?? "作者已不可用",
-      location: `https://github.com/${repo.full_name}/${item.head ? "pull" : "issues"}/${item.number}`
-    });
-    const title = Array.from(
-      item.title
-        .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
-        .replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "")
-        .replace(/[\p{Cc}\s]+/gu, " ")
-        .trim()
-    )
-      .slice(0, 300)
-      .join("");
+    const source = githubSource(repo, item);
+    const title = Array.from(visible(item.title).replace(/\s+/gu, " ")).slice(0, 300).join("");
+    let job: Reservation | undefined;
     const notice: ExternalNotice = {
       type: "external-notice",
       id: randomUUID(),
       at: new Date(now).toISOString(),
       source,
-      text: `GitHub · ${repo.full_name}#${item.number} · ${kind}${change}\n${title}\n作者 ${source.author}\n${source.location}`
+      text: `GitHub · ${repo.full_name}#${item.number} · ${kind}${change}\n${title}\n作者 ${source.author}\n${source.location}${plan?.note ? "\n" + plan.note : ""}`
     };
     this.transaction(() => {
       const { changes } = this.db
@@ -217,8 +224,27 @@ export class GitHubRecords {
         .run(notice.id, repo.id, item.number, updated, head, state, item.comments, JSON.stringify(notice));
       if (!changes) return;
       update();
+      if (plan) job = this.routing.save(notice.id, repo.id, item.number, plan);
       for (const binding of this.channels.bindings())
         this.channels.enqueue(binding.conversation, notice.id, notice.text);
+    });
+    return job;
+  }
+
+  finishJob(job: Reservation, sent: boolean, report: string) {
+    this.transaction(() => {
+      this.routing.finish(job, sent);
+      if (!job.day) return;
+      const row = this.db.prepare("SELECT pending FROM github_notice WHERE id=?").get(job.notice);
+      if (!row?.pending) return;
+      const notice = pending.parse(JSON.parse(String(row.pending)));
+      notice.text += "\n" + report;
+      this.db
+        .prepare("UPDATE github_notice SET pending=? WHERE id=?")
+        .run(JSON.stringify(notice), job.notice);
+      this.db
+        .prepare("UPDATE channel_delivery SET body=? WHERE notice=? AND state='pending'")
+        .run(notice.text, job.notice);
     });
   }
 

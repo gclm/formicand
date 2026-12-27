@@ -77,6 +77,11 @@ test("GitHub lists installed repositories, validates the exact project locally a
   assert.equal(current.targets.length, 0);
   assert.deepEqual(current.repositories[0].target, target);
   await assert.rejects(f.select(71, target), /项目不可用/);
+  await assert.rejects(f.select(71, { ...target, project: "other" }, true, false), /项目不可用/);
+  await f.select(71, target, true, false);
+  const paused = (await f.list()).repositories[0];
+  assert.equal(paused.automatic, false);
+  assert.deepEqual(paused.target, target);
   const before = auth.refresh;
   auth.clock += 8 * 3600 * 1000;
   await Promise.all([f.list(), f.list()]);
