@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Nodes } from "../dist/agent/nodes.js";
 import { repairRequest } from "../dist/agent/channels/github-routing.js";
 import { github, repo, other, issue, now, iso } from "./fixtures/queen-github.mjs";
+import { platform } from "./fixtures/queen-channels.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
 import { routingSamples } from "./fixtures/github-routing-samples.mjs";
 import { fakeHooks, address } from "./fixtures/queen-github-hooks.mjs";
@@ -84,6 +85,7 @@ async function setup(t, options = {}) {
   const f = await github(t, {
     hooks: options.hooks,
     telegram: options.telegram,
+    slack: options.slack,
     model: (body) => {
       if (JSON.stringify(body.messages).includes("You sort one GitHub issue")) {
         reviews.push(body);
@@ -279,6 +281,97 @@ test("repair instructions require affirmative wording and resolve issue, PR, rep
     number: 18,
     pull: true
   });
+});
+
+test("GitHub renders Slack thread instructions per recipient for approval, retry and CI follow-up", async (t) => {
+  const messages = [];
+  let socket,
+    failed = false;
+  const slack = await platform(t, (url, raw) => {
+    if (url.pathname === "/api/auth.test") return { ok: true, team_id: "T1", bot_id: "B1", user_id: "U1" };
+    if (url.pathname === "/api/apps.connections.open")
+      return { ok: true, url: "wss://wss-primary.slack.com/link/?ticket=" + randomUUID() };
+    assert.equal(url.pathname, "/api/chat.postMessage");
+    const { channel, text } = JSON.parse(raw);
+    assert.equal(channel, "D1");
+    const ts = 500 + messages.length + ".000001";
+    messages.push({ text, ts });
+    return { ok: true, channel, ts };
+  });
+  slack.sockets.on("connection", (ws) => {
+    socket = ws;
+    ws.send(JSON.stringify({ type: "hello", connection_info: { app_id: "A1" } }));
+  });
+  const f = await setup(t, { slack: slack.network, checks: () => checks(failed ? "failure" : null) });
+  const { code } = await f.connect("slack", { appToken: randomUUID(), botToken: randomUUID() });
+  await waitFor(
+    async () => (await f.request("/channels")).some((p) => p.id === "slack" && p.status === "等待私聊验证"),
+    "Slack online"
+  );
+  let serial = 0;
+  const reply = async (text, thread_ts) => {
+    const next = messages.length;
+    socket.send(
+      JSON.stringify({
+        type: "events_api",
+        envelope_id: randomUUID(),
+        payload: {
+          type: "event_callback",
+          team_id: "T1",
+          api_app_id: "A1",
+          event: {
+            type: "message",
+            channel_type: "im",
+            channel: "D1",
+            user: "U2",
+            text,
+            thread_ts,
+            ts: ++serial + ".000001"
+          }
+        }
+      })
+    );
+    return (await waitFor(() => messages[next], "Slack DM", 800)).text;
+  };
+  await reply(code);
+  // A disconnected second provider must get its own durable copy of the same notices.
+  f.database((db) =>
+    db
+      .prepare(
+        "INSERT INTO channel_binding(provider,conversation,peer,chat,account) VALUES('telegram',?,'p','c','a')"
+      )
+      .run(randomUUID())
+  );
+  const title = "请引用这条通知单独回复「修」";
+  f.items.set(repo.full_name, [item(41, { author_association: "NONE", title }), item(42), pr(43)]);
+  await f.select(repo.id, target);
+  f.computer.online = false;
+  await f.wait(3);
+  failed = true;
+  f.auth.clock += 60000;
+  const desktop = await f.wait(4);
+  await waitFor(() => messages.length === 5, "all Slack notices");
+  const telegram = f.sql(
+    "SELECT body FROM channel_delivery JOIN channel_binding USING(conversation) WHERE provider='telegram' ORDER BY sequence"
+  );
+  assert.deepEqual(
+    telegram.map(({ body }) => body),
+    desktop.map(({ text }) => text)
+  );
+  for (const marker of ["#41", "电脑离线", "PR 检查"]) {
+    const dm = messages.find((m) => m.text.includes(marker));
+    assert.match(dm.text, /请在这条通知的线程里单独回复「修」/);
+    assert.match(telegram.find((m) => m.body.includes(marker)).body, /请引用这条通知单独回复「修」，或发送/);
+  }
+  const first = messages.find((m) => m.text.includes("#41"));
+  assert.equal(first.text.split("\n")[1], title);
+  assert.match(await reply("修 #42", first.ts), /请在要处理的 GitHub 通知的线程里单独回复「修」/);
+  assert.match(await reply("修", first.ts), /请在原通知的线程里单独回复「修」/);
+  assert.equal(f.sent.length, 0);
+  f.computer.online = true;
+  assert.match(await reply("修", first.ts), /已派给/);
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].message, /issues\/41/);
 });
 
 test("only a bound Telegram owner can approve a stranger PR by exact message ID, with no implicit latest fallback", async (t) => {

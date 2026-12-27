@@ -3,6 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { Nodes } from "../dist/agent/nodes.js";
 import { platform, channelQueen } from "./fixtures/queen-channels.mjs";
 import { groupQueen } from "./fixtures/queen-groups.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
@@ -241,6 +242,7 @@ async function slackRoom(t, options) {
     botToken = randomUUID();
   const sent = [],
     dm = [],
+    lookups = [],
     acks = new Map(),
     sockets = [];
   let q;
@@ -251,6 +253,17 @@ async function slackRoom(t, options) {
     }
     assert.ok(req.headers.authorization === "Bearer " + botToken);
     if (url.pathname === "/api/auth.test") return { ok: true, team_id: "T1", bot_id: "B1", user_id: "U1" };
+    if (url.pathname === "/api/conversations.info" || url.pathname === "/api/users.info") {
+      assert.equal(req.method, "GET");
+      const field = url.pathname === "/api/conversations.info" ? "channel" : "user";
+      const id = url.searchParams.get(field);
+      assert.deepEqual([...url.searchParams.keys()], [field]);
+      lookups.push([field, id]);
+      if (options?.info) return options.info(field, id);
+      return field === "channel"
+        ? { ok: true, channel: { id, name: "开发频道" } }
+        : { ok: true, user: { id, real_name: "小明", name: "alias" } };
+    }
     assert.equal(url.pathname, "/api/chat.postMessage");
     const body = JSON.parse(raw);
     assert.equal(body.mrkdwn, false);
@@ -336,7 +349,7 @@ async function slackRoom(t, options) {
   await ack(group(1, "启用"));
   await ack(direct(2, code));
   await waitFor(() => dm.length, "bound");
-  return { ...q, dm, sent, acks, sockets, emit, ack, group, direct, enable };
+  return { ...q, dm, sent, lookups, acks, sockets, emit, ack, group, direct, enable };
 }
 
 test("Slack verifies the workspace, bot and raw mention, then deduplicates both event orders by channel and ts", async (t) => {
@@ -374,18 +387,27 @@ test("Slack verifies the workspace, bot and raw mention, then deduplicates both 
   );
   assert.equal(q.calls[0].current.from, "external");
   assert.equal(q.calls.at(-1).current.from, "owner");
-  assert.ok(q.calls.at(-1).context.some((x) => x.text === "问题二"));
-  assert.ok(q.sent.every((m) => m.channel === "C1" && !m.thread_ts));
+  assert.ok(q.calls.every((x) => x.context.length === 0));
+  assert.ok(q.sent.every((m) => m.channel === "C1"));
+  assert.deepEqual(
+    q.sent.map((m) => m.thread_ts),
+    [10, 20, 21, 22].map(timestamp)
+  );
+  assert.deepEqual(q.lookups, []);
   await q.enable("G1", 30);
   await q.ack(q.group(20, "同编号不同群", { type: "message", channel_type: "group", channel: "G1" }));
   await waitFor(() => q.sent.length === 6, "other channel");
   assert.equal(q.sent.at(-1).channel, "G1");
   assert.deepEqual(q.calls.at(-1).context, []);
   assert.equal(q.rows("SELECT * FROM inbox").length, 0);
+  await q.ack(q.group(29, "停用"));
+  await waitFor(() => q.sent.length === 7, "deactivation");
+  assert.equal(q.sent.at(-1).thread_ts, timestamp(29));
+  assert.match(q.sent.at(-1).text, /已停用/);
   await q.revoke("slack");
 });
 
-test("Slack replies in the actual thread, shares only its parent as external material and requires an exact private approval", async (t) => {
+test("Slack keeps the opening question and answer in their own thread and requires exact private approval", async (t) => {
   const q = await slackRoom(t);
   await q.enable();
   await q.ack(q.group(31, "频道里的其他内容"));
@@ -396,7 +418,8 @@ test("Slack replies in the actual thread, shares only its parent as external mat
   await waitFor(() => q.sent.length === 4, "thread reply");
   assert.equal(q.sent.at(-1).thread_ts, thread.thread_ts);
   assert.deepEqual(q.calls.at(-1).context, [
-    { kind: "quote", from: "external", author: "U3", text: "线程起点" }
+    { kind: "history", from: "external", author: "U3", text: "线程起点" },
+    { kind: "history", from: "external", author: "Queen", text: "回答2" }
   ]);
   await q.ack(
     q.group(34, "接着问", {
@@ -412,12 +435,22 @@ test("Slack replies in the actual thread, shares only its parent as external mat
   await q.ack(q.group(35, "别的线程", { thread_ts: timestamp(999) }));
   await waitFor(() => q.sent.length === 6, "second thread");
   assert.deepEqual(q.calls.at(-1).context, []);
-  await q.ack(q.group(36, "请写报告", { ...thread, user: "U3", user_profile: { display_name: "小明" } }));
+  await q.ack(q.group(36, "请写报告", { ...thread, user: "U3" }));
   await q.ack(q.group(36, "请写报告", { ...thread, type: "message", channel_type: "channel", user: "U3" }));
   const ask = await waitFor(() => q.dm.find((x) => x.text.includes("请写报告")), "private ask");
-  assert.match(ask.text, /Slack群.*话题 32\.000001.*\n小明 \(U3\)/);
+  assert.match(ask.text, /Slack群「开发频道 \(C1\)」.*话题 32\.000001.*\n小明 \(U3\)/);
+  assert.match(ask.text, /请在这条通知的线程里单独回复「同意」/);
+  assert.deepEqual(q.lookups.sort(), [
+    ["channel", "C1"],
+    ["user", "U3"]
+  ]);
   await waitFor(() => q.sent.length === 7, "handed off");
   assert.equal(q.dm.filter((x) => x.text.includes("请写报告")).length, 1);
+  await q.ack(q.direct(363, "同意"));
+  await waitFor(
+    () => q.dm.some((x) => x.text.includes("群请求通知的线程里单独回复「同意」")),
+    "thread reminder"
+  );
   q.direct(37, "同意", ask.ts, { channel: "D9" });
   q.direct(38, "同意", ask.ts, { user: "U3" });
   q.direct(39, "同意", ask.ts, { attachments: [{ is_share: true }] });
@@ -429,6 +462,67 @@ test("Slack replies in the actual thread, shares only its parent as external mat
   assert.equal(result.thread_ts, thread.thread_ts);
   assert.equal(q.assignments.length, 1);
   assert.doesNotMatch(JSON.stringify(q.sent), /内部详情|note\.md|private|私人文件/);
+  await q.revoke("slack");
+});
+
+test("Slack falls back to verified IDs and sends top-level work results only to the originating thread", async (t) => {
+  const q = await slackRoom(t, {
+    info: (field) =>
+      field === "channel"
+        ? { ok: true, channel: { id: "C2", name: "其他频道" } }
+        : { ok: false, error: "missing_scope" }
+  });
+  await q.enable();
+  await q.ack(q.group(70, "请写报告", { user: "U3" }));
+  const ask = await waitFor(() => q.dm.find((x) => x.text.includes("请求交办")), "private request");
+  assert.match(ask.text, /Slack群「C1」.*话题 70\.000001\nU3 请求交办/);
+  assert.doesNotMatch(ask.text, /其他频道|missing_scope/);
+  await q.ack(q.direct(71, "同意", ask.ts));
+  await waitFor(() => q.sent.some((x) => x.text === "已整理报告。"), "top-level conclusion", 800);
+  assert.ok(q.sent.slice(1).every((m) => m.thread_ts === timestamp(70)));
+  await q.revoke("slack");
+});
+
+test("Slack project selection, refresh and invalid replies point back to the right private thread", async (t) => {
+  const nodes = [];
+  t.mock.method(Nodes.prototype, "list", async () => nodes);
+  const q = await slackRoom(t, {
+    decide: () => ({ kind: "work", target: "project" }),
+    info: (field, id) =>
+      field === "channel"
+        ? { ok: false, error: "channel_not_found" }
+        : { ok: true, user: { id, profile: { real_name: "小明\n<工程>" } } }
+  });
+  await q.enable();
+  await q.ack(q.group(80, "查登录", { user: "U4" }));
+  const ask = await waitFor(() => q.dm.find((x) => x.text.includes("请求交办")), "project request");
+  assert.match(ask.text, /Slack群「C1」.*\n小明工程 \(U4\)/);
+  await q.ack(q.direct(81, "同意，再改一下", ask.ts));
+  await waitFor(
+    () => q.dm.some((x) => x.text.includes("原通知的线程里单独回复「同意」或「不同意」")),
+    "approve only"
+  );
+  await q.ack(q.direct(82, "同意", ask.ts));
+  const refresh = await waitFor(() => q.dm.find((x) => x.text.includes("暂无在线项目")), "refresh");
+  assert.match(refresh.text, /请在这条通知的线程里单独回复「刷新」/);
+  nodes.push({
+    id: "mac",
+    online: true,
+    name: "电脑",
+    projects: [
+      { id: "p", name: "项目甲" },
+      { id: "q", name: "项目乙" }
+    ]
+  });
+  await q.ack(q.direct(83, "刷新", refresh.ts));
+  const menu = await waitFor(() => q.dm.find((x) => x.text.includes("项目乙")), "selection");
+  assert.match(menu.text, /请在这条通知的线程里单独回复项目名/);
+  await q.ack(q.direct(84, "无此项目", menu.ts));
+  await waitFor(
+    () => q.dm.some((x) => x.text.includes("原列表的线程里单独回复「电脑名 / 项目名」")),
+    "selection reminder"
+  );
+  assert.ok(q.dm.every((m) => !m.text.includes("引用")));
   await q.revoke("slack");
 });
 

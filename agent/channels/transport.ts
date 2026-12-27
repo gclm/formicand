@@ -83,7 +83,6 @@ export interface GroupDetails {
   author?: string;
   title?: string;
   quotation?: Quotation;
-  threadRoot?: boolean;
   reference?: string;
   replyUntil?: number;
   workNotice?: string;
@@ -113,7 +112,7 @@ export interface Quotation {
 export interface GroupAdapter {
   reply(address: GroupReply, body: string, signal: AbortSignal): Promise<Outcome>;
   quote?(message: Mention, signal: AbortSignal): Promise<Quotation[]>;
-  describe?(message: Mention, signal: AbortSignal): Promise<{ chat: string; author: string }>;
+  describe?(message: Mention, signal: AbortSignal): Promise<{ chat?: string; author?: string }>;
 }
 
 export type Send = (
@@ -138,12 +137,17 @@ export interface Session {
   accept(message: PrivateText): Promise<void>;
 }
 
+/** How the owner can address a particular private notice on this platform. */
+export type ReplyTo = (target: string) => string;
+export const quoteReply: ReplyTo = (target) => `请引用${target}单独回复`;
+
 export interface Provider {
   id: string;
   name: string;
   hint: string;
   fields: { key: string; label: string; secret?: boolean }[];
   limit: number;
+  replyTo?: ReplyTo;
   run(io: Session): Promise<void>;
 }
 

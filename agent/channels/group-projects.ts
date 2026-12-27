@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Nodes } from "../nodes.js";
+import type { ReplyTo } from "./transport.js";
 
 export const destination = z.object({
   computer: z.string(),
@@ -62,13 +63,13 @@ export function selectedProject(items: Destination[], text: string) {
   );
 }
 
-export function projectMenu(items: Destination[], location: string) {
+export function projectMenu(items: Destination[], location: string, replyTo: ReplyTo) {
   const lines = items.map(projectLabel);
   return [
     location,
     items.length
-      ? "请求已保留。请引用本条回复项目名。同名时回复「电脑名 / 项目名」。"
-      : "请求已保留。暂无在线项目，电脑上线后请引用本条回复「刷新」。",
+      ? `请求已保留。${replyTo("这条通知")}项目名。同名时回复「电脑名 / 项目名」。`
+      : `请求已保留。暂无在线项目，电脑上线后${replyTo("这条通知")}「刷新」。`,
     ...lines
   ]
     .join("\n")

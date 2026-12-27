@@ -515,9 +515,10 @@ export class GitHub {
     return this.serial(async () => {
       if (this.account?.session !== account.session || this.challenge)
         return "GitHub 登录状态已改变，请确认当前账号。";
-      if (channel && !this.options.records.bound(conversation)) return "私聊绑定已撤销，未派活。";
+      const provider = channel ? this.records.boundProvider(conversation) : undefined;
+      if (channel && !provider) return "私聊绑定已撤销，未派活。";
       const key = this.routing.resolve(request, source.replyToNotice);
-      if (!key) return clarify;
+      if (!key) return clarify(this.options.channels.replyTo(provider));
       const repo = this.records.subscriptions().find((r) => r.id === key.repo);
       if (!repo) return "该仓库已停止订阅。";
       try {
@@ -526,7 +527,7 @@ export class GitHub {
         if (visible.get(repo.id)?.full_name !== repo.full_name)
           return "仓库访问权限或名称发生变化，请刷新仓库列表。";
         return await this.authenticated((token) =>
-          this.routing.repair(key, token, repo, this.stop.signal, approval)
+          this.routing.repair(key, token, repo, this.stop.signal, approval, provider)
         );
       } catch (error) {
         if (!this.stop.signal.aborted) this.failure(error);

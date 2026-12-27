@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Outcome } from "./records.js";
-import { slackText, slackGroup } from "./slack-groups.js";
+import { slackText, slackGroup, slackGroups } from "./slack-groups.js";
 import { api, listen, post, type Provider } from "./transport.js";
 
 const base = "https://slack.com/api/";
@@ -52,6 +52,7 @@ export const slack: Provider = {
   id: "slack",
   name: "Slack",
   limit: 3900,
+  replyTo: (target) => `请在${target}的线程里单独回复`,
   hint: "在同一个 Slack 应用开启 Socket Mode 和 App Home 私信，订阅 message.im，安装到本人工作区。",
   fields: [
     { key: "appToken", label: "App-Level Token (xapp)", secret: true },
@@ -125,7 +126,11 @@ export const slack: Provider = {
         if (frame.type === "disconnect") throw new Error("Slack 请求重连");
         if (frame.type === "hello") {
           app = id.parse(frame.connection_info?.app_id);
-          io.ready(JSON.stringify([app, bot.team_id, bot.bot_id]), publish, { reply: publish });
+          io.ready(
+            JSON.stringify([app, bot.team_id, bot.bot_id]),
+            publish,
+            slackGroups(io, botToken, publish)
+          );
           return;
         }
         if (!app) throw new Error("Slack 尚未就绪");

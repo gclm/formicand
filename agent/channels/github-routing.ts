@@ -1,7 +1,16 @@
 import type { Conversations } from "../conversations.js";
 import type { SecretStore } from "../secrets.js";
 import type { GitHubRecords, Subscription } from "./github-records.js";
-import type { AwaitingChecks, ItemKey, Plan, Reservation } from "./github-routing-records.js";
+import {
+  renderNotice,
+  type AwaitingChecks,
+  type ItemKey,
+  type Plan,
+  type Reservation,
+  type NoticeText
+} from "./github-routing-records.js";
+import type { Channels } from "./hub.js";
+import type { ReplyTo } from "./transport.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import {
   classify,
@@ -22,7 +31,8 @@ import {
   type Repository
 } from "./github-api.js";
 
-export const clarify = "请引用要处理的 GitHub 通知回复「修」，或写明仓库和编号，例如「修 owner/repo#42」。";
+export const clarify = (replyTo: ReplyTo) =>
+  `${replyTo("要处理的 GitHub 通知")}「修」，或写明仓库和编号，例如「修 owner/repo#42」。`;
 const inactive = new Set(["done", "failed", "gone", "undelivered", "unpaired", "stopped"]);
 const dayOf = (at: number) => {
   const date = new Date(at);
@@ -60,10 +70,6 @@ export function repairRequest(text: string): Reference | undefined {
     return { name: named?.[2], number, ...(kind ? { pull: kind.toLowerCase() === "pr" } : {}) };
   if (/[#＃]\s*\d|github\.com\/|^(?:issue|pr)\s*\d|^\d+$/i.test(argument)) return { ambiguous: true };
   return;
-}
-
-function suggestion(repo: Repository, number: number) {
-  return `引用此通知回复「修」，或发送「修 ${repo.full_name}#${number}」。`;
 }
 
 function unchanged(item: GitHubItem, decision: Decision) {
@@ -104,6 +110,7 @@ export class GitHubRouting {
       home: string;
       store: SecretStore;
       records: GitHubRecords;
+      channels: Pick<Channels, "replyTo">;
       conversations: Conversations;
       api: GitHubApi;
       now: () => number;
@@ -119,12 +126,17 @@ export class GitHubRouting {
     });
   }
 
+  private suggestion(repo: Repository, number: number, provider?: string, target = "这条通知") {
+    const replyTo = this.options.channels.replyTo(provider);
+    return `${replyTo(target)}「修」，或发送「修 ${repo.full_name}#${number}」。`;
+  }
+
   private automaticBlock(repo: Subscription, item: GitHubItem, decision: Decision) {
     if (decision.reason || !decision.assessment) return decision.reason || "尚未取得分流判断。";
     const pull = pullReason(item);
     if (pull) return pull;
     if (this.busy(repo.id, item.number)) return "这件事已有进行中的工作，未重复派活。";
-    if (!repo.computer || !repo.project) return "尚未关联项目。可在「通道」中关联后再回复「修」。";
+    if (!repo.computer || !repo.project) return "尚未关联项目。请先在本机「通道」中关联项目。";
     if (!decision.trusted) return "作者不在所有者、成员或协作者范围内，未自动派活。";
     if (!this.history.automatic(repo.id)) return "这个仓库已关闭自动派活。";
     if (this.history.capped(repo.id, dayOf(this.options.now()))) return "本仓库今天已自动派发 5 件工作。";
@@ -148,18 +160,19 @@ export class GitHubRouting {
     );
     const check = decision.checks;
     const summary = [describe(decision), checkNote(check)].filter(Boolean);
-    const result = (note: string, automaticDay?: string): Plan => ({
+    const result = (note: NoticeText, automaticDay?: string): Plan => ({
       decision,
-      note: [...summary, note].filter(Boolean).join("\n"),
+      note: (provider) => [...summary, renderNotice(note, provider)].filter(Boolean).join("\n"),
       automaticDay
     });
     const block = this.automaticBlock(repo, item, decision);
-    const help = suggestion(repo, item.number);
+    const help = (prefix: string) => (provider?: string) =>
+      prefix + this.suggestion(repo, item.number, provider);
     if (block) {
-      if (!repo.project || !repo.computer || this.busy(repo.id, item.number)) return result(block);
-      return result(block + (decision.assessment ? help : "可回复「修」重新判断。"));
+      if (this.busy(repo.id, item.number)) return result(block);
+      return result(help(block + (decision.assessment ? "" : "如需重新判断，")));
     }
-    if (check?.state === "failed" || check?.state === "incomplete") return result("未自动派活。" + help);
+    if (check?.state === "failed" || check?.state === "incomplete") return result(help("未自动派活。"));
     if (check?.state === "running" || check?.state === "empty")
       return { ...result("检查通过后自动派活，最多等待 24 小时。"), waitForChecks: true };
     // The PR may have moved while the model was reading its diff.
@@ -202,8 +215,8 @@ export class GitHubRouting {
     const { api, records, now } = this.options;
     const { decision, number } = wait;
     const expired = () => now() - wait.started >= 24 * 60 * 60_000;
-    const help = suggestion(repo, number);
-    const notify = (text: string) => records.checkOutcome(repo, wait, now(), text + help);
+    const notify = (text: string) =>
+      records.checkOutcome(repo, wait, now(), (provider) => text + this.suggestion(repo, number, provider));
     if (expired()) return notify("检查已等待 24 小时，停止自动派活。");
     const item = await api.item(access, repo, number, true, signal);
     if (!unchanged(item, decision)) {
@@ -261,7 +274,14 @@ export class GitHubRouting {
     return key;
   }
 
-  async repair(key: ItemKey, access: string, repo: Subscription, signal: AbortSignal, approval: string) {
+  async repair(
+    key: ItemKey,
+    access: string,
+    repo: Subscription,
+    signal: AbortSignal,
+    approval: string,
+    provider?: string
+  ) {
     const { api, home, store, records } = this.options;
     const label = `${repo.full_name}#${key.number}`;
     const closed = label + " 已关闭或合并，未派活。";
@@ -276,7 +296,12 @@ export class GitHubRouting {
       (key.quotedReview !== undefined && key.quotedReview !== (route?.notice ?? ""))
     )
       return label + " 没有对应当前版本的判断，请核对最新通知。";
-    if (!repo.computer || !repo.project) return label + " 未关联项目。请在本机「通道」中关联后再回复「修」。";
+    if (!repo.computer || !repo.project)
+      return (
+        label +
+        " 未关联项目。在本机「通道」中关联后，" +
+        this.suggestion(repo, key.number, provider, "原通知")
+      );
     const previous =
       this.busy(repo.id, key.number) ??
       this.history.jobs(repo.id, key.number).find((job) => job.notice === approval);
@@ -314,11 +339,16 @@ export class GitHubRouting {
     return (
       label +
       " " +
-      (await this.dispatch(job, repo, { ...decision, reason: decision.reason + pullReason(latest) }))
+      (await this.dispatch(
+        job,
+        repo,
+        { ...decision, reason: decision.reason + pullReason(latest) },
+        provider
+      ))
     );
   }
 
-  private async dispatch(job: Reservation, repo: Subscription, decision: Decision) {
+  private async dispatch(job: Reservation, repo: Subscription, decision: Decision, provider?: string) {
     const { records, conversations } = this.options;
     const account = records.account();
     const input = jobInput(repo, job.number, decision, job.day === null);
@@ -339,9 +369,14 @@ export class GitHubRouting {
       if (sent) report = "派活结果待确认，工作编号 " + job.id + "。";
       else if (!(error instanceof RequestInputError)) report = "未能登记工作，请检查本机存储和连接。";
     }
-    if (!sent) report += "电脑上线并可用后，" + suggestion(repo, job.number);
-    records.finishJob(job, sent, report);
-    return report;
+    const outcome = (recipient?: string) =>
+      sent
+        ? report
+        : report +
+          "电脑上线并可用后，" +
+          this.suggestion(repo, job.number, recipient, job.day ? "这条通知" : "原通知");
+    records.finishJob(job, sent, outcome);
+    return outcome(provider);
   }
 
   /** NodeJobs saves before sending. Recover its durable id instead of guessing whether to start another job. */
@@ -352,7 +387,10 @@ export class GitHubRouting {
       records.finishJob(
         job,
         known,
-        known ? "已登记工作 " + job.id + "。" : "派活中断，未确认发送。请核对后回复「修」。"
+        known
+          ? "已登记工作 " + job.id + "。"
+          : (provider) =>
+              `派活中断，未确认发送。核对后，${this.options.channels.replyTo(provider)("这条通知")}「修」。`
       );
     }
   }

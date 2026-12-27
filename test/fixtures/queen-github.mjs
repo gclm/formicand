@@ -93,8 +93,10 @@ async function github(t, customize = {}) {
   });
   const network = {
     ...fake.network,
+    socket: customize.slack?.socket ?? fake.network.socket,
     fetch(url, init) {
       const target = new URL(url);
+      if (customize.slack && target.origin === "https://slack.com") return customize.slack.fetch(url, init);
       assert.equal(
         target.origin,
         target.pathname.startsWith("/login/")

@@ -5,8 +5,10 @@ import { externalSource } from "../brain/incoming.js";
 import type { ExternalNotice } from "../brain/transcript.js";
 import {
   deliveriesForRepo,
+  renderNotice,
   RoutingRecords,
   type AwaitingChecks,
+  type NoticeText,
   type Reservation,
   type Plan
 } from "./github-routing-records.js";
@@ -90,7 +92,11 @@ export class GitHubRecords {
   }
 
   bound(conversation: string) {
-    return this.channels.bindings().some((binding) => binding.conversation === conversation);
+    return this.boundProvider(conversation) !== undefined;
+  }
+
+  boundProvider(conversation: string) {
+    return this.channels.bindings().find((binding) => binding.conversation === conversation)?.provider;
   }
 
   account() {
@@ -218,13 +224,16 @@ export class GitHubRecords {
     const kind = item.head ? "PR" : "Issue";
     const source = githubSource(repo, item);
     const title = Array.from(visible(item.title).replace(/\s+/gu, " ")).slice(0, 300).join("");
+    const headline = `GitHub · ${repo.full_name}#${item.number} · ${kind}${change}\n${title}\n作者 ${source.author}\n${source.location}`;
+    const text = (provider?: string) =>
+      plan?.note ? headline + "\n" + renderNotice(plan.note, provider) : headline;
     let job: Reservation | undefined;
     const notice: ExternalNotice = {
       type: "external-notice",
       id: randomUUID(),
       at: new Date(now).toISOString(),
       source,
-      text: `GitHub · ${repo.full_name}#${item.number} · ${kind}${change}\n${title}\n作者 ${source.author}\n${source.location}${plan?.note ? "\n" + plan.note : ""}`
+      text: text()
     };
     this.transaction(() => {
       const { changes } = this.db
@@ -238,19 +247,21 @@ export class GitHubRecords {
       if (change !== "有新评论") this.routing.cancelChecks(repo.id, item.number);
       if (plan) job = this.routing.save(notice.id, repo.id, item.number, plan, now);
       for (const binding of this.channels.bindings())
-        this.channels.enqueue(binding.conversation, notice.id, notice.text);
+        this.channels.enqueue(binding.conversation, notice.id, text(binding.provider));
     });
     return job;
   }
 
   /** The outcome has its own platform message id, but quotes refer to the original reviewed version. */
-  checkOutcome(repo: Subscription, wait: AwaitingChecks, now: number, report: string, day?: string) {
+  checkOutcome(repo: Subscription, wait: AwaitingChecks, now: number, report: NoticeText, day?: string) {
+    const text = (provider?: string) =>
+      `GitHub · ${repo.full_name}#${wait.number} · PR 检查\n${renderNotice(report, provider)}\n${wait.decision.source.location}`;
     const notice: ExternalNotice = {
       type: "external-notice",
       id: randomUUID(),
       at: new Date(now).toISOString(),
       source: wait.decision.source,
-      text: `GitHub · ${repo.full_name}#${wait.number} · PR 检查\n${report}\n${wait.decision.source.location}`
+      text: text()
     };
     let job: Reservation | undefined;
     this.transaction(() => {
@@ -267,7 +278,7 @@ export class GitHubRecords {
         job = this.routing.reserve(wait.notice, repo.id, wait.number, day);
       }
       for (const binding of this.channels.bindings())
-        this.channels.enqueue(binding.conversation, notice.id, notice.text);
+        this.channels.enqueue(binding.conversation, notice.id, text(binding.provider));
     });
     return job;
   }
@@ -282,20 +293,22 @@ export class GitHubRecords {
     });
   }
 
-  finishJob(job: Reservation, sent: boolean, report: string) {
+  finishJob(job: Reservation, sent: boolean, report: NoticeText) {
     this.transaction(() => {
       this.routing.finish(job, sent);
       if (!job.day) return;
       const row = this.db.prepare("SELECT pending FROM github_notice WHERE id=?").get(job.notice);
       if (!row?.pending) return;
       const notice = pending.parse(JSON.parse(String(row.pending)));
-      notice.text += "\n" + report;
+      notice.text += "\n" + renderNotice(report);
       this.db
         .prepare("UPDATE github_notice SET pending=? WHERE id=?")
         .run(JSON.stringify(notice), job.notice);
-      this.db
-        .prepare("UPDATE channel_delivery SET body=? WHERE notice=? AND state='pending'")
-        .run(notice.text, notice.id);
+      const append = this.db.prepare(
+        "UPDATE channel_delivery SET body=body||? WHERE notice=? AND conversation=? AND state='pending'"
+      );
+      for (const binding of this.channels.bindings())
+        append.run("\n" + renderNotice(report, binding.provider), notice.id, binding.conversation);
     });
   }
 

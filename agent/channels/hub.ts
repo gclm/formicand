@@ -26,6 +26,7 @@ import {
   LoginExpired,
   unsent,
   network,
+  quoteReply,
   type GroupAdapter,
   type Network,
   type PrivateText,
@@ -268,12 +269,17 @@ export class Channels {
     }
   }
 
+  replyTo(provider?: string) {
+    return providers.find((p) => p.id === provider)?.replyTo ?? quoteReply;
+  }
+
   private openGroups(link: Link) {
     if (!link.binding || !link.groupAdapter) return;
     link.groups ??= new Groups(link.binding, {
       ...this.groupService,
       platform: link.provider.name,
       limit: link.provider.limit,
+      replyTo: this.replyTo(link.provider.id),
       store: this.store,
       channels: this.records,
       conversations: this.conversations,

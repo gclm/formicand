@@ -5,13 +5,12 @@ import { externalSource } from "../brain/incoming.js";
 import { GroupCodes } from "./codes.js";
 import { destination, projectMenu, selectedProject, type Destination } from "./group-projects.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
-import type { GroupDetails, GroupReply, Mention } from "./transport.js";
+import type { GroupDetails, GroupReply, Mention, ReplyTo } from "./transport.js";
 
 const details = z.object({
   author: z.string().optional(),
   title: z.string().optional(),
   quotation: z.object({ author: z.string(), text: z.string(), forwarded: z.boolean().optional() }).optional(),
-  threadRoot: z.boolean().optional(),
   reference: z.string().optional(),
   replyUntil: z.number().optional(),
   workNotice: z.string().optional()
@@ -297,17 +296,14 @@ export class GroupRecords {
       .reverse();
   }
 
-  quoted(t: GroupTurn, threadRoot = false) {
-    // An adapter can explicitly identify the one parent message of a thread.
-    // Its content is a quotation, never the surrounding channel history.
-    if (threadRoot && (!t.topic || t.topic !== t.parent)) return;
+  quoted(t: GroupTurn) {
     const rows = this.db
       .prepare(
         query +
           `LEFT JOIN channel_group_context c ON c.conversation=g.conversation AND c.chat=g.chat AND c.message=t.message
         WHERE t.room=? AND t.topic=? AND t.sequence<? AND (t.message=? OR t.reply=? OR c.reference=? OR c.reply=?) LIMIT 2`
       )
-      .all(t.room, threadRoot ? "" : t.topic, t.sequence, t.parent, t.parent, t.parent, t.parent);
+      .all(t.room, t.topic, t.sequence, t.parent, t.parent, t.parent, t.parent);
     if (rows.length !== 1) return;
     const item = turn.parse(rows[0]);
     return {
@@ -461,7 +457,7 @@ export class GroupRecords {
     });
   }
 
-  choose(t: GroupTurn, work: GroupOrder, items: Destination[]) {
+  choose(t: GroupTurn, work: GroupOrder, items: Destination[], replyTo: ReplyTo) {
     this.write(() => {
       const notice = selectionPrefix + t.id + "/" + randomUUID();
       const plan = { ...work, selection: { notice, items } };
@@ -473,7 +469,11 @@ export class GroupRecords {
       this.channels.enqueue(
         t.conversation,
         notice,
-        projectMenu(items, work.source.location + " · " + work.source.author + "\n" + t.text.slice(0, 120))
+        projectMenu(
+          items,
+          work.source.location + " · " + work.source.author + "\n" + t.text.slice(0, 120),
+          replyTo
+        )
       );
     });
   }
@@ -494,7 +494,14 @@ export class GroupRecords {
 
   /** The hub already authenticated both peer and private chat. No text or model-supplied id
    * is used to find a request. The only lookup key is the private send receipt. */
-  approval(conversation: string, receipt: string, text: string, notice?: string, hasQuote = false) {
+  approval(
+    conversation: string,
+    receipt: string,
+    text: string,
+    replyTo: ReplyTo,
+    notice?: string,
+    hasQuote = false
+  ) {
     const choice = notice?.startsWith(selectionPrefix);
     const quoted = notice?.startsWith(askPrefix)
       ? notice.slice(askPrefix.length)
@@ -523,7 +530,7 @@ export class GroupRecords {
           this.channels.enqueue(
             conversation,
             "group-check/" + receipt,
-            "项目名未匹配或同名。请引用原列表回复「电脑名 / 项目名」，或回复「刷新」。"
+            `项目名未匹配或同名。${replyTo("原列表")}「电脑名 / 项目名」，或回复「刷新」。`
           );
           return;
         }
@@ -539,9 +546,9 @@ export class GroupRecords {
           conversation,
           "group-check/" + receipt,
           !quoted
-            ? "请引用对应的群请求通知，单独回复「同意」。"
+            ? `${replyTo("对应的群请求通知")}「同意」。`
             : target && !stale
-              ? "请单独回复「同意」或「不同意」。"
+              ? `${replyTo("原通知")}「同意」或「不同意」。`
               : "该请求已处理或已失效。"
         );
         return;

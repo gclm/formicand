@@ -196,7 +196,8 @@ export class Groups {
   }
 
   approval(receipt: string, text: string, notice?: string, hasQuote = false) {
-    if (!this.records.approval(this.b.conversation, receipt, text, notice, hasQuote)) return false;
+    if (!this.records.approval(this.b.conversation, receipt, text, this.services.replyTo, notice, hasQuote))
+      return false;
     this.resume();
     this.services.flush();
     return true;
@@ -273,7 +274,7 @@ export class Groups {
         signal.throwIfAborted();
         const label =
           plan.source.platform + "群 · " + plan.source.location + " · " + plan.source.author + "\n";
-        if ("options" in result) this.records.choose(t, plan, result.options);
+        if ("options" in result) this.records.choose(t, plan, result.options, this.services.replyTo);
         else if ("work" in result) {
           const chosen = "chosen" in result ? result.chosen : undefined;
           this.records.started(

@@ -3,7 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { decision, type Decision } from "./github-triage.js";
 
-export type Plan = { decision: Decision; note: string; automaticDay?: string; waitForChecks?: boolean };
+/** Render instructions at receipt time. Only the resulting strings enter the durable queues. */
+export type NoticeText = string | ((provider?: string) => string);
+export function renderNotice(text: NoticeText, provider?: string) {
+  return typeof text === "string" ? text : text(provider);
+}
+export type Plan = { decision: Decision; note: NoticeText; automaticDay?: string; waitForChecks?: boolean };
 export type AwaitingChecks = { notice: string; number: number; started: number; decision: Decision };
 export const deliveriesForRepo = `WITH selected AS (SELECT id FROM github_notice WHERE ? IS NULL OR repo=?)
   SELECT id FROM selected UNION ALL SELECT followup FROM github_check WHERE notice IN (SELECT id FROM selected) AND followup IS NOT NULL`;

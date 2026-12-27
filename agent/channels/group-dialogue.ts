@@ -6,7 +6,7 @@ import { parseExternalSource } from "../brain/incoming.js";
 import { readModelConnection } from "../model.js";
 import type { SecretStore } from "../secrets.js";
 import { workTarget, type GroupOrder, type GroupRecords, type GroupTurn } from "./group-records.js";
-import type { GroupAdapter, Mention, Quotation } from "./transport.js";
+import type { GroupAdapter, Mention, Quotation, ReplyTo } from "./transport.js";
 
 const prompt = `You are Queen in one group topic. Reply in the language of the current speaker.
 You have no tools or access to private messages, personal memory, computers, files, work records or other chats.
@@ -54,8 +54,7 @@ async function quotations(
   signal: AbortSignal
 ) {
   if (!t.parent) return [];
-  const known = records.quoted(t, m.details?.threadRoot);
-  if (!known && m.details?.threadRoot) return [];
+  const known = records.quoted(t);
   let items: Quotation[] = [];
   if (known) {
     if (known.original)
@@ -76,6 +75,7 @@ export interface GroupRuntime {
   home: string;
   store: SecretStore;
   platform: string;
+  replyTo: ReplyTo;
   limit: number;
 }
 
@@ -95,7 +95,8 @@ export async function discuss(
   owner: boolean,
   signal: AbortSignal
 ): Promise<{ answer: string } | { work: GroupOrder; ask?: string }> {
-  if (owner && /^(?:不)?同意$/.test(t.text)) return { answer: "请在私聊中引用对应的通知回复。" };
+  if (owner && /^(?:不)?同意$/.test(t.text))
+    return { answer: `请打开私聊，${runtime.replyTo("对应的群请求通知")}「同意」或「不同意」。` };
   const { model: saved, key } = await readModelConnection(runtime.home, runtime.store);
   if (!saved || !key) return { answer: "暂时无法回答，请本人在桌面检查模型配置。" };
   const model = createFormicandModel({
@@ -142,9 +143,9 @@ export async function discuss(
   if (!owner && t.text.length > 2800) return { answer: "请把任务简化到 2800 字以内，方便本人核对原话。" };
   if ([choice.computer, choice.project].some((name) => name && !t.text.includes(name)))
     return { answer: "请在本条消息中写明目标电脑和项目名称。" };
-  const { chat, author } = adapter.describe
-    ? await adapter.describe(m, signal)
-    : { chat: label(m.details?.title, t.chat), author: label(m.details?.author, t.peer) };
+  const names = await adapter.describe?.(m, signal);
+  const chat = label(names?.chat ?? m.details?.title, t.chat);
+  const author = label(names?.author ?? m.details?.author, t.peer);
   const location = chat + (t.topic ? " · 话题 " + t.topic : "") + " · " + t.message;
   const source = parseExternalSource({ from: "external", platform: runtime.platform, author, location });
   // The owner approves exactly the guest text shown in the DM, never hidden context.
@@ -164,7 +165,7 @@ export async function discuss(
     brief
   };
   if (owner) return { work };
-  const ask = `${runtime.platform}群「${chat}」${t.topic ? " · 话题 " + t.topic : ""}\n${author} 请求交办，以下是对方的原话\n${t.text.replaceAll("<", "＜").replaceAll("\n", "\n│ ")}\n\n如要交办，请引用这条通知单独回复「同意」。不回复就不执行。`;
+  const ask = `${runtime.platform}群「${chat}」${t.topic ? " · 话题 " + t.topic : ""}\n${author} 请求交办，以下是对方的原话\n${t.text.replaceAll("<", "＜").replaceAll("\n", "\n│ ")}\n\n如要交办，${runtime.replyTo("这条通知")}「同意」。不回复就不执行。`;
   if (ask.length > runtime.limit) return { answer: "请简化请求，方便本人在私聊里核对完整原话。" };
   return { work, ask };
 }

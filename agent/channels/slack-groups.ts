@@ -1,5 +1,12 @@
 import { z } from "zod";
-import type { GroupEvent } from "./transport.js";
+import {
+  api,
+  channelProblem,
+  Rejected,
+  type GroupAdapter,
+  type GroupEvent,
+  type Session
+} from "./transport.js";
 
 const channel = z.string().regex(/^[CG][A-Z0-9]{1,255}$/);
 const user = z.string().regex(/^[UW][A-Z0-9]{1,255}$/);
@@ -49,18 +56,74 @@ export function slackGroup(self: string, raw: unknown, eventId?: string): GroupE
     target === self ? " " : tag
   );
   if (text === m.text || !text.trim()) return;
-  // A thread parent may itself have thread_ts === ts. Keep it in the channel.
-  const topic = m.thread_ts && m.thread_ts !== m.ts ? m.thread_ts : "";
   return {
     // Socket envelopes, event ids and event_ts differ across app_mention and message.*.
     // Slack's ts is the id shared by both deliveries within this channel.
     id: m.ts,
     chat: m.channel,
     peer: m.user,
-    topic,
+    // The first reply creates a thread under the top-level mention itself.
+    topic: m.thread_ts ?? m.ts,
     text: slackText(text.trim()),
     forwarded: Boolean(m.forwarded || m.attachments?.length),
-    reply: topic || undefined,
-    details: { author: m.user_profile?.display_name, threadRoot: Boolean(topic) }
+    details: { author: m.user_profile?.display_name }
+  };
+}
+
+const conversationInfo = z.object({
+  ok: z.literal(true),
+  channel: z.object({ id: channel, name: z.string() })
+});
+const memberInfo = z.object({
+  ok: z.literal(true),
+  user: z.object({
+    id: user,
+    name: z.string().trim().optional(),
+    real_name: z.string().trim().optional(),
+    profile: z
+      .object({ real_name: z.string().trim().optional(), display_name: z.string().trim().optional() })
+      .optional()
+  })
+});
+
+export function slackGroups(io: Session, token: string, publish: GroupAdapter["reply"]): GroupAdapter {
+  async function info(path: string, signal: AbortSignal) {
+    try {
+      return await api(
+        io,
+        "https://slack.com/api/" + path,
+        {
+          headers: { Authorization: "Bearer " + token },
+          signal
+        },
+        5000
+      );
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!(error instanceof Rejected))
+        console.warn(channelProblem(error, "[channels] 暂时无法补全 Slack 频道信息"));
+      return undefined;
+    }
+  }
+  return {
+    reply(address, body, signal) {
+      // Deliver pending pre-thread replies under their original parent as well.
+      return publish({ ...address, topic: address.topic || address.parent }, body, signal);
+    },
+    async describe(m, signal) {
+      const [chat, member] = await Promise.all([
+        info("conversations.info?channel=" + encodeURIComponent(m.chat), signal),
+        info("users.info?user=" + encodeURIComponent(m.peer), signal)
+      ]);
+      const room = conversationInfo.safeParse(chat).data?.channel;
+      const person = memberInfo.safeParse(member).data?.user;
+      return {
+        chat: room?.id === m.chat ? room.name : undefined,
+        author:
+          person?.id === m.peer
+            ? person.real_name || person.profile?.real_name || person.profile?.display_name || person.name
+            : undefined
+      };
+    }
   };
 }

@@ -83,13 +83,6 @@ const memberInfo = z.object({
   code: z.literal(0),
   data: z.object({ user: z.object({ open_id: id, name: z.string() }) })
 });
-function label(name: string | undefined, identifier: string) {
-  const safe = name
-    ?.replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, "")
-    .trim()
-    .slice(0, 80);
-  return safe ? safe + " (" + identifier + ")" : identifier;
-}
 
 export function feishuGroups(
   io: Session,
@@ -156,8 +149,8 @@ export function feishuGroups(
       ]);
       const user = memberInfo.safeParse(member).data?.data.user;
       return {
-        chat: label(chatInfo.safeParse(chat).data?.data.name, m.chat),
-        author: label(user?.open_id === m.peer ? user.name : undefined, m.peer)
+        chat: chatInfo.safeParse(chat).data?.data.name,
+        author: user?.open_id === m.peer ? user.name : undefined
       };
     },
     async quote(m, signal) {
