@@ -19,6 +19,19 @@ export {
   renderHumanQuestion
 } from "./human-question-view.js";
 
+/** Continue in the order shown when the user decided, wrapping past the last proposal. */
+export function nextProposalId(requests, { requestId, answer, order }) {
+  const receipt = requests.find((entry) => entry.requestId === requestId);
+  if (receipt?.status !== "answered" || receipt.answer !== answer) return;
+  const remaining = new Set(
+    requests
+      .filter((entry) => entry.status === "pending" && entry.runId === receipt.runId && isProposal(entry))
+      .map((entry) => entry.requestId)
+  );
+  const available = (id) => remaining.has(id);
+  return order.slice(order.indexOf(requestId) + 1).find(available) ?? order.find(available);
+}
+
 /** Keep form DOM and drafts stable across polling, navigation and restarts. */
 export function createHumanQuestions(
   root,
@@ -30,7 +43,7 @@ export function createHumanQuestions(
   // Secrets typed on an MCP card live only here, never in a draft or storage, and go with the answer.
   const secrets = new Map();
   const errors = new Map();
-  const busy = new Set();
+  const busy = new Map();
   const selected = new Map();
   const retainedFocus = new Map();
   let proposalModel;
@@ -149,8 +162,8 @@ export function createHumanQuestions(
     }
   }
 
-  // Only an explicit click opens the editor. Fresh Inbox events cannot move
-  // the caret from the ordinary draft, or start an approval by pressing Enter.
+  // Only a local decision in an open card carries expansion to another proposal.
+  // Fresh Inbox events must never take focus from the ordinary draft.
   let expanded;
   let countdown;
   let stop;
@@ -247,18 +260,25 @@ export function createHumanQuestions(
     const pending = pendingFor();
     const resumeNeeded = Boolean(detail?.humanResumePending);
     const visible = pending.length > 0 || resumeNeeded;
+    const decision = expanded === displayedKey && displayedTaskId === taskId && busy.get(displayedKey);
+    const nextId =
+      decision && pending.length && !stop && isCurrent(taskId)
+        ? nextProposalId(detail.humanRequests, decision)
+        : undefined;
+    const selectedId = nextId ?? selected.get(taskId);
     const index = Math.max(
       0,
-      pending.findIndex((request) => request.requestId === selected.get(taskId))
+      pending.findIndex((request) => request.requestId === selectedId)
     );
     const request = pending[index];
+    const advancing = request && request.requestId === nextId;
     if (request) selected.set(taskId, request.requestId);
     const key = keyFor(taskId, request?.requestId || "resume");
     const sameQuestion = displayedKey === key;
     if (!sameQuestion) {
       flush();
       clearCountdown();
-      expanded = undefined;
+      expanded = advancing ? key : undefined;
     }
     if (stop && (taskId !== stop.taskId || !visible)) stop = undefined;
     // One accepted answer or a stop in another window retires its local draft.
@@ -299,7 +319,7 @@ export function createHumanQuestions(
     const sending = request && busy.has(key) && !isProposal(request);
     root.classList.toggle("is-expanded", expanded === key && !countdown && !sending && !stop);
     onVisibility?.(visible, pending.length);
-    if (leaving) composer()?.focus({ preventScroll: true });
+    if (leaving && !advancing) composer()?.focus({ preventScroll: true });
     if (!visible) {
       root.replaceChildren();
       return;
@@ -552,26 +572,37 @@ export function createHumanQuestions(
         }
         return;
       }
-      if (event.key !== "Enter" || event.shiftKey || event.target.matches("button, summary")) return;
+      if (event.key !== "Enter" || event.shiftKey) return;
+      // A held Enter must not send the next proposal's saved feedback.
+      if (event.repeat && isProposal(request)) return event.preventDefault();
+      if (event.target.matches("button, summary")) return;
       event.preventDefault();
       const forward = form.querySelector('[data-human-move="1"]');
       if (forward) forward.click();
       // Only the explicit confirmation button can approve a proposal.
       else if (!isProposal(request) || humanAnswer(request, draftFor(key))) form.requestSubmit();
     });
-    // A proposal's buttons answer directly: confirm, reject, or edit it in settings.
-    form
-      .querySelectorAll("[data-human-answer]")
-      .forEach((button) =>
-        button.addEventListener("click", () => void send(taskId, key, request, button.dataset.humanAnswer))
-      );
-    form.querySelector("[data-human-edit]")?.addEventListener("click", () => {
-      void send(taskId, key, request, ui("我会在设置里自己修改，这次不要保存"));
-      onEditProposal?.(agentProposalChoice(request.proposal, draftFor(key).agentModel));
-    });
-    restoreFocus(key, ownedFocus);
+    if (isProposal(request)) {
+      form.querySelector(".human-card-footer").addEventListener("click", (event) => {
+        const button = event.target.closest("button");
+        if (!button || button.disabled) return;
+        // A fast reply can put the next decision under the second click of a double click.
+        if (event.detail > 1) {
+          event.preventDefault();
+          return;
+        }
+        if (button.hasAttribute("data-human-edit")) {
+          void send(taskId, key, request, { chosen: ui("我会在设置里自己修改，这次不要保存"), edit: true });
+          onEditProposal?.(agentProposalChoice(request.proposal, draftFor(key).agentModel));
+        } else if (button.dataset.humanAnswer) {
+          void send(taskId, key, request, { chosen: button.dataset.humanAnswer });
+        }
+      });
+    }
+    if (advancing && leaving) focusAnswer();
+    else restoreFocus(key, ownedFocus);
   }
-  async function send(taskId, key, request, chosen) {
+  async function send(taskId, key, request, { chosen, edit = false } = {}) {
     if (busy.has(key) || stop || !isCurrent(taskId) || key !== displayedKey) return;
     const typedAnswer = request && humanAnswer(request, draftFor(key));
     const answer =
@@ -588,7 +619,12 @@ export function createHumanQuestions(
       render();
       return;
     }
-    busy.add(key);
+    // The POST and the event stream can both update the card before submit resolves.
+    const decision =
+      request && isProposal(request) && !edit
+        ? { requestId: request.requestId, answer, order: pendingFor().map((entry) => entry.requestId) }
+        : undefined;
+    busy.set(key, decision);
     errors.delete(key);
     render();
     try {

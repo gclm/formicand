@@ -23,10 +23,10 @@ sharedModules.set(
   fileURLToPath(new URL("../src/kit/tool-text.js", import.meta.url))
 );
 
-sharedModules.set(
-  "/src/kit/prototype/reference.js",
-  fileURLToPath(new URL("../src/kit/prototype/reference.js", import.meta.url))
-);
+for (const name of ["reference", "review"]) {
+  const path = `/src/kit/prototype/${name}.js`;
+  sharedModules.set(path, fileURLToPath(new URL(".." + path, import.meta.url)));
+}
 
 const authorizationGates = new WeakMap();
 

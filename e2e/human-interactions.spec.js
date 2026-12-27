@@ -182,10 +182,29 @@ async function questionFixture(page, base, expand = true) {
       fail() {
         window.__humanReject(new Error("合成保存失败，请重试"));
       },
-      answered() {
+      proposals() {
         detail = {
           ...detail,
-          humanRequests: [{ ...request, status: "answered", answer: submissions.at(-1)?.answer }]
+          humanRequests: ["first", "second", "third", "fourth"].map((name) => ({
+            requestId: name,
+            question: "添加服务 " + name,
+            options: ["确认添加", "拒绝"],
+            delivery: "inbox",
+            status: "pending",
+            proposal: { kind: "mcp", name, config: { url: "https://example.test/" + name }, secrets: [] }
+          }))
+        };
+        controller.update(detail);
+      },
+      answered() {
+        const { taskId, requestId, answer } = submissions.at(-1);
+        detail = {
+          ...detail,
+          humanRequests: detail.humanRequests.map((item) =>
+            detail.task.taskId === taskId && item.requestId === requestId
+              ? { ...item, status: "answered", answer }
+              : item
+          )
         };
         controller.update(detail);
         window.__humanResolve({ status: "running" });
@@ -228,6 +247,97 @@ async function questionFixture(page, base, expand = true) {
   });
   if (expand) await page.locator("[data-human-expand]").click();
 }
+
+test("a proposal decision keeps the next proposal open for its own decision", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await questionFixture(page, dashboard.base, false);
+    await page.evaluate(() => window.humanFixture.proposals());
+    const panel = page.locator("#human-questions");
+    const title = panel.locator("h3");
+    const feedback = panel.locator("textarea");
+    const confirm = panel.locator(".human-submit");
+    const accept = () => page.evaluate(() => window.humanFixture.answered());
+    await panel.locator("[data-human-expand]").click();
+    await confirm.click();
+    await page.evaluate(() => window.humanFixture.fail());
+    await expect(title).toHaveText("first");
+    await expect(panel.locator(".human-error")).toContainText("合成保存失败");
+    await confirm.click();
+    await accept();
+    await expect(title).toHaveText("second");
+    await expect(feedback).toBeFocused();
+    // Deliver the trailing click of a double click after the next card has rendered.
+    await confirm.dispatchEvent("click", { detail: 2 });
+    await expect(confirm).toBeEnabled();
+    await feedback.fill("保留这条意见");
+    await panel.locator('[data-human-page="1"]').click();
+    await expect(title).toHaveText("third");
+    await panel.locator('[data-human-answer="拒绝"]').click();
+    await accept();
+    await expect(title).toHaveText("fourth");
+    await feedback.fill("更换地址");
+    await page.keyboard.down("Enter");
+    try {
+      await accept();
+      await expect(title).toHaveText("second");
+      await expect(feedback).toBeFocused();
+      await page.keyboard.down("Enter");
+    } finally {
+      await page.keyboard.up("Enter");
+    }
+    await expect(feedback).toHaveValue("保留这条意见");
+    expect(
+      await page.evaluate(() => window.humanFixture.submissions.map(({ requestId }) => requestId))
+    ).toEqual(["first", "first", "third", "fourth"]);
+    await confirm.click();
+    await accept();
+    await expect(panel).toBeHidden();
+    await expect(page.locator("#composer-input")).toBeFocused();
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("an answer arriving after collapse or navigation respects the user's current focus", async ({
+  page
+}) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await questionFixture(page, dashboard.base, false);
+    await page.evaluate(() => window.humanFixture.proposals());
+    const panel = page.locator("#human-questions");
+    const composer = page.locator("#composer-input");
+    const expand = panel.locator("[data-human-expand]");
+    const confirm = panel.locator(".human-submit");
+    await expand.click();
+    await confirm.click();
+    await panel.locator("[data-human-collapse]").click();
+    await expect(composer).toBeFocused();
+    await page.evaluate(() => window.humanFixture.answered());
+    await expect(expand).toBeVisible();
+    await expect(panel).toContainText("添加服务 second");
+    await expect(composer).toBeFocused();
+    await expand.click();
+    await confirm.click();
+    await panel.locator('[data-human-page="1"]').click();
+    await panel.locator('[data-human-page="1"]').click();
+    await panel.locator("textarea").fill("第四条的草稿");
+    await page.evaluate(() => window.humanFixture.answered());
+    await expect(panel.locator("h3")).toHaveText("fourth");
+    await expect(panel.locator("textarea")).toBeFocused();
+    await expect(panel.locator("textarea")).toHaveValue("第四条的草稿");
+    await confirm.click();
+    await page.evaluate(() => window.humanFixture.changeTask("other"));
+    await composer.focus();
+    await page.evaluate(() => window.humanFixture.answered());
+    await expect(panel).toContainText("请选择验收报告格式");
+    await expect(expand).toBeVisible();
+    await expect(composer).toBeFocused();
+  } finally {
+    await dashboard.stop();
+  }
+});
 
 test("replacing an answer moves the radio selection with the mouse or number keys", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();

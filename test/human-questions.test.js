@@ -10,6 +10,7 @@ import { mainContextPaths } from "../dist/src/runtime/main-context.js";
 import { takeMainPromptRefresh } from "../dist/src/runtime/main-prompt-snapshot.js";
 import {
   humanAnswer,
+  nextProposalId,
   renderHumanQuestion,
   humanAnswerTurn,
   answeredRequestFor
@@ -145,6 +146,31 @@ test("question, option, draft and error content remain plain text", () => {
   );
   assert.doesNotMatch(html, /<script>|<iframe>|<img/);
   assert.match(html, /&lt;\/textarea&gt;/);
+});
+
+test("proposal review follows the original order and skips unrelated or closed requests", () => {
+  const proposal = (requestId) => ({
+    requestId,
+    runId: "run",
+    status: "pending",
+    proposal: { kind: "agent" }
+  });
+  const decision = { requestId: "b", answer: "拒绝", order: ["a", "b", "question", "c", "d", "e"] };
+  const receipt = { ...proposal("b"), status: "answered", answer: "拒绝" };
+  const requests = [
+    proposal("a"),
+    receipt,
+    { requestId: "question", runId: "run", status: "pending" },
+    { ...proposal("c"), status: "cancelled" },
+    { ...proposal("d"), runId: "other" },
+    proposal("new")
+  ];
+  assert.equal(nextProposalId([...requests, proposal("e")], decision), "e");
+  assert.equal(nextProposalId(requests, decision), "a");
+  assert.equal(nextProposalId(requests.slice(1), decision), undefined);
+  for (const update of [{ status: "pending" }, { status: "cancelled" }, { answer: "确认创建" }]) {
+    assert.equal(nextProposalId([proposal("a"), { ...receipt, ...update }], decision), undefined);
+  }
 });
 
 test("a skill proposal shows each skill with its scripts and replacements, as plain text", () => {
