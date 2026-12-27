@@ -1,4 +1,5 @@
 import { escapeHtml as esc } from "./ui/html.js";
+import { replyImage } from "./ui/attachment-cards.js";
 import { protectMath } from "./math.js";
 import { ui } from "./ui/language.js";
 import { isDrivePath } from "./ui/file-path.js";
@@ -16,7 +17,7 @@ import {
   tableBlock
 } from "./rich-blocks.js";
 
-const CODE_OR_LINK = new RegExp(`(\`+)(.+?)\\1(?!\`)|!?\\[([^\\]]+)\\]\\(${LINK_TARGET}\\)`, "gi");
+const CODE_OR_LINK = new RegExp(`(\`+)(.+?)\\1(?!\`)|(?!\\[\\])!?\\[([^\\]]*)\\]\\(${LINK_TARGET}\\)`, "gi");
 const TARGET_LINE = new RegExp(`^[ \\t]*\\(${LINK_TARGET}\\)`, "i");
 
 /**
@@ -25,7 +26,7 @@ const TARGET_LINE = new RegExp(`^[ \\t]*\\(${LINK_TARGET}\\)`, "i");
  * are one link.
  */
 function isSplitLinkPair(previous, line) {
-  return previous !== undefined && /\[[^\]]+\][ \t]*$/.test(previous) && TARGET_LINE.test(line);
+  return previous !== undefined && /(?:!\[\]|\[[^\]]+\])[ \t]*$/.test(previous) && TARGET_LINE.test(line);
 }
 
 function joinSplitLinks(lines) {
@@ -46,7 +47,9 @@ const BARE_DRIVE_PATH =
 
 /**
  * Options: `resolveLocalLink(path)` maps an absolute link to a registered
- * artifact. `resolveArtifactPath(path)` identifies unambiguous references to
+ * artifact. `resolveArtifactImage` and `resolveAttachment` look up indexed
+ * Task images and the current Queen turn's files, respectively.
+ * `resolveArtifactPath(path)` identifies unambiguous references to
  * that Task's artifacts. `resolveFile(path)` says whether a file reference can open a
  * preview, which makes its chip a button. With `linkify: "sites"`, file
  * previews recognize bare web URLs and only look up each site's icon.
@@ -84,18 +87,20 @@ function renderLine(value, options, describe = false) {
 }
 
 function referenceMarkup(rows, options) {
-  if (rows.length > 1 && options.resolveArtifactPath) {
+  if (rows.length > 1 && (options.resolveArtifactPath || options.resolveAttachment)) {
     // Keep the first position, preferring a labelled, registered link over a bare mention.
     const unique = new Map();
     for (const row of rows) {
       // A duplicate card has already been consumed by the reply. Its label
       // must not replace a visible card that came from a bare path.
       if (row.isCard && !row.html) continue;
-      const { path, line, link, label } = row.reference;
-      const artifact = link?.artifactPath ?? (path && options.resolveArtifactPath(path));
+      const { path, line, link, label, attachment } = row.reference;
+      const artifact =
+        link?.artifactPath ?? attachment?.path ?? (path && options.resolveArtifactPath?.(path));
       const key = artifact ? `${artifact}\0${line ?? ""}` : row;
       const previous = unique.get(key)?.reference;
-      if (!previous || (link && (!previous.link || (label && !previous.label)))) unique.set(key, row);
+      if (!previous || (link && !previous.link) || ((link || attachment) && label && !previous.label))
+        unique.set(key, row);
     }
     rows = [...unique.values()];
     if (!rows.length) return "";
@@ -336,16 +341,20 @@ function resolveArtifactTarget(path, options) {
   return stripped ? { local: stripped, line: Number(fragment[1] || fragment[2]) || undefined } : undefined;
 }
 
-// Keep file targets until we know whether the line is prose or a standalone reference.
-const fileFragment = (reference, display) => ({
-  ...reference,
-  ...display,
-  openable: Boolean(display.link || display.openable)
-});
 const isReference = (fragment) => typeof fragment !== "string" || fragment.startsWith('<a class="link-chip"');
 
 function inlineMarkdown(value, options, row) {
   const fragments = [];
+  // Keep the resolved target for inline chips, standalone rows and code lists alike.
+  const fileFragment = (reference, display = {}) => {
+    const attachment = options.resolveAttachment?.(reference.path);
+    return {
+      ...reference,
+      ...display,
+      attachment,
+      openable: Boolean(display.link || attachment || options.resolveFile?.(reference.path))
+    };
+  };
   const webLink = (url, label) => linkChip(url, label, { siteOnly: options.linkify === "sites" });
   const protect = (fragment) => {
     const token = `\u0000${fragments.length}\u0000`;
@@ -367,16 +376,11 @@ function inlineMarkdown(value, options, row) {
             )
           );
         const reference = options.linkify === false ? undefined : fileReference(code);
-        return protect(
-          reference
-            ? fileFragment(reference, {
-                openable: Boolean(options.resolveFile?.(reference.path)),
-                ...(reference.path.startsWith(".../")
-                  ? { label: code.replace(/:\d+(?:[-:]\d+)?$/, ""), title: code }
-                  : {})
-              })
-            : `<code>${esc(code)}</code>`
-        );
+        if (!reference) return protect(`<code>${esc(code)}</code>`);
+        const display = reference.path.startsWith(".../")
+          ? { label: code.replace(/:\d+(?:[-:]\d+)?$/, ""), title: code }
+          : undefined;
+        return protect(fileFragment(reference, display));
       }
       const url = wrappedUrl || plainUrl;
       // A model-supplied filesystem path is not a browser route or a native
@@ -389,39 +393,48 @@ function inlineMarkdown(value, options, row) {
         return protect(webLink(url, inlineMarkdown(label, { ...options, linkify: false })));
       if (/^https?:\/\//i.test(url))
         return protect(
-          `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inlineMarkdown(label, { ...options, linkify: false })}</a>`
+          `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${inlineMarkdown(label || url, { ...options, linkify: false })}</a>`
         );
       const localPath = localFilePath(url);
       const localMatch =
         localPath && (localPath.startsWith("/") || isDrivePath(localPath))
           ? resolveArtifactTarget(localPath, options)
           : undefined;
+      const image = match.startsWith("!");
+      const caption = label.replace(/`/g, "");
+      const reference = localPath ? linkedFileReference(localPath) : undefined;
+      if (image && (options.resolveArtifactImage || options.resolveAttachment)) {
+        const path = localMatch ? localPath : reference?.path;
+        if (path) {
+          const preview = replyImage(
+            caption,
+            options.resolveArtifactImage?.(path),
+            options.resolveAttachment?.(path)
+          );
+          if (preview) return protect(preview);
+          // Unlisted images stay inert, including while a reply is still streaming.
+          if (!localMatch) return protect({ ...reference, label: caption });
+        }
+      }
       if (localMatch)
         return protect(
           fileFragment(
             { path: localMatch.local.artifactPath, line: localMatch.line },
             {
-              label: label.replace(/`/g, ""),
+              label: caption,
               link: localMatch.local
             }
           )
         );
       // A file the reader cannot open still reads as a file, not as raw Markdown.
-      const reference = localPath ? linkedFileReference(localPath) : undefined;
-      if (reference && !match.startsWith("!"))
-        return protect(
-          fileFragment(reference, {
-            openable: Boolean(options.resolveFile?.(reference.path)),
-            label: label.replace(/`/g, "")
-          })
-        );
+      if (reference && !image) return protect(fileFragment(reference, { label: caption }));
       // A directory label is for reading. It grants no access to a local path.
       if (
         localPath &&
         !match.startsWith("!") &&
         /^(?:\.{0,2}\/)?(?:[\p{L}\p{N}_@.~ -]+\/)+$/u.test(localPath)
       ) {
-        return protect(fileFragment({ path: localPath }, { label: label.replace(/`/g, "") }));
+        return protect({ path: localPath, label: caption });
       }
       return protect(esc(match));
     }
@@ -474,7 +487,7 @@ function inlineMarkdown(value, options, row) {
                   title: line ? `${path}:${line}` : path
                 }
               )
-            : fileFragment({ path, line }, { openable: Boolean(options.resolveFile?.(path)) })
+            : fileFragment({ path, line })
         )
       );
     };

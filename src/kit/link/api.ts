@@ -28,6 +28,7 @@ export const AGENT_FEATURES = [
   "attachment-reader",
   "tool-images",
   "archive-download",
+  "attachment-download",
   "local-references",
   "proposals",
   "model",

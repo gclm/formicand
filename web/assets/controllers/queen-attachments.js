@@ -40,6 +40,7 @@ export function createQueenAttachments({
     continueWork,
     canRead,
     canDownload,
+    canDownloadFile: () => enabled() && agentOffers(features, "attachment-download"),
     showToast
   });
   const cards = createDraftCards({

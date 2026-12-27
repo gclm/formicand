@@ -19,6 +19,7 @@ export function createBackendFiles(management, showToast) {
     return managedMedia.get(path);
   }
   function clear() {
+    visibleArtifacts?.disconnect();
     managedMedia.clear();
   }
 
@@ -27,11 +28,46 @@ export function createBackendFiles(management, showToast) {
     if (toolTask) return `/api/tasks/${encodeURIComponent(toolTask)}/tool-call/image?${toolImage}`;
   }
 
+  // An artifact may be a large original in a long conversation.
+  let visibleArtifacts;
+  function observeArtifact(image) {
+    visibleArtifacts ??= new IntersectionObserver((entries, observer) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!isIntersecting) continue;
+        observer.unobserve(target);
+        if (target.isConnected) loadImage(target);
+      }
+    });
+    visibleArtifacts.observe(image);
+  }
+
+  function loadImage(image) {
+    const { uploadSrc, artifactSrc } = image.dataset;
+    const id = artifactSrc || uploadSrc;
+    if (!id || image.dataset.uploadLoaded === id) return;
+    image.dataset.uploadLoaded = id;
+    const path =
+      artifactSrc ||
+      `/api/uploads/${encodeURIComponent(uploadSrc)}${image.hasAttribute("data-convert") ? "?display=1" : ""}`;
+    void mediaObjectUrl(path)
+      .then((href) => {
+        if (image.dataset.uploadLoaded === id) image.src = href;
+      })
+      .catch((error) => {
+        if (image.dataset.uploadLoaded !== id || !image.isConnected) return;
+        const button = image.closest("[data-upload-preview],[data-message-artifact]");
+        if (button) {
+          image.outerHTML = fileSymbol({ name: button.title });
+          button.setAttribute("aria-description", error.message);
+        }
+      });
+  }
+
   function hydrateImages(root, toolImagePath = taskToolImagePath) {
     const roots = Array.isArray(root) ? root : [root];
     for (const scope of roots) {
       if (!scope || scope.nodeType !== 1) continue;
-      const selector = "img[data-upload-src],img[data-tool-image]";
+      const selector = "img[data-upload-src],img[data-tool-image],img[data-artifact-src]";
       const images = scope.matches?.(selector) ? [scope] : scope.querySelectorAll(selector);
       for (const image of images) {
         if (image.dataset.toolImage) {
@@ -39,23 +75,9 @@ export function createBackendFiles(management, showToast) {
           hydrateToolImage(image, path ? () => mediaObjectUrl(path) : null);
           continue;
         }
-        const id = image.dataset.uploadSrc;
-        if (!id || image.dataset.uploadLoaded === id) continue;
-        image.dataset.uploadLoaded = id;
-        void mediaObjectUrl(
-          `/api/uploads/${encodeURIComponent(id)}${image.hasAttribute("data-convert") ? "?display=1" : ""}`
-        )
-          .then((href) => {
-            if (image.dataset.uploadSrc === id) image.src = href;
-          })
-          .catch((error) => {
-            if (image.dataset.uploadSrc !== id || !image.isConnected) return;
-            const button = image.closest("[data-upload-preview]");
-            if (button) {
-              image.outerHTML = fileSymbol({ name: button.title });
-              button.setAttribute("aria-description", error.message);
-            }
-          });
+        if (image.dataset.artifactSrc) {
+          if (!image.dataset.uploadLoaded) observeArtifact(image);
+        } else loadImage(image);
       }
     }
   }

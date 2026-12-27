@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderMarkdown } from "../web/assets/markdown.js";
 import { mountMarkdownAnchors, renderMarkdownDocument } from "../web/assets/controllers/preview-markdown.js";
-import { artifactReferencePath, resolveArtifactLink } from "../web/assets/artifacts.js";
+import { artifactReferencePath, referencedArtifact, resolveArtifactLink } from "../web/assets/artifacts.js";
 import { createConversationView } from "../web/assets/controllers/conversation-view.js";
 import { mentionedFiles } from "../web/assets/controllers/session-files.js";
 import { assistantDisplayContent, normalizeReasoningDisplay } from "../web/assets/activity.js";
@@ -150,9 +150,36 @@ function artifactReply(source, paths) {
     linkify: true,
     resolveLocalLink: (path) => resolveArtifactLink(detail, path),
     resolveArtifactPath: (path) => artifactReferencePath(detail, path),
+    resolveArtifactImage: (path) => referencedArtifact(detail, path),
     resolveFile: () => true
   });
 }
+
+test("only indexed images in a reply can load, with no automatic requests from code or document previews", () => {
+  const source = [
+    '![](<one/a b.png> "preview")',
+    '![a" <tag>](file:///workspace/example/artifacts/two/a%20b.png)',
+    "![重名](a%20b.png)",
+    "![别的任务](/workspace/other/artifacts/one/a%20b.png)",
+    "![外站](https://example.invalid/a.png)",
+    "![越界](../one/a%20b.png)",
+    "![脚本](javascript:alert(1))",
+    "`![代码](one/a%20b.png)`"
+  ].join("\n\n");
+  const doc = artifactReply(source, ["one/a b.png", "two/a b.png"]);
+  assert.deepEqual(
+    [...doc.querySelectorAll("img")].map((image) => [
+      image.getAttribute("alt"),
+      image.parentElement.dataset.messageArtifact
+    ]),
+    [
+      ["a b.png", "one/a b.png"],
+      ['a" <tag>', "two/a b.png"]
+    ]
+  );
+  assert.equal(doc.querySelector("img[src],tag"), null);
+  assert.equal(documentFor(source, { documentAnchors: true }).querySelector("img"), null);
+});
 
 test("standalone references keep one card per published file and line, preferring a named link", () => {
   const path = "/workspace/example/artifacts/export/tables.sql";

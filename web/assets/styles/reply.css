@@ -947,6 +947,32 @@ html[data-theme="light"] :is(.ansi-cyan, .ansi-bright-cyan) {
   height: auto;
 }
 
+.markdown-body .reply-image {
+  display: inline-flex;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: transparent;
+  vertical-align: middle;
+  cursor: zoom-in;
+
+  & img {
+    display: block;
+    max-width: 100%;
+    width: auto;
+    max-height: min(360px, 48dvh);
+    object-fit: contain;
+    border-radius: inherit;
+  }
+  & img:not([src]) {
+    width: 256px;
+    height: 168px;
+    background: var(--ui-hover);
+  }
+}
+
 /* File references */
 .file-chip {
   display: inline-flex;

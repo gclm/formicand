@@ -18,6 +18,7 @@ import { createManagedMedia } from "./managed-media.js";
 import { createToolDetailControls } from "./tool-detail-controls.js";
 import { createConversationActivityView } from "./conversation-activity-view.js";
 import { proposalMarkup, proposalSecrets } from "./personal-agent-proposals.js";
+import { isDrivePath } from "../ui/file-path.js";
 import { sentAttachments } from "../ui/attachment-cards.js";
 import { userText } from "./conversation-user-text.js";
 import { installReplySources, replySources } from "../ui/reply-sources.js";
@@ -73,6 +74,7 @@ export function agentName(agent) {
  */
 export function createTurns() {
   const turns = new Map();
+  let outputsByTurn = new Map();
   let lastSeq = 0;
   const sameGroup = (a, b) => a.block === b.block && a.group === b.group;
   const remember = (choice, pending = false) => {
@@ -113,6 +115,7 @@ export function createTurns() {
       found = {
         id,
         message: null,
+        outputs: outputsByTurn.get(id),
         events: [],
         errors: [],
         /** The jobs it sent to the owner's computers, by id. */
@@ -137,6 +140,16 @@ export function createTurns() {
         lastSeq = event.seq;
       }
       if (event.type === "state") return syncQueue(event.pendingChoices);
+      if (event.type === "outputs") {
+        // The inventory can precede history or follow the final answer. Keep
+        // unchanged turns cached, and detach files reassigned to a newer turn.
+        outputsByTurn = Map.groupBy(event.outputs, (file) => file.turn);
+        for (const current of turns.values()) {
+          const files = outputsByTurn.get(current.id);
+          if (JSON.stringify(current.outputs) !== JSON.stringify(files)) current.outputs = files;
+        }
+        return true;
+      }
       if (typeof event.id !== "string") return false;
       const current = turn(event.id);
       if (event.type === "work-notice" || event.type === "external-notice") {
@@ -206,6 +219,7 @@ export function createTurns() {
     },
     clear() {
       turns.clear();
+      outputsByTurn.clear();
       lastSeq = 0;
     }
   };
@@ -238,6 +252,23 @@ export function turnFailure(reason, events = []) {
   };
 }
 
+/** Match only this turn's published handles. The device never opens a path
+ * taken from the Markdown, even when a reply names an absolute file. */
+function replyOutput(outputs, path) {
+  if (!outputs?.length) return;
+  const local = path.replace(/^\.\//, "");
+  if (local.split("/").some((part) => part === "." || part === "..")) return;
+  const exact = outputs.find((file) => file.path === "work/" + local);
+  if (exact) return exact;
+  const absolute = local.startsWith("/") || local.startsWith("~/") || isDrivePath(local);
+  const matches = outputs.filter((file) => {
+    if (file.path === local || file.name === local) return true;
+    if (!absolute || !file.path) return false;
+    return file.path.startsWith("work/") ? local.endsWith("/" + file.path) : local.endsWith("/" + file.name);
+  });
+  if (matches.length === 1 && matches[0].path) return matches[0];
+}
+
 /** The key a turn's steps go by, which the open state of its rows hangs on. */
 const turnKey = (id) => `pa:${id}`;
 const lastStep = (turn) => projectLiveActivity(turn.events, { active: false }).turns.at(-1);
@@ -258,7 +289,13 @@ export function createTurnView({
   let detail = null;
   // A reply's view (```ui) draws only in the personal Agent's conversation.
   const markdown = (source, options = {}) =>
-    renderMarkdown(source, { linkify: true, genui: true, ...options });
+    renderMarkdown(source, {
+      linkify: true,
+      codeReferences: true,
+      genui: true,
+      resolveAttachment: (path) => replyOutput(detail?.outputs, path),
+      ...options
+    });
   const { renderLiveActivity, renderThinkingPlaceholder } = createConversationActivityView({
     markdown,
     answerHeading: queenAuthor,
@@ -313,6 +350,7 @@ export function createTurnView({
     // The turn's own start and end, as a run's ledger gives them, so its fold says how long it took.
     const started = turn.events[0]?.occurredAt ?? message?.at;
     detail = {
+      outputs: turn.outputs,
       events: [
         ...(started ? [{ type: "main.turn_started", runId: turn.id, occurredAt: started }] : []),
         ...(turn.settledAt
@@ -687,8 +725,8 @@ export function createPersonalAgentView({
       const latest = turn.id === last;
       if (turn.settled) {
         let cached = settledMarkup.get(turn.id);
-        if (cached?.latest !== latest || cached.choices !== turn.choices) {
-          cached = { latest, choices: turn.choices, markup: turnMarkup(turn, latest) };
+        if (cached?.latest !== latest || cached.choices !== turn.choices || cached.outputs !== turn.outputs) {
+          cached = { latest, choices: turn.choices, outputs: turn.outputs, markup: turnMarkup(turn, latest) };
           settledMarkup.set(turn.id, cached);
         }
         parts.push(cached.markup);

@@ -7,6 +7,60 @@ import { pathToFileURL } from "node:url";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { readFixtureRequestBody } from "../test/http-request-body-fixture.mjs";
 
+test("reply images use the current task's indexed artifact and its reader", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "markdown_image";
+  const path = "Outputs/mountain lake.png";
+  const requests = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/artifact")) requests.push(url.searchParams.get("path"));
+  });
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "图片预览" }
+    });
+    const root = join(dashboard.workspaceRoot, taskId, "artifacts");
+    await mkdir(join(root, "Outputs"), { recursive: true });
+    await writeFile(join(root, path), await readFile("web/assets/brand/queen-icon.png"));
+    const detail = await (await fixtureRequest(page, "get", dashboard.base + "/api/tasks/" + taskId)).json();
+    const content = [
+      "![山间湖泊日落](./Outputs/mountain%20lake.png)",
+      "![未知](private.png)",
+      "![越界](../Outputs/mountain%20lake.png)",
+      "![远端](https://example.invalid/lake.png)"
+    ].join("\n\n");
+    await page.route("**/api/tasks/" + taskId, (route) =>
+      route.fulfill({
+        json: {
+          ...detail,
+          task: {
+            ...detail.task,
+            status: "completed",
+            completion: { policy: "natural", signal: "natural_stop" }
+          },
+          runtime: { active: false },
+          messages: [
+            { role: "user", content: "图片预览", timestamp: 1 },
+            { role: "assistant", content, timestamp: 2, stopReason: "stop" }
+          ]
+        }
+      })
+    );
+    await page.goto(dashboard.base);
+    const body = page.locator('[data-answer-kind="final"] .markdown-body');
+    const image = body.getByRole("img", { name: "山间湖泊日落" });
+    await expect(image).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => image.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
+    await expect(body.locator("img")).toHaveCount(1);
+    expect(requests).toEqual([path]);
+    await image.click();
+    await expect(page.locator("#artifact-drawer")).toContainText("mountain lake.png");
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("a final local artifact link downloads its indexed file without leaving the draft", async ({ page }) => {
   const dashboard = await startConfiguredDashboard({ defaultProject: false });
   const taskId = "markdown_task";

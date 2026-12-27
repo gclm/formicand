@@ -14,6 +14,7 @@ export function createQueenPreview({
   continueWork,
   canRead,
   canDownload,
+  canDownloadFile,
   showToast
 }) {
   const panel = document.createElement("div");
@@ -23,6 +24,7 @@ export function createQueenPreview({
     <header><strong id="queen-preview-title"></strong><div class="att-nav" hidden>
     <button class="app-button is-icon" type="button" data-step="-1" aria-label="上一张">${icon("chevron-left")}</button>
     <span></span><button class="app-button is-icon" type="button" data-step="1" aria-label="下一张">${icon("chevron-right")}</button></div>
+    <button class="app-button" type="button" data-file-download hidden>${icon("download")}下载</button>
     <button class="app-button is-icon" type="button" data-close aria-label="关闭附件预览">${icon("close")}</button>
     </header><div class="qw-file-bar" hidden></div><div class="att-queen-content"></div></section>`;
   document.body.append(panel);
@@ -30,6 +32,7 @@ export function createQueenPreview({
   const area = panel.querySelector(".att-queen-content");
   const versions = panel.querySelector(".qw-file-bar");
   const nav = panel.querySelector(".att-nav");
+  const downloadFile = panel.querySelector("[data-file-download]");
   let current, unmount, source;
   let group = [];
   let index = 0;
@@ -82,6 +85,7 @@ export function createQueenPreview({
     current = controller;
     const { signal } = controller;
     title.textContent = name;
+    downloadFile.hidden = true;
     nav.hidden = group.length < 2;
     nav.querySelector("span").textContent = index + 1 + " / " + group.length;
     area.textContent = ui("正在读取文件…");
@@ -97,6 +101,7 @@ export function createQueenPreview({
         initial = {};
       } else initial = await readFile(query, signal);
       if (signal.aborted) return;
+      downloadFile.hidden = Boolean(workId) || !canDownloadFile() || initial.file?.kind === "directory";
       const node = document.createElement("div");
       area.replaceChildren(node);
       unmount = mountInspector(node, {
@@ -125,6 +130,16 @@ export function createQueenPreview({
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 2000);
   }
+  downloadFile.addEventListener("click", async () => {
+    const { path, name } = group[index];
+    const { signal } = current;
+    try {
+      const blob = await client.media(path, signal, { download: true });
+      if (!signal.aborted) saveFile(blob, name);
+    } catch (error) {
+      if (!signal.aborted) showToast(ui(error.message));
+    }
+  });
   versions.addEventListener("click", (event) => {
     const item = group[index];
     const work = item && workById?.(item.workId);

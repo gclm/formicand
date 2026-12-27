@@ -431,6 +431,12 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     const scoped = await desktop.reference(local);
     const readFileAt = (prefix, ref) =>
       desktop.forward(...page(prefix + "/brain/preview?" + new URLSearchParams({ path: ref.path })));
+    const download = "/brain/preview?" + new URLSearchParams({ path: scoped.path, raw: "1", download: "1" });
+    const originalFile = await desktop.forward(...page(topic + download));
+    assert.equal(originalFile.status, 200);
+    assert.equal(originalFile.headers.get("content-type"), "application/octet-stream");
+    assert.equal(await originalFile.text(), "new text");
+    assert.equal((await desktop.forward(...page(download))).status, 400);
     const namedMain = await desktop.reference({ ...local, path: other, conversationId: "main" });
     assert.equal((await (await readFileAt("", namedMain)).json()).text, "only in main");
     assert.equal((await readFileAt(topic, namedMain)).status, 400);

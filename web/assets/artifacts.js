@@ -123,10 +123,10 @@ function indexedArtifact(detail, absolutePath) {
   }
 }
 
-/** Compare reply references without turning a short name into a download link. */
-export function artifactReferencePath(detail, path) {
+/** Resolve a reply reference against this Task, keeping the full indexed record. */
+export function referencedArtifact(detail, path) {
   if (typeof path !== "string") return;
-  if (path.startsWith("/") || isDrivePath(path)) return indexedArtifact(detail, path)?.relativePath;
+  if (path.startsWith("/") || isDrivePath(path)) return indexedArtifact(detail, path);
   const taskId = detail?.task?.taskId;
   if (!taskId || path.startsWith(".../")) return;
   const name = path.replace(/^\.\//, "");
@@ -138,9 +138,14 @@ export function artifactReferencePath(detail, path) {
     if (candidate !== name && !(suffix && candidate.endsWith(suffix))) continue;
     if (!validArtifactPath(candidate)) continue;
     if (match) return; // A short name shared by several artifacts is ambiguous.
-    match = candidate;
+    match = entry;
   }
   return match;
+}
+
+/** Compare reply references without turning a short name into a download link. */
+export function artifactReferencePath(detail, path) {
+  return referencedArtifact(detail, path)?.relativePath;
 }
 
 /** Resolve only files already indexed for this Task, never arbitrary local paths. */

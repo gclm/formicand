@@ -505,7 +505,7 @@ html[data-theme] .artifact-markdown a[href^="#"] {
 #work-entry .reference-list .file-chip[aria-current="true"] .file-chip-out {
   color: var(--color-action);
 }
-#conversation .reference-list:has(:is(a, button).file-chip) {
+:is(#conversation, #personal-agent-conversation) .reference-list:has(:is(a, button).file-chip) {
   padding: 4px;
   border: 1px solid var(--color-line);
   border-radius: 12px;
@@ -528,13 +528,13 @@ html[data-theme] .artifact-markdown a[href^="#"] {
 #conversation .reference-list:has(+ [data-all-files]) {
   margin-bottom: 8px;
 }
-#conversation .reference-list .file-icon.is-table {
+:is(#conversation, #personal-agent-conversation) .reference-list .file-icon.is-table {
   color: #3fb8a9;
 }
-#conversation .reference-list .file-icon.is-text {
+:is(#conversation, #personal-agent-conversation) .reference-list .file-icon.is-text {
   color: var(--color-review);
 }
-#conversation .reference-list .file-icon.is-image {
+:is(#conversation, #personal-agent-conversation) .reference-list .file-icon.is-image {
   color: var(--color-ok);
 }
 #conversation [data-all-files] {

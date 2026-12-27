@@ -2,7 +2,7 @@ import { ui } from "./language.js";
 import { fileIcon } from "./file-icons.js";
 import { icon } from "./icons.js";
 import { escapeHtml as esc } from "./html.js";
-import { formatArtifactSize } from "../artifacts.js";
+import { artifactRequestUrls, artifactVersion, formatArtifactSize } from "../artifacts.js";
 
 const groups = [
   ["md markdown", "Markdown", "md"],
@@ -82,6 +82,27 @@ function meta(file, queen, draft) {
     return `${icon("link")}${file.path?.startsWith("work/") ? ui("Queen 引用") : ui("本机引用")} · ${esc(format)}`;
   if (queen) return `${icon("copy")}${draft ? ui("已上传副本") : ui("文件副本")} · ${esc(size)}`;
   return `${esc(format)} · ${esc(size)}`;
+}
+
+/** A Markdown image is clickable only once its owner has identified a file.
+ * Both readers hydrate the image over the same authenticated link as their previews. */
+export function replyImage(label, artifact, output) {
+  if (!artifact && !output?.path) return;
+  const name = artifact ? artifact.relativePath.split("/").pop() : output.name;
+  if (attachmentType({ name }).kind !== "image") return;
+  let attrs, source, key;
+  if (artifact) {
+    const { taskId, relativePath } = artifact;
+    key = artifactRequestUrls(taskId, relativePath, artifactVersion(artifact)).rawUrl;
+    attrs = `type="button" data-message-task="${esc(taskId)}" data-message-artifact="${esc(relativePath)}"`;
+    source = `data-artifact-src="${esc(key)}"`;
+  } else {
+    attrs = cardAction(output, true).attrs;
+    source = `data-queen-thumb="${esc(output.path)}"`;
+    key = `${output.turn}:${output.path}`;
+  }
+  const alt = label || name;
+  return `<button class="reply-image" ${attrs} title="${esc(name)}"><img ${source} data-view-key="${esc(key)}" data-ui-owned="${esc(key)}" decoding="async" alt="${esc(alt)}"></button>`;
 }
 
 function picture(file, queen) {

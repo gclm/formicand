@@ -19,7 +19,7 @@ import { createConversationProjection } from "./conversation-projection.js";
 import { assistantDisplayContent } from "../activity.js";
 import { isMachineTurn, groupConversationRounds } from "../conversation.js";
 import { renderMarkdown } from "../markdown.js";
-import { artifactReferencePath, resolveArtifactLink } from "../artifacts.js";
+import { artifactReferencePath, referencedArtifact, resolveArtifactLink } from "../artifacts.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { icon } from "../ui/icons.js";
 import { playMotion, reducedMotion, rememberMotionPhase } from "../ui/motion.js";
@@ -131,6 +131,7 @@ export function createConversationView({
     if (state.subagent) return renderMarkdown(source, options);
     return renderMarkdown(source, {
       resolveLocalLink: (path) => resolveArtifactLink(state.detail, path),
+      resolveArtifactImage: (path) => referencedArtifact(state.detail, path),
       renderArtifactCard: (link) => (deliveredNow(link, state.detail) ? "" : prototypeCard(link)),
       resolveArtifactPath: (path) => artifactReferencePath(state.detail, path),
       resolveFile,

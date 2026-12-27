@@ -1,4 +1,5 @@
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import assert from "node:assert/strict";
 import { byDay, jobCourse, jobDuration, jobMeta, jobStage, jobStatus } from "../web/assets/ui/queen-jobs.js";
 import { createTurns, createTurnView } from "../web/assets/controllers/personal-agent-view.js";
@@ -35,6 +36,67 @@ test("external notices render as finished plain text, without a user instruction
   const html = render(turn, true);
   assert.match(html, /未派活 &lt;img/);
   assert.doesNotMatch(html, /chat-message user|<img src="https:|href="https:|data-queen-job/);
+});
+
+test("reply files follow their publishing turn, even when its inventory comes late or the file is replaced", () => {
+  const turns = createTurns();
+  const render = createTurnView({ jobsOf: () => "", isHistoryOpen: () => false });
+  const answer = (id) => {
+    const text = [
+      "![预览](./Outputs/lake.png)",
+      "`Outputs/day.txt`",
+      "[记录](Outputs/day.txt)",
+      "[另一份](other/day.txt)",
+      "[重名](day.txt)",
+      "[未登记](wrong/day.txt)",
+      "[越界](../Outputs/day.txt)",
+      "[过大](big.pdf)"
+    ].join("\n\n");
+    turns.apply({ type: "message", id, text: "生成图文", at: ago(2) });
+    turns.apply({
+      type: "activity",
+      id,
+      record: {
+        type: "message_end",
+        occurredAt: ago(1),
+        message: { role: "assistant", content: [{ type: "text", text }] }
+      }
+    });
+    turns.apply({ type: "settled", id, at: ago(1) });
+  };
+  const targets = (id) => {
+    const { document } = parseHTML(render(turns.turns.get(id), true));
+    return [...document.querySelectorAll("[data-queen-preview]")].map((el) => [
+      el.textContent,
+      el.dataset.queenPreview
+    ]);
+  };
+  const publish = (turn) =>
+    turns.apply({
+      type: "outputs",
+      outputs: [
+        { turn, name: "lake.png", path: "work/Outputs/lake.png" },
+        { turn, name: "day.txt", path: "work/Outputs/day.txt" },
+        { turn, name: "day.txt", path: "work/other/day.txt" },
+        { turn, name: "big.pdf" }
+      ]
+    });
+  const files = [
+    ["", "work/Outputs/lake.png"],
+    ["记录", "work/Outputs/day.txt"],
+    ["另一份", "work/other/day.txt"]
+  ];
+  answer("first");
+  assert.deepEqual(targets("first"), []);
+  publish("first");
+  assert.deepEqual(targets("first"), files);
+  publish("second");
+  answer("second");
+  assert.deepEqual(targets("first"), []);
+  assert.deepEqual(targets("second"), files);
+  turns.clear();
+  answer("second");
+  assert.deepEqual(targets("second"), []);
 });
 
 test("state replay restores a queued choice before its message is kept, then deduplicates it", () => {

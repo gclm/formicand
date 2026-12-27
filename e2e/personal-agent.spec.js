@@ -1808,6 +1808,94 @@ async function queenWorkspace(page, model, run, { remoteHost, legacyChannels, le
   }
 }
 
+test("Queen reply images and files open from the live answer and its history", async ({ page }, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(60000);
+  const png = await readFile("web/assets/brand/queen-icon.png");
+  const text = "日落观测记录 4210";
+  const reply = [
+    "已生成图片和观测记录。",
+    "![山间湖泊日落](Outputs/mountain-lake.png)",
+    "[下载图片](Outputs/mountain-lake.png)",
+    '[查看文件](Outputs/my%20day.txt "观测")',
+    "![未登记](Outputs/missing.png)"
+  ].join("\n\n");
+  let work;
+  const model = async () => {
+    await mkdir(join(work, "Outputs"), { recursive: true });
+    await writeFile(join(work, "Outputs/mountain-lake.png"), png);
+    await writeFile(join(work, "Outputs/my day.txt"), text);
+    return { text: reply };
+  };
+  const reads = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.endsWith("/brain/preview")) reads.push(url.searchParams.get("path"));
+  });
+  await queenWorkspace(
+    page,
+    model,
+    async ({ home, request }) => {
+      work = join(home, "brain", "work");
+      const input = page.locator("#personal-agent-input");
+      await input.fill("生成图片和观测记录");
+      await page.locator("[data-pa-send]").click();
+      const body = page
+        .locator("#personal-agent-conversation article.main .markdown-body")
+        .filter({ hasText: "下载图片" });
+      const image = body.getByRole("img", { name: "山间湖泊日落" });
+      const modal = page.locator(".att-modal:visible");
+      const checkReply = async () => {
+        await expect(body).toBeVisible({ timeout: 15000 });
+        await expect(image).toBeVisible();
+        await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+        await expect(body.locator("img")).toHaveCount(1);
+        await expect(body).not.toContainText("![");
+        await image.click();
+        await expect(modal.locator("img").first()).toBeVisible();
+        await expect(modal).toContainText("mountain-lake.png");
+        await page.keyboard.press("Escape");
+        await body.getByText("查看文件", { exact: true }).click();
+        await expect(modal).toContainText(text);
+      };
+      const checkDownload = async (name, bytes) => {
+        const download = page.waitForEvent("download");
+        await modal.getByRole("button", { name: "下载", exact: true }).click();
+        const file = await download;
+        expect(file.suggestedFilename()).toBe(name);
+        expect(await readFile(await file.path())).toEqual(bytes);
+        await page.keyboard.press("Escape");
+      };
+      await checkReply();
+      await checkDownload("my day.txt", Buffer.from(text));
+      await page.screenshot({ path: info.outputPath("reply-files.png"), animations: "disabled" });
+      await body.getByText("下载图片", { exact: true }).click();
+      await expect(modal).toContainText("mountain-lake.png");
+      await checkDownload("mountain-lake.png", png);
+
+      // An older Queen can still read the history but would send a JSON preview for a text download.
+      const status = await request("/status");
+      await page.route("**/personal-agent/status", (route) =>
+        route.fulfill({
+          json: { ...status, features: status.features.filter((f) => f !== "attachment-download") }
+        })
+      );
+
+      const main = page.locator('#personal-agent-sidebar [data-pa-topic="main"]');
+      await main.locator('[data-pa-topic-action="create"]').click();
+      await expect(body).toHaveCount(0);
+      await main.locator(".pa-topic-select").click();
+      await page.setViewportSize({ width: 752, height: 700 });
+      await checkReply();
+      await expect(modal.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      expect(new Set(reads)).toEqual(new Set(["work/Outputs/mountain-lake.png", "work/Outputs/my day.txt"]));
+      await page.screenshot({ path: info.outputPath("history-files.png"), animations: "disabled" });
+    },
+    { remoteHost: "fixture.local" }
+  );
+});
+
 test("Queen work follows the original topic, handles competing replies and keeps both file versions", async ({
   page
 }, info) => {

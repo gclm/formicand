@@ -194,8 +194,9 @@ export function createPersonalAgentClient({
       if (!response.ok) await refused(response);
       return response.blob();
     },
-    async media(path, signal) {
+    async media(path, signal, { download = false } = {}) {
       const query = new URLSearchParams({ path, raw: "1" });
+      if (download) query.set("download", "1");
       const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/preview?") + query, {
         headers: headers(),
         signal

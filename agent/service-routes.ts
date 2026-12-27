@@ -305,11 +305,17 @@ const previewDelivery: Route = async ({ status, conversations }, { id, query, re
 const previewFile: Route = async ({ status, conversationId }, { query, response, reply }) => {
   const input = await queenAttachment(status.home, query.get("path") ?? "", conversationId);
   const { file, bytes } = input;
-  if (query.get("raw") !== "1" || !["audio", "video", "image", "archive"].includes(file.kind))
+  const download = query.get("download") === "1";
+  if (download && file.kind === "directory") throw new RequestInputError("不能下载文件夹");
+  if (query.get("raw") !== "1" || (!download && !["audio", "video", "image", "archive"].includes(file.kind)))
     return reply(200, { file, ...(await attachmentPreview(input, query)) });
   response.writeHead(200, {
-    "content-type": file.mimeType,
-    ...(file.kind === "archive" ? { "content-disposition": "attachment" } : {}),
+    "content-type": download ? "application/octet-stream" : file.mimeType,
+    ...(download
+      ? { "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(file.name) }
+      : file.kind === "archive"
+        ? { "content-disposition": "attachment" }
+        : {}),
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
     "content-length": bytes.length

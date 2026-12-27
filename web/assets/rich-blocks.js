@@ -2,6 +2,7 @@ import { escapeHtml as esc } from "./ui/html.js";
 import { icon } from "./ui/icons.js";
 import { ui } from "./ui/language.js";
 import { highlightCode } from "./ui/highlight.js";
+import { cardAction } from "./ui/attachment-cards.js";
 import { fileIcon, fileKind } from "./ui/file-icons.js";
 import { isDrivePath, normalizeDrivePath } from "./ui/file-path.js";
 import { formatArtifactSize } from "./artifacts.js";
@@ -378,7 +379,7 @@ const CODE_EXTENSIONS =
   "ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|swift|c|h|cc|cpp|cxx|hpp|cs|rb|php|sh|bash|zsh|fish|ps1|bats|sql|vue|svelte|css|scss|less|html|htm|xml|dart|lua|scala|zig|nim|graphql|proto|ex|exs|erl|hs|clj|pl";
 const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS})$`, "i");
 const OTHER_EXTENSIONS =
-  "json|jsonc|json5|md|mdx|markdown|rst|rtf|yml|yaml|toml|ini|txt|lock|svg|png|jpg|jpeg|gif|webp|bmp|ico|avif|heic|pdf|csv|tsv|xlsx|xls|docx|doc|pptx|zip|tar|gz|tgz|bz2|xz|7z|rar|ipynb|pen|diff|patch|mmd|mermaid";
+  "json|jsonc|json5|md|mdx|markdown|rst|rtf|yml|yaml|toml|ini|txt|lock|svg|png|jpg|jpeg|gif|webp|bmp|ico|avif|heic|heif|pdf|csv|tsv|xlsx|xls|ods|docx|doc|odt|pptx|ppt|mp3|m4a|wav|mp4|mov|webm|zip|tar|gz|tgz|bz2|xz|7z|rar|ipynb|pen|diff|patch|mmd|mermaid|tex";
 const SPECIAL_FILENAMES =
   "makefile|dockerfile(?:\\.[\\p{L}\\p{N}_-]+)?|rakefile|gemfile|procfile|\\.(?:gitignore|gitattributes|gitmodules|dockerignore|npmignore|prettierignore|eslintignore|editorconfig|npmrc|nvmrc|prettierrc|eslintrc|env(?:\\.[\\p{L}\\p{N}_-]+)?)";
 const LINE_SUFFIX = "(?::(\\d+)(?:[-:]\\d+)?|\\s*\\((?:line|行|第)\\s*(\\d+)\\s*行?\\))";
@@ -399,7 +400,7 @@ const LINKED_BASENAME = new RegExp(
  * target in angle brackets, or a plain one, each its own group. A plain target
  * may hold pairs of parentheses, and spaces when it names a file.
  */
-export const LINK_TARGET = `[ \\t]*(?=\\S)(?:<([^<>\\r\\n]+)>|((?:\\([^\\s()]*\\)|[^\\s()])+|(?:\\([^()<>"\\r\\n]*\\)|[^()<>"\\r\\n])+?\\.(?:${CODE_EXTENSIONS}|${OTHER_EXTENSIONS}|log)(?::\\d+|#L\\d+)?|[^\\s)]+))[ \\t]*`;
+export const LINK_TARGET = `[ \\t]*(?=\\S)(?:<([^<>\\r\\n]+)>|((?:\\([^\\s()]*\\)|[^\\s()])+|(?:\\([^()<>"\\r\\n]*\\)|[^()<>"\\r\\n])+?\\.(?:${CODE_EXTENSIONS}|${OTHER_EXTENSIONS}|log)(?::\\d+|#L\\d+)?|[^\\s)]+))(?:[ \\t]+(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'))?[ \\t]*`;
 
 /** `web/app.js:12`, `stages.json` or `useChangeStages.ts (line 222)`: a path and an optional line. */
 export function fileReference(text) {
@@ -496,19 +497,23 @@ function fileCaption(path, line, label, codeReference) {
  */
 export function fileChip(
   { path, line },
-  { openable = false, label, link, title: hover, inlineCode = false, codeReference = false } = {}
+  { openable = false, label, link, attachment, title: hover, inlineCode = false, codeReference = false } = {}
 ) {
   const title = hover || (line ? `${path}:${line}` : path);
   const folder = path.endsWith("/");
   const kindName = folder
     ? ui("目录")
-    : Number.isFinite(link?.size)
-      ? formatArtifactSize(link.size)
+    : Number.isFinite(attachment?.size ?? link?.size)
+      ? formatArtifactSize(attachment?.size ?? link.size)
       : /\.([a-z0-9]{1,10})$/i.exec(path)?.[1].toUpperCase() || "";
   const code = codeReference || (inlineCode && (Boolean(line) || CODE_FILE.test(path)));
   const mark = code ? icon("file-code", "file-icon") : fileIcon(path, { directory: folder });
   const content = mark + fileCaption(path, line, label, code);
   const kind = `${code ? " data-code-reference" : ""} data-file-kind="${folder ? "directory" : fileKind(path)}" data-file-detail="${esc(kindName)}"`;
+  if (attachment) {
+    const { tag, attrs, action } = cardAction(attachment, true);
+    return `<${tag} class="file-chip" ${attrs}${kind} title="${esc(attachment.name)}">${content}${icon(action, "file-chip-out")}</${tag}>`;
+  }
   if (link)
     return `<a class="file-chip" href="${esc(link.href)}" data-message-artifact="${esc(link.artifactPath)}" data-message-task="${esc(link.taskId)}"${line ? ` data-file-line="${Number(line)}"` : ""}${kind} title="${esc(title)}">${content}${icon("arrow-up-right", "file-chip-out")}</a>`;
   return openable
