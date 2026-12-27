@@ -89,7 +89,7 @@ export function createMcpSettings({
     query: "",
     selected: "",
     tools: { server: "", term: "" },
-    loading: false,
+    loading: queen,
     checking: false,
     error: "",
     data: { path: "", servers: [] }
@@ -243,7 +243,11 @@ export function createMcpSettings({
     const servers = visibleServers();
     if (!servers.some((server) => server.name === view.selected)) view.selected = servers[0]?.name ?? "";
     const empty =
-      !view.loading && !view.error && !view.query && view.filter === "all" && !view.data.servers.length;
+      (queen || !view.loading) &&
+      !view.error &&
+      !view.query &&
+      view.filter === "all" &&
+      !view.data.servers.length;
     $(".skill-body").classList.toggle("is-empty-directory", empty);
     $("[data-mcp-list]").innerHTML = servers.length
       ? servers
@@ -837,6 +841,7 @@ export function createMcpSettings({
   });
 
   document.addEventListener("visibilitychange", scheduleLoginPoll);
+  if (queen) render();
   onSection?.("mcp", () => void load());
 
   return {

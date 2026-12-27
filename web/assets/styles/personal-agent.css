@@ -990,6 +990,12 @@ html[data-theme] .pa-avatar.is-unlinked .pa-link-mark .ui-icon {
 .pa-extensions .skill-body {
   padding-top: 20px;
 }
+.pa-extensions.is-waiting .list-empty {
+  visibility: hidden;
+}
+.pa-extensions .is-empty-directory .list-empty {
+  width: 100%;
+}
 .settings-panel .pa-extensions .skill-detail {
   margin-inline-end: 0;
   padding-inline-end: 0;

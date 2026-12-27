@@ -2549,6 +2549,54 @@ test("Queen settings manage channels on the paired computer and explain older ho
   );
 });
 
+test("Empty Queen skills and MCP stay centered while the directory is loading", async ({ page }) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async () => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      const panel = page.locator('[data-settings-panel="personal-agent"]');
+      const detail = panel.locator("[data-pa-extensions]");
+      const icon = detail.locator(".list-empty .ui-icon");
+      for (const [section, empty] of [
+        ["skills", "还没有技能"],
+        ["mcp", "还没有 MCP 服务"]
+      ]) {
+        const endpoint = `**/personal-agent/${section}`;
+        const pending = Promise.withResolvers();
+        await page.route(endpoint, async (route) => {
+          await pending.promise;
+          await route.fallback();
+        });
+        let position;
+        try {
+          const reading = page.waitForRequest(endpoint);
+          await panel.locator(`[data-pa-section="${section}"]`).click();
+          await reading;
+          expect(await detail.locator(".search-field").isVisible()).toBe(false);
+          await expect(detail.getByText("正在读取…", { exact: true })).toBeVisible();
+          await expect(detail.locator(".search-field")).toBeHidden();
+          await expect(detail.getByRole("radiogroup")).toBeHidden();
+          await expect(detail.locator(".skill-detail")).toBeHidden();
+          await expect(detail.locator(".skill-head .is-primary")).toBeEnabled();
+          await expect(detail).not.toContainText(empty);
+          await expect(icon).toBeVisible();
+          position = await icon.boundingBox();
+        } finally {
+          pending.resolve();
+        }
+        await expect(detail.getByText(empty, { exact: true })).toBeVisible();
+        await expect(detail.getByRole("searchbox")).toBeHidden();
+        expect(await icon.boundingBox()).toEqual(position);
+      }
+    },
+    { remoteHost: "queen.test" }
+  );
+});
+
 test("Queen settings manage skills and MCP over the paired link without changing the workspace", async ({
   page
 }, info) => {

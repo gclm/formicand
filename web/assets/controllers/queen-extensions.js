@@ -7,13 +7,21 @@ import { agentOffers, MAX_UPLOAD_BYTES, PersonalAgentError, upgradeNeeded } from
 /** Mount the shared editors for a single paired Queen. No workspace requests or project scope. */
 export function installQueenExtensions(panel, section, { agent, client, version, openVersion, showToast }) {
   const target = agent.fingerprint;
-  let abort = new AbortController();
+  let abort;
   let editor;
   let known;
-  const active = () => !abort.signal.aborted && panel.isConnected;
+  let loadingTimer;
+
+  function finishLoading() {
+    clearTimeout(loadingTimer);
+    panel.classList.remove("is-waiting");
+    panel.removeAttribute("aria-busy");
+    panel.inert = false;
+  }
 
   function clear() {
-    abort.abort();
+    abort?.abort();
+    finishLoading();
     editor?.dispose();
     editor = undefined;
     panel.replaceChildren();
@@ -31,11 +39,7 @@ export function installQueenExtensions(panel, section, { agent, client, version,
     panel.querySelector("button").addEventListener("click", openVersion);
   }
 
-  function show(info) {
-    known = info;
-    const upgrade = upgradeNeeded(info);
-    if (upgrade || !agentOffers(info, section)) return unavailable(upgrade);
-    if (editor) return;
+  function prepare() {
     clear();
     abort = new AbortController();
     const { signal } = abort;
@@ -70,22 +74,42 @@ export function installQueenExtensions(panel, section, { agent, client, version,
         }
       }
     });
-    void editor.refresh();
+    // Use the same directory through both reads. Only slow requests need a loading label.
+    panel.inert = true;
+    panel.setAttribute("aria-busy", "true");
+    panel.classList.add("is-waiting");
+    loadingTimer = setTimeout(() => panel.classList.remove("is-waiting"), 160);
+  }
+
+  function show(info) {
+    const alreadyLoaded = editor && known;
+    known = info;
+    const upgrade = upgradeNeeded(info);
+    if (upgrade || !agentOffers(info, section)) return unavailable(upgrade);
+    if (alreadyLoaded) return;
+    if (!editor) prepare();
+    panel.inert = false;
+    const { signal } = abort;
+    void editor.refresh().finally(() => {
+      if (!signal.aborted) finishLoading();
+    });
   }
 
   async function read() {
+    const cached = version().agentStatus;
+    if (cached) return show(cached);
+    prepare();
     const { signal } = abort;
-    panel.textContent = ui("正在读取…");
     try {
-      const info =
-        version().agentStatus ??
-        (await client.request("/status", {
-          target,
-          signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])
-        }));
-      if (!signal.aborted && active()) show(info);
+      const info = await client.request("/status", {
+        target,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)])
+      });
+      // A version update may have supplied the capabilities while this request was in flight.
+      if (!signal.aborted && panel.isConnected && !known) show(info);
     } catch (error) {
-      if (signal.aborted || !active()) return;
+      if (signal.aborted || !panel.isConnected || known) return;
+      clear();
       panel.innerHTML = `<p class="dialog-error" role="alert">${esc(error.message)}</p><button class="app-button is-secondary" type="button">${esc(ui("重试"))}</button>`;
       panel.querySelector("button").addEventListener("click", () => void read());
     }

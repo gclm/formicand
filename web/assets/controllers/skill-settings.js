@@ -72,7 +72,7 @@ export function createSkillSettings({
     page: 1,
     showRemoved: false,
     selected: "",
-    loading: false,
+    loading: queen,
     error: "",
     data: { skills: [] }
   };
@@ -202,7 +202,11 @@ export function createSkillSettings({
     const shown = directory.turnPage(skills, PAGE_SIZE);
     if (!skills.some((skill) => skill.directory === view.selected)) view.selected = shown[0]?.directory ?? "";
     const empty =
-      !view.loading && !view.error && !view.query && view.filter === "all" && !view.data.skills.length;
+      (queen || !view.loading) &&
+      !view.error &&
+      !view.query &&
+      view.filter === "all" &&
+      !view.data.skills.length;
     $(".skill-body").classList.toggle("is-empty-directory", empty);
     $("[data-skill-list]").innerHTML = shown.length
       ? shown
@@ -270,7 +274,7 @@ export function createSkillSettings({
     if (!queen) directory.paintScope();
     $("[data-skill-add-label]").textContent = view.scope === "project" ? ui("添加到此项目") : ui("添加技能");
     $("[data-skill-add]").disabled =
-      view.loading || (view.scope === "project" && view.data.project?.trust !== "trusted");
+      (!queen && view.loading) || (view.scope === "project" && view.data.project?.trust !== "trusted");
   }
 
   function render() {
@@ -615,6 +619,7 @@ export function createSkillSettings({
   });
   $("[data-skill-add]").addEventListener("click", openAdd);
 
+  if (queen) render();
   onSection?.("skills", () => void load());
 
   return {
