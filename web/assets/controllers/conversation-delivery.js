@@ -125,7 +125,7 @@ export function createConversationDelivery({
     updateSendButton();
     try {
       // A queued follow-up stays beside the composer until it has a server ID.
-      if (!message.pending && draft.uploads.length) showMessage(message);
+      if (!message.pending && draft.uploads.length) showMessage(message, draft);
       let result;
       try {
         result = await api(`/api/tasks/${encodeURIComponent(taskId)}/interject`, {
@@ -182,7 +182,8 @@ export function createConversationDelivery({
     }
   }
 
-  function showMessage(message) {
+  function showMessage(message, draft) {
+    draft.previewed = true;
     state.localMessages = [...state.localMessages, message];
     renderAll();
   }
@@ -229,11 +230,9 @@ export function createConversationDelivery({
     };
   }
 
-  /**
-   * While a message is on its way, the composer that still holds it looks empty:
-   * starting Main can take seconds and the message already shows above. The
-   * value stays, so navigation keeps the draft and a failure shows it again.
-   */
+  // Hide the outgoing draft but keep its value for navigation and retries.
+  // Reclaim its space when the bubble appears. Some interjections and queued
+  // messages have no local preview and only appear on receipt.
   function showSentDraft(draft) {
     const input = $("#composer-input");
     const sent = Boolean(
@@ -244,10 +243,14 @@ export function createConversationDelivery({
       input.value === draft.input &&
       JSON.stringify(state.attachments) === draft.attachments
     );
-    if (input.classList.contains("is-sent") === sent) return;
-    input.classList.toggle("is-sent", sent);
-    composerMenu.syncEditor();
-    $("#attachment-strip").classList.toggle("is-sent", sent);
+    const sentChanged = input.classList.contains("is-sent") !== sent;
+    const previewed = sent && draft.previewed === true;
+    if (!sentChanged && input.classList.contains("has-sent-preview") === previewed) return;
+    for (const node of [input, $("#attachment-strip")]) {
+      node.classList.toggle("is-sent", sent);
+      node.classList.toggle("has-sent-preview", previewed);
+    }
+    if (sentChanged) composerMenu.syncEditor();
   }
 
   // Typing while a message is on its way starts the next one in an empty box
@@ -324,7 +327,7 @@ export function createConversationDelivery({
             : undefined
       };
       state.submittingTaskId = taskId;
-      showMessage(optimisticMessage);
+      showMessage(optimisticMessage, submission.draft);
     }
     try {
       const run = await api(`/api/tasks/${encodeURIComponent(taskId)}/run`, {
@@ -702,7 +705,7 @@ export function createConversationDelivery({
           // The draft owns this first row until creation transfers it to the task.
           if (draft.uploads.length && !creatingMessage) {
             creatingMessage = { role: "user", content: prompt, localUploads: draft.uploads, taskId };
-            showMessage(creatingMessage);
+            showMessage(creatingMessage, draft);
           }
         }));
       associateSubmission(submission, taskId);

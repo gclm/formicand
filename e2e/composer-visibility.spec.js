@@ -116,6 +116,45 @@ test("typing the next round, adding an attachment and shrinking the draft keep t
   }
 });
 
+for (const key of ["Enter", "Alt+Enter"]) {
+  test(`a multiline ${key} submission keeps its space until the follow-up appears`, async ({ page }) => {
+    const dashboard = await startConfiguredDashboard();
+    const held = Promise.withResolvers();
+    try {
+      await setup(page, dashboard, true);
+      await page.route("**/interject", async (route) => {
+        await held.promise;
+        await route.fulfill({ status: 202, json: { messageId: "accepted" } });
+      });
+      const input = page.locator("#composer-input");
+      const queued = key === "Alt+Enter";
+      if (queued) {
+        await page.locator("#file-input").setInputFiles({
+          name: "reference.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("reference")
+        });
+        await expect(page.locator("#attachment-strip [data-upload-preview]")).toBeVisible();
+      }
+      await input.fill("补充要求\n核对结果\n整理细节");
+      await bottom(page);
+      const position = async () => (await page.getByText(marker, { exact: true }).boundingBox()).y;
+      const before = await position();
+      const request = page.waitForRequest("**/interject");
+      await input.press(key);
+      await request;
+      expect(Math.abs((await position()) - before)).toBeLessThanOrEqual(1);
+      held.resolve();
+      await expect(input).toHaveValue("");
+      await expect(page.locator(queued ? "#queued-messages" : "#conversation")).toContainText("补充要求");
+    } finally {
+      held.resolve();
+      await page.unrouteAll({ behavior: "wait" });
+      await dashboard.stop();
+    }
+  });
+}
+
 test("acknowledging a visible attachment does not scroll away from older output", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
   const held = Promise.withResolvers();

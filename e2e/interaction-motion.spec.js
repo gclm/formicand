@@ -16,6 +16,7 @@ const recordAnimations = () => {
       id: node.id,
       classes: String(node.className?.baseVal ?? node.className ?? ""),
       key: node.dataset.viewKey,
+      answerKind: node.dataset.answerKind,
       href: node.querySelector?.("use")?.getAttribute("href") ?? ""
     });
     return animate.apply(this, args);
@@ -87,6 +88,55 @@ test("interactions move: arrivals, copy, dialogs and sidebar rows", async ({ pag
     await expect(page.getByRole("dialog", { name: "重命名项目", exact: true })).toBeVisible();
     expect((await animated(page)).some((entry) => /modal-card|app-dialog/.test(entry.classes))).toBe(true);
   } finally {
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("sending after a mid-round instruction leaves the previous reply still", async ({ page }) => {
+  await page.addInitScript(recordAnimations);
+  const current = Promise.withResolvers();
+  const next = Promise.withResolvers();
+  const provider = await modelProtocolFixture("openai-completions", async (_body, requests) => {
+    if (requests.length === 1) return { text: "第一轮完成。" };
+    if (requests.length === 2) {
+      await current.promise;
+      return { text: "已完成初步检查。" };
+    }
+    if (requests.length === 3) return { text: "已完成补充检查。" };
+    await next.promise;
+    return { text: "下一轮完成。" };
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  try {
+    await page.goto(dashboard.base);
+    const input = page.locator("#composer-input");
+    const send = async (text) => {
+      await input.fill(text);
+      await input.press("Enter");
+      await expect(input).toHaveValue("");
+    };
+    const lastReply = page.locator('#conversation [data-answer-kind="final"]').last();
+    await send("先确认范围");
+    await expect(lastReply).toContainText("第一轮完成");
+    await expect(page.locator("#run-control")).toBeHidden();
+    await send("检查实现");
+    await expect.poll(() => provider.requests.length).toBe(2);
+    await send("还要检查细节");
+    await expect(page.locator(".chat-message.user").last()).toContainText("还要检查细节");
+    current.resolve();
+    await expect(lastReply).toContainText("已完成补充检查");
+    await expect(page.locator("#run-control")).toBeHidden();
+
+    await reset(page);
+    await send("继续");
+    await expect(page.locator('#conversation [data-answer-kind="pending"]')).toBeVisible();
+    const arrivals = (await animated(page)).filter((entry) => entry.classes.includes("chat-message"));
+    expect(arrivals.some((entry) => entry.classes.includes("user"))).toBe(true);
+    expect(arrivals.filter((entry) => entry.answerKind === "final")).toEqual([]);
+  } finally {
+    current.resolve();
+    next.resolve();
     await dashboard.stop();
     await provider.close();
   }

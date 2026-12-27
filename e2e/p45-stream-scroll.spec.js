@@ -12,6 +12,8 @@ for (const [width, size] of [
   }) => {
     const local = await startPerfDashboard();
     const first = Promise.withResolvers();
+    const sendRequest = Promise.withResolvers();
+    const startReply = Promise.withResolvers();
     const finish = Promise.withResolvers();
     try {
       await page.setViewportSize({ width, height: 800 });
@@ -44,11 +46,25 @@ for (const [width, size] of [
         "- [src/duration.js:46](src/duration.js#L46)：`parseDuration` 函数。",
         "- [test/compare.test.js:10](test/compare.test.js:10)：比较结果测试。"
       ].join("\n");
-      local.queue.push({ stream: [reply, finish.promise] });
-      await input.fill("列出代码引用");
+      // Separate the optimistic send, the receipt and the first token. Clearing
+      // a multiline draft on receipt must not move the preceding reply again.
+      await page.route("**/run", async (route) => {
+        await sendRequest.promise;
+        await route.continue();
+      });
+      local.queue.push({ stream: [startReply.promise, finish.promise] });
       const idleHeight = await height();
+      await input.fill("列出代码引用\n标明行号");
+      expect(await height()).toBeLessThan(idleHeight);
       await send.click();
+      await expect(scroll.locator('[data-answer-kind="pending"]')).toBeVisible();
+      const previousBottom = () => finals.first().evaluate((node) => node.getBoundingClientRect().bottom);
+      const sentBottom = await previousBottom();
+      sendRequest.resolve();
+      await expect(input).toHaveValue("");
       await expect(page.locator("#run-control")).toBeVisible();
+      expect(Math.abs((await previousBottom()) - sentBottom)).toBeLessThanOrEqual(1);
+      startReply.resolve(reply);
       const live = scroll.locator("[data-streaming-answer]");
       await expect(live).toContainText("比较结果测试。");
       const inline = (reply) => reply.getByRole("button", { name: "week.test.js L12" });
@@ -78,6 +94,8 @@ for (const [width, size] of [
       expect(await height()).toBe(idleHeight);
     } finally {
       first.resolve("");
+      sendRequest.resolve();
+      startReply.resolve("");
       finish.resolve("");
       await local.stop();
     }

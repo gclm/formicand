@@ -199,31 +199,19 @@ export function createConversationView({
   // What the conversation's children were built from: one markup string per
   // exchange, how many top-level nodes each became, and the trailing parts.
   let lastRender;
-  // The messages already on screen for the conversation shown, so only a
-  // message that arrives while it is open slides in. Opening a conversation
-  // fades it in as a whole instead of replaying every message.
-  let shownMessages = { taskId: undefined, keys: new Set(), count: 0 };
-  function animateArrivals(scroll, taskId, historyPrepend) {
-    // Settled replies and their virtual shells carry a history key. Counting
-    // them keeps the next arrival in the same slot when a placeholder settles.
-    const articles = [
-      ...scroll.querySelectorAll(".chat-message:is([data-view-key], [data-history-message])")
-    ];
-    // Optimistic user messages already have a positional view key before
-    // their durable history id arrives.
-    const keyOf = (article) => article.dataset.viewKey || article.dataset.historyMessage;
-    const keys = articles.map(keyOf);
-    const opened = shownMessages.taskId !== taskId;
-    const grew = !opened && articles.length > shownMessages.count;
-    const arrived = opened
-      ? []
-      : articles.slice(shownMessages.count).filter((article) => !shownMessages.keys.has(keyOf(article)));
-    shownMessages = { taskId, keys: new Set(keys), count: articles.length };
-    if (historyPrepend || reducedMotion()) return;
-    if (opened && articles.length) playMotion(scroll, "fade");
-    // A message whose key changed in place (a local message confirmed by the
-    // server) does not add to the count and stays still.
-    if (grew) for (const article of arrived) playMotion(article, "message");
+
+  function animateArrivals(scroll, previous) {
+    if (previous && lastRender.exchangeKeys.length <= previous.exchangeKeys.length) return;
+    if (reducedMotion()) return;
+    const selector = ".chat-message:is([data-view-key], [data-history-message])";
+    if (!previous) {
+      if (scroll.querySelector(selector)) playMotion(scroll, "fade");
+      return;
+    }
+    // Interjections add bubbles without adding rounds. Use the current round
+    // boundaries so the preceding reply never slides in with the next send.
+    for (const article of messagesFromRound(scroll, previous.exchangeKeys.length, selector))
+      playMotion(article, "message");
   }
   let streamFastState;
   let renderedEditTask;
@@ -850,8 +838,7 @@ export function createConversationView({
     settleWindowDivider(scroll, task.taskId, windows, windowProgress);
     if (changed) {
       lastRender = { taskId: task.taskId, firstChild: scroll.firstChild, counts, ...frame };
-      if (!virtualScroll && (!previous || parts.length !== previous.partSignatures.length))
-        animateArrivals(scroll, task.taskId, historyPrepend);
+      if (!virtualScroll && !historyPrepend) animateArrivals(scroll, previous);
       streamReveal.apply(scroll);
       bindRecovery(bindRoots, scroll, task);
       bindArtifactLinks(bindRoots);
@@ -915,8 +902,19 @@ export function createConversationView({
       );
   }
 
-  // The final round is one render part even when the user interjected. Its
-  // siblings are a possible window divider, earlier rounds and the trailing UI.
+  // Each round occupies one part between a possible divider and the trailing UI.
+  function messagesFromRound(root, firstRound, selector) {
+    const { counts, exchangePartOffset } = lastRender;
+    const end = root.childNodes.length - counts.at(-1);
+    const size = counts.slice(exchangePartOffset + firstRound, -1).reduce((sum, count) => sum + count, 0);
+    const messages = [];
+    for (let i = end - size; i < end; i++) {
+      const node = root.childNodes[i];
+      if (node?.matches?.(selector)) messages.push(node);
+    }
+    return messages;
+  }
+
   function lastRoundMessages() {
     const root = $("#conversation");
     if (
@@ -926,16 +924,11 @@ export function createConversationView({
       root.firstChild !== lastRender.firstChild
     )
       return [];
-    const { counts, exchangeKeys, exchangePartOffset } = lastRender;
-    const part = exchangePartOffset + exchangeKeys.length - 1;
-    const end = root.childNodes.length - counts[part + 1];
-    const messages = [];
-    for (let i = end - counts[part]; i < end; i++) {
-      const node = root.childNodes[i];
-      if (node?.matches?.('.chat-message.user, .chat-message.main[data-answer-kind="final"]'))
-        messages.push(node);
-    }
-    return messages;
+    return messagesFromRound(
+      root,
+      lastRender.exchangeKeys.length - 1,
+      '.chat-message.user, .chat-message.main[data-answer-kind="final"]'
+    );
   }
 
   return { renderConversation, renderSubagent, lastRoundMessages };

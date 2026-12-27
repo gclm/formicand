@@ -336,5 +336,13 @@ body {
   background: transparent;
 }
 .attachment-strip.is-sent {
+  visibility: hidden;
+}
+/* After the bubble appears, clearing the draft on receipt must not resize the transcript again. */
+#composer-input.has-sent-preview {
+  height: 1lh;
+  overflow-y: hidden;
+}
+.attachment-strip.has-sent-preview {
   display: none;
 }
