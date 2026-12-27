@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { SEARCH_PARAMETERS, type ReadSearchAttachment } from "./search-input.js";
 import {
   createWebTools,
   WEB_TOOL_DESCRIPTIONS,
@@ -19,7 +20,13 @@ import {
 export function registerWebSearchTools(
   pi: ExtensionAPI,
   options: WebToolOptions | undefined | (() => WebToolOptions | undefined),
-  offMessage = "Web search is off."
+  {
+    offMessage = "Web search is off.",
+    readAttachment
+  }: {
+    offMessage?: string;
+    readAttachment?: ReadSearchAttachment;
+  } = {}
 ) {
   const current = typeof options === "function" ? options : () => options;
   if (typeof options !== "function" && !current()) return;
@@ -27,7 +34,7 @@ export function registerWebSearchTools(
   const toolsNow = () => {
     const latest = current();
     if (!latest) throw new Error(offMessage);
-    if (built?.options !== latest) built = { options: latest, tools: createWebTools(latest) };
+    if (built?.options !== latest) built = { options: latest, tools: createWebTools(latest, readAttachment) };
     return built.tools;
   };
   for (const name of ["search", "visit"] as const) {
@@ -37,10 +44,7 @@ export function registerWebSearchTools(
       description: WEB_TOOL_DESCRIPTIONS[name],
       parameters:
         name === "search"
-          ? Type.Object({
-              query: Type.String(),
-              numResults: Type.Optional(Type.Integer({ minimum: 1, maximum: 20 }))
-            })
+          ? SEARCH_PARAMETERS
           : Type.Object({
               url: Type.String(),
               start: Type.Optional(

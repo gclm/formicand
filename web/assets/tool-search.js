@@ -69,8 +69,9 @@ function sources({ args, result, hint, includeDetails }) {
           items.map((item) => ({
             icon: "globe",
             url: firstString(item.url, item.link),
+            imageUrl: firstString(item.image?.url, item.image?.originalUrl, item.image?.thumbnailUrl),
             title: firstString(item.title, item.url, item.link, ui("网页")),
-            description: firstString(item.snippet, item.description, item.text),
+            description: firstString(item.image?.alt, item.snippet, item.description, item.text),
             side: shortDate(item.date || item.publishedDate)
           })),
           { limit: 4, unit: "个来源", noun: "source", sources: true }

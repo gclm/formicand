@@ -29,7 +29,7 @@ import { mcpSecretValues, parseMcpSecrets } from "./installed.js";
 import { registerBrainMcp } from "./mcp.js";
 import { brainMemoryIndex, memoryDirectory, registerMemoryTool } from "./memory.js";
 import { readProfile } from "../profile.js";
-import { registerAttachmentTool } from "./attachments.js";
+import { queenAttachment, registerAttachmentTool } from "./attachments.js";
 import { JOB_TOOLS, registerNodeTools } from "./node-tools.js";
 import { registerWorkTools, WORK_TOOLS, WORKER_INSTRUCTIONS } from "./work-tools.js";
 import { registerSetupTools } from "./setup-tools.js";
@@ -114,7 +114,10 @@ export default async function brainExtension(pi: ExtensionAPI) {
   });
   const memories = memoryDirectory(home);
   // This switch controls only the built-in pair. The owner's MCP tools load separately.
-  if (search) registerWebSearchTools(pi, search);
+  if (search)
+    registerWebSearchTools(pi, search, {
+      readAttachment: (path) => queenAttachment(home, path, conversationId)
+    });
   if (!assignment) registerMemoryTool(pi, memories);
   // Its own session only: the way back to results cleared or archived and to windows left behind.
   registerHistoryTools(pi);

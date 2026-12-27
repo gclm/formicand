@@ -1,6 +1,11 @@
 import { COMPLETION_CRITERIA_LIMIT, COMPLETION_CRITERION_LENGTH } from "../domain/project-development.js";
 import { isRecord } from "../kit/is-record.js";
-import { clipText, extractTextContent, unwrapArchivedOutput } from "../kit/tool-display-summary.js";
+import {
+  clipText,
+  extractTextContent,
+  unwrapArchivedOutput,
+  withoutSearchImageData
+} from "../kit/tool-display-summary.js";
 export { toolDisplaySummary, unwrapArchivedOutput } from "../kit/tool-display-summary.js";
 
 const TOOL_ARGS_INLINE_LIMIT = 512;
@@ -87,11 +92,13 @@ function clipErrorExcerpt(text: string): string {
  */
 export function summarizeToolArgs(args: unknown): { args: unknown; omitted: boolean } {
   if (args === undefined || args === null) return { args, omitted: false };
-  if (!containsBinaryPart(args) && safeJsonSize(args) <= TOOL_ARGS_INLINE_LIMIT)
-    return { args, omitted: false };
+  const display = withoutSearchImageData(args);
+  if (!containsBinaryPart(display) && safeJsonSize(display) <= TOOL_ARGS_INLINE_LIMIT)
+    return { args: display, omitted: display !== args };
   if (typeof args === "string") return { args: clipText(args, 240), omitted: true };
   if (!isRecord(args)) return { args: {}, omitted: true };
   const compact: Record<string, unknown> = {};
+  if (args.type === "text_to_image" || args.type === "image_to_image") compact.type = args.type;
   for (const key of SHORT_ARG_KEYS) {
     const value = args[key];
     if (typeof value === "string" && value.trim()) compact[key] = clipText(value, 240);

@@ -202,6 +202,50 @@ test("Queen keeps structured search sources and counts without storing the same 
   assert.deepEqual(notes(large.opened), ["内容已截断"]);
 });
 
+test("Maestro and Queen keep the source and an intact image link through activity projection", () => {
+  const url = "https://example.org/gallery";
+  const image = { url: "https://example.org/photo", alt: "蓝色海报" };
+  const args = { type: "text_to_image", query: "海报" };
+  const result = text("picture", { sources: [{ url, image, title: "画展" }] });
+  for (const app of [maestro, queen]) {
+    const { title, opened } = app("search", args, result);
+    assert.equal(title.title, "搜索图片");
+    const [row] = section(opened, "rows").items;
+    assert.equal(row.url, url);
+    assert.equal(row.imageUrl, image.url);
+    assert.equal(row.description, image.alt);
+  }
+  const large = queen(
+    "search",
+    args,
+    json({ sources: [{ url, image: { url: image.url + "x".repeat(4100) } }] })
+  );
+  assert.ok(!section(large.opened, "rows").items[0].imageUrl);
+  assert.deepEqual(notes(large.opened), ["内容已截断"]);
+});
+
+test("image search activity keeps its mode through compaction and leaves out inline image data", () => {
+  const result = text("No results", { sources: [] });
+  const base64 = "iVBORw0KGgoAAAANSUhEUgAAAAoAAAAK";
+  const args = { type: "image_to_image", image: { base64, region: { x_max: 0.7 } } };
+  const [start] = events("search", args, result);
+  const compact = viewRuntimeEvent({ type: "runtime_event", payload: start });
+  assert.ok(!JSON.stringify(compact).includes(base64));
+  assert.ok(!queen("search", args, result).stored.includes(base64));
+  assert.equal(args.image.base64, base64);
+  for (const app of [maestro, queen]) {
+    assert.equal(
+      app("search", { ...args, image: { url: "https://img.example.org/" + "x".repeat(650) } }, result).title
+        .title,
+      "以图搜图"
+    );
+    assert.equal(
+      app("search", { type: "text_to_image", query: "海报".repeat(400) }, result).title.title,
+      "搜索图片"
+    );
+  }
+});
+
 test("ls and find limit notices do not add filenames or inflate projected counts", () => {
   for (const [tool, notice] of [
     ["ls", "500 entries limit reached. Use limit=1000 for more"],

@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createImageTools } from "../dist/src/tools/read-image.js";
+import { delegatedSearchAttachment } from "../dist/src/workspace/attachment-capabilities.js";
 import {
   InputStore,
   readTaskInput,
@@ -50,6 +51,20 @@ test("originals survive staging and task association; prompt references are hidd
   await writeFile(join(workspace, "task-a", "inputs", file.uploadId, file.relativePath), "tampered");
   await assert.rejects(readTaskInput(join(workspace, "task-a"), file.uploadId), /发生变化/);
 });
+test("image searches by delegates resolve only the attachment IDs in their grant", async (t) => {
+  const { workspace, store } = await fixture(t);
+  const file = await store.receive(
+    "guide.png",
+    Readable.from([await readFile("web/assets/brand/formicand-icon.png")])
+  );
+  await store.attach(workspace, "task-a", [file.uploadId]);
+  const task = join(workspace, "task-a");
+  const read = delegatedSearchAttachment(task, [{ provider: "attachments", scope: [file.uploadId] }]);
+  assert.equal((await read(file.uploadId)).file.name, file.name);
+  await assert.rejects(delegatedSearchAttachment(task, [])(file.uploadId), /outside delegated scope/);
+  await assert.rejects(read("../anything"), /outside delegated scope/);
+});
+
 test("invalid formats, UTF-8, oversized and interrupted uploads leave no partial records", async (t) => {
   const { root, store } = await fixture(t);
   for (const [name, bytes] of [

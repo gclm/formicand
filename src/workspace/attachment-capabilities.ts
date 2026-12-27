@@ -13,22 +13,34 @@ export async function attachmentGrants(taskRoot: string, input: unknown): Promis
   return ids.length ? [{ provider: "attachments", scope: ids }] : [];
 }
 
+function attachmentIds(grants: readonly CapabilityGrant[]) {
+  const ids = new Set<string>();
+  for (const grant of grants) {
+    if (
+      grant.provider !== "attachments" ||
+      !Array.isArray(grant.scope) ||
+      grant.scope.some((id) => typeof id !== "string")
+    )
+      throw new Error("Invalid attachment grant");
+    for (const id of grant.scope as string[]) ids.add(id);
+  }
+  return ids;
+}
+
+/** An image search may use only the same attachments delegated to read_attachment. */
+export function delegatedSearchAttachment(taskRoot: string, grants: readonly CapabilityGrant[]) {
+  const ids = attachmentIds(grants);
+  return async (id: string) => {
+    if (!ids.has(id)) throw new Error("Attachment outside delegated scope");
+    return readTaskInput(taskRoot, id);
+  };
+}
+
 /** Uses the same bounded document reader as Main, restricted to named upload IDs. */
 export function attachmentCapabilityProvider(harnessRoot: string): CapabilityProvider {
   return async (grants, context) => {
-    const ids = new Set<string>();
-    for (const grant of grants) {
-      if (
-        grant.provider !== "attachments" ||
-        !Array.isArray(grant.scope) ||
-        grant.scope.some((id) => typeof id !== "string")
-      )
-        throw new Error("Invalid attachment grant");
-      for (const id of grant.scope as string[]) {
-        await readTaskInput(join(context.workspaceRoot, context.taskId), id);
-        ids.add(id);
-      }
-    }
+    const ids = attachmentIds(grants);
+    for (const id of ids) await readTaskInput(join(context.workspaceRoot, context.taskId), id);
     return {
       tools: new Map([
         [

@@ -74,7 +74,13 @@
 
 ## 联网搜索
 
-打开「设置 → 工具 → 联网搜索 → 配置」。内置搜索会同时查询已开启的服务，合并结果并去重。Exa、Tavily、Firecrawl、AnySearch、Keenable 不用密钥，默认开启。Keenable 访问部分网站需要密钥，可点它旁边的钥匙图标获取和填写。DeepSeek 要填自己的密钥，或勾选「沿用模型 DeepSeek 的密钥」（需已有 DeepSeek 模型连接）。开关点了立即保存。
+打开「设置 → 工具 → 联网搜索 → 配置」。搜索网页时会同时查询已开启的服务，合并结果并去重。Exa、Tavily、Firecrawl、AnySearch、Keenable 不用密钥，默认开启。Keenable 访问部分网站需要密钥，可点它旁边的钥匙图标获取和填写。DeepSeek 要填自己的密钥，或勾选「沿用模型 DeepSeek 的密钥」（需已有 DeepSeek 模型连接）。开关点了立即保存。
+
+**搜索图片**需启用 DeepSeek。用户可以描述要找的图片，也可以上传图片或提供公开图片链接，补充关键词或指定区域。图片搜索只发给 DeepSeek，指定区域时仍会发送整张图片。展开结果，点标题访问来源页，点「查看图片」打开图片。临时图片链接 7 天后失效，可重新搜索获取新链接。
+
+`search` 默认搜索网页。以文搜图用 `type=text_to_image` 和 `query`。以图搜图用 `type=image_to_image`，可省略 `query`。选择 `image.attachment`（附件 uploadId 或 Queen 的 `<file>` 路径）、`image.url` 或 `image.base64`（无 `data:` 前缀）之一。可在 `image.region` 用 0 到 1 的相对坐标指定 `x_min`、`y_min`、`x_max`、`y_max`。图片搜索默认返回 10 条，`numResults` 最多 50 条。
+
+DeepSeek 支持 JPEG、PNG、WebP 和 GIF 首帧，每边 10 到 8192 像素，单张最多 32 MiB。上传附件时，Maestro 单张最多 25 MiB，Queen 单张最多 20 MiB。
 
 **关闭内置搜索**会停用内置搜索和读网页工具。通过 MCP 接入的搜索服务独立管理，当前 Agent 有权限使用时仍可调用。想指定来源，可以说「只用我接入的文档 MCP 查这个版本」。如果只允许使用本地资料，请直接说「这次只看本地文件，不联网」，Maestro 委派时也应传达这条限制。
 

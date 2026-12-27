@@ -222,6 +222,34 @@ test("web sources link only to web addresses, with four visible and a fifth kept
   assert.equal(page.read().querySelector("a").getAttribute("href"), sources[0].url);
 });
 
+test("image search links to pictures and source pages separately, without loading remote images", () => {
+  const url = "https://example.test/gallery";
+  const picture = "https://img.example.test:443/image/ab%2Fc?a=1&b=2";
+  const sources = [
+    { url, title: "画展", image: { url: picture, alt: "海报 <img>" } },
+    { url, image: { originalUrl: url + "/original.webp" } },
+    { url, image: { thumbnailUrl: url + "/thumb" } },
+    { url, image: { url: "javascript:alert(1)" } },
+    { url, image: { url: "https://user:secret@example.test" } }
+  ];
+  const { summary, read } = view(
+    "search",
+    { type: "image_to_image", image: { attachment: "upload-test" } },
+    json({ sources })
+  );
+  assert.equal(summary.title, "以图搜图");
+  const body = read();
+  assert.equal(body.querySelectorAll("img").length, 0);
+  assert.match(body.textContent, /海报 <img>/);
+  assert.equal(body.querySelector("a").getAttribute("href"), url);
+  const links = [...body.querySelectorAll("a")].filter((link) => link.textContent === "查看图片");
+  assert.deepEqual(
+    links.map((link) => link.getAttribute("href")),
+    [picture, url + "/original.webp", url + "/thumb"]
+  );
+  assert.ok(links.every((link) => link.rel === "noopener noreferrer"));
+});
+
 test("unfinished and failed collaborators precede completed work without changing the raw order", () => {
   const agents = Array.from({ length: 8 }, (_, i) => ({
     name: "agent " + i,

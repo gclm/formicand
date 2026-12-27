@@ -79,8 +79,11 @@ export async function startLocalProvider({ model = "p46-fixture-model", handle }
  * `command`/`args` stay explicit so a test can select the Formicand launcher or a
  * specific Pi bundle without this fixture deciding which runtime it is testing.
  */
-export function spawnPiRpc({ command, args, cwd, env, label = "p46" }) {
-  const child = spawn(command, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+export function spawnPiRpc({ command, args, cwd, env, label = "p46", credentials }) {
+  const stdio = ["pipe", "pipe", "pipe"];
+  if (credentials !== undefined) stdio.push("pipe");
+  const child = spawn(command, args, { cwd, env, windowsHide: true, stdio });
+  if (credentials !== undefined) child.stdio[3].end(credentials);
   const events = [];
   const pending = new Map();
   let buffer = "";

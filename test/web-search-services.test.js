@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { PNG } from "pngjs";
 import { listenOnFixtureHttpPort } from "./fixtures/http-server.mjs";
 import { createWebTools } from "../dist/src/kit/web/web-tools.js";
 import { restBook } from "../dist/src/kit/web/service-rest.js";
@@ -57,22 +58,252 @@ async function services(t, handlers) {
   return {
     requests,
     restFile: join(root, "rests.json"),
-    tools: (list, options = {}) =>
-      createWebTools({
-        services: list.map((entry) => {
-          const service = typeof entry === "string" ? { id: entry } : entry;
-          return { endpoint: `${base}/${service.id}`, ...service };
-        }),
-        restFile: join(root, "rests.json"),
-        localRead: false,
-        ...options
-      })
+    tools: (list, options = {}, readAttachment) =>
+      createWebTools(
+        {
+          services: list.map((entry) => {
+            const service = typeof entry === "string" ? { id: entry } : entry;
+            return { endpoint: `${base}/${service.id}`, ...service };
+          }),
+          restFile: join(root, "rests.json"),
+          localRead: false,
+          ...options
+        },
+        readAttachment
+      )
   };
 }
 
 const tavilyResults = (results) => ({ body: { query: "q", results, response_time: 0.1 } });
 const firecrawlResults = (web) => ({ body: { success: true, data: { web } } });
 const anysearchResults = (results) => ({ body: { code: 0, message: "success", data: { results } } });
+const deepseek = { id: "deepseek", apiKey: "ds-fixture-key" };
+
+test("DeepSeek accepts full Unicode queries and keeps different pictures from the same page", async (t) => {
+  const url = "https://example.org/posters";
+  const picture = "https://img.example.org:443/image/Ab%2fCd?token=1%2B2&x=3";
+  const fixture = await services(t, {
+    tavily: () => tavilyResults([]),
+    deepseek: ({ body }) => ({
+      body: {
+        type: body.type ?? "text",
+        results:
+          body.type === "text_to_image"
+            ? [
+                {
+                  url,
+                  title: "展览",
+                  summary: "海报介绍 ds-fixture-key",
+                  image: {
+                    url: picture,
+                    thumbnail_url: "https://example.org/thumb",
+                    originurl: "https://example.org/a.png",
+                    image_alt: "蓝色海报"
+                  },
+                  content: []
+                },
+                { url, image: { url: null, thumbnail_url: null, originurl: "https://example.org/b.png" } },
+                {
+                  url,
+                  image: {
+                    url: "file:///bad",
+                    thumbnail_url: "javascript:bad",
+                    originurl: "https://user@invalid.org/bad"
+                  }
+                }
+              ]
+            : []
+      }
+    })
+  });
+  const tools = fixture.tools(["tavily", deepseek]);
+  const search = tools.get("search");
+  const long = "🌏".repeat(10000);
+  await search.execute({ query: long });
+  assert.equal(fixture.requests.find((r) => r.service === "deepseek").body.query, long);
+  const result = await search.execute({ type: "text_to_image", query: "蓝色海报", numResults: 50 });
+  assert.equal(fixture.requests.length, 3);
+  const request = fixture.requests.at(-1);
+  assert.equal(request.service, "deepseek");
+  assert.equal(request.path, "/v1/tools/search");
+  assert.equal(request.headers.authorization, "Bearer ds-fixture-key");
+  assert.deepEqual(request.body, { type: "text_to_image", query: "蓝色海报", count: 50 });
+  assert.deepEqual(result.details.services, ["deepseek"]);
+  assert.equal(result.details.type, "text_to_image");
+  const [first, second] = result.details.sources;
+  assert.equal(first.url, url);
+  assert.deepEqual(first.image, {
+    url: picture,
+    thumbnailUrl: "https://example.org/thumb",
+    originalUrl: "https://example.org/a.png",
+    alt: "蓝色海报"
+  });
+  assert.equal(second.image.originalUrl, "https://example.org/b.png");
+  for (const link of [
+    url,
+    picture,
+    first.image.thumbnailUrl,
+    first.image.originalUrl,
+    second.image.originalUrl
+  ])
+    assert.ok(result.text.includes(link), link);
+  assert.match(result.text, /蓝色海报/);
+  assert.match(result.text, /7 days/);
+  assert.doesNotMatch(JSON.stringify(result), /ds-fixture-key|file:|javascript:|user@/);
+});
+
+test("DeepSeek reverse search accepts a public URL, optional text and normalized image bounds", async (t) => {
+  const fixture = await services(t, {
+    deepseek: ({ body }) => ({ body: { type: body.type, results: [] } })
+  });
+  const search = fixture.tools([deepseek, "tavily"]).get("search");
+  const image = { url: "https://example.org:443/a%2Fb.jpg?q=opaque", region: { x_min: 0.25, y_max: 0.75 } };
+  const result = await search.execute({ type: "image_to_image", image });
+  assert.deepEqual(fixture.requests[0].body, { type: "image_to_image", image, count: 10 });
+  assert.deepEqual(result.details.sources, []);
+  assert.match(result.text, /No results/);
+  assert.doesNotMatch(JSON.stringify(result), /opaque|undefined/);
+  const input = { type: "image_to_image", query: "相似的图案", image: { url: image.url } };
+  await search.execute({ ...input, numResults: 3 });
+  assert.deepEqual(fixture.requests[1].body, { ...input, count: 3 });
+  assert.equal(fixture.requests.length, 2);
+});
+
+test("invalid image searches never become public web queries or load an unrelated attachment", async (t) => {
+  const fixture = await services(t, {});
+  const url = "https://example.org/sample";
+  const reverse = { type: "image_to_image", image: { url } };
+  await assert.rejects(fixture.tools(["tavily"]).get("search").execute(reverse), /DeepSeek/);
+  const search = fixture.tools([deepseek, "tavily"]).get("search");
+  for (const input of [
+    { query: "q", image: { url } },
+    { type: "images", query: "q" },
+    { type: "text_to_image", query: "q", image: { url } },
+    { type: "text_to_image", query: "  " },
+    { type: "text_to_image", query: "a".repeat(10001) },
+    { type: "image_to_image", query: "q" },
+    { ...reverse, query: "  " },
+    { ...reverse, numResults: 51 },
+    { query: "q", numResults: 21 },
+    ...[
+      {},
+      { url, attachment: "upload-1" },
+      { url, base64: "AA==" },
+      { attachment: "../private" },
+      { url: "http://127.0.0.1/a" },
+      { url: "https://u:p@example.org/a" },
+      { url: "file:///private" },
+      { url: "https://example.org/\u0000sample" },
+      { url: "https:///missing.host" },
+      { url: url + "a".repeat(8192) },
+      { base64: "data:image/png;base64,YQ==" },
+      { base64: "not base64" },
+      { url, region: { x_min: -1 } },
+      { url, region: { x_min: 0.5, x_max: 0.5 } },
+      { url, region: { y_max: 0 } },
+      { url, region: { y_min: 1.1 } },
+      { url, region: { y_min: NaN } },
+      { url, region: { left: 0.5 } },
+      { url, region: [] }
+    ].map((image) => ({ ...reverse, image }))
+  ])
+    await assert.rejects(search.execute(input));
+  assert.deepEqual(fixture.requests, []);
+});
+
+test("DeepSeek receives only the validated image bytes, with no local path or input echoed back", async (t) => {
+  const fixture = await services(t, {
+    deepseek: ({ body }) => ({ body: { type: body.type, results: [] } })
+  });
+  const bytes = PNG.sync.write(new PNG({ width: 10, height: 20 }));
+  const base64 = bytes.toString("base64");
+  const read = t.mock.fn(async (id) => ({
+    file: { kind: id === "notes" ? "text" : "image" },
+    absolutePath: "/private/local.png",
+    bytes
+  }));
+  const search = fixture.tools([deepseek, "tavily"], {}, read).get("search");
+  const reverse = (image) => search.execute({ type: "image_to_image", image });
+  for (const image of [{ base64 }, { attachment: "upload-fixture" }]) {
+    const result = await reverse(image);
+    assert.deepEqual(fixture.requests.at(-1).body, { type: "image_to_image", count: 10, image: { base64 } });
+    assert.ok(!JSON.stringify(result).includes(base64));
+    assert.doesNotMatch(JSON.stringify(result), /upload-fixture|local\.png/);
+  }
+  await assert.rejects(reverse({ base64, attachment: "wrong" }), /exactly one/);
+  await assert.rejects(
+    reverse({ base64: PNG.sync.write(new PNG({ width: 9, height: 10 })).toString("base64") }),
+    /pixels/
+  );
+  await assert.rejects(reverse({ base64: Buffer.from("plain text").toString("base64") }), /image/i);
+  await assert.rejects(reverse({ base64: "A".repeat(45_000_000) }), /32 MiB/);
+  await assert.rejects(reverse({ attachment: "notes" }), /must be an image/);
+  await assert.rejects(
+    search.execute({ type: "image_to_image", query: "x".repeat(10001), image: { attachment: "wrong" } }),
+    /10000/
+  );
+  await assert.rejects(
+    fixture
+      .tools(["tavily"], {}, read)
+      .get("search")
+      .execute({ type: "image_to_image", image: { attachment: "wrong" } }),
+    /DeepSeek/
+  );
+  assert.deepEqual(
+    read.mock.calls.map((entry) => entry.arguments[0]),
+    ["upload-fixture", "notes"]
+  );
+  assert.equal(fixture.requests.length, 2);
+});
+
+test("an image search keeps its service boundary on API errors and rejects mismatched responses", async (t) => {
+  const replies = [
+    { status: 400, body: { error: { message: "Image fetch failed" } } },
+    { body: { type: "text", results: [{ url: "https://example.org/web" }] } },
+    {
+      body: {
+        type: "image_to_image",
+        results: [
+          { url: "https://example.org/gallery", image: { url: null, thumbnail_url: null, image_alt: "画展" } }
+        ]
+      }
+    }
+  ];
+  const fixture = await services(t, { deepseek: () => replies.shift() });
+  const search = fixture.tools(["tavily", deepseek]).get("search");
+  const run = () => search.execute({ type: "image_to_image", image: { url: "https://example.org/photo" } });
+  await assert.rejects(run(), /DeepSeek HTTP 400.*Image fetch failed/);
+  await assert.rejects(run(), /类型与请求不符/);
+  const reply = await run();
+  assert.deepEqual(reply.details.sources[0].image, { alt: "画展" });
+  assert.match(reply.text, /https:\/\/example.org\/gallery/);
+  assert.doesNotMatch(reply.text, /Image:|Thumbnail:|expire|\bnull\b/);
+  assert.deepEqual(
+    fixture.requests.map((request) => request.service),
+    ["deepseek", "deepseek", "deepseek"]
+  );
+});
+
+test("DeepSeek image and web searches share quota and a resting service never spills a query", async (t) => {
+  const fixture = await services(t, {
+    tavily: () => tavilyResults([]),
+    deepseek: () => ({ status: 429, body: { error: { message: "Too fast ds-fixture-key" } } })
+  });
+  const search = fixture.tools(["tavily", deepseek]).get("search");
+  const images = { type: "text_to_image", query: "图案" };
+  await assert.rejects(
+    search.execute(images),
+    (error) => /DeepSeek HTTP 429/.test(error.message) && !error.message.includes("ds-fixture-key")
+  );
+  await assert.rejects(search.execute(images), /DeepSeek.*频繁/);
+  const web = await search.execute({ query: "public" });
+  assert.deepEqual(web.details.services, ["tavily"]);
+  assert.equal(web.details.resting[0].service, "deepseek");
+  assert.deepEqual(
+    fixture.requests.map((r) => r.service),
+    ["deepseek", "tavily"]
+  );
+});
 
 test("every service is asked at once, results interleave and a page found twice is listed once", async (t) => {
   const fixture = await services(t, {

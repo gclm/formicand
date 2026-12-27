@@ -36,7 +36,8 @@ function fieldMarkup(entries, depth = 0) {
 }
 
 function linkMarkup(url, body) {
-  return `<a href="${esc(url.href)}" title="${esc(url.href)}" target="_blank" rel="noopener noreferrer">${body}</a>`;
+  const href = esc(typeof url === "string" ? url : url.href);
+  return `<a href="${href}" title="${href}" target="_blank" rel="noopener noreferrer">${body}</a>`;
 }
 
 function rowMarkup(row) {
@@ -54,8 +55,9 @@ function rowMarkup(row) {
   const label = row.note || host;
   const note = label ? `<small>${esc(label)}</small>` : "";
   const title = url ? linkMarkup(url, esc(row.title)) : esc(row.title);
+  const side = webUrl(row.imageUrl) ? linkMarkup(row.imageUrl, ui("查看图片")) : esc(row.side);
   const location = row.location ? `<small class="tool-location">${esc(row.location)}</small>` : "";
-  return `<li>${mark}<b title="${esc(row.title)}">${title}${note}</b><em class="${row.tone ? "is-" + esc(row.tone) : ""}">${esc(row.side)}</em>${description}${location}</li>`;
+  return `<li>${mark}<b title="${esc(row.title)}">${title}${note}</b><em class="${row.tone ? "is-" + esc(row.tone) : ""}">${side}</em>${description}${location}</li>`;
 }
 
 function hitsMarkup({ query, total, groups }, expanded, more) {

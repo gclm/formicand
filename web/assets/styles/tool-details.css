@@ -400,7 +400,7 @@
   margin: 0;
 }
 .tool-view .tool-link > a,
-.tool-view .tool-rows b a {
+.tool-view .tool-rows :is(b, em) a {
   color: var(--ui-text);
   font-weight: 500;
   text-decoration: none;
@@ -411,7 +411,7 @@
   gap: 8px;
 }
 .tool-view .tool-link > a:hover span,
-.tool-view .tool-rows b a:hover {
+.tool-view .tool-rows :is(b, em) a:hover {
   text-decoration: underline;
 }
 .tool-link .ui-icon {

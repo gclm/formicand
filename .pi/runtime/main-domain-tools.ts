@@ -13,6 +13,7 @@ import { registerBrowserTools } from "./tools/browser-use.ts";
 import { createCuaDispatcher } from "./tools/cua-dispatch.ts";
 import { registerCuaScriptTools } from "./tools/cua-script.ts";
 import { registerWebSearchTools } from "../../dist/src/kit/web/web-search-tools.js";
+import { readTaskInput } from "../../dist/src/workspace/input-store.js";
 import { registerImageTools } from "./tools/images.ts";
 import type { FormicandToolContext } from "./extension.ts";
 export function registerMainDomainTools(pi: ExtensionAPI, toolContext: FormicandToolContext) {
@@ -36,11 +37,10 @@ export function registerMainDomainTools(pi: ExtensionAPI, toolContext: Formicand
   const cuaBridge = createCuaDispatcher(pi);
   registerImageTools(cuaBridge.capturePi, toolContext);
   // Read at every call: the search setting can change between turns.
-  registerWebSearchTools(
-    pi,
-    () => toolContext.web,
-    "Built-in web search is off. A suitable MCP tool may still be available."
-  );
+  registerWebSearchTools(pi, () => toolContext.web, {
+    offMessage: "Built-in web search is off. A suitable MCP tool may still be available.",
+    readAttachment: (id) => readTaskInput(taskWorkspace, id)
+  });
   let browserTools: ReturnType<typeof registerBrowserTools> | undefined;
   registerComputerTools(cuaBridge.capturePi, taskId, taskWorkspace, (active) =>
     browserTools?.setHandoffCursorSuppressed(active)

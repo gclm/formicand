@@ -271,7 +271,11 @@ export function presentToolCall(call = {}, options = {}) {
     : name === "project_development" || name === "project_preview"
       ? developmentTitle(args.action)
       : undefined;
+  const searchTitle =
+    name === "search" &&
+    (args.type === "image_to_image" ? ui("以图搜图") : args.type === "text_to_image" ? ui("搜索图片") : "");
   const title =
+    searchTitle ||
     actionTitle ||
     (name === "run_tests" ? friendlyToolName(name) : description?.title || friendlyToolName(name));
   let subject = description ? toolPathLabel(description.subject, options) : argumentSubject(args, options);

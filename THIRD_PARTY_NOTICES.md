@@ -74,6 +74,7 @@ Both apps use these readers and retain the license files provided in their packa
 - [saxes 6.0.0](https://registry.npmjs.org/saxes/-/saxes-6.0.0.tgz) (ISC), Office Open XML / OpenDocument.
 - [rtf-to-text 0.1.1](https://registry.npmjs.org/rtf-to-text/-/rtf-to-text-0.1.1.tgz) (Apache-2.0), RTF.
 - [@imagemagick/magick-wasm 0.0.47](https://registry.npmjs.org/@imagemagick/magick-wasm/-/magick-wasm-0.0.47.tgz) (Apache-2.0), ImageMagick WebAssembly.
+- [image-size 2.0.4](https://registry.npmjs.org/image-size/-/image-size-2.0.4.tgz) (MIT), image format and dimensions for reverse image search.
 - [yauzl 3.4.0](https://registry.npmjs.org/yauzl/-/yauzl-3.4.0.tgz) (MIT), ZIP.
 - [tar 7.5.22](https://registry.npmjs.org/tar/-/tar-7.5.22.tgz) (BlueOak-1.0.0), TAR.GZ / TGZ.
 

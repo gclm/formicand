@@ -513,6 +513,19 @@ Maestro 默认使用全部技能和已启用的 MCP 服务。内置子 Agent 默
 </details>
 
 <details>
+<summary>联网搜索与以图搜图</summary>
+
+搜索网页时，Formicand 会把搜索词同时发给已开启的服务，并合并结果。默认开启免密钥的 [Exa](https://exa.ai)、[Tavily](https://tavily.com)、[Firecrawl](https://www.firecrawl.dev)、[AnySearch](https://www.anysearch.com) 和 [Keenable](https://app.keenable.ai/)。[DeepSeek](https://api-docs.deepseek.com) 填了密钥（或沿用 DeepSeek 模型连接的密钥）才能开。某家当天免费次数用完会休息到世界时零点，填了自己密钥的账户额度用完，一小时后再试。读网页先在本机读，读不到再交给 Firecrawl 等服务。
+
+**搜索图片**时，在「设置 → 工具 → 联网搜索 → 配置」启用 DeepSeek。Queen 在「设置 → Queen → 搜索」里单独启用。可以直接说「找几张蓝色的城市摄影展海报」，也可以上传图片或给出公开图片链接，说「帮我找图里左边那把椅子的同款」。
+
+图片搜索只发给 DeepSeek。指定区域时，DeepSeek 仍会收到整张图片。支持 JPEG、PNG、WebP 和 GIF（取第一帧），每边 10 到 8192 像素。DeepSeek 单张上限为 32 MiB。上传附件时，[Maestro 每张最多 25 MiB](#文件预览)，[Queen 每张最多 20 MiB](#从另一台电脑接入)。
+
+展开工具详情，点标题打开来源页，点「查看图片」打开图片。[DeepSeek 的临时链接](https://api-docs.deepseek.com/zh-cn/guides/search/)有效期为 7 天，过期后可重新搜索。
+
+</details>
+
+<details>
 <summary>配置文件、环境变量和网络</summary>
 
 ### 配置文件
@@ -547,7 +560,7 @@ Antigravity 不沿用个人钩子。自动处理会检查角色权限、文件�
 
 两档都支持途中指导和暂停。Claude 在下次调用工具前暂停。Codex 和 Antigravity 中断当前轮，恢复后在原会话继续。Antigravity 会等当前轮及后台工作结束，再把途中指导和同伴消息逐条发到原会话。Codex 子助手关闭个人通知和自定义钩子，使用派活选定的推理强度。Antigravity 等待模型回复超过 15 秒时会提示。Codex 和 Antigravity 自动重试时，进度会提示模型繁忙、网络连接中断或请求过于频繁等原因。连续重试时，同一原因只显示一次。程序不可用时，Maestro 会收到原因。额度耗尽时可按程序报告的恢复时间再派活。返工会续接原来的会话。更换程序后，请新派任务，并把原任务要点写进任务书。
 
-联网搜索会把搜索词同时发给已开启的服务，并合并结果。默认开启免密钥的 [Exa](https://exa.ai)、[Tavily](https://tavily.com)、[Firecrawl](https://www.firecrawl.dev)、[AnySearch](https://www.anysearch.com) 和 [Keenable](https://app.keenable.ai/)。[DeepSeek](https://api-docs.deepseek.com) 填了密钥（或沿用 DeepSeek 模型连接的密钥）才能开。某家当天免费次数用完会休息到世界时零点，填了自己密钥的账户额度用完，一小时后再试。读网页先在本机读，读不到再交给 Firecrawl 等服务。密钥用环境变量 `FORMICAND_EXA_API_KEY`、`FORMICAND_TAVILY_API_KEY`、`FORMICAND_FIRECRAWL_API_KEY`、`FORMICAND_ANYSEARCH_API_KEY`、`FORMICAND_KEENABLE_API_KEY`、`FORMICAND_DEEPSEEK_SEARCH_API_KEY` 指定，`FORMICAND_WEB_SEARCH_SERVICES=exa,tavily` 指定只用哪几家，设 `webSearch.enabled` 为 `false` 或 `FORMICAND_WEB_TOOLS=0` 可关闭。代理配置 `httpProxy`、`httpsProxy`、`noProxy` 分别由 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 环境变量优先覆盖。本机回环地址绕过代理。
+联网搜索的密钥用环境变量 `FORMICAND_EXA_API_KEY`、`FORMICAND_TAVILY_API_KEY`、`FORMICAND_FIRECRAWL_API_KEY`、`FORMICAND_ANYSEARCH_API_KEY`、`FORMICAND_KEENABLE_API_KEY`、`FORMICAND_DEEPSEEK_SEARCH_API_KEY` 指定，`FORMICAND_WEB_SEARCH_SERVICES=exa,tavily` 指定只用哪几家，设 `webSearch.enabled` 为 `false` 或 `FORMICAND_WEB_TOOLS=0` 可关闭。代理配置 `httpProxy`、`httpsProxy`、`noProxy` 分别由 `HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY` 环境变量优先覆盖。本机回环地址绕过代理。
 
 Queen 派来的新活占这台电脑的常驻名额，默认同时最多 3 件；接着做已有的活，如答复、返工和合入，占接续名额，默认最多 2 件。两类各自排队，等人答复的活不占名额。用 `"mainCapacity": { "resident": 2, "continuation": 1 }` 分别设置，每项最多 32；接续设为 0 时两类共用常驻名额。其他外部 Maestro 会话配置后才启用，共用这些名额。
 

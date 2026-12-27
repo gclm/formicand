@@ -1,6 +1,7 @@
 import { createHttpTransport } from "../model/http-transport.js";
 import { FINAL_STATUSES, PageAnswerError } from "./page-reader.js";
-import type { SearchProvider, WebPage, WebSource } from "./search-provider.js";
+import { checkDeepSeekQuery, publicImageUrl, type ImageSearch } from "./search-input.js";
+import type { SearchImage, SearchProvider, WebPage, WebSource } from "./search-provider.js";
 import {
   EXCERPT_CHARS,
   quotaRest,
@@ -184,34 +185,51 @@ export function createRestSearchProvider(
         }
       };
     }
-    case "deepseek":
+    case "deepseek": {
+      const search = async (
+        input: { query: string; type?: never } | ImageSearch,
+        count: number,
+        signal: AbortSignal
+      ) => {
+        if (input.type === undefined) checkDeepSeekQuery(input.query);
+        const value = record(await post("/v1/tools/search", { ...input, count }, signal));
+        if (value.type !== undefined && value.type !== (input.type ?? "text"))
+          throw new SearchServiceError(id, "DeepSeek 返回的搜索类型与请求不符。");
+        return {
+          sources: sources(id, value.results, (item) => ({
+            url: item.url,
+            title: item.title,
+            snippet: text(item.summary) ?? item.snippet,
+            date: item.date,
+            ...(input.type ? { image: searchImage(item.image) } : {})
+          }))
+        };
+      };
       return {
         id,
-        async search(query, numResults, signal) {
-          // The service takes at most 128 characters and 50 results.
-          const value = record(
-            await post(
-              "/v1/tools/search",
-              { query: [...query].slice(0, 128).join(""), count: Math.min(numResults, 50) },
-              signal
-            )
-          );
-          return {
-            sources: sources(id, value.results, (item) => ({
-              url: item.url,
-              title: item.title,
-              // The long summary is the part written for a model to read.
-              snippet: item.summary ?? item.snippet,
-              date: item.date
-            }))
-          };
-        },
+        search: (query, count, signal) => search({ query }, count, signal),
+        searchImages: search,
         async fetch(url, signal) {
           const value = record(await post("/v1/tools/fetch", { url }, signal));
           return page(url, value.title, value.content);
         }
       };
+    }
   }
+}
+
+function searchImage(raw: unknown): SearchImage {
+  const image = record(raw);
+  const url = publicImageUrl(image.url);
+  const thumbnailUrl = publicImageUrl(image.thumbnail_url);
+  const originalUrl = publicImageUrl(image.originurl);
+  const alt = text(image.image_alt);
+  return {
+    ...(url ? { url } : {}),
+    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+    ...(originalUrl ? { originalUrl } : {}),
+    ...(alt ? { alt } : {})
+  };
 }
 
 function endpointOf(id: RestSearchServiceId, endpoint: string | undefined): string {
@@ -377,7 +395,7 @@ function anysearchData(value: unknown): Record<string, unknown> {
 function sources(
   id: SearchServiceId,
   list: unknown,
-  pick: (item: Record<string, unknown>) => Record<string, unknown>
+  pick: (item: Record<string, unknown>) => Record<string, unknown> & { image?: SearchImage }
 ): WebSource[] {
   if (!Array.isArray(list))
     throw new SearchServiceError(id, `${searchServiceLabel(id)} 返回的结果格式无法识别；稍后重试。`);
@@ -392,6 +410,7 @@ function sources(
     found.push({
       url,
       ...(title ? { title } : {}),
+      ...(item.image ? { image: item.image } : {}),
       ...(snippet ? { snippet } : {}),
       ...(date && !/^(?:n\/a|unknown)$/i.test(date) ? { date } : {})
     });

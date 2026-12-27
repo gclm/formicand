@@ -29,7 +29,10 @@ import { parseReviewScope, type ReviewConclusion } from "../runtime/subagent-rev
 import { capabilityToolNames, subagentToolNames } from "../runtime/subagent-roles.js";
 import { defineSubagentTools } from "../runtime/subagent-tools.js";
 import { configuredWebTools } from "../runtime/web-search-config.js";
-import { attachmentCapabilityProvider } from "../workspace/attachment-capabilities.js";
+import {
+  attachmentCapabilityProvider,
+  delegatedSearchAttachment
+} from "../workspace/attachment-capabilities.js";
 import type { LocalControls } from "./controls.js";
 
 export type LocalTools = Awaited<ReturnType<typeof localTools>>;
@@ -84,7 +87,11 @@ export async function localTools(
   const catalog = allowed.includes("load_skill") ? await context.skillCatalogNow() : [];
   if (allowed.includes("load_skill")) tools.set("load_skill", createLoadSkillTool(catalog));
   const web = configuredWebTools(config);
-  if (web) for (const [name, tool] of createWebTools(web)) if (allowed.includes(name)) tools.set(name, tool);
+  if (web) {
+    const readAttachment = delegatedSearchAttachment(context.taskWorkspace, grants);
+    for (const [name, tool] of createWebTools(web, readAttachment))
+      if (allowed.includes(name)) tools.set(name, tool);
+  }
   const provided = await capabilityProvider(
     new Map([["attachments", attachmentCapabilityProvider(harnessRoot)]])
   )(grants, {

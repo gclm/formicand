@@ -5,6 +5,13 @@ import { PageAnswerError, PageFormatError, readableAddress, readPageLocally } fr
 import { readableLength } from "./page-text.js";
 import { RefusedAddressError, validatePublicUrl } from "./public-url.js";
 import { createRestSearchProvider } from "./rest-search-providers.js";
+import {
+  checkDeepSeekQuery,
+  queryImage,
+  SEARCH_PARAMETERS,
+  type ImageSearch,
+  type ReadSearchAttachment
+} from "./search-input.js";
 import type { SearchProvider, WebPage, WebSource } from "./search-provider.js";
 import {
   EXCERPT_CHARS,
@@ -41,7 +48,7 @@ export interface WebToolResult {
 
 export const WEB_TOOL_DESCRIPTIONS = {
   search:
-    "Find public sources by topic. A query goes to the enabled search services in parallel. Merged results include titles, URLs, excerpts, available dates and contributing services. Read the original before citing it.",
+    "Find public sources. Default text search queries enabled services in parallel. Read originals before citing. Image searches require DeepSeek and go only there. Use text_to_image to find images by query or image_to_image for similar images, optionally adding text or a region. Only search attachments online at the user's request. DeepSeek receives the entire image even with a region. Cite source pages as image links expire.",
   visit:
     "Read a public HTTP(S) web page and return its main text as Markdown, with its title, final URL and whether it was cut short. A long page comes in parts: each part says where the next one starts, and visiting the same URL with that start reads on. The page is read on this computer first; a search service reads the ones this computer cannot."
 } as const;
@@ -55,6 +62,7 @@ interface WebConfig {
   /** Pages read in the last few minutes, by the address asked for. */
   pages: Map<string, { page: WebPage; reader: string; notes: Failure[]; at: number }>;
   options: WebToolOptions;
+  readAttachment?: ReadSearchAttachment;
   secrets: readonly string[];
   searchMs: number;
   visitMs: number;
@@ -88,7 +96,10 @@ const CACHE_MS = 15 * 60_000;
 const CACHE_PAGES = 64;
 
 /** Every execution owns and closes its provider connections. */
-export function createWebTools(options: WebToolOptions): ReadonlyMap<string, RuntimeTool> {
+export function createWebTools(
+  options: WebToolOptions,
+  readAttachment?: ReadSearchAttachment
+): ReadonlyMap<string, RuntimeTool> {
   if (!options.services.length) throw new Error("web tools need at least one search service");
   const timeoutMs =
     options.timeoutMs === undefined ? undefined : limit(options.timeoutMs, 30_000, 3_600_000, "timeoutMs");
@@ -115,6 +126,7 @@ export function createWebTools(options: WebToolOptions): ReadonlyMap<string, Run
     rests: restBook(options.restFile),
     pages: new Map(),
     options,
+    readAttachment,
     secrets: options.services.flatMap((service) => (service.apiKey ? [service.apiKey.trim()] : [])),
     searchMs: timeoutMs ?? 30_000,
     visitMs: timeoutMs ?? 45_000,
@@ -128,15 +140,7 @@ export function createWebTools(options: WebToolOptions): ReadonlyMap<string, Run
       {
         executionMode: "parallel",
         description: WEB_TOOL_DESCRIPTIONS.search,
-        parameters: {
-          type: "object",
-          properties: {
-            query: { type: "string", description: "A focused web search query." },
-            numResults: { type: "integer", minimum: 1, maximum: 20 }
-          },
-          required: ["query"],
-          additionalProperties: false
-        },
+        parameters: SEARCH_PARAMETERS,
         execute: (input, signal) =>
           withWebDeadline(config.searchMs, signal, (active) => searchWeb(config, input, active))
       } satisfies RuntimeTool
@@ -172,12 +176,21 @@ interface MergedSource extends WebSource {
 
 async function searchWeb(config: WebConfig, rawInput: unknown, signal: AbortSignal): Promise<WebToolResult> {
   const input = asRecord(rawInput);
+  const type = input.type === undefined ? "text" : input.type;
+  if (type !== "text" && type !== "text_to_image" && type !== "image_to_image")
+    throw new Error("search type must be text, text_to_image or image_to_image");
+  if (type !== "image_to_image" && input.image !== undefined)
+    throw new Error("Only image_to_image accepts an image");
   const query = typeof input.query === "string" ? input.query.trim() : "";
-  if (!query) throw new Error("search requires a non-empty query");
-  const num = limit(input.numResults, config.maxResults, 20, "numResults");
+  if (!query && (type !== "image_to_image" || input.query !== undefined))
+    throw new Error("search requires a non-empty query");
+  const num = limit(input.numResults, config.maxResults, type === "text" ? 20 : 50, "numResults");
+  const providers =
+    type === "text" ? config.providers : config.providers.filter((provider) => provider.id === "deepseek");
+  if (!providers.length) throw new Error("图片搜索需要在联网搜索设置中启用 DeepSeek 并配置密钥。");
   const rests = config.rests.read();
-  const asked = config.providers.filter((provider) => !rests[provider.id]);
-  const resting = config.providers.flatMap((provider) => {
+  const asked = providers.filter((provider) => !rests[provider.id]);
+  const resting = providers.flatMap((provider) => {
     const rest = rests[provider.id];
     return rest ? [{ service: provider.id, ...rest }] : [];
   });
@@ -185,9 +198,23 @@ async function searchWeb(config: WebConfig, rawInput: unknown, signal: AbortSign
     throw new Error(
       `开着的搜索服务都在休息：${resting.map((rest) => `${searchServiceLabel(rest.service)}${restLine(config, rest)}`).join("；")}。未获得搜索结果。`
     );
+  // Resolve a local attachment only once a configured, available service can use it.
+  if (type !== "text") checkDeepSeekQuery(query);
+  let images: ImageSearch | undefined;
+  if (type === "text_to_image") images = { type, query };
+  if (type === "image_to_image")
+    images = {
+      type,
+      ...(query ? { query } : {}),
+      image: await queryImage(input.image, config.readAttachment)
+    };
   const settled = await askAll(
     asked,
-    (provider, active) => provider.search(query, num, active),
+    (provider, active) => {
+      if (!images) return provider.search(query, num, active);
+      if (!provider.searchImages) throw new Error("This service does not support image search");
+      return provider.searchImages(images, num, active);
+    },
     signal,
     config.searchMs
   );
@@ -199,9 +226,13 @@ async function searchWeb(config: WebConfig, rawInput: unknown, signal: AbortSign
   );
   if (!answered.length)
     throw new Error(safe(config, `搜索服务都没有成功：${reasons(failures)}。未获得搜索结果。`));
-  const sources = merged(answered, num);
+  // Several distinct matches can live on one page. Preserve the image ranking.
+  const sources = images
+    ? answered[0].sources.slice(0, num).map((source) => ({ ...source, from: [answered[0].id] }))
+    : merged(answered, num);
   const details = {
-    query,
+    ...(images ? { type } : {}),
+    ...(query ? { query } : {}),
     services: answered.map((entry) => entry.id),
     sources,
     ...(failures.length ? { failures } : {}),
@@ -253,13 +284,15 @@ function sourceKey(url: string): string {
 function searchText(
   config: WebConfig,
   query: string,
-  details: { services: SearchServiceId[]; sources: MergedSource[] },
+  details: { type?: string; services: SearchServiceId[]; sources: MergedSource[] },
   failures: { service: SearchServiceId; message: string }[],
   resting: ({ service: SearchServiceId } & ServiceRest)[]
 ): string {
-  const lines = [
-    `Search results for ${JSON.stringify(query)} from ${details.services.map(searchServiceLabel).join(", ")}.`
-  ];
+  const topic = query ? ` for ${JSON.stringify(query)}` : "";
+  const label = details.type ? "Image search" : "Search";
+  const lines = [`${label} results${topic} from ${details.services.map(searchServiceLabel).join(", ")}.`];
+  if (details.sources.some(({ image }) => image?.url || image?.thumbnailUrl))
+    lines.push("Image and thumbnail links expire in 7 days. Cite the source page.");
   for (const failure of failures) lines.push(`Not included: ${failure.message}`);
   for (const rest of resting)
     lines.push(`Not asked: ${searchServiceLabel(rest.service)}${restLine(config, rest)}。`);
@@ -270,6 +303,11 @@ function searchText(
   );
   details.sources.forEach((source, index) => {
     lines.push("", `[${index + 1}] ${oneLine(source.title ?? source.url)}`, `URL: ${source.url}`);
+    const { image } = source;
+    if (image?.url) lines.push(`Image: ${image.url}`);
+    if (image?.thumbnailUrl) lines.push(`Thumbnail: ${image.thumbnailUrl}`);
+    if (image?.originalUrl) lines.push(`Original image: ${image.originalUrl}`);
+    if (image?.alt) lines.push(`Alt: ${oneLine(image.alt)}`);
     if (source.date) lines.push(`Date: ${source.date}`);
     lines.push(`Found by: ${source.from.map(searchServiceLabel).join(", ")}`);
     const excerpt = (source.text ?? source.snippet ?? "").trim();

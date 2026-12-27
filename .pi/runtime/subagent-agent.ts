@@ -21,7 +21,10 @@ import { capabilityProvider } from "../../dist/src/runtime/capability-provider.j
 import { skillCatalogPrompt } from "../../dist/src/kit/skills/skill-catalog.js";
 import { piSkill } from "./skills.ts";
 import { configuredWebTools } from "../../dist/src/runtime/web-search-config.js";
-import { attachmentCapabilityProvider } from "../../dist/src/workspace/attachment-capabilities.js";
+import {
+  attachmentCapabilityProvider,
+  delegatedSearchAttachment
+} from "../../dist/src/workspace/attachment-capabilities.js";
 import { runtimeSettingsEnv } from "../../dist/src/runtime/runtime-settings.js";
 import {
   configuredSubagentMaxTokens,
@@ -292,7 +295,7 @@ export async function registerSubagentAgent(pi: ExtensionAPI, role: AgentRole): 
   // a Subagent to load itself returns the instructions, directory and bundled
   // script paths Main would get, and grants nothing beyond read-only loading.
   registerLoadSkillTool(pi, skillCatalogNow);
-  registerWebSearchTools(pi, web);
+  registerWebSearchTools(pi, web, { readAttachment: delegatedSearchAttachment(taskWorkspace, grants) });
 
   // Main's guidance and a peer's message reach this process through its own
   // durable Inbox; nothing about that channel is Main-specific.

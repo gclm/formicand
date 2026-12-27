@@ -748,17 +748,70 @@
       "name": "search",
       "parameters": {
         "type": "object",
-        "required": ["query"],
         "properties": {
+          "type": {
+            "type": "string",
+            "enum": ["text", "text_to_image", "image_to_image"]
+          },
           "query": {
-            "type": "string"
+            "type": "string",
+            "description": "Required except for image_to_image."
+          },
+          "image": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "maxLength": 8192,
+                "description": "Public HTTP(S) image URL."
+              },
+              "attachment": {
+                "type": "string",
+                "description": "An attached uploadId or Queen <file> path."
+              },
+              "base64": {
+                "type": "string",
+                "description": "Standard Base64 without a data: prefix. Prefer attachment."
+              },
+              "region": {
+                "type": "object",
+                "properties": {
+                  "x_min": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y_min": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "x_max": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "y_max": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Relative crop bounds. Defaults to the whole image."
+              }
+            },
+            "additionalProperties": false,
+            "description": "For image_to_image only. Supply exactly one source."
           },
           "numResults": {
             "type": "integer",
             "minimum": 1,
-            "maximum": 20
+            "maximum": 50,
+            "description": "Up to 20 web or 50 image results."
           }
-        }
+        },
+        "additionalProperties": false
       }
     },
     {

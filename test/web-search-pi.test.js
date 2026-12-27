@@ -3,13 +3,77 @@ import { listenOnFixtureHttpPort } from "./fixtures/http-server.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createServer } from "node:http";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { PNG } from "pngjs";
+import { brainLaunch, brainModel, brainPaths, credentialsLine } from "../dist/agent/brain/launch.js";
+import { deepseekImageFixture } from "./fixtures/deepseek-search.mjs";
+import { spawnPiRpc } from "./fixtures/pi-process-fixture.mjs";
+import { deferCleanup } from "./fixtures/cleanup.mjs";
 import { join } from "node:path";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 import { waitForMarkedDelegations } from "./fixtures/delegation-wait.mjs";
 import { withoutMainState } from "./fixtures/main-state.mjs";
+
+test(
+  "Queen finds images by text and searches only the current conversation's attachment",
+  { timeout: 60_000 },
+  async (t) => {
+    // Keep the conversation socket path below the Unix limit.
+    const home = await mkdtemp(process.platform === "win32" ? join(tmpdir(), "qs-") : "/tmp/qs-");
+    deferCleanup(t, () => rm(home, { recursive: true, force: true }));
+    const search = await deepseekImageFixture();
+    deferCleanup(t, () => search.close());
+    const path = "uploads/1234abcd-poster.png";
+    const steps = [
+      { name: "search", arguments: { type: "text_to_image", query: "城市摄影展" } },
+      { name: "search", arguments: { type: "image_to_image", image: { attachment: path } } },
+      { text: "已找到匹配海报" }
+    ];
+    const model = await modelProtocolFixture(
+      "openai-completions",
+      (_, requests) => steps[requests.length - 1]
+    );
+    deferCleanup(t, () => model.close());
+    const launch = brainLaunch(
+      home,
+      brainModel({ api: "openai-completions", baseUrl: model.baseUrl, model: "protocol-fixture" }),
+      randomUUID()
+    );
+    const main = brainPaths(home).work;
+    for (const work of [main, launch.cwd]) await mkdir(join(work, "uploads"), { recursive: true });
+    const bytes = PNG.sync.write(new PNG({ width: 20, height: 14 }));
+    await writeFile(join(launch.cwd, path), bytes);
+    await writeFile(join(main, path), PNG.sync.write(new PNG({ width: 12, height: 12 })));
+    const rpc = spawnPiRpc({
+      command: process.execPath,
+      ...launch,
+      credentials: credentialsLine({
+        key: "local-model-key",
+        mcpSecrets: "",
+        search: { services: [{ id: "deepseek", apiKey: "local-search-key", endpoint: search.endpoint }] }
+      })
+    });
+    deferCleanup(t, () => rpc.stop());
+    await rpc.send("prompt", { message: `搜索城市摄影展的海报，并按上传图片搜索。<file path="${path}"/>` });
+    await rpc.waitFor((event) => event.type === "agent_end");
+    assert.deepEqual(
+      search.calls.map((call) => call.body),
+      [
+        { type: "text_to_image", query: "城市摄影展", count: 10 },
+        { type: "image_to_image", image: { base64: bytes.toString("base64") }, count: 10 }
+      ]
+    );
+    const messages = model.requests.at(-1).body.messages;
+    const results = messages.filter((message) => message.role === "tool");
+    assert.equal(results.length, 2);
+    for (const result of results) assert.ok(result.content.includes(search.result.image.url));
+    assert.ok(!JSON.stringify(messages).includes(bytes.toString("base64")));
+  }
+);
 
 async function searchFixture(t) {
   const calls = [];

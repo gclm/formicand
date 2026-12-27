@@ -662,6 +662,8 @@ export default {
   查看方式: "View",
   内容: "Content",
   查看图片: "View image",
+  搜索图片: "Search images",
+  以图搜图: "Search by image",
   "关闭 ": "Close ",
   调整预览宽度: "Resize the preview",
   "拖动调整预览宽度，双击恢复默认": "Drag to resize the preview; double-click to reset",

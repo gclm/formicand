@@ -7,6 +7,19 @@ export function clipText(value: string, limit: number): string {
   return chars.length > limit ? `${chars.slice(0, Math.max(0, limit - 1)).join("")}…` : value;
 }
 
+/** The activity view needs the search mode and region, never a copy of the image bytes. */
+export function withoutSearchImageData(value: unknown) {
+  if (
+    !isRecord(value) ||
+    value.type !== "image_to_image" ||
+    !isRecord(value.image) ||
+    !("base64" in value.image)
+  )
+    return value;
+  const { base64: _base64, ...image } = value.image;
+  return { ...value, image };
+}
+
 export function extractTextContent(value: unknown): string {
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {

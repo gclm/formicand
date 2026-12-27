@@ -3,7 +3,8 @@ import {
   clipText as clipLabel,
   extractTextContent,
   toolDisplaySummary,
-  unwrapArchivedOutput
+  unwrapArchivedOutput,
+  withoutSearchImageData
 } from "../../src/kit/tool-display-summary.js";
 import { fileListing, readExcerpt } from "../../src/kit/tool-text.js";
 import type { PiRecord } from "./pi-rpc.js";
@@ -18,6 +19,7 @@ export function clipText(text: string, limit = TOOL_CHARS): string {
 
 /** A tool's arguments or output, with long strings, long lists and deep nesting cut short. */
 export function clip(value: unknown, depth = 0): unknown {
+  if (depth === 0) value = withoutSearchImageData(value);
   if (typeof value === "string") return clipText(value);
   if (typeof value !== "object" || value === null) return value;
   if (depth >= CLIP_DEPTH) return "…";
@@ -42,12 +44,12 @@ export function argumentSummary(name: unknown, args: unknown) {
 /** Keep display fields only. Charge the entire serialized list against one
  * budget, including keys and escaping. Never turn a cut-off URL into a link. */
 function listResult(key: "jobs" | "works" | "sources", items: unknown[]) {
-  const rows: Record<string, string>[] = [];
+  const rows: Record<string, unknown>[] = [];
   let remaining = TOOL_CHARS - 20;
   let clipped = false;
   for (const item of items) {
     if (!isRecord(item)) continue;
-    const row: Record<string, string> = {};
+    const row: Record<string, unknown> = {};
     const add = (field: string, value: unknown, limit: number) => {
       if (typeof value !== "string" || !value) return;
       const text = clipLabel(value, limit);
@@ -63,7 +65,15 @@ function listResult(key: "jobs" | "works" | "sources", items: unknown[]) {
     } else {
       add("url", item.url ?? item.link, 1024);
       add("date", item.date ?? item.publishedDate, 50);
-      add("snippet", item.snippet ?? item.text ?? item.description, 300);
+      const image = isRecord(item.image) ? item.image : undefined;
+      add("snippet", image?.alt ?? item.snippet ?? item.text ?? item.description, 300);
+      if (image) {
+        // Keep one intact image link alongside the page within the same transcript budget.
+        const links = [image.url, image.originalUrl, image.thumbnailUrl];
+        const url = links.find((link) => typeof link === "string" && link && link.length <= 1024);
+        if (url) row.image = { url };
+        else if (links.some(Boolean)) clipped = true;
+      }
     }
     remaining -= JSON.stringify(row).length + 1;
     if (remaining < 0 || rows.length === CLIP_ITEMS) {

@@ -18,6 +18,7 @@ export const AGENT_PACKAGES = [
   "@modelcontextprotocol/sdk",
   "defuddle",
   "ignore",
+  "image-size",
   "minimatch",
   "office-oxide-wasm",
   "rtf-to-text",

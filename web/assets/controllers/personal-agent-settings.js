@@ -290,7 +290,7 @@ export function installPersonalAgentSettings({
       return `${detailHead("search", "")}<div class="fetch-loading" role="status"><formicand-spinner class="ui-spinner" aria-hidden="true"></formicand-spinner>${esc(ui("正在读取搜索设置…"))}</div>`;
     if (!search) return `${detailHead("search")}${muted(ui("没能读取 Queen 的搜索设置。"))}`;
     const hint = ui(
-      "搜索词会同时发给开着的服务。读网页先在本机读，读不到再交给它们。改动在当前一轮结束后生效。"
+      "网页搜索会同时查询已开启的服务。搜图只用 DeepSeek，指定区域时仍会发送整张图片。读网页时先在本机读取，失败后再交给搜索服务。改动在当前一轮结束后生效。"
     );
     const master = `<span class="model-info" role="img" aria-label="${esc(hint)}" title="${esc(hint)}">${icon("info")}</span><button type="button" class="ui-switch" role="switch" data-pa-search-enabled aria-checked="${search.enabled}" aria-label="${esc(ui("联网搜索"))}"${search.managedByEnvironment ? " disabled" : ""}></button>`;
     const note = search.managedByEnvironment

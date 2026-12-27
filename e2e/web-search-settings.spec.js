@@ -1,4 +1,6 @@
 import { fixtureRequest, test, expect } from "./renderer-test.js";
+import { PNG } from "pngjs";
+import { deepseekImageFixture } from "../test/fixtures/deepseek-search.mjs";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { openSettings, openWebSearchSettings } from "./settings-helper.js";
 import { mockSourcePreviews, siteIcon } from "./source-preview-helper.js";
@@ -119,6 +121,84 @@ test("Web conversation discovers anonymous search, reads the source and displays
   page
 }) => {
   await citedAnswer(page, true);
+});
+
+test("DeepSeek searches an attached image from a text-only chat and keeps both links after reload", async ({
+  page
+}) => {
+  const { modelProtocolFixture } = await import("../test/model-protocol-fixture.mjs");
+  const search = await deepseekImageFixture();
+  const region = { x_min: 0.25, x_max: 0.75 };
+  const buffer = PNG.sync.write(new PNG({ width: 24, height: 16 }));
+  const opened = [];
+  await page.context().route(/^https:\/\/(?:images\.)?example\.org\//, (route) => {
+    const url = route.request().url();
+    opened.push(url);
+    return route.fulfill(
+      url === search.result.image.url ? { contentType: "image/png", body: buffer } : { body: "Gallery" }
+    );
+  });
+  const provider = await modelProtocolFixture("openai-completions", (body, requests) => {
+    if (requests.length === 1) {
+      const attachment = /upload-[a-f0-9-]{36}/.exec(JSON.stringify(body.messages))?.[0];
+      return {
+        name: "search",
+        arguments: { type: "image_to_image", image: { attachment, region }, numResults: 2 }
+      };
+    }
+    return { text: "搜图结束。" };
+  });
+  let dashboard;
+  try {
+    dashboard = await startDashboard({
+      modelEndpoint: provider.baseUrl,
+      env: {
+        FORMICAND_WEB_SEARCH_SERVICES: "deepseek",
+        FORMICAND_DEEPSEEK_SEARCH_ENDPOINT: search.endpoint,
+        FORMICAND_DEEPSEEK_SEARCH_API_KEY: "synthetic-search-key"
+      }
+    });
+    await page.goto(dashboard.base);
+    await page.locator("#composer-input").fill("用这张图中间一半的区域联网搜图");
+    await page.locator("#file-input").setInputFiles({ name: "海报.png", mimeType: "image/png", buffer });
+    await expect(page.locator("#attachment-strip [data-upload-preview]").first()).toBeVisible();
+    await page.locator("#send-button").click();
+    await expect(page.locator("#conversation")).toContainText("搜图结束。", { timeout: 30000 });
+    const base64 = buffer.toString("base64");
+    const last = provider.requests.at(-1).body.messages.at(-1);
+    expect(last.content).toContain(search.result.image.url);
+    expect(search.calls).toEqual([
+      {
+        body: { type: "image_to_image", image: { base64, region }, count: 2 },
+        authorization: "Bearer synthetic-search-key"
+      }
+    ]);
+    expect(JSON.stringify(provider.requests)).not.toContain(base64);
+    expect(JSON.stringify(provider.requests)).not.toContain("synthetic-search-key");
+    await page.reload();
+    await page.locator(".execution-history > summary").click();
+    await page.locator(".process-segment > summary").click();
+    const details = page.locator(".tool-details");
+    await expect(details.locator(":scope > summary")).toContainText("以图搜图");
+    await details.locator(":scope > summary").click();
+    await expect(details).toContainText(search.result.image.image_alt);
+    expect(opened).toEqual([]);
+    for (const [name, url] of [
+      [search.result.title, search.result.url],
+      ["查看图片", search.result.image.url]
+    ]) {
+      const link = details.getByRole("link", { name });
+      await expect(link).toHaveAttribute("href", url);
+      const [tab] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
+      await expect(tab).toHaveURL(url);
+      await tab.close();
+    }
+    expect(opened).toEqual([search.result.url, search.result.image.url]);
+  } finally {
+    await dashboard?.stop();
+    await provider.close();
+    await search.close();
+  }
 });
 
 test("an inline citation can supply the page's own icon if the site preview was empty", async ({ page }) => {

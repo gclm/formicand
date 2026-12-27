@@ -90,6 +90,7 @@ test("the packages the service imports are real dependencies and resolve in this
     "playwright-core",
     "@hyzyla/pdfium",
     "@imagemagick/magick-wasm",
+    "image-size",
     "office-oxide-wasm",
     "yauzl",
     "tar",
