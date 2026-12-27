@@ -84,6 +84,10 @@ const options = {
   entryPoints: [
     "app.js",
     "shell.css",
+    // An open window can first encounter a saved card after a rebuild has retired the old chunks.
+    // Keep both lazy entry URLs stable without loading Vega or the sandbox at startup.
+    { in: "assets/genui/render.js", out: "queen-genui" },
+    { in: "assets/genui/jsx-sandbox.js", out: "queen-jsx-sandbox" },
     { in: "assets/genui/jsx-worker.js", out: "queen-jsx-worker" },
     { in: "assets/prototype/snapshot.js", out: "prototype-snapshot" },
     { in: "assets/styles/work/prototype-canvas.css", out: "prototype-canvas" }

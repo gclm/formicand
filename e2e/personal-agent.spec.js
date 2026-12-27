@@ -2234,6 +2234,113 @@ test("Queen stops a measured run and resumes the same work without losing its pr
   }
 });
 
+test("Queen keeps the activity mark in the sidebar indent without displacing the title or actions", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  const finish = Promise.withResolvers();
+  await queenWorkspace(
+    page,
+    async () => {
+      await finish.promise;
+      return { text: "完成" };
+    },
+    async ({ request }) => {
+      const { conversation } = await request("/conversations", { title: "Telegram私聊" });
+      const sidebar = page.locator("#personal-agent-sidebar");
+      const row = sidebar.locator(`[data-pa-topic="${conversation.id}"]`);
+      await row.locator(".pa-topic-select").click();
+      const title = row.locator(".pa-topic-select > span:first-child");
+      const initial = await title.boundingBox();
+      const mark = row.getByRole("img", { name: "运行中" });
+      try {
+        await page.locator("#personal-agent-input").fill("等一下");
+        await page.locator("[data-pa-send]").click();
+        await expect(mark).toBeVisible();
+        const avatar = await sidebar.locator(".pa-avatar").boundingBox();
+        const position = await mark.boundingBox();
+        const center = (box) => box.x + box.width / 2;
+        await sidebar.screenshot({ path: info.outputPath("topic-busy.png"), animations: "disabled" });
+        expect(Math.abs(center(position) - center(avatar))).toBeLessThanOrEqual(1);
+        expect((await title.boundingBox()).x).toBe(initial.x);
+        await row.hover();
+        await expect(row.getByRole("button", { name: "重命名会话" })).toHaveCSS("opacity", "1");
+        expect(await mark.boundingBox()).toEqual(position);
+        await expect(row.getByRole("button", { name: "归档会话" })).toBeVisible();
+      } finally {
+        finish.resolve();
+      }
+      await expect(mark).toHaveCount(0);
+      expect((await title.boundingBox()).x).toBe(initial.x);
+    }
+  );
+});
+
+test("Queen recovers a missing Weixin acknowledgement, shows the QR here and releases an unconfirmed start", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async ({ request }) => {
+      const initial = await request("/channels");
+      const pending = structuredClone(initial);
+      Object.assign(
+        pending.find((item) => item.id === "weixin"),
+        {
+          session: "wechat-test",
+          status: "请用本人微信扫码",
+          qr: { svg: renderSVG("https://example.invalid/queen-test", { pixelSize: 8 }) }
+        }
+      );
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      const settings = page.locator('[data-settings-panel="personal-agent"]');
+      const row = settings.locator('[data-channel="weixin"]');
+      let state = initial;
+      let starts = 0;
+      const delayed = Promise.withResolvers();
+      await page.route(/\/personal-agent\/channels(?:\/weixin.*)?$/, async (route) => {
+        const method = route.request().method();
+        if (method === "POST") {
+          starts++;
+          if (starts === 1) state = pending;
+          await delayed.promise;
+          return route.fulfill({ json: initial });
+        }
+        if (method === "DELETE") state = initial;
+        return route.fulfill({ json: state });
+      });
+      try {
+        await settings.locator('[data-pa-section="channels"]').click();
+        await page.setViewportSize({ width: 752, height: 700 });
+        await row.locator(".pa-channel-row").click();
+        const start = row.getByRole("button", { name: "开始绑定" });
+        const qr = row.getByRole("img", { name: "微信绑定二维码" });
+        await start.click();
+        await expect(row).toContainText("正在获取二维码");
+        await expect(qr).toBeInViewport({ ratio: 1, timeout: 12000 });
+        await expect.poll(() => qr.evaluate((node) => node.naturalWidth)).toBeGreaterThan(0);
+        await expect(row.getByRole("button", { name: "取消绑定" })).toBeInViewport({ ratio: 1 });
+        await page.screenshot({ path: info.outputPath("weixin-qr-compact.png") });
+        expect(starts).toBe(1);
+        await row.getByRole("button", { name: "取消绑定" }).click();
+        await expect(qr).toHaveCount(0);
+        await start.click();
+        await expect(row.getByRole("alert")).toBeVisible({ timeout: 12000 });
+        await expect(start).toBeEnabled();
+        await expect(settings.locator("[data-channel-refresh]")).toBeEnabled();
+        expect(starts).toBe(2);
+      } finally {
+        delayed.resolve();
+      }
+    },
+    { remoteHost: "windows.test" }
+  );
+});
+
 test("Queen settings manage channels on the paired computer and explain older hosts", async ({
   page
 }, info) => {

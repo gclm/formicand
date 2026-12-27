@@ -36,6 +36,9 @@ export default {
   "微信登录已失效，请撤销后重新扫码": "Your Weixin login expired. Unlink the account and scan again.",
   微信验证码: "Weixin verification code",
   微信绑定二维码: "Weixin QR code",
+  "正在获取二维码…": "Requesting QR code…",
+  "未能获取二维码。请检查 Queen 所在电脑的网络，Queen 会自动重试。":
+    "Could not get a QR code. Check the network on the computer running Queen. Queen will retry automatically.",
   请用本人微信扫码: "Scan with your Weixin account",
   请输入手机上的验证码: "Enter the code on your phone",
   提交验证码: "Submit code",

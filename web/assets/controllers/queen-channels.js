@@ -8,6 +8,7 @@ import { agentOffers, upgradeNeeded } from "./personal-agent-client.js";
 import { installGitHubRepositories } from "./queen-github.js";
 
 const loginURL = "https://github.com/login/device";
+const weixinPath = "/channels/weixin";
 const isGitHub = (item) => item.id === "github";
 const bound = (item) => (isGitHub(item) ? item.connected : Boolean(item.conversation));
 const nameOf = (item) => ui(item.name);
@@ -102,6 +103,11 @@ function rowMarkup(item) {
 }
 
 function hint(item) {
+  if (item.id === "weixin" && item.session && !item.conversation && !item.code && !item.qr && !item.pin) {
+    if (item.status === "连接中") return ui("正在获取二维码…");
+    if (item.status === "平台请求超时" || item.status === "连接失败，正在重连，请检查凭据和权限")
+      return ui("未能获取二维码。请检查 Queen 所在电脑的网络，Queen 会自动重试。");
+  }
   if (isGitHub(item)) {
     if (
       language === "en" &&
@@ -128,7 +134,11 @@ export function installChannelSettings(root, { client, agent, version, openVersi
   const target = agent.fingerprint;
   const abort = new AbortController();
   const confirm = createConfirm();
-  const ask = (path, method, body) => client.request(path, { method, body, signal: abort.signal, target });
+  const ask = (path, method, body, timeout) => {
+    const signal = timeout ? AbortSignal.any([abort.signal, AbortSignal.timeout(timeout)]) : abort.signal;
+    return client.request(path, { method, body, signal, target });
+  };
+  const readChannels = () => ask("/channels", "GET", undefined, 6000);
   const $ = (selector) => root.querySelector(selector);
   root.innerHTML = ui`<div class="pa-detail-head"><span class="pa-detail-title"><h2>消息通道</h2>
     <small data-channel-summary role="status">正在读取…</small></span><span class="settings-row-spacer"></span>
@@ -210,7 +220,11 @@ export function installChannelSettings(root, { client, agent, version, openVersi
     if (qr) {
       // An SVG from another machine is an image, never markup in the trusted renderer.
       const url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(item.qr.svg);
-      if (qr.getAttribute("src") !== url) qr.src = url;
+      if (qr.getAttribute("src") !== url) {
+        const first = !qr.hasAttribute("src");
+        qr.src = url;
+        if (first) qr.closest("form").scrollIntoView({ block: "nearest" });
+      }
     }
     repositories?.(item.session, item.push);
   }
@@ -283,7 +297,7 @@ export function installChannelSettings(root, { client, agent, version, openVersi
         if (upgrade || !agentOffers(info, "channels")) return unavailable(upgrade);
         supported = true;
       }
-      const next = await ask("/channels");
+      const next = await readChannels();
       if (mine === revision && active()) show(next);
     } catch (error) {
       if (mine !== revision || !active()) return;
@@ -295,11 +309,31 @@ export function installChannelSettings(root, { client, agent, version, openVersi
     }
   }
 
+  async function startWeixin() {
+    try {
+      // Queen acknowledges the session before requesting the QR from Weixin.
+      return await ask(weixinPath, "POST", {}, 4000);
+    } catch (error) {
+      if (!active() || error.status === 404 || error.status === 409) throw error;
+      // The POST may have reached Queen even if the acknowledgement was lost.
+      // Recover that session from the same paired host. Never submit twice.
+      const next = await readChannels();
+      if (!next.some((entry) => entry.id === "weixin" && entry.session)) throw error;
+      return next;
+    }
+  }
+
   async function change(path, method, body) {
     if (!active() || saving) return;
     const mine = ++revision;
     saving = true;
     const form = $(".pa-channel-form");
+    const start = path === weixinPath && !current()?.session;
+    const submit = start && form.querySelector('button[type="submit"]');
+    if (submit) {
+      submit.setAttribute("aria-busy", "true");
+      submit.textContent = ui("正在获取二维码…");
+    }
     const errorText = $("[data-channel-error]");
     errorText.hidden = true;
     const buttons = [
@@ -312,7 +346,7 @@ export function installChannelSettings(root, { client, agent, version, openVersi
       input.disabled = true;
     }
     try {
-      const next = await ask(path, method, body);
+      const next = await (start ? startWeixin() : ask(path, method, body));
       if (mine !== revision || !active()) return;
       show(next);
       if (path === "/channels/github/login" && current()?.code)
@@ -326,6 +360,10 @@ export function installChannelSettings(root, { client, agent, version, openVersi
       errorText.hidden = false;
     } finally {
       saving = false;
+      if (submit) {
+        submit.removeAttribute("aria-busy");
+        submit.textContent = ui("开始绑定");
+      }
       for (const button of buttons) button.disabled = false;
       for (const input of form.querySelectorAll("[name]")) input.disabled = false;
       // Don't leave a new QR code waiting for the idle polling interval.

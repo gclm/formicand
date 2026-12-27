@@ -196,10 +196,27 @@ html[data-theme]
   flex: none;
 }
 .pa-topic-mark {
+  flex: none;
   width: 7px;
   height: 7px;
   background-color: var(--color-warn);
   border-radius: 50%;
+}
+/* Keep the indent inside the selected row. The compact menu has no indent. */
+.pa-sidebar .pa-topics {
+  padding-left: 2px;
+}
+.pa-sidebar .pa-topic-select {
+  position: relative;
+  padding-left: 30px;
+}
+.pa-sidebar .pa-topic-select > :is(.pa-activity, .pa-topic-mark) {
+  position: absolute;
+  left: 11px;
+  top: 0;
+  bottom: 0;
+  margin-block: auto;
+  pointer-events: none;
 }
 .pa-topic-archived {
   min-height: 30px;
@@ -1052,8 +1069,10 @@ html[data-theme] .pa-avatar.is-unlinked .pa-link-mark .ui-icon {
   border-color: var(--color-accent);
 }
 .pa-channel-qr {
-  width: min(190px, 100%);
-  height: auto;
+  width: min(206px, 100%);
+  aspect-ratio: 1;
+  padding: 8px;
+  background: white;
 }
 .pa-channel-actions,
 .pa-channel-browser {
