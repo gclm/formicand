@@ -13,6 +13,8 @@ export function createQueenAttachments({
   pane,
   /** Beside the conversation, where files she made are opened from too. */
   side,
+  workById,
+  continueWork,
   client,
   strip,
   attach,
@@ -31,48 +33,74 @@ export function createQueenAttachments({
       agent?.localReferences && client.reference && enabled() && agentOffers(features, "local-references")
     );
   const canDownload = () => enabled() && agentOffers(features, "archive-download");
-  const preview = createQueenPreview({ panes: [pane, side], client, canRead, canDownload, showToast });
+  const preview = createQueenPreview({
+    panes: [pane, side],
+    client,
+    workById,
+    continueWork,
+    canRead,
+    canDownload,
+    showToast
+  });
   const cards = createDraftCards({
     strip,
     input,
     queen: true,
     hydrate: preview.hydrate,
     remove: (index) => setFiles(files.filter((_, i) => i !== index)),
-    retry: (key) => queue.retry(key),
-    cancel: (key) => queue.cancel(key)
+    retry: (item) => queues.get(key)?.queue.retry(item),
+    cancel: (item) => queues.get(key)?.queue.cancel(item)
   });
   function paint() {
     cards.paint(files, pending, waiting);
     onChange();
   }
-  function save() {
-    if (!key) return;
+  function writeDraft(target, draft) {
+    if (!target) return;
     try {
-      if (input.value || files.length)
-        localStorage.setItem(key, JSON.stringify({ text: input.value, files }));
-      else localStorage.removeItem(key);
+      if (draft.text || draft.files.length) localStorage.setItem(target, JSON.stringify(draft));
+      else localStorage.removeItem(target);
       window.formicandDesktop?.saveComposerDrafts?.();
     } catch (error) {
       showToast(ui("Queen 草稿暂时无法保存，请保留当前窗口") + " · " + error.message);
     }
   }
+  const visibleDraft = () => ({ text: input.value, files });
+  const save = () => writeDraft(key, visibleDraft());
   input.addEventListener("input", save);
+
+  function savedDraft(target) {
+    const raw = target && localStorage.getItem(target);
+    if (!raw) return { text: "", files: [] };
+    const draft = JSON.parse(raw);
+    if (
+      typeof draft?.text !== "string" ||
+      !Array.isArray(draft.files) ||
+      draft.files.some((file) => typeof file?.path !== "string" || typeof file.name !== "string")
+    )
+      throw new Error(ui("Queen 草稿格式不正确"));
+    return draft;
+  }
   function restore() {
-    input.value = "";
-    files = [];
-    if (!key) return;
     try {
-      const raw = localStorage.getItem(key);
-      if (!raw) return;
-      const draft = JSON.parse(raw);
-      if (
-        typeof draft?.text !== "string" ||
-        !Array.isArray(draft.files) ||
-        draft.files.some((file) => typeof file?.path !== "string" || typeof file.name !== "string")
-      )
-        throw new Error(ui("Queen 草稿格式不正确"));
+      const draft = savedDraft(key);
       input.value = draft.text;
       files = draft.files;
+    } catch (error) {
+      input.value = "";
+      files = [];
+      showToast(error.message);
+    }
+  }
+  function editDraft(target, change) {
+    try {
+      const next = change(target === key ? visibleDraft() : savedDraft(target));
+      writeDraft(target, next);
+      if (target === key) {
+        if (input.value !== next.text) input.value = next.text;
+        files = next.files;
+        paint();
+      }
     } catch (error) {
       showToast(error.message);
     }
@@ -82,34 +110,51 @@ export function createQueenAttachments({
     save();
     paint();
   }
-  const queue = createFileUpload({
-    maxBytes: MAX_UPLOAD_BYTES,
-    maxTotal: Infinity,
-    getDraftIdentity: () => key,
-    getFiles: () => files,
-    setFiles,
-    onItems: (items) => {
-      pending = items;
-      paint();
-    },
-    onError: (message) => showToast(message),
-    upload: (file, { signal, onProgress }) => {
-      if (file.localPath) {
-        if (!canReference()) throw new Error(ui("当前 Queen 无法引用本机文件"));
-        return client.reference(file.localPath);
+  // Leaving the view keeps uploads running against their original destination.
+  const queues = new Map();
+  function queueFor(target) {
+    if (queues.has(target)) return queues.get(target).queue;
+    const bound = client.forUploads();
+    const local = canReference();
+    const upload = { items: [] };
+    upload.queue = createFileUpload({
+      maxBytes: MAX_UPLOAD_BYTES,
+      maxTotal: Infinity,
+      getDraftIdentity: () => target,
+      getFiles: () => (target === key ? files : savedDraft(target).files),
+      setFiles: (next) => editDraft(target, (draft) => ({ ...draft, files: next })),
+      onItems: (items) => {
+        upload.items = items;
+        if (!items.length && queues.get(target) === upload) queues.delete(target);
+        if (key === target) {
+          pending = items;
+          paint();
+        }
+      },
+      onError: (message) => {
+        if (key === target) showToast(message);
+      },
+      upload: (file, { signal, onProgress }) => {
+        if (file.localPath) {
+          if (!local) throw new Error(ui("当前 Queen 无法引用本机文件"));
+          return bound.reference(file.localPath);
+        }
+        return bound.upload(file, {
+          signal,
+          onProgress: (sent) => onProgress(Math.floor((sent * 100) / Math.max(1, file.size)))
+        });
       }
-      return client.upload(file, {
-        signal,
-        onProgress: (sent) => onProgress(Math.floor((sent * 100) / Math.max(1, file.size)))
-      });
-    }
-  });
+    });
+    queues.set(target, upload);
+    return upload.queue;
+  }
   async function add(list, options) {
     if (!enabled()) return;
+    const target = key;
     try {
-      await queue.add(list, options ?? { reserved: waiting.length });
+      await queueFor(target).add(list, options ?? { reserved: waiting.length });
     } catch (error) {
-      showToast(error.message);
+      if (target === key) showToast(error.message);
     }
   }
   const choice = createAttachmentPicker({
@@ -157,12 +202,17 @@ export function createQueenAttachments({
     preview.close();
   }
   return {
-    select(next) {
+    select(next, conversation) {
+      if (next?.fingerprint !== agent?.fingerprint) {
+        for (const upload of queues.values()) upload.queue.cancel();
+        queues.clear();
+      }
       agent = next;
-      const nextKey = agent?.fingerprint ? "formicand.queen.v1:" + agent.fingerprint : undefined;
+      const suffix = conversation && conversation !== "main" ? ":" + conversation : "";
+      const nextKey = agent?.fingerprint ? "formicand.queen.v1:" + agent.fingerprint + suffix : undefined;
       if (nextKey === key) return;
       close();
-      queue.cancel();
+      pending = queues.get(nextKey)?.items ?? [];
       choice.reset();
       preview.reset();
       key = nextKey;
@@ -180,7 +230,15 @@ export function createQueenAttachments({
     uploading: () => Boolean(pending.length || waiting.length || (files.length && !enabled())),
     hasFiles: () => Boolean(files.length || pending.length || waiting.length),
     files: () => files,
-    sent: (kept) => setFiles(files.filter((file) => !kept.includes(file))),
+    /** A delayed receipt belongs to the original draft even if another one is on screen. */
+    receipt(text, sent) {
+      const target = key;
+      return () =>
+        editDraft(target, (draft) => ({
+          text: draft.text === text ? "" : draft.text,
+          files: draft.files.filter((file) => !sent.some((item) => item.path === file.path))
+        }));
+    },
     close
   };
 }

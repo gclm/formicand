@@ -59,6 +59,13 @@ export function localJoinFile(home: string): string {
 
 export class AgentNotRunningError extends Error {}
 
+/** The service holds the control channel while it restores or closes its conversations. */
+export class AgentTransitionError extends Error {
+  constructor(message = "Queen 正在启动或退出，请稍后重试") {
+    super(message);
+  }
+}
+
 /** Something answers in the service's place, or a version from before it could prove itself. */
 export class UnprovenAgentError extends RequestInputError {
   constructor() {
@@ -102,7 +109,8 @@ class OneConnection extends Agent {
     callback?: (error: Error | null, stream: Duplex) => void
   ): Duplex | null | undefined {
     if (this.opened) {
-      callback?.(new Error("和 Queen 的连接断开了"), new Socket());
+      // Report the lost connection to the caller. Only a fresh proof may start another one.
+      callback?.(Object.assign(new Error("和 Queen 的连接断开了"), { code: "ECONNRESET" }), new Socket());
       return undefined;
     }
     this.opened = true;
@@ -205,6 +213,8 @@ export async function controlRequest(
   body?: Record<string, unknown>
 ): Promise<unknown> {
   const { status, text } = await controlExchange(address, path, method, body);
+  if (method === "GET" && path === "/status" && status === 503)
+    throw new AgentTransitionError(serviceError(text));
   if (status !== 200) throw new Error(`Queen 返回 ${String(status)}：${serviceError(text)}`);
   try {
     return JSON.parse(text);

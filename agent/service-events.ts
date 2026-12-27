@@ -1,14 +1,22 @@
 import type { ServerResponse } from "node:http";
 import type { Updater, UpdateStatus } from "../src/kit/install/updater.js";
-import type { Brain, BrainEvent } from "./brain/brain.js";
+import {
+  workSummary,
+  type Conversation,
+  type Conversations,
+  type ConversationView
+} from "./conversations.js";
+import type { BrainEvent } from "./brain/brain.js";
 import type { Device } from "./devices.js";
 import type { LinkServer } from "./link-server.js";
-import type { JobCard, NodeJobs } from "./node-jobs.js";
-import type { Output, Outputs } from "./outputs.js";
+import type { JobCard } from "./node-jobs.js";
+import type { Output } from "./outputs.js";
 import type { Proposal, Proposals } from "./proposals.js";
 
 /** What the event stream carries besides the brain's own events. */
 export type ServiceEvent =
+  | { type: "works"; works: ReturnType<Conversations["workList"]>; delta?: true; removed?: string }
+  | { type: "conversations"; conversations: ConversationView[] }
   | { type: "proposal"; proposal: Proposal }
   | { type: "proposal-closed"; id: string; approved: boolean }
   | ({ type: "update" } & UpdateStatus)
@@ -25,14 +33,13 @@ export type ServiceEvent =
 export type DeviceView = Omit<Device, "publicKey" | "reach"> & { online: boolean };
 
 /** Everything the stream reports on. */
-export interface EventSources {
-  brain: Brain;
+export interface EventSources extends Conversation {
+  conversations: Conversations;
+  scoped?: boolean;
   proposals: Proposals;
   updater: Updater;
   link: LinkServer;
   deviceViews: () => DeviceView[];
-  jobs: NodeJobs;
-  outputs: Outputs;
 }
 
 /**
@@ -42,7 +49,18 @@ export interface EventSources {
  * answered. The stream stays open until the caller leaves.
  */
 export function streamEvents(
-  { brain, proposals, updater, link, deviceViews, jobs, outputs }: EventSources,
+  {
+    brain,
+    proposals,
+    updater,
+    link,
+    deviceViews,
+    jobs,
+    outputs,
+    conversationId,
+    conversations,
+    scoped
+  }: EventSources,
   response: ServerResponse
 ) {
   response.writeHead(200, {
@@ -50,9 +68,38 @@ export function streamEvents(
     "cache-control": "no-store"
   });
   const write = (event: BrainEvent | ServiceEvent) => response.write(`${JSON.stringify(event)}\n`);
-  const proposed = (proposal: Proposal) => write({ type: "proposal", proposal });
-  const closed = ({ id, approved }: { id: string; approved: boolean }) =>
-    write({ type: "proposal-closed", id, approved });
+  const proposed = (proposal: Proposal) => {
+    if (proposal.conversationId === conversationId) write({ type: "proposal", proposal });
+  };
+  const closed = ({
+    id,
+    approved,
+    conversationId: source
+  }: {
+    id: string;
+    approved: boolean;
+    conversationId: string;
+  }) => {
+    if (source === conversationId) write({ type: "proposal-closed", id, approved });
+  };
+  const online = new Map<string, boolean>();
+  const changed = (id: string) => {
+    const item = conversations.workCard(id);
+    if (!item) {
+      online.delete(id);
+      write({ type: "works", delta: true, works: [], removed: id });
+      return;
+    }
+    if (item.kind === "maestro") online.set(id, item.online);
+    write({ type: "works", delta: true, works: [workSummary(item)] });
+  };
+  const presence = () => {
+    for (const [id, wasOnline] of online) {
+      const item = conversations.workCard(id);
+      if (item?.kind === "maestro" && item.online !== wasOnline) changed(id);
+    }
+  };
+  const listed = () => write({ type: "conversations", conversations: conversations.list() });
   const updated = (update: UpdateStatus) => write({ type: "update", ...update });
   const present = () => write({ type: "devices", devices: deviceViews() });
   const moved = (job: JobCard) => write({ type: "job", job });
@@ -63,6 +110,15 @@ export function streamEvents(
   present();
   write({ type: "jobs", jobs: jobs.cards() });
   made(outputs.list());
+  if (scoped) {
+    listed();
+    const works = conversations.workList();
+    for (const w of works) if (w.online !== undefined) online.set(w.id, w.online);
+    write({ type: "works", works });
+    conversations.on("work", changed);
+    link.on("presence", presence);
+    conversations.on("change", listed);
+  }
   brain.on("event", write);
   proposals.on("proposal", proposed);
   proposals.on("closed", closed);
@@ -73,6 +129,9 @@ export function streamEvents(
   outputs.on("change", made);
   response.once("close", () => {
     brain.off("event", write);
+    conversations.off("change", listed);
+    conversations.off("work", changed);
+    link.off("presence", presence);
     proposals.off("proposal", proposed);
     proposals.off("closed", closed);
     updater.off("change", updated);

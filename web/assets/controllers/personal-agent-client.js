@@ -76,6 +76,11 @@ export function createPersonalAgentClient({
   fetchImpl = (...args) => fetch(...args)
 } = {}) {
   let fingerprint;
+  let conversation;
+  const scope = (path, selected = conversation) =>
+    selected && /^\/(?:brain|jobs|proposals)(?:\/|$)/.test(path)
+      ? `/conversations/${encodeURIComponent(selected)}${path}`
+      : path;
   const headers = (extra = {}, target = fingerprint) => ({
     "x-formicand-desktop-nonce": nonce,
     ...(target ? { "x-formicand-agent": target } : {}),
@@ -83,7 +88,7 @@ export function createPersonalAgentClient({
   });
 
   async function request(path, { method = "GET", body, signal } = {}) {
-    const response = await fetchImpl(`${PERSONAL_AGENT_PREFIX}${path}`, {
+    const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(path), {
       method,
       headers: headers(body === undefined ? {} : { "content-type": "application/json" }),
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -99,8 +104,12 @@ export function createPersonalAgentClient({
    * `UPLOAD_CHUNK_BYTES` (the link drops a request whose body piles up);
    * answers where it was kept. `onProgress` hears the bytes sent so far.
    */
-  async function upload(file, { signal, onProgress = () => {} } = {}) {
-    const target = fingerprint;
+  async function upload(
+    file,
+    { signal, onProgress = () => {} } = {},
+    target = fingerprint,
+    destination = conversation
+  ) {
     let kept = null;
     for (let offset = 0; offset === 0 || offset < file.size; offset += UPLOAD_CHUNK_BYTES) {
       signal?.throwIfAborted();
@@ -108,7 +117,7 @@ export function createPersonalAgentClient({
       const query = kept
         ? `path=${encodeURIComponent(kept.path)}&offset=${offset}`
         : `name=${encodeURIComponent(file.name)}`;
-      const response = await fetchImpl(`${PERSONAL_AGENT_PREFIX}/brain/files?${query}`, {
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(`/brain/files?${query}`, destination), {
         method: "POST",
         headers: headers({ "content-type": "application/octet-stream" }, target),
         body: file.slice(offset, offset + UPLOAD_CHUNK_BYTES),
@@ -129,7 +138,10 @@ export function createPersonalAgentClient({
    * rejects with the Agent's reason.
    */
   async function follow(onEvent, { signal } = {}) {
-    const response = await fetchImpl(`${PERSONAL_AGENT_PREFIX}/brain/events`, { headers: headers(), signal });
+    const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/events"), {
+      headers: headers(),
+      signal
+    });
     if (!response.ok) await refused(response);
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -151,19 +163,33 @@ export function createPersonalAgentClient({
     }
   }
 
+  function reference(path, target = fingerprint, destination = conversation) {
+    return host(() =>
+      destination && destination !== "main"
+        ? bridge.reference(target, path, destination)
+        : bridge.reference(target, path)
+    );
+  }
+
   return {
     /** The desktop host can pair; a plain browser page cannot. */
     available: Boolean(bridge),
     async toolImage(query) {
-      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + "/brain/tool-image?" + query, {
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/tool-image?") + query, {
         headers: headers()
       });
       if (!response.ok) await refused(response);
       return { blob: await response.blob() };
     },
+    async workMedia(id, file, signal) {
+      const path = "/works/" + encodeURIComponent(id) + "/files/" + encodeURIComponent(file) + "?raw=1";
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + path, { headers: headers(), signal });
+      if (!response.ok) await refused(response);
+      return response.blob();
+    },
     async media(path, signal) {
       const query = new URLSearchParams({ path, raw: "1" });
-      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + "/brain/preview?" + query, {
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/preview?") + query, {
         headers: headers(),
         signal
       });
@@ -171,9 +197,22 @@ export function createPersonalAgentClient({
       return response.blob();
     },
     bindAgent: (next) => {
+      if (fingerprint !== next) conversation = undefined;
       fingerprint = next;
     },
-    reference: bridge?.reference ? (path) => host(() => bridge.reference(fingerprint, path)) : undefined,
+    bindConversation: (id) => {
+      conversation = id;
+    },
+    reference: bridge?.reference ? reference : undefined,
+    /** Pin the entire queue, including files whose first chunk has not left yet. */
+    forUploads() {
+      const target = fingerprint,
+        destination = conversation ?? null;
+      return {
+        upload: (file, options) => upload(file, options, target, destination),
+        reference: (path) => reference(path, target, destination)
+      };
+    },
     status: () => host(() => bridge.status()),
     identity: () => host(() => bridge.identity()),
     pair: (code) => host(() => bridge.pair(code)),

@@ -1,3 +1,4 @@
+import { conversationHome, MAIN_CONVERSATION } from "../conversation.js";
 import { BRAIN_MARK } from "../environment.js";
 import { closeSync, readSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,7 @@ export const BRAIN_CONNECTION = "personal-agent-brain";
 export const BRAIN_MODEL_ENV = "FORMICAND_AGENT_BRAIN_MODEL";
 /** The data home, which the extension keeps the brain's tools out of. */
 export const BRAIN_HOME_ENV = "FORMICAND_AGENT_BRAIN_HOME";
+export const BRAIN_CONVERSATION_ENV = "FORMICAND_AGENT_BRAIN_CONVERSATION";
 /** The pipe, next to stdin, stdout and stderr, that brings the brain its credentials. */
 const CREDENTIALS_FD = 3;
 
@@ -24,6 +26,8 @@ const CREDENTIALS_FD = 3;
  * readable to every command its tools run, even after it deletes them.
  */
 export interface BrainCredentials {
+  /** Present only in a private worker process, for this invocation of the work session. */
+  assignment?: string;
   /** The model's key. */
   key: string;
   /** The secrets of the installed MCP servers, as stored; empty when there are none. */
@@ -105,8 +109,8 @@ export function piEntry(): string {
 }
 
 /** Where the brain keeps its Pi state, sessions and working folder. */
-export function brainPaths(home: string) {
-  const root = join(home, "brain");
+export function brainPaths(home: string, conversationId = MAIN_CONVERSATION) {
+  const root = join(conversationHome(home, conversationId), "brain");
   return {
     piDirectory: join(root, "pi"),
     sessions: join(root, "sessions"),
@@ -117,14 +121,19 @@ export function brainPaths(home: string) {
 const sourceFile = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
 
 /**
- * One brain process: Pi in RPC mode, continuing the latest session, with
+ * One brain process: Pi in RPC mode, resuming its own session, with
  * nothing of Pi's own discovery. Its model, prompt, tools and MCP servers come
  * only from the personal Agent's extension and prompt; a file left in its
  * working folder adds nothing, and its Pi directory is in the data home, out
  * of the tools' reach. Commands and relative paths start in the working folder.
  */
-export function brainLaunch(home: string, model: BrainModel) {
-  const paths = brainPaths(home);
+export function brainLaunch(
+  home: string,
+  model: BrainModel,
+  conversationId = MAIN_CONVERSATION,
+  sessionId?: string
+) {
+  const paths = brainPaths(home, conversationId);
   const args = [
     piEntry(),
     "--mode",
@@ -153,7 +162,8 @@ export function brainLaunch(home: string, model: BrainModel) {
     sourceFile("../../../agent/brain/system-prompt.md"),
     "--session-dir",
     paths.sessions,
-    "--continue"
+    // Only the first start with an existing legacy directory needs discovery.
+    ...(sessionId ? ["--session-id", sessionId] : conversationId === MAIN_CONVERSATION ? ["--continue"] : [])
   ];
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -161,7 +171,8 @@ export function brainLaunch(home: string, model: BrainModel) {
     PI_OFFLINE: "1",
     [BRAIN_MARK]: "1",
     [BRAIN_MODEL_ENV]: JSON.stringify(model),
-    [BRAIN_HOME_ENV]: home
+    [BRAIN_HOME_ENV]: home,
+    [BRAIN_CONVERSATION_ENV]: conversationId
   };
   return { args, env, cwd: paths.work, paths };
 }

@@ -21,7 +21,7 @@ export interface ManagedService {
   command: string;
   manager: ServiceManager;
   /** The process that serves now, or undefined. Throws NotAnsweringError when one is there that says nothing. */
-  running(): Promise<{ pid: number } | undefined>;
+  running(deadline?: number): Promise<{ pid: number } | undefined>;
   print(text: string): void;
 }
 
@@ -29,7 +29,14 @@ export interface ManagedService {
 export class NotAnsweringError extends RequestInputError {}
 
 /** How long a service may take to answer after starting, or to close its sessions when stopping. */
-const SETTLE_MS = 60_000;
+export const SETTLE_MS = 60_000;
+export const STATUS_POLL_MS = 200;
+
+/** Closing a service can break a connection between its proof and the reply. */
+export function connectionInterrupted(error: unknown): boolean {
+  if (typeof error !== "object" || error === null || !("code" in error)) return false;
+  return error.code === "ECONNRESET" || error.code === "EPIPE";
+}
 
 export const supervised = (supervisor: Supervisor): ServiceManager => ({
   kind: "service",
@@ -61,16 +68,14 @@ export async function settled(
 ): Promise<boolean> {
   const deadline = Date.now() + SETTLE_MS;
   for (;;) {
-    const service = await running().catch((error: unknown) => {
+    const service = await running(deadline).catch((error: unknown) => {
       // A service that is closing cuts the connections it has, and one that is starting may be slow to answer.
-      const { code } = error as NodeJS.ErrnoException;
-      if (code === "ECONNRESET" || code === "EPIPE" || error instanceof NotAnsweringError)
-        return "closing" as const;
+      if (connectionInterrupted(error) || error instanceof NotAnsweringError) return "closing" as const;
       throw error;
     });
     if (service !== "closing" && (up ? service && service.pid !== not : !service)) return true;
     if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, STATUS_POLL_MS));
   }
 }
 

@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="window.css" />
     <script src="controls.js" defer></script>
     <script src="presets.js" defer></script>
+    <script src="github.js" defer></script>
     <script src="window.js" defer></script>
   </head>
   <body>
@@ -30,6 +31,9 @@
       <div class="tabs" role="tablist" aria-label="页面">
         <button id="tab-pairing" type="button" role="tab" aria-selected="true" aria-controls="pairing">
           配对
+        </button>
+        <button id="tab-channels" type="button" role="tab" aria-selected="false" aria-controls="channels">
+          通道
         </button>
         <button id="tab-model" type="button" role="tab" aria-selected="false" aria-controls="model">
           模型<span id="model-dot" class="tab-dot" hidden aria-label="未配置"></span>
@@ -169,6 +173,90 @@
       </div>
     </dialog>
 
+    <main id="channels" class="page" role="tabpanel" aria-labelledby="tab-channels" hidden>
+      <form id="channel-form" class="form" autocomplete="off">
+        <label class="field"
+          ><span class="label">通道</span
+          ><select id="channel-platform"></select
+        ></label>
+        <section class="card channel-info">
+          <div class="label-row">
+            <h2 id="channel-name"></h2>
+            <span id="channel-status" role="status"></span>
+          </div>
+          <p id="channel-hint"></p>
+          <div id="channel-qr" role="img" aria-label="微信绑定二维码" hidden></div>
+          <div id="channel-challenge" class="label-row" hidden>
+            <span id="channel-code" class="mono"></span>
+            <button id="channel-copy" type="button" class="copy" aria-label="复制绑定口令"></button>
+          </div>
+          <button type="button" class="secondary small" id="github-browser" hidden>
+            打开 github.com/login/device
+          </button>
+          <p id="channel-counts" hidden></p>
+        </section>
+        <div id="channel-fields"></div>
+        <section id="github-settings" hidden>
+          <div class="label-row">
+            <label class="label" for="github-repository">仓库</label>
+            <button id="github-refresh" class="secondary small" type="button">刷新列表</button>
+          </div>
+          <select id="github-repository" hidden></select>
+          <label class="field" id="github-mapping" hidden>
+            <span class="label">关联项目（可选）</span>
+            <select id="github-target"></select>
+          </label>
+          <label id="github-automatic-row" class="label" hidden>
+            <input id="github-automatic" type="checkbox" />
+            <span>自动派发符合条件的缺陷和修复 PR<small>仅限所有者、成员和协作者，每天最多 5 件</small></span>
+          </label>
+          <p id="github-info" role="status" hidden></p>
+          <button id="github-install" type="button" class="primary" hidden>在 GitHub 安装</button>
+          <button id="github-save" class="primary" type="button" hidden>接收通知</button>
+          <button id="github-stop" class="secondary" type="button" hidden>停止接收此仓库的通知</button>
+        </section>
+        <details id="github-push" hidden>
+          <summary class="label">公网推送（可选）</summary>
+          <div class="field">
+            <p>GitHub 会向此地址发送所有已选仓库的事件，可能包含私有内容。请使用自己控制的地址。</p>
+            <p id="github-forward"></p>
+            <label class="field" for="github-address">
+              <span class="label">公网 HTTPS 地址</span>
+              <span class="input">
+                <input
+                  id="github-address"
+                  inputmode="url"
+                  spellcheck="false"
+                  maxlength="512"
+                  autocapitalize="none"
+                  placeholder="https://hooks.example.com"
+                />
+              </span>
+            </label>
+            <div class="label-row">
+              <button type="button" class="secondary small" id="github-enable">启用推送</button>
+              <button type="button" class="secondary small" id="github-disable" hidden>停用推送</button>
+            </div>
+            <p id="github-push-info" role="status" hidden></p>
+          </div>
+        </details>
+        <p id="channel-problem" class="banner danger" role="alert" hidden></p>
+        <button class="primary" id="channel-connect" disabled>开始绑定</button>
+        <button type="button" id="channel-revoke" class="secondary" hidden>撤销绑定</button>
+      </form>
+      <dialog id="channel-confirm" class="request" aria-labelledby="channel-title">
+        <h2 id="channel-title"></h2>
+        <p id="channel-consequence">不再接收私聊或发送待发回报。本机的对话和工作记录会保留。</p>
+        <p id="github-consequence" hidden>
+          删除 Queen 创建的仓库 Webhook，清除本机的 GitHub
+          凭据、仓库选择和待发通知，保留对话记录。要撤销应用授权，请到 GitHub 设置中操作。
+        </p>
+        <div class="request-actions">
+          <button type="button" id="channel-cancel" class="secondary">取消</button>
+          <button type="button" id="channel-remove" class="primary">撤销绑定</button>
+        </div>
+      </dialog>
+    </main>
     <main id="model" class="page" role="tabpanel" aria-labelledby="tab-model" hidden>
       <p id="model-banner" class="banner"></p>
       <form id="model-form" class="card form" novalidate>

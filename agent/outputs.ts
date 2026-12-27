@@ -8,6 +8,7 @@ import { containsFilePath } from "../src/kit/file-path.js";
 import { localReference } from "../src/kit/attachments/reference.js";
 import { replaceFile } from "../src/kit/replace-file.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
+import { conversationHome } from "./conversation.js";
 import { keepReference } from "./brain/attachments.js";
 import { brainPaths } from "./brain/launch.js";
 import type { KeptEvent } from "./brain/transcript.js";
@@ -46,7 +47,7 @@ function isKept(value: unknown): value is KeptOutput {
 }
 
 /** The last thing a turn said. */
-function replyOf(events: KeptEvent[], id: string): string {
+export function replyOf(events: KeptEvent[], id: string): string {
   let reply = "";
   for (const event of events) {
     if (event.id !== id || event.type !== "activity" || event.record.type !== "message_end") continue;
@@ -94,13 +95,17 @@ function fromFileUrl(url: string): string[] {
 }
 
 /** The files a reply names in its links and code, as paths they may be at on this machine. */
-export function namedFiles(reply: string, work: string, home = homedir()): string[] {
+export function namedFiles(reply: string, work: string, home = homedir(), strictLinks = false): string[] {
   const named = [...reply.matchAll(/\]\(|`([^`\n]+)`/g)].flatMap((match) => {
     const code = match[1] as string | undefined;
     const text = (code ?? linkTarget(reply, match.index + match[0].length)).trim();
     if (text.startsWith("file:")) return fromFileUrl(text);
     if (/^[a-z][a-z0-9+.-]+:/i.test(text) || text.includes("\0")) return [];
-    return code === undefined ? spellings(text) : [text];
+    if (code !== undefined) return [text];
+    const paths = spellings(text);
+    // A delivery link selects exactly one file. Older directory listings also
+    // searched for the literal spelling of URL-encoded characters.
+    return strictLinks ? paths.slice(-1) : paths;
   });
   const files = named
     .map((path) => (/^~[\\/]/.test(path) ? join(home, path.slice(2)) : path))
@@ -117,11 +122,14 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
   private turn: { id: string; at: string } | undefined;
   private working: Promise<void> = Promise.resolve();
 
-  constructor(private readonly home: string) {
+  constructor(
+    private readonly home: string,
+    private readonly conversationId?: string
+  ) {
     super();
     // Each open event stream is one listener.
     this.setMaxListeners(0);
-    this.file = join(home, "outputs.json");
+    this.file = join(conversationHome(home, conversationId), "outputs.json");
   }
 
   async open(): Promise<void> {
@@ -162,7 +170,7 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
   }
 
   private async take(reply: string, since: number, turn: string, at: string): Promise<void> {
-    const { work } = brainPaths(this.home);
+    const { work } = brainPaths(this.home, this.conversationId);
     const made: KeptOutput[] = [];
     for (const path of namedFiles(reply, work)) {
       const output = await this.made(path, since);
@@ -186,7 +194,7 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
       // File times can be a little coarser than the clock.
       if (!found.isFile() || found.mtimeMs < since - 1_000) return undefined;
       const { size } = found;
-      const work = await realpath(brainPaths(this.home).work);
+      const work = await realpath(brainPaths(this.home, this.conversationId).work);
       const inside = containsFilePath(work, file);
       // Her own data is not hers to hand over.
       if (!inside && containsFilePath(await realpath(this.home), file)) return undefined;
@@ -197,7 +205,7 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
         return { ...output, path: `work/${relative(work, file).split(sep).join("/")}` };
       }
       const known = this.outputs.find((kept) => kept.file === file)?.path;
-      return { ...output, path: known ?? (await keepReference(this.home, file)).path };
+      return { ...output, path: known ?? (await keepReference(this.home, file, this.conversationId)).path };
     } catch (error) {
       // Only spoken of, gone already, or not what its name says it is.
       if (error instanceof RequestInputError) return undefined;

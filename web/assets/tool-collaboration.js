@@ -236,21 +236,24 @@ function queen({ name, args, result, hint }) {
       ]
     };
   }
-  if (name === "read_jobs" && (Array.isArray(data.jobs) || hint?.jobsRunning != null)) {
-    const jobs = list(data.jobs);
+  const index = name === "read_work" ? data.works : data.jobs;
+  if ((name === "read_jobs" || name === "read_work") && (Array.isArray(index) || hint?.jobsRunning != null)) {
+    const jobs = list(index);
     const running = hint?.jobsRunning ?? jobs.filter((job) => live.has(job.state)).length;
     return {
       subject: running
         ? english
           ? `${running} active`
           : `${running} 个进行中`
-        : countText(hint?.items ?? jobs.length, "个任务", "task"),
+        : name === "read_work"
+          ? countText(hint?.items ?? jobs.length, "件工作", "assignment")
+          : countText(hint?.items ?? jobs.length, "个任务", "task"),
       sections: [
         rows(
           jobs.map((job) => ({
-            icon: "laptop",
+            icon: job.kind === "queen" ? "activity" : "laptop",
             title: firstString(job.title, ui("任务")),
-            note: join(job.computerName, job.projectName),
+            note: job.kind === "queen" ? "Queen" : join(job.computerName, job.projectName),
             side: statusText(job.state),
             tone: tone(job.state)
           })),
@@ -259,11 +262,24 @@ function queen({ name, args, result, hint }) {
       ]
     };
   }
-  if (["read_jobs", "message_job", "answer_job", "stop_job"].includes(name) && data.title) {
+  if (
+    [
+      "read_jobs",
+      "message_job",
+      "answer_job",
+      "stop_job",
+      "start_work",
+      "read_work",
+      "message_work",
+      "answer_work",
+      "stop_work"
+    ].includes(name) &&
+    data.title
+  ) {
     const answers = Array.isArray(args.answers)
       ? args.answers.filter((v) => typeof v === "string").join("\n\n")
       : "";
-    const body = firstString(args.message, answers, data.reply, data.lastReply, data.result);
+    const body = firstString(args.message, answers, data.latest, data.reply, data.lastReply, data.result);
     return { subject: data.title, summary: body ? "" : statusText(data.state), sections: [article(body)] };
   }
 }

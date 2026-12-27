@@ -237,14 +237,17 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
     );
   } else if (name === "list_nodes" && Array.isArray(data.nodes)) {
     result.online = data.nodes.filter((node: unknown) => isRecord(node) && node.online === true).length;
-  } else if (name === "read_jobs" && Array.isArray(data.jobs)) {
-    result.items = data.jobs.length;
-    result.jobsRunning = data.jobs.filter(
-      (job: unknown) =>
-        isRecord(job) &&
-        typeof job.state === "string" &&
-        ["running", "working", "queued", "sending", "starting"].includes(job.state)
-    ).length;
+  } else if (name === "read_jobs" || name === "read_work") {
+    const jobs = name === "read_jobs" ? data.jobs : data.works;
+    if (Array.isArray(jobs)) {
+      result.items = jobs.length;
+      result.jobsRunning = jobs.filter(
+        (job: unknown) =>
+          isRecord(job) &&
+          typeof job.state === "string" &&
+          ["running", "working", "queued", "sending", "starting"].includes(job.state)
+      ).length;
+    }
   } else if (name === "cua_script" && Array.isArray(data.calls)) {
     result.steps = data.calls.length;
     result.failedAt = data.calls.findIndex((item: unknown) => isRecord(item) && item.status === "failed") + 1;

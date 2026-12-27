@@ -115,6 +115,15 @@ async function jobsOf(root, id, ports) {
 function job(message, more = {}) {
   return { id: randomUUID(), projectId: dashboard.projectId, title: "派来的活", message, ...more };
 }
+test("the node advertises isolation and rejects a mismatched path or marker before creating a job", async () => {
+  assert.equal((await call("/api/node/projects")).body.externalJobs, true);
+  const body = job("不能启动");
+  assert.equal((await node("", { ...body, external: true })).status, 400);
+  for (const external of [undefined, false, "true", 1])
+    assert.equal((await call("/api/node/external-jobs", { ...body, external })).status, 400);
+  assert.equal((await node(`/${body.id}`)).status, 404);
+});
+
 async function started(message, more) {
   const sent = job(message, more);
   const answer = await node("", sent);

@@ -395,3 +395,58 @@ test("one-line project results project only the conclusion and preserve real exp
     "2 项中已合入 1 项"
   );
 });
+
+test("Queen work tools keep titles, targets and progress without copying the private work log into the chat", () => {
+  const work = {
+    id: "work-1",
+    kind: "queen",
+    title: "系统兼容性报告",
+    state: "working",
+    runId: "run-1",
+    steps: [{ what: "progress", text: "已完成两项" }],
+    versions: [{ summary: "上一版", files: [{ name: "old.md", sha256: "private-fingerprint" }] }],
+    operations: [{ message: "private-operation" }],
+    notes: "private-details".repeat(800)
+  };
+  const started = queen("start_work", { title: work.title, message: "跑桌面用例" }, json(work));
+  assert.equal(started.title.title, "开始后台工作");
+  assert.equal(started.title.subject, work.title);
+  assert.equal(section(started.opened, "article").text, "跑桌面用例");
+  const result = JSON.parse(started.stored).at(-1).result;
+  assert.equal(result.details.id, "work-1");
+  assert.doesNotMatch(started.stored, /private-|old.md|run-1/);
+  const listed = queen(
+    "read_work",
+    {},
+    json({
+      works: [
+        work,
+        { kind: "maestro", state: "asking", title: "远端验证", computerName: "Studio", projectName: "Shell" }
+      ]
+    })
+  );
+  assert.equal(listed.title.subject, "1 个进行中");
+  const rows = section(listed.opened, "rows").items;
+  assert.deepEqual(
+    rows.map((row) => [row.title, row.note, row.side]),
+    [
+      ["系统兼容性报告", "Queen", "进行中"],
+      ["远端验证", "Studio · Shell", "等待中"]
+    ]
+  );
+  assert.doesNotMatch(listed.stored, /private-|old.md|run-1/);
+  const single = queen("read_work", { work: "work-1" }, json(work));
+  assert.equal(single.title.subject, work.title);
+  assert.equal(section(single.opened, "article").text, "已完成两项");
+  assert.doesNotMatch(single.stored, /private-|old.md|run-1/);
+  for (const [name, args, expected] of [
+    ["message_work", { message: "继续测" }, "继续测"],
+    ["answer_work", { answers: ["通过", null] }, "通过"],
+    ["stop_work", {}, ""]
+  ]) {
+    const receipt = queen(name, args, json({ ...work, state: "stopped" }));
+    assert.equal(receipt.title.subject, work.title);
+    assert.equal(section(receipt.opened, "article")?.text ?? "", expected);
+    assert.doesNotMatch(receipt.stored, /private-|old.md|run-1/);
+  }
+});

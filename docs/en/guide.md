@@ -135,7 +135,7 @@ Ask Maestro to use auto layout for a booking button and its price. A longer labe
 
 ## Formicand Queen
 
-Queen is a personal assistant that runs on one of your computers. Connect from another computer and pick up the same conversation with the same memory, model settings and tools. Ask Queen to [send a task to Maestro](#send-work-to-a-computer-or-switch-to-it), or give her a report to analyze directly.
+Queen is a personal assistant that runs on one of your computers. Keep separate conversations for different topics and continue any of them on another paired computer. Ask Queen to [send a task to Maestro](#send-work-to-a-computer-or-switch-to-it), or give her a report to analyze directly.
 
 > Use the Atlas report to plot remote and local search latency. Add a slider so I can adjust the alert threshold.
 
@@ -146,7 +146,123 @@ Queen is a personal assistant that runs on one of your computers. Connect from a
   </picture>
 </p>
 
-Move the slider to update the threshold and the line on the chart together. In **Activity** on the right, select a job to read Maestro’s latest reply or open its session. **Files** lists what Queen has made for you.
+Move the slider to update the threshold and the line on the chart together. Use **Activity** and **Files** on the right to [follow work across conversations](#follow-background-work).
+
+### Chat about separate topics
+
+Click **Queen** in the sidebar. Your existing history stays in **Main conversation**. Click the `+` beside it to start another conversation. Its first message supplies the title. Select a title to switch conversations. With the sidebar collapsed or the window narrow, click the conversation title at the top to open the list.
+
+- **Work in parallel**. Ask Queen to analyze a report in the main conversation and start another conversation to plan your week. Each conversation has its own queue. Switching leaves the others running. With the composer and attachment tray empty, click Stop or press `Esc` to stop the current turn in the selected conversation.
+- **Resume after a restart**. Queen picks up each conversation’s queued messages in order. If a turn was interrupted while running, check which steps completed before retrying it.
+- **What stays separate**. Each conversation has its own history, working folder, attachments, approval requests and files. Drafts stay on the current computer. You can switch conversations without changing what another computer displays.
+- **What’s shared**. All conversations use the same personal memory, custom instructions, model settings, skills and MCP servers. If you change the reasoning effort in one conversation, each other topic uses the new setting from its next turn.
+- **Organize conversations**. Hover over a topic and click the pencil to rename it or the archive icon to hide it. Archiving keeps the history and leaves ongoing work running. Expand **Archived conversations** and click the restore icon to return a topic to the list.
+
+The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
+
+### Connect a private chat
+
+Configure the model first. On the computer running Queen, open the menu bar or tray window and choose **通道** (Channels). Select a platform, enter the application details and click **开始绑定**. Click **复制** (Copy) and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Only your own original messages enter this private conversation. Enable [group chats](#use-queen-in-a-group) individually.
+
+- **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
+- **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
+- **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. QQ allows four replies per direct message within 60 minutes. Queen reserves the final minute and sends further reports as proactive messages, subject to platform and recipient permissions.
+- **Telegram** (`telegram`). Create a dedicated bot with @BotFather and enter the Bot Token. Turn off its webhook and other polling clients so Queen can use long polling. Open a private chat, press Start and send the code.
+- **Discord** (`discord`). Create a bot in the Developer Portal, enter its Bot Token and invite it to a shared server. Allow direct messages and send the code in a one-to-one DM with the bot. Queen works without the privileged Message Content intent.
+- **Slack** (`slack`). Create a dedicated app in Socket Mode with an App-Level Token scoped to `connections:write`. Grant the bot `im:history` and `chat:write`, subscribe to `message.im` and allow messages in App Home. Install or reinstall the app in the workspace and enter its App-Level Token and Bot User OAuth Token.
+
+When launched from the Dock or at login, Queen does not inherit proxy environment variables set only in your terminal, so channels that rely on them may fail to connect.
+
+Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. In Slack, reply in the notification’s thread. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
+
+For images, files and voice messages, the bot asks you to send text. If your Weixin login expires, revoke the binding and scan again.
+
+The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries in order up to seven times over about seven minutes by default. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
+
+On the host, use `queen channels` for status, `queen channels bind <platform>` to connect and `queen channels revoke <platform>` to disconnect. Enter secrets at the prompt. Keep them out of commands and chat.
+
+### Use Queen in a group
+
+[Bind your own account in a private chat](#connect-a-private-chat) on the same platform. If already bound, add the permissions and events below. Weixin Bot supports private chats only.
+
+**Feishu.** Grant the app `im:message.group_at_msg:readonly` to [receive mentions](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive). Keep the `im.message.receive_v1` long connection subscription. You can leave access to all group messages off. Add `im:chat.members:bot_access` and `im:chat:read`. Subscribe to `im.chat.member.bot.deleted_v1` for [bot removal](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/chat-member-bot/events/deleted) and `im.chat.disbanded_v1` for [group disbanding](https://open.feishu.cn/document/server-docs/group/chat/events/disbanded). Publish the updated app.
+
+**QQ groups.** Enable group messaging for the same bot on the QQ platform. Add the group to the sandbox test list if applicable. Keep WebSocket access. Private messages and [group mentions](https://bot.q.qq.com/wiki/develop/api-v2/autogen/event/group_at_message_create.html) share `GROUP_AND_C2C_EVENT`. Leave full group message access off.
+
+If mentioning your QQ bot with **启用** gets no response, your group member ID may differ from your private ID. DM the bot **启用群**, then mention it in the intended group with **启用** followed by a space and the eight-character code. The code is case-insensitive, valid once within ten minutes and invalidated by five mistakes or a new code. That member ID identifies you only in that group until you disable it, remove the bot or revoke the binding.
+
+Queen follows the [standard group limit](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html) of five replies per message in 60 minutes and reserves the last minute. It warns the group when work starts. Once the time or reply limit is reached, only you receive the conclusion by DM.
+
+**Telegram.** Use @BotFather’s `/setjoingroups` to allow groups and keep [Group Privacy](https://core.telegram.org/bots/features#privacy-mode) enabled with `/setprivacy`. Invite the bot as a regular member with permission to send messages. Keep the existing token. Send `/queen@YourBot 启用` using the actual bot username. Use the same prefix for questions or reply directly to the bot. Ordinary mentions work when delivered by Telegram. A reply without a mention cannot enable or disable a group. Replies in a regular supergroup share its history. Forum topics each have their own history. When the group upgrades to a supergroup, Queen keeps its conversation and pending requests and sends outstanding conclusions to the new group.
+
+**Discord.** Grant the bound bot [View Channel, Send Messages and Read Message History](https://docs.discord.com/developers/topics/permissions) in the target channel. Quoted replies require Read Message History. Posts and threads also need Send Messages in Threads. Invite the bot to private threads. Queen subscribes to guild and channel events automatically. [Direct mentions](https://docs.discord.com/developers/events/gateway#message-content-intent) work without the privileged Message Content or Server Members intents. Enable each channel separately. A mention in any forum post can enable that forum. Each post or thread has its own history. Regular replies stay in the channel conversation. Include an explicit mention in the reply text. Discord creates a role with the same name as the bot. Select the bot itself when you @mention it. Mentioning the role will not reach the bot.
+
+**Slack.** Keep Socket Mode, the DM subscription and `chat:write` on the existing app. Add `app_mentions:read` and [`app_mention`](https://docs.slack.dev/reference/events/app_mention/). Add `channels:read`, `groups:read` and [`users:read`](https://docs.slack.dev/reference/methods/users.info/) so assignment notifications can show the channel and sender names. Subscribe to [`member_left_channel`](https://docs.slack.dev/reference/events/member_left_channel/), `channel_deleted` and `group_deleted`. Reinstall the app in the same workspace and invite it to each target channel. Full channel message subscriptions are unnecessary. Enable each channel separately. Each top-level mention starts a separate [thread](https://docs.slack.dev/messaging/retrieving-messages/). Queen posts enable and disable confirmations, answers and work conclusions in the corresponding thread. Mention the bot again in the same thread to continue with the previous questions and answers.
+
+**Enabling and disabling.** Invite the bot. From your bound account, select the bot from the group's @ menu and send **启用** (enable). Only you can enable or disable it. Mention it with **停用** (disable) to stop. Disabling, removing the bot, disbanding the group or revoking the binding clears the affected group conversations and pending requests. Assigned work remains available on the desktop.
+
+**Questions.** Mention Queen directly in a text message. Feishu also accepts rich text. It ignores @all, bots and messages in groups you have not enabled. Each group and topic remembers only questions addressed to Queen and its replies. The group model has no tools or access to personal memory, private conversations, other groups or other topics, even when you ask. These questions use your model quota. Each group can have one active question and five waiting.
+
+**Assignments.** Mention the bot to assign work directly. You can name a project in your message. Queen tells you privately if the node cannot open an isolated session. If another member requests work, Queen sends you a DM with the group, sender and original request. Platform IDs stand in for unavailable names. **Reply directly to that DM with just 同意** (agree). Use the notification’s thread in Slack and a quoted reply on other platforms. No reply means no action. You can also reply **不同意** (decline). Approval in the group has no effect. If you send **同意** on its own, Queen reminds you to reply to the original notification only when its latest DM is a pending group request.
+
+**Selecting a project.** When the target is unclear, Queen keeps the request and sends you a list of online projects privately. Reply directly to the list with the project name. For duplicate names, use **computer name / project name**. Reply **刷新** (refresh) after a computer comes online. In Slack, send these replies in the project list’s thread. Each group remembers your last choice until disabled, removed, disbanded or unbound. The request DM shows the intended destination when known. Naming a different project in the current message takes precedence.
+
+Queen replies in the original group and topic when work ends. Tasks you assign can return one to three public sentences of up to 200 characters in total. Paths, URLs or code blocks trigger a fixed status reply. Member requests always receive a fixed phrase. Progress, files and questions stay in your private chat and on the desktop. Complete local confirmations on the relevant computer.
+
+Quotes, forwards and earlier turns are attributed external material. When you quote a message, Queen first uses content already received in the same topic. If the Feishu app already has permission to [retrieve a specific message](https://open.feishu.cn/document/server-docs/im-v1/message/get), Queen can also check that message and text in a merged forward. If the original is unavailable, Queen marks the gap. Include the relevant details when mentioning the bot.
+
+### Receive GitHub notifications
+
+Set `FORMICAND_AGENT_GITHUB_CLIENT_ID` in the Queen service's startup environment to the Client ID of a GitHub App with device flow enabled. Grant the app read access to Metadata, Issues, Pull requests and Checks. You do not need to enter a token or client secret. Optionally set `FORMICAND_AGENT_GITHUB_APP_SLUG` to the app name following `/apps/` in its GitHub URL. This adds **Install on GitHub** when the repository list is empty.
+
+1. In the local Queen window, open **Channels**, select **GitHub** and choose **Sign in to GitHub**. Enter the code from the window only at `github.com/login/device`. Check the app and its permissions before authorizing it.
+2. Select a repository. If the list is empty, confirm that the app is installed on the repository and that you have access, then refresh the list. [Authorizing an app and installing it are separate steps](https://docs.github.com/en/apps/using-github-apps/authorizing-github-apps).
+3. For notifications alone, choose **Receive notifications**. To assign work automatically, link a Formicand project on an online computer, check **Automatically assign eligible bugs and fix PRs**, then choose **Receive notifications and assign automatically**. Existing links from versions without this option keep receiving notifications only. To pause automatic assignments for one repository, clear its checkbox and save the link. You can do this while the computer is offline.
+
+Before selecting a private repository, check which model and private chats you use with Queen. Queen sends the title, body and PR diff to the configured model for assessment. The desktop **GitHub** conversation and all bound private chats receive the repository name, number, title, author, link and assessment summary.
+
+Queen polls every minute by default and respects GitHub rate limits. It assesses new and reopened items and PRs with new commits. Comments, closures and merges trigger notifications only. Label or assignee changes alone stay silent.
+
+#### Public webhooks (optional)
+
+Keep polling if you have no public HTTPS endpoint. GitHub sends events for **all selected repositories** to the address you enter. They can include private issue bodies and comments. Use an endpoint you control and a forwarding service you trust.
+
+1. Grant the GitHub App [read and write access to repository Webhooks](https://docs.github.com/en/rest/repos/webhooks#create-a-repository-webhook). If access is denied, ask an installation administrator to approve the new permissions in the [app installation settings](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps). Your account must also be able to manage hooks for the repository.
+2. Use an HTTPS reverse proxy or tunnel on Queen's computer to forward only `POST /github/webhook` to `http://127.0.0.1:47823/github/webhook`. Preserve the headers and raw request body. To change a busy port, set `FORMICAND_AGENT_GITHUB_WEBHOOK_PORT` before starting the Queen service. Use the port shown in the window.
+3. Open **Channels → GitHub → Public webhooks**, enter an address such as `https://hooks.example.com` and choose **Enable**. Queen creates a hook per selected repository. It switches to push delivery after receiving a correctly signed test within 30 seconds. On timeout it removes the new hook and keeps polling every minute. Check forwarding and permissions, then choose **Test again**.
+
+Queen uses only the item number to fetch fresh details from GitHub. It polls every 15 minutes to catch missed events and still reviews pending PR checks every minute. Queen tests delivery every five minutes, explains any outage, polls every minute until delivery recovers and switches back automatically. If your address changes, enter the new one and choose **Save and test**.
+
+**Disable** keeps subscriptions and switches back to polling. Changing the address, disabling push, unsubscribing or disconnecting GitHub removes the corresponding hooks created by Queen. If removal fails, Queen remembers the hook ID for that account and retries once at startup and each time you save push settings. After disconnecting, sign back in with the same account to resume cleanup. The warning disappears when GitHub confirms deletion or reports the hook absent. To remove it manually, open the repository's **Settings → Webhooks** and check the ID shown in Queen. If Queen never received an ID, remove a hook only if you can confirm Queen created it.
+
+#### Assigning GitHub work
+
+**Automatic assignments** apply only to submissions by repository owners, members and collaborators. Queen assigns up to five items automatically per repository per local calendar day and skips work already in progress.
+
+- A bug report needs enough detail to try to reproduce it. Starting the app and running commands from the project's documentation are ordinary reproduction steps. If Maestro cannot reproduce the bug, it stops and reports back.
+- A fix-only PR needs a complete diff. If GitHub checks are the only outstanding requirement, Queen notifies you, checks again every minute and resumes after a restart. Once all checks finish with success, skipped or neutral results, Queen assigns the work and sends a follow-up notification. If there are still no checks five minutes after the commit, Queen treats the repository as having no checks and asks Maestro to verify locally. A failed check or a 24-hour wait ends monitoring and triggers a notification.
+- Queen leaves submissions by other authors, feature or mixed changes, incomplete reports, risky items and PRs touching automation, dependencies, installation, authentication, permissions or release configuration for your decision.
+
+**Replying `fix` approves work on that item.** Quote a GitHub notification in a bound private chat and reply `fix` or `修`. In Slack, send that reply in the notification’s thread. You can also send `fix #42` in a private chat or the desktop **GitHub** conversation. Use `fix owner/repo#42` if multiple repositories use that number. Queen asks for clarification if the quote and number disagree. A private message like `fix` without a GitHub quote or a matching item number stays in the ordinary conversation.
+
+You can approve items with incomplete diffs, failing checks or other risks. Queen passes those cautions to Maestro. Approving an outside author's PR allows local verification of that commit. If Queen could not assess the item earlier, it tries once more and tells you if the assessment still fails.
+
+Queen rechecks the item and commit before assigning work. Approval does not carry over to closed, merged or changed items. If the computer is offline, requires an upgrade or lacks a project link, reply again once it is ready.
+
+Maestro works in a separate session and stops before merging. Queen does not automatically merge, push, post replies or close items on GitHub.
+
+Queen stores and renews credentials locally. Queen retries temporary network or storage failures. If the refresh token expires or GitHub rejects it, sign in again with the same account. Select a repository to save a different project or stop its notifications. **Disconnect GitHub** clears the local credentials, repository selections and pending notifications. Conversation history stays available. To revoke authorization, use the application settings on GitHub.
+
+### Follow background work
+
+In the main conversation, ask Queen to compare three coding assistants in the background and write a report. You can keep chatting or switch to another topic. Questions and results for the report go back to the main conversation. You can answer there, ask Queen to read a specific version of the report, or use it as input for another assignment.
+
+- **Check progress**. Open the right panel. **Activity** lists work that Queen handles herself and work she sends to Maestro on your computers. Select **All conversations** to filter by the original topic, or search by work or file name.
+- **Answer a question**. Open an item under **Waiting for you**, then select or type an answer for each question. For optional Maestro questions, you can choose **Skip this question**. Choose **Send reply** when ready. If two devices answer the same question, the first valid reply counts. Handle credentials and authorizations in the session on the computer doing the work.
+- **Add instructions or stop**. Choose **Add instructions** and ask for a Linux comparison. Your chat draft stays in place. Unsent replies and follow-ups are saved on this device. Reopen the work after a restart to finish writing. To stop just this run, open the menu at the top of the details pane and choose **Stop this run**. Completed steps and delivered versions are kept.
+- **Read or resume**. Select a delivered file in **Files** or in the conversation to preview or download that version. **View latest** opens the matching file by name. If the file was renamed or multiple files share the name, choose a file in the work details. Use **Continue this work** to add a new request. **Version history** keeps earlier results. Files created directly in an ordinary chat stay with that conversation.
+
+An offline computer shows its last known progress. Queen resumes interrupted file transfers when the computer reconnects. If a source file is missing, restore it and select **Retrieve files again**. If delivery of a follow-up is uncertain, choose **Check status** and use **Retry this message** if needed. If the original conversation was unavailable, **Retry delivery** sends the saved result there.
 
 <details>
 <summary>What happens to choices in an interactive reply?</summary>
@@ -199,7 +315,9 @@ Name the computer, the project and the result you want. For example, you might b
 
 > Add offline search to Atlas on my MacBook Pro. Check that P95 stays below 100 ms for 10,000 saved places. Get an independent review and wait before merging.
 
-Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know when a job finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
+Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know in the conversation where you assigned the job when it finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
+
+**Work triggered by external material** includes the platform, author and source location. Each job starts in a fresh Maestro conversation on the target computer. Follow-ups stay in that conversation. History tools can only search and read that conversation. The memory tool can only list and read user and project memories. Later jobs cannot reuse the conversation. If the computer cannot confirm support for this isolation, Queen sends you a notice and leaves the job unassigned. Check the connection and update Formicand on that computer.
 
 #### Switch computers yourself
 
@@ -270,6 +388,8 @@ Run these commands on the Queen host. A running Queen picks up changes immediate
 | `queen pair`, `queen devices`            | Pair a computer; list, rename or remove devices           |
 | `queen config`, `queen doctor`           | List settings or diagnose configuration issues            |
 | `queen start`, `stop`, `restart`, `logs` | Control the background service and read its log           |
+
+After installation or an upgrade, `queen setup` waits for the background service before reading settings. If the service is still starting after a minute, the command exits with code 1 and leaves the installation in place. Check `queen logs` and run `queen setup` again once the service is ready.
 
 Run `queen` on its own to list all commands. If `queen` is not found, add `~/.local/bin` to `PATH` on Linux and Mac, or open a new terminal on Windows. On Linux without a `systemd` user service, run `queen serve` and keep the process running. To operate Linux desktop windows, Queen also needs a graphical session and `computer-use-linux` on `PATH`.
 

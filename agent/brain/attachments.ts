@@ -8,6 +8,7 @@ import { localReference, readLocalReference } from "../../src/kit/attachments/re
 import { attachmentUsage, readAttachment, type AttachmentOptions } from "../../src/kit/attachments/reader.js";
 import { containsFilePath } from "../../src/kit/file-path.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
+import { conversationHome } from "../conversation.js";
 import { brainPaths } from "./launch.js";
 import { MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES, messageFiles, type MessageFile } from "./uploads.js";
 
@@ -27,21 +28,28 @@ function fileError(error: unknown): never {
   throw error;
 }
 
-async function selected(home: string, value: unknown) {
+async function selected(home: string, value: unknown, conversationId?: string) {
   const item = await localReference(value, MAX_UPLOAD_BYTES);
+  // The selection is already canonical. The topic's work directory may not
+  // exist yet, and a link to another topic must not count as its own work.
+  const root = await realpath(home);
   if (
-    containsFilePath(await realpath(home), item.path) &&
-    !containsFilePath(await realpath(brainPaths(home).work), item.path)
+    containsFilePath(root, item.path) &&
+    !containsFilePath(brainPaths(root, conversationId).work, item.path)
   )
     throw invalid();
   return item;
 }
 
 /** Only the owner-only control channel registers originals. The device link sees opaque handles. */
-export async function keepReference(home: string, value: unknown): Promise<MessageFile> {
-  const item = await selected(home, value);
+export async function keepReference(
+  home: string,
+  value: unknown,
+  conversationId?: string
+): Promise<MessageFile> {
+  const item = await selected(home, value, conversationId);
   const id = randomUUID();
-  const folder = join(home, "references");
+  const folder = join(conversationHome(home, conversationId), "references");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   if (!(await lstat(folder)).isDirectory()) throw invalid();
   await writeFile(join(folder, id), JSON.stringify({ path: item.path, kind: item.kind }), {
@@ -51,14 +59,14 @@ export async function keepReference(home: string, value: unknown): Promise<Messa
   return { name: item.name, path: "references/" + id, kind: item.kind, reference: true, size: item.size };
 }
 
-async function resolveFile(home: string, path: string) {
-  const { work } = brainPaths(home);
+async function resolveFile(home: string, path: string, conversationId?: string) {
+  const { work } = brainPaths(home, conversationId);
   if (REFERENCE.test(path)) {
-    const target = join(await realpath(home), path);
+    const target = join(await realpath(conversationHome(home, conversationId)), path);
     if ((await realpath(target)) !== target || !(await lstat(target)).isFile()) throw invalid();
     const saved = await readFile(target, "utf8");
     const record = JSON.parse(saved) as { path: string; kind: string };
-    const item = await selected(home, record.path);
+    const item = await selected(home, record.path, conversationId);
     if (item.path !== record.path || item.kind !== record.kind) throw invalid();
     return {
       file: { name: item.name, path, size: item.size, kind: item.kind, reference: true },
@@ -85,7 +93,11 @@ async function resolveFile(home: string, path: string) {
   return { file, absolutePath };
 }
 
-export async function attachedFiles(home: string, value: unknown): Promise<MessageFile[]> {
+export async function attachedFiles(
+  home: string,
+  value: unknown,
+  conversationId?: string
+): Promise<MessageFile[]> {
   if (value === undefined) return [];
   if (
     !Array.isArray(value) ||
@@ -94,17 +106,19 @@ export async function attachedFiles(home: string, value: unknown): Promise<Messa
   )
     throw new RequestInputError("一条消息最多带 10 个文件");
   return Promise.all(
-    (value as string[]).map(async (path) => (await resolveFile(home, path).catch(fileError)).file)
+    (value as string[]).map(
+      async (path) => (await resolveFile(home, path, conversationId).catch(fileError)).file
+    )
   );
 }
 
 /** @ completes one directory at a time, entirely on this Queen. */
-export function queenPaths(home: string, query: string) {
-  return listPaths(home, query).catch(fileError);
+export function queenPaths(home: string, query: string, conversationId?: string) {
+  return listPaths(home, query, conversationId).catch(fileError);
 }
 
-async function listPaths(home: string, query: string) {
-  const { work } = brainPaths(home);
+async function listPaths(home: string, query: string, conversationId?: string) {
+  const { work } = brainPaths(home, conversationId);
   await mkdir(work, { recursive: true, mode: 0o700 });
   const root = await realpath(work);
   const parts = query.split("/");
@@ -134,8 +148,8 @@ async function listPaths(home: string, query: string) {
   return result;
 }
 
-export async function queenAttachment(home: string, path: string) {
-  const { file, absolutePath } = await resolveFile(home, path).catch(fileError);
+export async function queenAttachment(home: string, path: string, conversationId?: string) {
+  const { file, absolutePath } = await resolveFile(home, path, conversationId).catch(fileError);
   const format =
     file.kind === "directory" ? { kind: "directory", mimeType: "text/plain" } : attachmentFormat(file.name);
   if (!format) throw new RequestInputError("该格式暂不支持预览，原件已保留");
@@ -145,14 +159,24 @@ export async function queenAttachment(home: string, path: string) {
   return { file: { ...file, kind: format.kind, mimeType: format.mimeType }, bytes, absolutePath };
 }
 
-export async function queenRead(home: string, path: string, options: AttachmentOptions) {
-  const input = await queenAttachment(home, path);
+export async function queenRead(
+  home: string,
+  path: string,
+  options: AttachmentOptions,
+  conversationId?: string
+) {
+  const input = await queenAttachment(home, path, conversationId);
   const { file } = input;
   const content = await readAttachment(input, options);
   return { file, ...content };
 }
 
-export function registerAttachmentTool(pi: ExtensionAPI, home: string, supportsImages: boolean) {
+export function registerAttachmentTool(
+  pi: ExtensionAPI,
+  home: string,
+  supportsImages: boolean,
+  conversationId?: string
+) {
   pi.registerTool({
     name: "read_attachment",
     label: "Read attachment",
@@ -172,17 +196,22 @@ export function registerAttachmentTool(pi: ExtensionAPI, home: string, supportsI
       { additionalProperties: false }
     ),
     async execute(_id, params) {
-      const { image, mimeType, ...details } = await queenRead(home, params.path, {
-        entry: params.entry,
-        entryStart: params.entryStart,
-        offset: params.offset,
-        limit: params.limit,
-        page: params.page,
-        render: params.render,
-        time: params.time,
-        transcribe: params.transcribe,
-        supportsImages
-      });
+      const { image, mimeType, ...details } = await queenRead(
+        home,
+        params.path,
+        {
+          entry: params.entry,
+          entryStart: params.entryStart,
+          offset: params.offset,
+          limit: params.limit,
+          page: params.page,
+          render: params.render,
+          time: params.time,
+          transcribe: params.transcribe,
+          supportsImages
+        },
+        conversationId
+      );
       const text = { type: "text" as const, text: JSON.stringify(details) };
       return {
         content: image && mimeType ? [text, { type: "image" as const, data: image, mimeType }] : [text],

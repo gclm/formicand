@@ -238,3 +238,59 @@ test("windows go back to the owner when the brain restarts, and an operation sto
   });
   assert.equal(released.sessionId, session.sessionId);
 });
+
+test("stopping a queued Queen window request leaves the other conversation in control", async (t) => {
+  const home = await mkdtemp(process.platform === "win32" ? join(tmpdir(), "fa-") : "/tmp/fa-");
+  const release = Promise.withResolvers();
+  const model = await modelProtocolFixture("openai-completions", async (body) => {
+    if (!body.messages.some((m) => m.role === "tool")) {
+      const second = JSON.stringify(body.messages.at(-1)).includes("second");
+      return {
+        name: "computer_select",
+        arguments: { pid: target.pid, windowId: target.windowId + Number(second), mode: "control" }
+      };
+    }
+    await release.promise;
+    return { text: "done" };
+  });
+  const driver = fixtureDriver([]);
+  const status = driver.status;
+  driver.status = async () => ({
+    ...(await status()),
+    windows: [target, { ...target, windowId: target.windowId + 1, title: "Second" }]
+  });
+  const service = await startAgentService({ home, version: "0.0.0-test", computerDriver: driver });
+  t.after(async () => {
+    release.resolve();
+    await service.close();
+    await model.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const address = controlAddress(home);
+  const get = (path) => controlRequest(address, path);
+  const post = (path, body) => controlRequest(address, path, "POST", body);
+  await controlRequest(address, "/model", "PUT", {
+    api: "openai-completions",
+    baseUrl: model.baseUrl,
+    model: "protocol-fixture",
+    apiKey: "sk-brain"
+  });
+  await until(async () => (await get("/brain")).state === "ready");
+  const a = "/conversations/main",
+    b = "/conversations/" + (await post("/conversations", {})).conversation.id;
+  await post(b + "/brain/messages", { text: "second" });
+  const windowOf = async (chat) => (await get(chat + "/computer")).session;
+  await until(async () => (await windowOf(b))?.state === "active");
+  const session = await windowOf(b);
+  const first = await post(a + "/brain/messages", { text: "first" });
+  await until(async () =>
+    (await get(a + "/brain/history")).events.some((e) => e.record?.type === "tool_execution_start")
+  );
+  assert.notEqual((await windowOf(a))?.sessionId, session.sessionId);
+  assert.equal((await post(a + "/brain/stop", { id: first.id })).stopped, true);
+  await until(async () => !(await get(a + "/brain")).busy);
+  assert.equal((await windowOf(b)).sessionId, session.sessionId);
+  assert.equal((await windowOf(b)).state, "active");
+  release.resolve();
+  await until(async () => (await windowOf(b)).state !== "active");
+});

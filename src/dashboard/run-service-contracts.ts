@@ -96,6 +96,7 @@ export interface RunServicePorts {
   projectRoot: string;
   dashboardUrl: string;
   runCredential: string;
+  externalRunCredential?(taskId: string): Promise<string | undefined>;
   runBackendEndpoint?: string;
   coordinator: CoordinatorRuntime;
   /**

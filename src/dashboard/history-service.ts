@@ -28,10 +28,13 @@ interface ProjectSession {
  */
 export function createHistoryService(options: {
   taskProjectId(taskId: string): Promise<string | null | undefined>;
+  isExternalTask(taskId: string): Promise<boolean>;
   projectTasks(projectId: string): Promise<ProjectSession[]>;
 }) {
   /** The project's other sessions, most recently updated first. */
   async function otherSessions(taskId: string): Promise<ProjectSession[]> {
+    if (await options.isExternalTask(taskId))
+      throw new HttpError(403, "外部工作只能查本会话的历史", "external_history_local_only");
     const projectId = await options.taskProjectId(taskId);
     if (!projectId)
       throw new HttpError(400, "这个会话不属于任何项目，没有其他会话可查", "history_project_required");

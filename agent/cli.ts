@@ -8,10 +8,11 @@ import {
   writeAppCommand
 } from "../src/kit/install/setup.js";
 import { installedVersion, searchPath, useInstalledHome } from "../src/kit/install/versions.js";
-import { agentHome, AgentNotRunningError } from "../src/kit/link/local.js";
+import { agentHome, AgentNotRunningError, AgentTransitionError } from "../src/kit/link/local.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
 import { ensureBrowserHost } from "./browser-host.js";
 import { chat } from "./chat.js";
+import { channelsCommand } from "./commands/channels.js";
 import { configCommand } from "./commands/config.js";
 import { CommandContext } from "./commands/context.js";
 import { devicesCommand, pairCommand } from "./commands/devices.js";
@@ -120,6 +121,7 @@ const COMMANDS: Record<string, (ctx: CommandContext, args: string[]) => Promise<
   memory: memoryCommand,
   config: configCommand,
   pair: pairCommand,
+  channels: channelsCommand,
   devices: devicesCommand,
   status: statusCommand,
   doctor: async (ctx, args) => {
@@ -165,6 +167,7 @@ main(process.argv.slice(2)).catch((error: unknown) => {
   if (
     error instanceof AgentAlreadyRunningError ||
     error instanceof AgentNotRunningError ||
+    error instanceof AgentTransitionError ||
     error instanceof RequestInputError
   )
     console.error(error.message);

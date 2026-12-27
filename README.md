@@ -50,7 +50,7 @@ Maestro records the completion criteria, then does the work or shares it with Ex
 
 ## Ask Queen to send work to any computer
 
-Queen lives on one of your computers and remembers what you tell her. Name a project and a goal, and that computer gets to work. She brings you its questions and tells you when it’s done.
+Queen lives on one of your computers and remembers what you tell her. You can keep topics in separate conversations and pick up any of them on another paired computer. Name a project and a goal, and that computer gets to work. She brings you its questions and tells you when it’s done.
 
 <p align="center">
   <picture>

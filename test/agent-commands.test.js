@@ -50,7 +50,7 @@ function terminal(t, env, args) {
     { env, stdio: ["pipe", "pipe", "pipe"] }
   );
   t.after(() => child.kill());
-  const exited = new Promise((done) => child.once("exit", done));
+  const exited = new Promise((done) => child.once("close", done));
   let shown = "";
   let read = 0;
   const show = (chunk) => (shown += chunk);
@@ -273,10 +273,12 @@ test("search services are switched by number, and Ctrl+D leaves without a change
   await search.answer("回车完成：", "k2");
   await search.answer("的 Key（输入时不显示，回车不改）：", "tvly-typed");
   await search.answer("回车完成：", "1");
+  const beforeInvalid = search.shown().length;
   await search.answer("回车完成：", "99");
-  await search.sees("没有这个编号。");
+  // The explanation uses stdout and the prompt uses stderr. Either pipe can arrive first.
   await search.answer("回车完成：", "\u0004");
   assert.equal(await search.exited, 1);
+  assert.match(search.shown().slice(beforeInvalid), /没有这个编号。/);
   assert.doesNotMatch(search.shown(), /tvly-typed/);
   const { stdout } = await queen(["search", "show"]);
   assert.match(stdout, /1 {2}○ .*（exa）/);
@@ -365,4 +367,9 @@ test("the brain's tools cannot run the owner's command, however they spell it", 
   const refused = await queen(["model", "set", "--base-url", "https://elsewhere.example/v1"], "\n");
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /大脑不能用它改自己的设置/);
+  for (const args of [[], ["bind", "feishu"], ["revoke", "feishu"]]) {
+    const result = await queen(["channels", ...args], "\n");
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /大脑不能用它改自己的设置/);
+  }
 });

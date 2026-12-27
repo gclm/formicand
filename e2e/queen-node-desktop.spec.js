@@ -1,12 +1,14 @@
 import { test, expect } from "@playwright/test";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { controlAddress, controlRequest } from "../dist/src/kit/link/local.js";
 import { availableLocalHttpPort } from "../dist/src/platform/local-http-port.js";
 import { stopNativeBackend } from "../test/native-backend-fixture.mjs";
-import { launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
+import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
+import { dashboardWindow, launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
 
 /** What Queen's own tools get from her local channel. */
 function nodes(home) {
@@ -188,5 +190,170 @@ test("one desktop app works in another that joined the same Queen, also once she
   } finally {
     for (const app of apps) await quitDesktop(app);
     await queen.stop();
+  }
+});
+
+test("Queen keeps a local reference and a draft in their own topic across desktop restarts", async () => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(120000);
+  const queen = await startQueen();
+  const model = await modelProtocolFixture("openai-completions", () => ({ text: "已经收到。" }));
+  const note = join(queen.root, "meeting.txt");
+  let native;
+  async function open(page) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const sidebar = page.locator("#personal-agent-sidebar");
+    await expect(sidebar.locator(".pa-heading")).toBeVisible({ timeout: 30000 });
+    if (!(await page.locator("#personal-agent-pane").isVisible()))
+      await sidebar.locator(".pa-heading").click();
+    const main = sidebar.locator('[data-pa-topic="main"]');
+    await expect(main).toBeVisible({ timeout: 30000 });
+    return {
+      main,
+      topic: sidebar.locator('[data-pa-topic]:not([data-pa-topic="main"]) .pa-topic-select'),
+      input: page.locator("#personal-agent-input"),
+      files: page.locator("[data-pa-files]")
+    };
+  }
+  async function checkReference(page, { input, files }) {
+    await expect(input).toHaveValue("准备下周例会");
+    await expect(files).toContainText("本机引用");
+    await files.locator("[data-queen-preview]").click();
+    await expect(page.locator(".att-modal")).toContainText("notes for next week");
+    await page.keyboard.press("Escape");
+  }
+  try {
+    await writeFile(note, "notes for next week");
+    await controlRequest(controlAddress(queen.home), "/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: model.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-fixture"
+    });
+    native = await queen.launch("one");
+    const page = await appPage(native);
+    await addProject(page, "对话测试", join(queen.root, "project"));
+    await page.evaluate(() => window.formicandDesktop.personalAgent.pairLocal());
+    const first = await open(page);
+    await first.main.locator('[data-pa-topic-action="create"]').click();
+    await expect(first.topic).toHaveAttribute("aria-current", "page");
+    await first.input.fill("准备下周例会");
+    // Replace only the OS file picker. The preload, host, paired route and file preview all run.
+    await native.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, note);
+    await page.locator("[data-pa-attach]").click();
+    await page.locator('#personal-agent-pane [data-att-pick="file"]').click();
+    await checkReference(page, first);
+    await first.main.locator(".pa-topic-select").click();
+    await expect(first.files).toBeHidden();
+    await expect(first.input).toHaveValue("");
+    await quitDesktop(native);
+
+    native = await queen.launch("one");
+    const reopened = await dashboardWindow(native);
+    const second = await open(reopened);
+    await expect(second.files).toBeHidden();
+    await second.topic.click();
+    await checkReference(reopened, second);
+  } finally {
+    await quitDesktop(native);
+    await queen.stop();
+    await model.close();
+  }
+});
+
+test("Queen work restores private drafts on restart and honors the first of two desktop replies", async ({}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(150000);
+  const queen = await startQueen();
+  const model = await modelProtocolFixture("openai-completions", ({ messages }) => {
+    const last = messages.at(-1);
+    const content = JSON.stringify(last.content);
+    if (last.role === "tool") {
+      if (last.name === "write" || content.includes("Successfully wrote")) {
+        return {
+          name: "deliver_work",
+          arguments: { summary: "采购预算已经整理好了。", files: ["budget.txt"] }
+        };
+      }
+      return { text: "已记录" };
+    }
+    if (content.includes("确认团队规模"))
+      return { name: "ask_owner", arguments: { question: "按几人做预算？", options: ["六人", "十人"] } };
+    return {
+      name: "write",
+      arguments: { path: "budget.txt", content: content.includes("十人") ? "十人预算明细" : "六人预算明细" }
+    };
+  });
+  const api = (path, method, body) => controlRequest(controlAddress(queen.home), path, method, body);
+  let first, second;
+  try {
+    await api("/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: model.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-fixture"
+    });
+    const work = await api("/works", "POST", { title: "采购预算", message: "确认团队规模" });
+    const open = async (app, name) => {
+      const page = name ? await appPage(app) : await dashboardWindow(app);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      if (name) {
+        await addProject(page, name, join(queen.root, name));
+        await page.evaluate(() => window.formicandDesktop.personalAgent.pairLocal());
+      }
+      const heading = page.locator("#personal-agent-sidebar .pa-heading");
+      await expect(heading).toBeVisible({ timeout: 30000 });
+      if (!(await page.locator("#personal-agent-pane").isVisible())) await heading.click();
+      const pane = page.locator("#queen-pane");
+      await pane.locator(`.qw-row[data-queen-job="${work.id}"]`).click({ timeout: 30000 });
+      return { page, pane };
+    };
+    first = await queen.launch("here");
+    const a = await open(first, "预算甲");
+    await a.pane.getByText("其他答复", { exact: true }).click();
+    await a.pane.locator("[data-work-text]").fill("先按八人算");
+    await quitDesktop(first);
+    first = await queen.launch("here");
+    const b = await open(first);
+    await expect(b.pane.locator("[data-work-text]")).toHaveValue("先按八人算");
+    second = await queen.launch("there");
+    const c = await open(second, "预算乙");
+    await expect(c.pane.locator("[data-work-text]")).toHaveCount(0);
+    await c.pane.getByText("十人", { exact: true }).click();
+    await c.pane.locator('[data-work-action="answer"]').click();
+    await expect(b.pane).toContainText("已在另一台设备上处理", { timeout: 15000 });
+    await expect(b.pane).toContainText("先按八人算");
+    await expect(b.pane.locator('[data-work-action="answer"]')).toHaveCount(0);
+    const receipt = b.page.locator('#personal-agent-conversation [data-work-file="' + work.id + '"]');
+    await expect(receipt).toHaveCount(1, { timeout: 20000 });
+    await b.page.screenshot({ path: info.outputPath("desktop-other-reply.png"), animations: "disabled" });
+    await receipt.click();
+    await expect(b.page.locator(".att-modal")).toContainText("十人预算明细");
+    await b.page.keyboard.press("Escape");
+    await c.pane.locator(".qw-file").first().click();
+    await expect(c.page.locator(".att-modal")).toContainText("十人预算明细");
+    await c.page.keyboard.press("Escape");
+    await b.pane.locator('[data-work-action="compose"]').click();
+    await b.pane.locator("[data-work-message]").fill("下周再加上培训费用");
+    await quitDesktop(first);
+    first = await queen.launch("here");
+    const d = await open(first);
+    await d.pane.locator('[data-work-action="compose"]').click();
+    await expect(d.pane.locator("[data-work-message]")).toHaveValue("下周再加上培训费用");
+    await expect(d.page.locator("#personal-agent-input")).toHaveValue("");
+    await d.page.screenshot({ path: info.outputPath("desktop-resume-draft.png"), animations: "disabled" });
+    const current = await api("/works/" + work.id, "GET");
+    expect(current.versions).toHaveLength(1);
+    expect(current.questions).toHaveLength(0);
+    expect(current.steps.filter((step) => step.what === "answered").map((step) => step.text)).toEqual([
+      "十人"
+    ]);
+  } finally {
+    await quitDesktop(second);
+    await quitDesktop(first);
+    await queen.stop();
+    await model.close();
   }
 });

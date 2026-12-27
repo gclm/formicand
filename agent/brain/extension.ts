@@ -18,6 +18,7 @@ import { COMPUTER_TOOLS, registerComputer } from "./computer.js";
 import { brainToolRefusal } from "./guard.js";
 import {
   BRAIN_CONNECTION,
+  BRAIN_CONVERSATION_ENV,
   BRAIN_HOME_ENV,
   BRAIN_MODEL_ENV,
   brainPaths,
@@ -30,6 +31,7 @@ import { brainMemoryIndex, memoryDirectory, registerMemoryTool } from "./memory.
 import { readProfile } from "../profile.js";
 import { registerAttachmentTool } from "./attachments.js";
 import { JOB_TOOLS, registerNodeTools } from "./node-tools.js";
+import { registerWorkTools, WORK_TOOLS, WORKER_INSTRUCTIONS } from "./work-tools.js";
 import { registerSetupTools } from "./setup-tools.js";
 import { brainSkills, registerSkillTool } from "./skills.js";
 import { registerUiReference } from "./ui-reference.js";
@@ -55,6 +57,7 @@ const OWN_TOOLS = [
   "remove_mcp_server",
   "list_nodes",
   ...JOB_TOOLS,
+  ...WORK_TOOLS,
   ...HISTORY_TOOLS,
   ...COMPUTER_TOOLS,
   ...ISOLATED_BROWSER_TOOLS,
@@ -73,20 +76,22 @@ const HANDOFF_INTRO =
  * the Agent's own data, web search, its memory, the skills and MCP servers
  * the owner approved and the tools that propose more, the desktop's windows
  * and the owner's browser, and replaces Pi's
- * compaction with the kit's handoff windows, so the one long session never
+ * compaction with the kit's handoff windows, so each long session never
  * runs out of room. Pi loads it only
  * because the service names it on the command line.
  */
 export default async function brainExtension(pi: ExtensionAPI) {
   const saved = process.env[BRAIN_MODEL_ENV];
   const home = process.env[BRAIN_HOME_ENV];
-  if (!saved || !home) throw new Error("personal Agent 的大脑只能由它的服务启动");
-  const { key: apiKey, mcpSecrets, search } = takeCredentials();
+  const conversationId = process.env[BRAIN_CONVERSATION_ENV];
+  if (!saved || !home || !conversationId) throw new Error("personal Agent 的大脑只能由它的服务启动");
+  const { key: apiKey, mcpSecrets, search, assignment } = takeCredentials();
   // Commands the brain runs inherit this environment: nothing points them at the data home.
   delete process.env[BRAIN_MODEL_ENV];
   delete process.env[BRAIN_HOME_ENV];
+  delete process.env[BRAIN_CONVERSATION_ENV];
   delete process.env.FORMICAND_AGENT_HOME;
-  const { work } = brainPaths(home);
+  const { work } = brainPaths(home, conversationId);
   const settings = JSON.parse(saved) as BrainModel;
   process.title = "Formicand Agent Brain";
   const model = createFormicandModel({
@@ -110,17 +115,20 @@ export default async function brainExtension(pi: ExtensionAPI) {
   const memories = memoryDirectory(home);
   // This switch controls only the built-in pair. The owner's MCP tools load separately.
   if (search) registerWebSearchTools(pi, search);
-  registerMemoryTool(pi, memories);
+  if (!assignment) registerMemoryTool(pi, memories);
   // Its own session only: the way back to results cleared or archived and to windows left behind.
   registerHistoryTools(pi);
-  registerAttachmentTool(pi, home, settings.images);
+  registerAttachmentTool(pi, home, settings.images, conversationId);
   registerFileSearch(pi, work);
   const skills = await brainSkills(home);
   registerSkillTool(pi, skills);
   registerUiReference(pi);
-  registerSetupTools(pi, home, work);
-  registerNodeTools(pi, home);
-  registerComputer(pi, home, work);
+  registerWorkTools(pi, home, conversationId, assignment);
+  if (!assignment) {
+    registerSetupTools(pi, home, work, conversationId);
+    registerNodeTools(pi, home, conversationId);
+  }
+  registerComputer(pi, home, work, conversationId);
   const browser = registerIsolatedBrowser(pi, work, settings.images);
   pi.on("session_shutdown", () => browser.dispose());
   for (const problem of await registerBrainMcp(pi, home, mcpSecrets))
@@ -151,10 +159,12 @@ export default async function brainExtension(pi: ExtensionAPI) {
   });
   /** The memory index, or why it could not be read: memory adds to a turn and never stops one. */
   const memoryText = () =>
-    brainMemoryIndex(memories).catch(
-      (error: unknown) =>
-        `The memory index could not be read: ${error instanceof Error ? error.message : String(error)}`
-    );
+    assignment
+      ? Promise.resolve("")
+      : brainMemoryIndex(memories).catch(
+          (error: unknown) =>
+            `The memory index could not be read: ${error instanceof Error ? error.message : String(error)}`
+        );
   // Read once per process, so the prompt a provider caches stays the same;
   // memories saved later are in the conversation, and each handoff page lists them again.
   let promptMemory: Promise<string> | undefined;
@@ -168,6 +178,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
     const index = await (promptMemory ??= memoryText());
     const sections = [
       event.systemPrompt,
+      ...(assignment ? [WORKER_INSTRUCTIONS] : []),
       WEB_RESEARCH_GUIDANCE,
       webToolGuidance(pi.getActiveTools()),
       ...(instructions

@@ -1,3 +1,5 @@
+import { createWorkPanel } from "./queen-work.js";
+import { queenMark } from "../ui/queen-work.js";
 import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
@@ -33,6 +35,10 @@ export function createQueenSide({
   toggle,
   layout,
   request,
+  topics = () => [],
+  currentTopic = () => "main",
+  openTopic = () => {},
+  showToast = () => {},
   /** What this window knows of a paired computer, by device id; undefined for one no longer paired. */
   computerOf,
   /** Go to a job's session, on whichever computer it is. */
@@ -62,11 +68,32 @@ export function createQueenSide({
     /* The panel starts open. */
   }
 
-  const away = (job) => !computerOf(job.computer)?.online;
-  const mark = (job) => computerIcon(computerOf(job.computer) ?? {});
+  // Work actions travel through Queen. A direct desktop-to-desktop route is
+  // required only for opening the computer's session here.
+  const away = (job) => job.kind !== "queen" && !(job.online ?? computerOf(job.computer)?.online);
+  const mark = (job) => (job.kind === "queen" ? queenMark() : computerIcon(computerOf(job.computer) ?? {}));
   const available = () => offered.jobs || offered.outputs;
   const isOpen = () => visible && available() && (wide.matches ? !closed : drawer);
   const asking = () => [...jobs.values()].filter((job) => jobStage(job) === "asking").length;
+
+  const work = createWorkPanel({
+    pane,
+    body,
+    foot,
+    storage,
+    paint,
+    request,
+    mark,
+    away,
+    goMarkup,
+    topics,
+    showToast,
+    openTopic(id) {
+      if (floating()) setOpen(false);
+      openTopic(id);
+    }
+  });
+  let owner;
 
   /* ---------------------------------------------------------------- markup */
 
@@ -107,9 +134,9 @@ export function createQueenSide({
     ].join("");
   }
 
-  function outputsMarkup() {
-    if (!outputs.length) return nothing("file-text", ui("她做好的文件会出现在这里"));
-    return byDay(outputs, (file) => file.at)
+  function outputsMarkup(files = outputs) {
+    if (!files.length) return nothing("file-text", ui("她做好的文件会出现在这里"));
+    return byDay(files, (file) => file.at)
       .map(({ name, entries }) =>
         group(
           name,
@@ -180,6 +207,8 @@ export function createQueenSide({
     toggle.setAttribute("aria-expanded", String(open));
     toggle.classList.toggle("has-news", !open && asking() > 0);
     const label = open ? ui("收起右侧栏") : ui("展开右侧栏");
+    if (!open && asking() && work.enabled()) toggle.dataset.workCount = String(asking());
+    else delete toggle.dataset.workCount;
     toggle.title = label;
     toggle.setAttribute("aria-label", label);
     layout.toggleAttribute("data-queen-pane", open);
@@ -187,6 +216,7 @@ export function createQueenSide({
     follow();
     if (!open) return;
     if (!offered[tab]) tab = offered.jobs ? "jobs" : "outputs";
+    const hadFocus = pane.contains(document.activeElement);
     const job = detail && jobs.get(detail.id);
     if (!job) detail = null;
     pane.classList.toggle("is-detail", Boolean(job));
@@ -194,16 +224,40 @@ export function createQueenSide({
     reconcileMarkup(
       head,
       job
-        ? `<button type="button" class="queen-back" data-queen-back data-view-key="back" aria-label="${esc(ui("返回"))}" title="${esc(ui("返回"))}">${icon("chevron-left")}</button><h2 data-view-key="title" title="${esc(job.title)}">${esc(job.title)}</h2>${close}`
+        ? work.enabled()
+          ? `<button type="button" class="queen-back qw-back" data-queen-back data-view-key="back" aria-label="${esc(ui("返回"))}">${icon("chevron-left")}${esc(tab === "jobs" ? ui("动态") : ui("产出"))}</button>${job.compact ? "" : work.more(job)}${close}`
+          : `<button type="button" class="queen-back" data-queen-back data-view-key="back" aria-label="${esc(ui("返回"))}" title="${esc(ui("返回"))}">${icon("chevron-left")}</button><h2 data-view-key="title" title="${esc(job.title)}">${esc(job.title)}</h2>${close}`
         : `<div class="ui-segmented queen-tabs" role="tablist" data-view-key="tabs" aria-label="${esc(ui("Queen 右侧栏"))}">${offered.jobs ? tabButton("jobs", ui("动态"), asking()) : ""}${offered.outputs ? tabButton("outputs", ui("产出")) : ""}</div>${close}`
     );
     if (job) body.removeAttribute("aria-labelledby");
     else body.setAttribute("aria-labelledby", `queen-tab-${tab}`);
-    reconcileMarkup(body, job ? detailMarkup(job) : tab === "jobs" ? jobsMarkup() : outputsMarkup());
-    const go = job ? goMarkup(job) : "";
+    const loose = (origin, term) => {
+      if (origin && origin !== currentTopic()) return "";
+      const files = outputs.filter((f) => f.name.toLowerCase().includes(term));
+      return files.length ? outputsMarkup(files) : "";
+    };
+    reconcileMarkup(
+      body,
+      work.enabled()
+        ? job
+          ? job.compact
+            ? `<div class="qw-detail" role="status">${detail.error ? `${esc(detail.error)} <button class="app-button" data-queen-job="${esc(job.id)}">${esc(ui("重试"))}</button>` : esc(ui("正在读取…"))}</div>`
+            : work.detail(job)
+          : work.list(tab, loose)
+        : job
+          ? detailMarkup(job)
+          : tab === "jobs"
+            ? jobsMarkup()
+            : outputsMarkup()
+    );
+    const go = job && !job.compact ? (work.enabled() ? work.footer(job) : goMarkup(job)) : "";
     foot.hidden = !go;
     reconcileMarkup(foot, go);
     if (!job && tab === "outputs") hydrate(body);
+    // A resolved question can take the submit button out of the DOM while
+    // focus is on it. Keep the drawer keyboard-accessible through the update.
+    if (hadFocus && (document.activeElement === document.body || document.activeElement.matches(":disabled")))
+      focusFirst();
   }
 
   /* ---------------------------------------------------------------- opening */
@@ -245,7 +299,8 @@ export function createQueenSide({
   });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !floating()) return;
-    if (!pane.contains(event.target)) return;
+    if (event.target === document.body) focusFirst();
+    if (!pane.contains(document.activeElement)) return;
     event.preventDefault();
     setOpen(false);
   });
@@ -255,6 +310,30 @@ export function createQueenSide({
   });
 
   /* ---------------------------------------------------------------- a job */
+
+  async function readWork(mine, summary) {
+    mine.readAt = summary;
+    mine.error = "";
+    const current = () => mine === detail && jobs.get(mine.id) === summary;
+    try {
+      const full = await request("/works/" + encodeURIComponent(mine.id));
+      if (!current()) return;
+      if (full.id !== mine.id) throw new Error(ui("找不到这件工作"));
+      jobs = new Map(jobs).set(mine.id, full);
+      work.receive(jobs, [summary]);
+      if (mine.options && mine.originalRun === full.runId) work.select(mine.id, mine.options);
+      const focus =
+        mine.options?.compose && mine.originalRun === full.runId && head.contains(document.activeElement);
+      mine.options = undefined;
+      paint();
+      if (focus) foot.querySelector("[data-work-message]")?.focus({ preventScroll: true });
+    } catch (error) {
+      if (!current()) return;
+      mine.error = error.message;
+      if (summary.refreshing) showToast(mine.error);
+      paint();
+    }
+  }
 
   async function readReply() {
     const mine = detail;
@@ -282,7 +361,9 @@ export function createQueenSide({
   /** Read and count only while someone can see it. */
   function follow() {
     const open = isOpen();
-    const job = open && detail && jobs.get(detail.id);
+    const shown = open && detail && jobs.get(detail.id);
+    if ((shown?.compact || shown?.refreshing) && detail.readAt !== shown) void readWork(detail, shown);
+    const job = !work.enabled() && shown;
     replies.setActive(Boolean(job) && jobStage(job) !== "ended");
     if (job) {
       // Read anew once it stands otherwise than when it was read, or its computer is back.
@@ -292,18 +373,33 @@ export function createQueenSide({
     ticks.setActive(open && [...jobs.values()].some((entry) => jobStage(entry) === "running"));
   }
 
-  function show(id) {
+  function leaveDetail() {
+    const previous = detail && jobs.get(detail.id);
+    if (previous?.refreshing) {
+      jobs = new Map(jobs).set(previous.id, previous.refreshing);
+      work.receive(jobs, [previous]);
+    }
+    detail = null;
+  }
+
+  function show(id, options) {
     if (!jobs.has(id)) return;
     const back = detail === null ? body.scrollTop : detail.back;
-    detail = { id, reply: "", error: "", back };
+    leaveDetail();
+    detail = { id, reply: "", error: "", back, options, originalRun: jobs.get(id).runId };
+    work.select(id, options);
     if (isOpen()) paint();
     else setOpen(true);
     body.scrollTop = 0;
-    head.querySelector("[data-queen-back]")?.focus({ preventScroll: true });
+    (options?.compose && !jobs.get(id).compact
+      ? foot.querySelector("[data-work-message]")
+      : head.querySelector("[data-queen-back]")
+    )?.focus({ preventScroll: true });
   }
   function back() {
     const { id, back: top } = detail;
-    detail = null;
+    leaveDetail();
+    work.select();
     paint();
     body.scrollTop = top;
     body.querySelector(`[data-queen-job="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
@@ -339,17 +435,36 @@ export function createQueenSide({
     setVisible(next) {
       visible = next;
       drawer = false;
-      if (!next) detail = null;
+      if (!next) leaveDetail();
       paint();
     },
     /** What this Queen offers; an older one has no such panel. */
-    setOffered(next) {
+    setOffered(next, fingerprint) {
+      if (owner !== fingerprint) {
+        owner = fingerprint;
+        work.reset(owner);
+      }
       offered = next;
       paint();
     },
     /** Take one of her events; answers whether the jobs changed. */
     event(value) {
-      if (value.type === "jobs") jobs = new Map(value.jobs.map((job) => [job.id, job]));
+      if (value.type === "works") {
+        const before = jobs;
+        jobs = value.delta ? new Map(before) : new Map();
+        if (value.removed) jobs.delete(value.removed);
+        for (const entry of value.works) {
+          const previous = before.get(entry.id);
+          // Keep the complete record (including the question fields) in both the
+          // renderer and the action handlers until the new detail is available.
+          if (entry.compact && detail?.id === entry.id && previous && !previous.compact)
+            jobs.set(entry.id, { ...previous, online: entry.online, refreshing: entry });
+          else jobs.set(entry.id, entry);
+        }
+        const changed = value.delta ? value.works.map((w) => before.get(w.id)).filter(Boolean) : undefined;
+        work.receive(jobs, changed);
+      } else if (work.enabled() && ["jobs", "job", "job-gone"].includes(value.type)) return false;
+      else if (value.type === "jobs") jobs = new Map(value.jobs.map((job) => [job.id, job]));
       else if (value.type === "job") jobs.set(value.job.id, value.job);
       else if (value.type === "job-gone") jobs.delete(value.job);
       else if (value.type === "outputs") outputs = value.outputs;
@@ -358,6 +473,11 @@ export function createQueenSide({
       return value.type !== "outputs";
     },
     reset() {
+      work.reset(owner);
+      drawer = false;
+      head.replaceChildren();
+      body.replaceChildren();
+      foot.replaceChildren();
       jobs = new Map();
       outputs = [];
       detail = null;
@@ -366,6 +486,12 @@ export function createQueenSide({
     },
     show,
     asking,
+    hasWork: work.enabled,
+    askingHere: () =>
+      work.enabled()
+        ? [...jobs.values()].filter((job) => job.origin === currentTopic() && jobStage(job) === "asking")
+            .length
+        : asking(),
     running: () => [...jobs.values()].some((job) => jobStage(job) === "running"),
     /** The jobs with these ids that are still kept, and how to show them. */
     pick: (ids) => ids.map((id) => jobs.get(id)).filter(Boolean),

@@ -12,13 +12,16 @@ import { RequestInputError } from "../../src/kit/request-input-error.js";
 import { dropControlKey } from "../control.js";
 import { QUEEN } from "../product.js";
 import type { AgentStatus } from "../service.js";
-import type { CommandContext } from "./context.js";
+import { readWhenReady, type CommandContext } from "./context.js";
 import { UsageError } from "./usage.js";
 
-/** The running service, or undefined. Throws NotAnsweringError when what answers is not known to be it. */
-export async function runningService(ctx: CommandContext): Promise<AgentStatus | undefined> {
+/** The running service, or undefined. An unproven or persistently unavailable service holds its place. */
+export async function runningService(
+  ctx: CommandContext,
+  deadline?: number
+): Promise<AgentStatus | undefined> {
   try {
-    return await ctx.request<AgentStatus>("/status");
+    return await readWhenReady(() => ctx.request<AgentStatus>("/status"), deadline);
   } catch (error) {
     if (error instanceof AgentNotRunningError) return undefined;
     if (error instanceof UnprovenAgentError)
@@ -40,11 +43,12 @@ export async function serviceToReplace(
   try {
     return await runningService(ctx);
   } catch (error) {
-    if (!(error instanceof NotAnsweringError)) throw error;
+    // A timed-out read is no reason to replace a service that may still be restoring its records.
+    if (!(error instanceof NotAnsweringError) || !(error.cause instanceof UnprovenAgentError)) throw error;
   }
   ctx.print("正在结束原来的 Queen，最多要一分钟。");
   await stop();
-  if (await settled(() => runningService(ctx), false)) return undefined;
+  if (await settled((deadline) => runningService(ctx, deadline), false)) return undefined;
   throw new RequestInputError(
     "原来的 Queen 没能结束，这次没有安装。请先关掉手动运行的 queen serve（在它的终端里按 Ctrl+C），再运行一次安装命令"
   );
@@ -55,7 +59,7 @@ const managed = (ctx: CommandContext, manager: ServiceManager): ManagedService =
   label: QUEEN.label,
   command: QUEEN.command,
   manager,
-  running: () => runningService(ctx),
+  running: (deadline) => runningService(ctx, deadline),
   print: ctx.print
 });
 

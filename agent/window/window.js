@@ -175,13 +175,28 @@ function showTailscale({ host, address }) {
   }
 }
 
-let copyTimer;
-function resetCopy() {
-  clearTimeout(copyTimer);
-  $("copy").className = "copy";
-  $("copy").disabled = false;
-  show($("copy"), "copy", "复制配对码");
+function copyButton(button, label, value) {
+  let timer;
+  function reset() {
+    clearTimeout(timer);
+    button.classList.remove("done");
+    button.disabled = false;
+    show(button, "copy", label);
+  }
+  button.addEventListener("click", () => {
+    const text = value();
+    if (!text || !native) return;
+    native.postMessage({ action: "copy", text });
+    button.classList.add("done");
+    show(button, "check", "已复制");
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (!button.disabled) reset();
+    }, 1500);
+  });
+  return reset;
 }
+const resetCopy = copyButton($("copy"), "复制配对码", () => $("code").dataset.code);
 
 function renew() {
   renewing ??= request("/api/pairing", "POST")
@@ -705,13 +720,187 @@ function stopPolling() {
   polling = undefined;
 }
 
+// Only this machine's native window can reach the channel controls.
+const platform = $("channel-platform");
+const showRepositories = window.queenGitHubRepositories(
+  request,
+  () => void fetchChannels(),
+  (app) => native?.postMessage({ action: "githubInstall", app })
+);
+const openGitHub = () => native?.postMessage({ action: "githubLogin" });
+$("github-browser").addEventListener("click", openGitHub);
+const resetChannelCopy = copyButton($("channel-copy"), "复制", () => $("channel-code").textContent);
+function showChannelCode(code = "") {
+  $("channel-challenge").hidden = !code;
+  if ($("channel-code").textContent === code) return;
+  $("channel-code").textContent = code;
+  resetChannelCopy();
+}
+let channelList = [],
+  channelTimer,
+  channelSequence = 0,
+  channelBusy = false;
+const selectedChannel = () => channelList.find((item) => item.id === platform.value);
+function pauseChannels() {
+  channelSequence++;
+  clearTimeout(channelTimer);
+  $("channel-fields").replaceChildren();
+  delete $("channel-fields").dataset.platform;
+  $("channel-confirm").close();
+  showChannelCode();
+  showRepositories();
+  $("channel-qr").replaceChildren();
+}
+function drawChannel() {
+  const item = selectedChannel();
+  if (!item) return;
+  const fields = $("channel-fields");
+  $("channel-name").textContent = item.name;
+  $("channel-status").textContent = item.status;
+  $("channel-connect").hidden = Boolean(item.session && !item.pin);
+  $("channel-connect").textContent = item.pin ? "提交验证码" : "开始绑定";
+  $("channel-qr").hidden = !item.qr || item.pin;
+  $("channel-qr").innerHTML = item.qr?.svg ?? "";
+  $("channel-connect").disabled = channelBusy;
+  $("channel-revoke").hidden = !item.session;
+  $("channel-revoke").disabled = channelBusy;
+  $("channel-revoke").textContent = item.conversation ? "撤销绑定" : "取消绑定";
+  showChannelCode(item.code);
+  const github = item.id === "github";
+  $("channel-copy").setAttribute("aria-label", github ? "复制登录码" : "复制绑定口令");
+  $("github-browser").hidden = !(github && item.code);
+  showRepositories(github && item.connected ? item.session : undefined, item.push);
+  if (github) {
+    fields.replaceChildren();
+    fields.hidden = true;
+    delete fields.dataset.platform;
+    $("channel-counts").hidden = true;
+    $("channel-hint").textContent = item.hint;
+    $("channel-connect").hidden = Boolean(item.connected || item.code);
+    $("channel-connect").disabled = channelBusy || !item.configured;
+    $("channel-connect").textContent = item.account ? "重新登录 GitHub" : "登录 GitHub";
+    $("channel-revoke").textContent = item.code ? "取消登录" : "断开 GitHub";
+    return;
+  }
+  $("channel-counts").hidden = !item.conversation;
+  $("channel-counts").textContent = item.conversation
+    ? `待发 ${item.pending} · 待核对 ${item.unknown} · 失败 ${item.failed}`
+    : "";
+  $("channel-hint").textContent = item.code
+    ? "用本人账号私聊机器人，发送完整口令。10 分钟有效，输错 5 次作废，请勿转发。"
+    : item.conversation
+      ? `本人私聊已绑定。工作回报发回原对话，文件在桌面查看。`
+      : item.hint;
+  const key = item.pin ? "pin" : (item.session ?? item.id);
+  if (fields.dataset.platform === key) return;
+  fields.dataset.platform = key;
+  fields.replaceChildren();
+  fields.hidden = Boolean(item.session && !item.pin);
+  if (fields.hidden) return;
+  const inputs = item.pin ? [{ key: "pin", label: "微信验证码", secret: true }] : item.fields;
+  for (const { key, label, secret } of inputs) {
+    const row = document.createElement("label");
+    row.className = "field";
+    const title = document.createElement("span");
+    title.textContent = label;
+    title.className = "label";
+    const wrap = document.createElement("span");
+    wrap.className = "input";
+    const input = document.createElement("input");
+    input.type = secret ? "password" : "text";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.required = true;
+    input.name = key;
+    wrap.append(input);
+    row.append(title, wrap);
+    fields.append(row);
+  }
+}
+async function fetchChannels(path = "/api/channels", method = "GET", body) {
+  if (channelBusy) return;
+  const seq = ++channelSequence;
+  clearTimeout(channelTimer);
+  if (method !== "GET") {
+    channelBusy = true;
+    platform.disabled = $("channel-revoke").disabled = $("channel-connect").disabled = true;
+    for (const input of $("channel-fields").querySelectorAll("input")) input.value = "";
+  }
+  try {
+    const items = await request(path, method, body);
+    if (seq !== channelSequence) return;
+    channelList = items;
+    if (!platform.options.length)
+      platform.replaceChildren(...items.map((item) => new Option(item.name, item.id)));
+    $("channel-problem").hidden = true;
+    drawChannel();
+    if (path === "/api/channels/github/login" && selectedChannel()?.code) openGitHub();
+  } catch (error) {
+    if (seq === channelSequence) {
+      $("channel-problem").textContent =
+        method === "GET"
+          ? "无法读取通道状态"
+          : path.startsWith("/api/channels/github") && error instanceof RequestError
+            ? error.message
+            : "操作失败，请检查通道信息和绑定状态。";
+      $("channel-problem").hidden = false;
+    }
+  } finally {
+    if (method !== "GET") {
+      channelBusy = false;
+      platform.disabled = $("channel-revoke").disabled = false;
+      const item = selectedChannel();
+      $("channel-connect").disabled = item?.id === "github" && !item.configured;
+      if (seq !== channelSequence && !$("channels").hidden) void fetchChannels();
+    }
+    if (seq === channelSequence && !$("channels").hidden)
+      channelTimer = setTimeout(() => void fetchChannels(), 2500);
+  }
+}
+platform.addEventListener("change", drawChannel);
+$("channel-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const item = selectedChannel();
+  if (item?.id === "github") {
+    if (item.configured && !item.connected && !item.code)
+      void fetchChannels("/api/channels/github/login", "POST", { session: item.session });
+    return;
+  }
+  if (!item || (item.session && !item.pin)) return;
+  const data = Object.fromEntries(new FormData(event.target));
+  if (item.pin) data.session = item.session;
+  void fetchChannels("/api/channels/" + platform.value, "POST", data);
+});
+function revokeChannel() {
+  const item = selectedChannel();
+  $("channel-confirm").close();
+  if (item?.session && item.session === $("channel-confirm").dataset.session)
+    void fetchChannels(`/api/channels/${item.id}?session=${item.session}`, "DELETE");
+}
+$("channel-revoke").addEventListener("click", () => {
+  const item = selectedChannel();
+  if (!item?.session) return;
+  $("channel-confirm").dataset.session = item.session;
+  const github = item.id === "github";
+  if (!item.conversation || (github && item.code)) return revokeChannel();
+  $("channel-consequence").hidden = github;
+  $("github-consequence").hidden = !github;
+  $("channel-remove").textContent = github ? "断开 GitHub" : "撤销绑定";
+  $("channel-title").textContent = github ? "断开 GitHub？" : `撤销${item.name}绑定？`;
+  $("channel-confirm").showModal();
+});
+$("channel-cancel").addEventListener("click", () => $("channel-confirm").close());
+$("channel-remove").addEventListener("click", revokeChannel);
+
 // Window
 
 function selectTab(name) {
-  for (const tab of ["pairing", "model"]) {
+  for (const tab of ["pairing", "channels", "model"]) {
     $(`tab-${tab}`).setAttribute("aria-selected", String(tab === name));
     $(tab).hidden = tab !== name;
   }
+  if (name === "channels") void fetchChannels();
+  else pauseChannels();
 }
 
 async function refresh() {
@@ -723,6 +912,7 @@ async function refresh() {
     return;
   }
   showOnline(status);
+  if (!$("channels").hidden) void fetchChannels();
   startPolling();
   await Promise.all([renew(), permissions(), loadModel()]);
 }
@@ -730,11 +920,13 @@ async function refresh() {
 // The native program calls these when the window opens and closes.
 window.agentShown = refresh;
 window.agentHidden = () => {
+  pauseChannels();
   stopCountdown();
   stopPolling();
 };
 
 $("tab-pairing").addEventListener("click", () => selectTab("pairing"));
+$("tab-channels").addEventListener("click", () => selectTab("channels"));
 $("tab-model").addEventListener("click", () => selectTab("model"));
 // The App's native program starts its service on request; a service run by hand only gets looked at again.
 $("retry").addEventListener("click", async () => {
@@ -752,15 +944,6 @@ $("request-deny").addEventListener("click", () => answerRequest(false));
 $("request").addEventListener("cancel", (event) => {
   event.preventDefault();
   answerRequest(false);
-});
-$("copy").addEventListener("click", () => {
-  native?.postMessage({ action: "copy", text: $("code").dataset.code });
-  $("copy").className = "copy done";
-  show($("copy"), "check", "已复制");
-  clearTimeout(copyTimer);
-  copyTimer = setTimeout(() => {
-    if (!$("copy").disabled) resetCopy();
-  }, 1500);
 });
 for (const row of document.querySelectorAll("[data-permission]"))
   row.querySelector("button").addEventListener("click", () => {

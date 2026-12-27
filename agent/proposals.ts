@@ -11,6 +11,7 @@ import {
   type McpServerConfig
 } from "../src/kit/mcp/mcp-config.js";
 import { mcpSecretLabels, mcpSecretValues } from "../src/kit/mcp/mcp-secrets.js";
+import { MAIN_CONVERSATION } from "./conversation.js";
 import { replaceFile } from "../src/kit/replace-file.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
 import { discoverSkills } from "../src/kit/skills/skill-catalog.js";
@@ -37,7 +38,7 @@ export type ProposalBody =
   | { kind: "remove_mcp_server"; name: string; config?: McpServerConfig };
 
 /** Something the brain asked to change, waiting for the owner. */
-export type Proposal = ProposalBody & { id: string; createdAt: string };
+export type Proposal = ProposalBody & { id: string; createdAt: string; conversationId: string };
 
 export interface ProposalAnswer {
   proposal: Proposal;
@@ -99,9 +100,11 @@ async function folderFiles(root: string): Promise<string[]> {
  */
 export class Proposals extends EventEmitter<{
   proposal: [Proposal];
-  closed: [{ id: string; approved: boolean }];
+  closed: [{ id: string; approved: boolean; conversationId: string }];
 }> {
   private readonly pending = new Map<string, Proposal>();
+  /** Skills, MCP configuration and its credentials are shared by all conversations. */
+  private applying = Promise.resolve();
   private next = 1;
   private readonly staging: string;
 
@@ -110,6 +113,7 @@ export class Proposals extends EventEmitter<{
     private readonly store: SecretStore
   ) {
     super();
+    this.setMaxListeners(0);
     this.staging = join(home, "staging");
   }
 
@@ -125,9 +129,17 @@ export class Proposals extends EventEmitter<{
       if (/\.\d+\.tmp$/.test(name)) await rm(join(skills, name), { recursive: true, force: true });
   }
 
-  list(): Proposal[] {
+  list(conversationId = MAIN_CONVERSATION): Proposal[] {
     this.prune();
-    return [...this.pending.values()];
+    return [...this.pending.values()].filter((proposal) => proposal.conversationId === conversationId);
+  }
+
+  countsByConversation() {
+    this.prune();
+    const counts = new Map<string, number>();
+    for (const { conversationId } of this.pending.values())
+      counts.set(conversationId, (counts.get(conversationId) ?? 0) + 1);
+    return counts;
   }
 
   private prune() {
@@ -142,24 +154,28 @@ export class Proposals extends EventEmitter<{
       void rm(proposal.staged, { recursive: true, force: true }).catch((error: unknown) => {
         console.error(`[proposals] 清理暂存失败：${error instanceof Error ? error.message : String(error)}`);
       });
-    this.emit("closed", { id: proposal.id, approved });
+    this.emit("closed", { id: proposal.id, approved, conversationId: proposal.conversationId });
   }
 
-  async propose(body: Record<string, unknown>): Promise<Proposal> {
+  async propose(body: Record<string, unknown>, conversationId = MAIN_CONVERSATION): Promise<Proposal> {
     this.prune();
     if (this.pending.size >= PENDING_LIMIT)
       throw new RequestInputError(`已有 ${String(PENDING_LIMIT)} 个申请在等主人答复，等他答复后再提`);
     const id = String(this.next++);
-    const made = await this.body(id, body);
-    const proposal: Proposal = { ...made, id, createdAt: new Date().toISOString() };
+    const made = await this.body(id, body, conversationId);
+    const proposal: Proposal = { ...made, id, conversationId, createdAt: new Date().toISOString() };
     this.pending.set(id, proposal);
     this.emit("proposal", proposal);
     return proposal;
   }
 
-  private async body(id: string, body: Record<string, unknown>): Promise<ProposalBody> {
+  private async body(
+    id: string,
+    body: Record<string, unknown>,
+    conversationId: string
+  ): Promise<ProposalBody> {
     const kind = body.kind;
-    if (kind === "install_skill") return this.stageSkills(id, field(body, "folder"));
+    if (kind === "install_skill") return this.stageSkills(id, field(body, "folder"), conversationId);
     if (kind === "remove_skill") {
       const name = field(body, "name");
       const skill = (await folderSkills(skillsDirectory(this.home))).find((found) => found.name === name);
@@ -194,10 +210,10 @@ export class Proposals extends EventEmitter<{
     );
   }
 
-  private async stageSkills(id: string, folder: string): Promise<ProposalBody> {
+  private async stageSkills(id: string, folder: string, conversationId: string): Promise<ProposalBody> {
     if (!isAbsolute(folder)) throw new RequestInputError("folder 须为绝对路径");
     const outsideHome = (path: string, home: string) =>
-      !containsFilePath(home, path) || containsFilePath(brainPaths(home).work, path);
+      !containsFilePath(home, path) || containsFilePath(brainPaths(home, conversationId).work, path);
     const refused = () => new RequestInputError("只能从大脑的工作目录或主人自己的文件夹安装技能");
     if (!outsideHome(folder, this.home)) throw refused();
     // Where the folder really is, links in its path followed, decides as well.
@@ -245,10 +261,16 @@ export class Proposals extends EventEmitter<{
    * part of what the brain is told. A missing or malformed secret leaves the
    * proposal waiting.
    */
-  async answer(id: string, approved: boolean, secrets: unknown): Promise<ProposalAnswer> {
+  async answer(
+    id: string,
+    approved: boolean,
+    secrets: unknown,
+    conversationId = MAIN_CONVERSATION
+  ): Promise<ProposalAnswer> {
     this.prune();
     const proposal = this.pending.get(id);
-    if (!proposal) throw new RequestInputError(`没有等待答复的申请 #${id}（可能已答复或已过期）`);
+    if (proposal?.conversationId !== conversationId)
+      throw new RequestInputError(`没有等待答复的申请 #${id}（可能已答复或已过期）`);
     if (!approved) {
       if (secrets !== undefined) throw new RequestInputError("拒绝时不用填密钥");
       this.close(proposal, false);
@@ -263,7 +285,13 @@ export class Proposals extends EventEmitter<{
     this.pending.delete(id);
     let message: string;
     try {
-      message = await this.apply(proposal, secrets);
+      const applied = this.applying.then(() => this.apply(proposal, secrets));
+      // Each caller receives its own failure. Later answers can still be applied.
+      this.applying = applied.then(
+        () => undefined,
+        () => undefined
+      );
+      message = await applied;
     } catch (error) {
       this.pending.set(id, proposal);
       throw error;
@@ -346,8 +374,11 @@ async function folderSkills(root: string) {
 
 /** The proposal in a few words, for the brain. */
 function describe(proposal: Proposal): string {
-  if (proposal.kind === "install_skill")
-    return `install the skill${proposal.skills.length > 1 ? "s" : ""} ${proposal.skills.map((skill) => skill.name).join(", ")}`;
+  if (proposal.kind === "install_skill") {
+    const names = proposal.skills.slice(0, LISTED_FILES).map((skill) => skill.name);
+    const other = proposal.skills.length - names.length;
+    return `install the skill${proposal.skills.length > 1 ? "s" : ""} ${names.join(", ")}${other ? " and " + String(other) + " more" : ""}`;
+  }
   if (proposal.kind === "remove_skill") return `remove the skill ${proposal.name}`;
   if (proposal.kind === "add_mcp_server") return `add the MCP server ${proposal.name}`;
   return `remove the MCP server ${proposal.name}`;

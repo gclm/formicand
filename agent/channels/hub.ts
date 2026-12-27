@@ -1,0 +1,517 @@
+import { createHash, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { z } from "zod";
+import { RequestInputError } from "../../src/kit/request-input-error.js";
+import type { Brain, BrainEvent } from "../brain/brain.js";
+import type { KeptEvent } from "../brain/transcript.js";
+import { MAX_MESSAGE_CHARS } from "../brain/incoming.js";
+import type { Conversations } from "../conversations.js";
+import type { Nodes } from "../nodes.js";
+import { replyOf } from "../outputs.js";
+import type { SecretStore } from "../secrets.js";
+import { svgQr, terminalQr } from "../qr.js";
+import { slack } from "./slack.js";
+import { discord } from "./discord.js";
+import { telegram } from "./telegram.js";
+import { qqbot } from "./qqbot.js";
+import { weixin } from "./weixin.js";
+import { feishu } from "./feishu.js";
+import { Groups } from "./groups.js";
+import { channelCode, lifetime, maxWrongCodes } from "./codes.js";
+import type { Binding, ChannelRecords, Outcome } from "./records.js";
+import {
+  channelProblem,
+  Rejected,
+  RetryLater,
+  LoginExpired,
+  unsent,
+  network,
+  quoteReply,
+  type GroupAdapter,
+  type Network,
+  type PrivateText,
+  type Provider,
+  type Send
+} from "./transport.js";
+
+const providers: Provider[] = [feishu, weixin, qqbot, telegram, discord, slack];
+const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+function reconnectDelay(previous: number, connectedMs: number) {
+  return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
+}
+const keyName = (id: string) => "channel-" + id;
+const saved = z.record(z.string(), z.string());
+type Source = Extract<KeptEvent, { type: "work-notice" | "external-notice" | "settled" }>;
+type Link = {
+  provider: Provider;
+  id: string;
+  stop: AbortController;
+  qr?: { svg: string; terminal: string };
+  pin?: (digits: string) => void;
+  code?: string;
+  wrongCodes?: Set<string>;
+  expires?: number;
+  timer?: NodeJS.Timeout;
+  binding?: Binding;
+  brain?: Brain;
+  detach?: () => void;
+  account?: string;
+  send?: Send;
+  groupAdapter?: GroupAdapter;
+  groups?: Groups;
+  problem?: string;
+  running?: Promise<void>;
+  sending?: Promise<void>;
+  again?: boolean;
+  bindingNow?: Promise<void>;
+};
+
+/** One authenticated owner DM per provider. Group mentions have their own
+ * queues and never enter the owner's brain or authorize a local confirmation. */
+export class Channels {
+  private readonly links = new Map<string, Link>();
+  private readonly exhausted = new Set<string>();
+  constructor(
+    private readonly records: ChannelRecords,
+    private readonly store: SecretStore,
+    private readonly conversations: Conversations,
+    private readonly groupService: { home: string; nodes: Nodes },
+    private readonly transport: Network = network
+  ) {}
+
+  async open() {
+    for (const b of this.records.bindings()) {
+      const provider = providers.find((p) => p.id === b.provider);
+      if (!provider) continue;
+      const link: Link = { provider, id: b.conversation, binding: b, stop: new AbortController() };
+      this.links.set(provider.id, link);
+      try {
+        this.watch(link, (await this.conversations.get(b.conversation)).brain);
+        const raw = await this.store.get(keyName(link.id));
+        if (!raw) throw new Error("通道凭据缺失");
+        link.running = this.run(link, saved.parse(JSON.parse(raw)));
+      } catch (error) {
+        link.problem = channelProblem(error, "无法恢复通道，请检查本机凭据和对话");
+      }
+    }
+  }
+
+  list() {
+    return providers.map(({ id, name, hint, fields }) => {
+      const link = this.links.get(id);
+      const conversation = link?.binding?.conversation;
+      return {
+        id,
+        name,
+        hint,
+        fields,
+        session: link?.id,
+        conversation,
+        status: !link
+          ? this.exhausted.has(id)
+            ? "口令错误次数过多，请重新绑定"
+            : "未绑定"
+          : (link.problem ?? (!link.send ? "连接中" : conversation ? "已连接" : "等待私聊验证")),
+        qr: link?.qr,
+        pin: Boolean(link?.pin),
+        code: (id === "weixin" && !link?.send) || link?.qr || link?.pin ? undefined : link?.code,
+        expires: link?.expires,
+        ...(conversation ? this.records.counts(conversation) : {})
+      };
+    });
+  }
+
+  connect(id: string, body: Record<string, unknown>) {
+    const provider = providers.find((p) => p.id === id);
+    if (!provider) throw new RequestInputError("没有这个通道");
+    const current = this.links.get(id);
+    if (
+      current?.pin &&
+      current.id === body.session &&
+      typeof body.pin === "string" &&
+      /^\d{1,12}$/.test(body.pin)
+    ) {
+      current.pin(body.pin);
+      current.pin = undefined;
+      return this.list();
+    }
+    if (current) throw new RequestInputError("请先撤销原绑定");
+    const keys: Record<string, string> = {};
+    for (const { key } of provider.fields) {
+      const value = body[key];
+      if (
+        typeof value !== "string" ||
+        !value.trim() ||
+        value.length > 4096 ||
+        /[\s\x00-\x1f]/u.test(value.trim())
+      )
+        throw new RequestInputError("通道信息不完整或格式错误");
+      keys[key] = value.trim();
+    }
+    const link: Link = {
+      provider,
+      id: randomUUID(),
+      stop: new AbortController(),
+      code: "绑定 " + channelCode(),
+      expires: Date.now() + lifetime
+    };
+    this.exhausted.delete(id);
+    this.links.set(id, link);
+    link.timer = setTimeout(() => this.expire(link), lifetime);
+    link.timer.unref();
+    link.running = this.run(link, keys);
+    return this.list();
+  }
+
+  private expire(link: Link) {
+    const id = link.provider.id;
+    if (link.binding || this.links.get(id) !== link) return;
+    void this.revoke(id, link.id).catch((error: unknown) =>
+      console.error(channelProblem(error, "[channels] 无法清理过期绑定"))
+    );
+  }
+
+  private async run(link: Link, keys: Record<string, string>) {
+    const { provider, stop } = link;
+    let backoff = 0;
+    const stopped = () => stop.signal.aborted;
+    while (!stopped()) {
+      let connectedAt: number | undefined;
+      const session = new AbortController();
+      const signal = AbortSignal.any([session.signal, stop.signal]);
+      try {
+        await provider.run({
+          keys,
+          signal,
+          network: this.transport,
+          qr: (content) => {
+            signal.throwIfAborted();
+            link.qr = content ? { svg: svgQr(content), terminal: terminalQr(content) } : undefined;
+            link.problem = content ? "请用本人微信扫码" : undefined;
+          },
+          pin: () => {
+            signal.throwIfAborted();
+            link.problem = "请输入手机上的验证码";
+            return new Promise<string>((resolve, reject) => {
+              const cancel = () => reject(new Error("已取消验证"));
+              signal.addEventListener("abort", cancel, { once: true });
+              link.pin = (digits) => {
+                signal.removeEventListener("abort", cancel);
+                resolve(digits);
+              };
+            });
+          },
+          save: async (fields) => {
+            signal.throwIfAborted();
+            const next = { ...keys, ...fields };
+            if (link.binding) await this.store.set(keyName(link.binding.conversation), JSON.stringify(next));
+            Object.assign(keys, fields);
+          },
+          ready: (account, send, groups) => {
+            signal.throwIfAborted();
+            const identity = fingerprint(provider.id, account);
+            if (!account || (link.binding && link.binding.account !== identity))
+              throw new Error("通道账号已变更");
+            connectedAt ??= Date.now();
+            link.account = identity;
+            link.send = send;
+            link.groupAdapter = groups;
+            link.problem = undefined;
+            this.openGroups(link);
+            this.flush(link);
+          },
+          acceptsGroup: (chat, peer) => {
+            const binding = link.binding;
+            return Boolean(
+              binding &&
+              link.groupAdapter &&
+              binding.account === link.account &&
+              (binding.peer === peer || this.records.groups.room(binding.conversation, chat))
+            );
+          },
+          activeGroups: () =>
+            link.binding && link.account === link.binding.account && link.groupAdapter
+              ? this.records.groups.chats(link.binding.conversation)
+              : [],
+          group: (event) => {
+            signal.throwIfAborted();
+            if (!link.account || !link.binding || link.account !== link.binding.account || !link.groupAdapter)
+              return;
+            const receipt = fingerprint(link.account, "group", event.chat, event.id ?? randomUUID());
+            link.groups?.receive(event, receipt);
+          },
+          accept: async (message) => {
+            signal.throwIfAborted();
+            if (!link.account || !link.send) throw new Error("通道尚未连接");
+            await this.receive(link, message, keys, link.account);
+          }
+        });
+      } catch (error) {
+        if (error instanceof LoginExpired) {
+          link.problem = error.message;
+          return;
+        }
+        if (!stopped()) link.problem = channelProblem(error, "连接失败，正在重连，请检查凭据和权限");
+      } finally {
+        session.abort();
+        link.qr = link.pin = undefined;
+        link.send = undefined;
+        link.groups?.disconnect();
+        link.groupAdapter = undefined;
+      }
+      if (stopped()) break;
+      backoff = reconnectDelay(backoff, connectedAt === undefined ? 0 : Date.now() - connectedAt);
+      try {
+        await delay(backoff, undefined, { signal: stop.signal });
+      } catch (error) {
+        if (!stopped()) throw error;
+      }
+    }
+  }
+
+  replyTo(provider?: string) {
+    return providers.find((p) => p.id === provider)?.replyTo ?? quoteReply;
+  }
+
+  private openGroups(link: Link) {
+    if (!link.binding || !link.groupAdapter) return;
+    link.groups ??= new Groups(link.binding, {
+      ...this.groupService,
+      platform: link.provider.name,
+      limit: link.provider.limit,
+      replyTo: this.replyTo(link.provider.id),
+      store: this.store,
+      channels: this.records,
+      conversations: this.conversations,
+      flush: () => this.flush(link)
+    });
+    link.groups.connect(link.groupAdapter);
+  }
+
+  private async receive(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
+    if (!m.id || !m.peer || !m.chat || (!m.media && !m.text.trim()) || m.text.length > MAX_MESSAGE_CHARS)
+      return;
+    const text = m.text.trim();
+    if (!link.binding) {
+      if (m.media || m.reply || !link.code || Date.now() >= (link.expires ?? 0)) return;
+      const attempt = /^绑定\s+(\S+)$/.exec(text);
+      if (!attempt) return;
+      const submission = fingerprint(account, m.peer, m.chat, m.id);
+      if (link.wrongCodes?.has(submission)) return;
+      if (!/^[a-z0-9]{8}$/i.test(attempt[1]) || "绑定 " + attempt[1].toUpperCase() !== link.code) {
+        // One budget per challenge, across senders and reconnects. Retries of
+        // the same platform message count once and we never retain guesses.
+        link.wrongCodes ??= new Set();
+        link.wrongCodes.add(submission);
+        if (link.wrongCodes.size >= maxWrongCodes) {
+          link.code = undefined;
+          this.exhausted.add(link.provider.id);
+          // Refuse any further guesses immediately, then let the adapter ACK this event.
+          setImmediate(() => this.expire(link));
+        }
+        return;
+      }
+      link.bindingNow ??= this.bind(link, m, keys, account).finally(() => {
+        link.bindingNow = undefined;
+      });
+      await link.bindingNow;
+      return;
+    }
+    const { binding, brain } = link;
+    if (
+      !brain ||
+      binding.account !== account ||
+      binding.peer !== m.peer ||
+      binding.chat !== m.chat ||
+      /^绑定\s+(?:[a-z0-9]{8}|[a-f0-9]{20})$/i.test(text)
+    )
+      return;
+    const receipt = fingerprint(account, m.peer, m.chat, m.id);
+    if (m.media) {
+      this.records.receive(receipt, randomUUID(), () => {
+        this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+        this.records.enqueue(binding.conversation, "media/" + receipt, "目前只能处理文字");
+      });
+      this.flush(link);
+      return;
+    }
+    if (m.requestGroupCode && !m.reply && link.groups) {
+      this.records.receive(receipt, randomUUID(), () => {
+        const notice = "group-code/" + receipt;
+        this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+        this.records.groups.codes.request(binding.conversation, notice);
+        this.records.enqueue(binding.conversation, notice, "");
+      });
+      this.flush(link);
+      return;
+    }
+    const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
+    if (link.groups?.approval(receipt, text, quoted?.notice, Boolean(m.reply))) {
+      this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+      return;
+    }
+    brain.receiveChannel(m.text, receipt, quoted?.work, quoted?.notice);
+    this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+  }
+
+  private async bind(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
+    const { id } = await this.conversations.create({ title: link.provider.name + "私聊" });
+    const { brain } = await this.conversations.get(id);
+    const binding = { provider: link.provider.id, conversation: id, peer: m.peer, chat: m.chat, account };
+    link.stop.signal.throwIfAborted();
+    await this.store.set(keyName(id), JSON.stringify(keys));
+    try {
+      link.stop.signal.throwIfAborted();
+      this.records.bind(binding);
+    } catch (error) {
+      await this.store.delete(keyName(id));
+      throw error;
+    }
+    clearTimeout(link.timer);
+    link.binding = binding;
+    link.code = link.expires = undefined;
+    link.wrongCodes = undefined;
+    this.watch(link, brain);
+    this.openGroups(link);
+    this.records.offerReply(id, m.id, m.replyUntil);
+    this.records.enqueue(id, "bound", "已绑定 Queen。你可以在这里直接交办工作。");
+    this.flush(link);
+  }
+
+  private watch(link: Link, brain: Brain) {
+    link.brain = brain;
+    const record = (event: BrainEvent) => {
+      if (event.type !== "settled" && event.type !== "work-notice" && event.type !== "external-notice")
+        return;
+      try {
+        this.collect(link, brain.history(), event);
+        this.flush(link);
+      } catch (error) {
+        link.problem = channelProblem(error, "回报未能入队，请检查本机存储");
+      }
+    };
+    brain.on("event", record);
+    link.detach = () => brain.off("event", record);
+    const history = brain.history();
+    for (const e of history)
+      if (e.type === "work-notice" || e.type === "external-notice" || e.type === "settled")
+        this.collect(link, history, e);
+  }
+
+  private collect(link: Link, history: KeptEvent[], event: Source) {
+    const b = link.binding;
+    if (!b || link.stop.signal.aborted) return;
+    let body: string;
+    let work: string | undefined;
+    let notice = event.id;
+    if (event.type === "external-notice") body = event.text;
+    else if (event.type === "work-notice") {
+      work = event.workId;
+      body = event.text + (event.files?.length ? "\n文件请在桌面「产出」查看。" : "");
+    } else {
+      if (event.stopped) return;
+      const request = history.find((e) => e.id === event.id && e.type === "message");
+      if (request?.type !== "message") return;
+      const from = request.source;
+      if (from.from === "external" || (from.from === "owner" && from.via !== "channel")) return;
+      if (from.from === "node") work = from.workId;
+      const entries = history.filter((e) => e.id === event.id && e.seq < event.seq);
+      let start = 0;
+      for (const [i, e] of entries.entries()) if (e.type === "retry") start = i;
+      const turn = entries.slice(start);
+      body = turn.some((e) => e.type === "error")
+        ? "本轮处理失败，请在桌面检查。"
+        : replyOf(turn, event.id).trim();
+      if (turn[0]?.type === "retry") notice += "/" + String(turn[0].seq);
+    }
+    if (!body) return;
+    const chars = Array.from(body);
+    if (chars.length > link.provider.limit)
+      body = chars.slice(0, link.provider.limit - 32).join("") + "…\n全文请在桌面查看。";
+    this.records.enqueue(b.conversation, notice, body, work);
+  }
+
+  /** Program notices may be enqueued directly in the same transaction as their source. */
+  flushNotices() {
+    for (const link of this.links.values()) this.flush(link);
+  }
+
+  private flush(link: Link) {
+    if (!link.binding || !link.send || link.stop.signal.aborted) return;
+    if (link.sending) {
+      link.again = true;
+      return;
+    }
+    const address = link.binding;
+    link.sending = (async () => {
+      while (link.send && !link.stop.signal.aborted) {
+        const row = this.records.claim(address.conversation);
+        if (!row) break;
+        if (row.wait !== undefined) {
+          try {
+            await delay(row.wait, undefined, { signal: link.stop.signal });
+          } catch (error) {
+            if (!(error instanceof Error && error.name === "AbortError")) throw error;
+          }
+          continue;
+        }
+        let outcome: Outcome;
+        try {
+          if (row.group) {
+            if (!link.groups) throw new Rejected("此通道不支持群回复");
+            outcome = await link.groups.reply(row.group, String(row.body), link.stop.signal);
+          } else
+            outcome = await link.send(address, String(row.body), link.stop.signal, (limit) =>
+              this.records.reserveReply(address.conversation, row.sequence, limit)
+            );
+        } catch (error) {
+          outcome =
+            error instanceof RetryLater
+              ? unsent(error)
+              : { state: error instanceof Rejected ? "failed" : "unknown" };
+        }
+        this.records.finish(row.sequence, row.attempt, outcome);
+      }
+    })()
+      .catch((error: unknown) => {
+        link.problem = channelProblem(error, "回报待核对，请检查本机存储");
+      })
+      .finally(() => {
+        link.sending = undefined;
+        if (link.again) {
+          link.again = false;
+          this.flush(link);
+        }
+      });
+  }
+
+  async revoke(id: string, session: unknown) {
+    const link = this.links.get(id);
+    if (!link || session !== link.id) throw new RequestInputError("绑定状态已变化，请刷新");
+    if (link.binding) this.records.revoke(link.binding.conversation);
+    this.links.delete(id);
+    await this.stop(link);
+    if (link.binding) {
+      try {
+        await this.store.delete(keyName(link.binding.conversation));
+      } catch {
+        throw new RequestInputError("绑定已撤销，本机凭据清理失败");
+      }
+    }
+    return this.list();
+  }
+
+  private async stop(link: Link) {
+    link.stop.abort();
+    clearTimeout(link.timer);
+    link.detach?.();
+    await Promise.allSettled([link.running, link.sending, link.bindingNow, link.groups?.close()]);
+  }
+
+  async close() {
+    await Promise.all(Array.from(this.links.values(), (link) => this.stop(link)));
+    this.links.clear();
+    this.exhausted.clear();
+    await this.transport.close?.();
+  }
+}

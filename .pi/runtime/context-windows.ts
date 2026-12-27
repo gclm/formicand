@@ -67,7 +67,7 @@ export function registerContextWindows(
       return (
         prefix +
         "Save essential decisions, constraints and next steps in session_notes before a possible window change. Leave cleanup to the runtime and continue your task." +
-        (pi.getActiveTools().includes("memory")
+        (process.env.FORMICAND_EXTERNAL_JOB !== "1" && pi.getActiveTools().includes("memory")
           ? " Save to memory what a later session would still need."
           : "")
       );

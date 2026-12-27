@@ -560,3 +560,569 @@ button.queen-side-row:hover {
   width: 14px;
   height: 14px;
 }
+
+/* Work across conversations. The reply and supplement editors live inside the drawer. */
+#queen-pane-toggle[data-work-count]::after {
+  content: attr(data-work-count);
+  top: -2px;
+  right: -3px;
+  width: auto;
+  min-width: 15px;
+  height: 15px;
+  padding-inline: 3px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  border-radius: 9px;
+  color: var(--color-warn);
+  background: var(--color-warn-soft);
+}
+.qw-avatar,
+.qw-avatar .agent-avatar {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: middle;
+}
+.qw-back.queen-back {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  width: auto;
+  color: var(--color-text-2);
+  font-size: var(--type-nav);
+}
+.qw-back.queen-back:hover {
+  background: none;
+  color: var(--color-text);
+}
+:is(
+  .qw-detail,
+  .qw-editor,
+  .qw-row,
+  .qw-filters,
+  .qw-version,
+  .qw-list,
+  .qw-project,
+  .qw-file,
+  .qw-more,
+  .qw-open,
+  .qw-next
+) {
+  font-size: var(--type-nav);
+  line-height: 1.55;
+}
+:is(.qw-list, .qw-detail, .qw-group, .qw-editor, .qw-file, .qw-next, .qw-open, .qw-file-bar) :is(small, time),
+.qw-tag {
+  font-size: var(--type-caption);
+  line-height: 1.55;
+  color: var(--color-text-3);
+  font-weight: 400;
+}
+:is(.qw-source, .qw-more, .qw-list, .qw-editor, .qw-filters, .qw-next) button:not(.app-button),
+.qw-project,
+.qw-file,
+.qw-open {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+  cursor: pointer;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+:is(
+    .qw-source,
+    .qw-more,
+    .qw-list,
+    .qw-editor,
+    .qw-filters,
+    .qw-next,
+    .qw-file,
+    .qw-open,
+    .qw-file-bar,
+    .qw-version,
+    .qw-project,
+    .qw-box
+  )
+  .ui-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.qw-filters,
+.qw-spread,
+.qw-list h3,
+.qw-section h3,
+.qw-file-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.qw-filters {
+  height: 35px;
+  margin: 0 0 14px;
+}
+.qw-filters label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 80%;
+  height: 100%;
+}
+.qw-filters label:focus-within {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  border-radius: 5px;
+}
+.qw-filters label span,
+.qw-row strong,
+.qw-row small,
+.qw-source small,
+.qw-next button,
+.qw-project strong,
+.qw-open span,
+.qw-file span :is(strong, small),
+.qw-file-bar > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.qw-filters select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.qw-filters input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  color: inherit;
+  background: transparent;
+  outline: none;
+}
+.qw-filters input:focus {
+  border-color: var(--color-accent);
+}
+.qw-filters button:not(.app-button),
+.qw-more > button:not(.app-button) {
+  color: var(--color-text-3);
+  padding: 5px;
+  border-radius: 7px;
+}
+.qw-list {
+  margin-bottom: 24px;
+}
+.qw-list h3,
+.qw-section h3 {
+  margin: 0 0 10px;
+  font-size: var(--type-caption);
+  line-height: 1.6;
+  font-weight: 500;
+  color: var(--color-text-3);
+  overflow-wrap: anywhere;
+}
+.qw-list h3 button {
+  font-size: inherit;
+}
+.qw-list .qw-row:not(.app-button),
+.qw-group .qw-project {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  padding: 11px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+}
+.qw-list .qw-row:not(.is-waiting),
+.qw-group .qw-project {
+  width: calc(100% + 18px);
+  max-width: none;
+  margin-inline: -9px;
+}
+.qw-list .qw-row.is-waiting,
+.qw-box {
+  padding: 13px;
+  gap: 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-line);
+  background: var(--color-surface);
+  border-radius: var(--radius-card);
+}
+.qw-row strong,
+.qw-project strong,
+.qw-status strong,
+.qw-version strong {
+  font-weight: 550;
+  min-width: 0;
+}
+.qw-row strong :is(.queen-job-mark, .qw-avatar, .ui-icon),
+.qw-project strong :is(.qw-avatar, .ui-icon) {
+  margin-inline-end: 7px;
+  vertical-align: middle;
+}
+.qw-row strong .queen-job-mark {
+  display: inline-grid;
+}
+.qw-row time,
+.qw-version time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.qw-text,
+.qw-version summary small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  color: var(--color-text-2);
+}
+.qw-row:not(.is-waiting) :is(.qw-text, .qw-spread small) {
+  margin-inline-start: 25px;
+  font-size: var(--type-caption);
+  -webkit-line-clamp: 1;
+}
+.qw-row .qw-tag {
+  border: 1px solid var(--color-line);
+  padding: 4px 13px;
+  border-radius: 8px;
+  color: var(--color-text);
+  background: var(--color-surface-2);
+}
+.qw-list .qw-row:not(.app-button):hover,
+.qw-file:hover,
+.qw-project:hover,
+.qw-more button:not(.app-button):hover,
+.qw-version:hover,
+.qw-option:hover,
+.qw-filters button:not(.app-button):hover {
+  background: var(--color-surface-3);
+}
+.qw-more {
+  position: relative;
+}
+.qw-popup {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  right: 0;
+  display: grid;
+  gap: 3px;
+  padding: 6px;
+  min-width: 217px;
+  max-width: 255px;
+  background: var(--side-fill-solid);
+  border-radius: 12px;
+  border: 1px solid var(--color-line);
+  box-shadow: var(--ui-popup-shadow);
+}
+.qw-popup button:is(.app-button, [data-work-action]) {
+  display: flex;
+  justify-content: flex-start;
+  gap: 9px;
+  border: 0;
+  padding: 9px;
+  height: auto;
+  background: transparent;
+  font-size: var(--type-nav);
+  border-radius: 8px;
+}
+.qw-popup button small {
+  display: block;
+  color: var(--color-text-3);
+  margin-top: 4px;
+  font-size: var(--type-caption);
+}
+.qw-popup button[data-work-action="stop"] {
+  border-top: 1px solid var(--color-line);
+}
+.qw-popup .qw-danger:not(.app-button),
+.qw-list .qw-danger,
+.qw-danger strong,
+.qw-danger > .ui-icon {
+  color: var(--color-danger);
+}
+.qw-status {
+  margin-bottom: 8px;
+  align-items: flex-start;
+}
+.qw-status strong {
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.qw-status .queen-job-state {
+  max-width: 45%;
+  margin-top: 2px;
+  white-space: normal;
+  text-align: right;
+}
+.qw-source {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 16px;
+}
+.qw-source small {
+  flex: 1;
+}
+.qw-source button:not(.app-button),
+.qw-open,
+.qw-next button:not(.app-button) {
+  font-size: var(--type-caption);
+  color: var(--color-text-2);
+}
+.qw-source button:not(.app-button) {
+  max-width: 52%;
+  overflow-wrap: anywhere;
+}
+.qw-source button:hover,
+.qw-open:hover,
+.qw-next button:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+}
+.qw-box {
+  margin-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+.qw-box fieldset {
+  border: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  min-width: 0;
+}
+.qw-box legend {
+  font-weight: 600;
+  padding: 0;
+  margin-bottom: 8px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.qw-box p,
+.qw-summary {
+  margin: 4px 0 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-text-2);
+}
+.qw-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  margin: 3px 0;
+  cursor: pointer;
+  border-radius: 8px;
+  color: var(--color-text-2);
+}
+.qw-option:has(:checked) {
+  background: var(--color-surface-3);
+  color: var(--color-text);
+}
+.qw-option input {
+  margin: 3px 0 0;
+  accent-color: #f67834;
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.qw-box textarea,
+.qw-editor textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 48px;
+  max-height: 160px;
+  font: inherit;
+  color: var(--color-text);
+  background: transparent;
+  border: 1px solid var(--color-line);
+  border-radius: 9px;
+  padding: 9px;
+  outline: none;
+}
+.qw-box textarea:focus,
+.qw-editor > div:last-child:focus-within {
+  border-color: var(--color-text-3);
+}
+.qw-box .app-button,
+.qw-editor .app-button {
+  font-size: var(--type-nav);
+  height: auto;
+  padding: 7px 12px;
+  width: auto;
+  white-space: normal;
+}
+.qw-alert {
+  display: flex;
+  align-items: flex-start;
+}
+.qw-alert > .ui-icon {
+  margin-top: 3px;
+}
+.qw-alert button {
+  margin-top: 6px;
+}
+.qw-editor > div:last-child {
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  margin-top: 9px;
+  padding: 4px 8px 8px;
+}
+.qw-editor textarea {
+  border: none;
+  padding: 6px;
+  resize: none;
+}
+.qw-editor small,
+.qw-next small {
+  flex: none;
+}
+.qw-next button:not(.app-button) {
+  display: block;
+  max-width: 56%;
+}
+.qw-next .ui-icon {
+  vertical-align: middle;
+  margin-right: 5px;
+}
+.qw-section,
+.qw-group {
+  border-bottom: 1px solid var(--color-line);
+  padding-bottom: 14px;
+  margin-bottom: 15px;
+}
+.qw-section:last-child,
+.qw-group:last-child {
+  border-bottom: none;
+}
+.qw-group .qw-project {
+  padding-block: 6px;
+}
+.qw-section .queen-course {
+  margin-top: 8px;
+}
+.qw-section .queen-course strong {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.qw-section progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  accent-color: var(--color-ok);
+}
+.qw-version {
+  border-radius: 10px;
+  padding: 10px;
+  margin-bottom: 4px;
+}
+.qw-version:first-of-type {
+  background: var(--color-surface-2);
+}
+.qw-version summary {
+  list-style: none;
+  cursor: pointer;
+}
+.qw-version summary::-webkit-details-marker {
+  display: none;
+}
+.qw-version summary small {
+  margin-top: 4px;
+}
+.qw-version[open] summary small {
+  -webkit-line-clamp: unset;
+}
+.qw-version em {
+  margin-left: 7px;
+  font-size: var(--type-caption);
+  color: var(--color-ok);
+  font-style: normal;
+}
+.qw-version time .ui-icon {
+  vertical-align: middle;
+}
+.qw-version[open] time .ui-icon {
+  transform: rotate(90deg);
+}
+.qw-file {
+  width: 100%;
+  gap: 11px;
+  padding: 10px 6px;
+  border-radius: 10px;
+}
+.qw-file > span:nth-last-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.qw-file span :is(strong, small) {
+  display: block;
+  font-weight: 400;
+}
+.qw-file > .ui-icon,
+.qw-project .qw-spread > .ui-icon {
+  color: var(--color-text-3);
+}
+.qw-chat-files {
+  width: min(100%, 380px);
+  margin-top: 12px;
+}
+.qw-chat-files .qw-file {
+  border: 1px solid var(--color-line);
+  padding: 10px 14px;
+  background: var(--color-surface);
+  border-radius: 12px;
+  margin-bottom: 7px;
+}
+.qw-chat-files .qw-file:hover {
+  background: var(--color-surface-3);
+}
+.qw-open {
+  margin: 10px 0;
+}
+.qw-number {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  color: var(--color-text-2);
+}
+.qw-file-bar {
+  flex-wrap: wrap;
+  padding: 12px 22px;
+  border-bottom: 1px solid var(--color-line);
+  font-size: var(--type-nav);
+}
+.qw-file-bar[hidden] {
+  display: none;
+}
+.qw-file-bar > span {
+  flex: 1;
+  min-width: 90px;
+  color: var(--color-text-2);
+}
+.qw-file-bar .app-button {
+  padding: 6px 10px;
+  font-size: var(--type-nav);
+}
+.qw-file-bar small {
+  color: var(--color-ok);
+}

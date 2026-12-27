@@ -1,3 +1,5 @@
+import { workReceipt } from "../ui/queen-work.js";
+import { createQueenConversations } from "./queen-conversations.js";
 import { installQueenHostMenu, installQueenShortcuts, queenWelcome } from "./personal-agent-welcome.js";
 import { queenAuthor } from "../ui/reply-author.js";
 import { icon } from "../ui/icons.js";
@@ -39,10 +41,15 @@ const JOB_TICK_MS = 30_000;
 /** Turns kept in the page; the Agent's history holds about as many. */
 const KEPT_TURNS = 200;
 
-/** The job a step sent to a computer, from what the tool answered. */
+/** Work started in this step, on Queen or on a paired computer. */
 function sentJob(record) {
-  if (record.type !== "tool_execution_end" || record.toolName !== "dispatch_job" || record.isError)
+  if (
+    record.type !== "tool_execution_end" ||
+    !["dispatch_job", "start_work"].includes(record.toolName) ||
+    record.isError
+  )
     return undefined;
+  if (typeof record.result?.details?.id === "string") return record.result.details.id;
   const text = record.result?.content?.find((part) => part.type === "text")?.text;
   // A long answer is cut short in the record; its id comes first.
   return /"id":"([^"]+)"/.exec(text ?? "")?.[1];
@@ -131,7 +138,16 @@ export function createTurns() {
       if (event.type === "state") return syncQueue(event.pendingChoices);
       if (typeof event.id !== "string") return false;
       const current = turn(event.id);
-      if (event.type === "message") {
+      if (event.type === "work-notice" || event.type === "external-notice") {
+        current.notice = event;
+        current.settled = true;
+        current.settledAt = event.at;
+        current.message =
+          event.type === "work-notice" && event.request
+            ? { text: event.request, files: [], from: "owner", via: "client", at: event.at, pending: false }
+            : undefined;
+      } else if (event.type === "message") {
+        current.deliveries = event.source?.deliveries;
         remember(event.source?.choice);
         current.message = {
           text: event.text,
@@ -180,6 +196,7 @@ export function createTurns() {
     /** A message sent from here, shown until the Agent starts its turn. */
     sent(id, text, files = [], choice) {
       const current = turn(id);
+      if (current.notice) return false;
       current.message ??= { text, files, via: "client", at: new Date().toISOString(), pending: true };
       if (current.message.pending) remember(choice, true);
       return current.message.pending;
@@ -273,11 +290,20 @@ export function createTurnView({
     };
     // The program's own notes to the brain: an answer to a proposal, whose card already
     // showed it, and a report on jobs, which the reply tells the owner about.
-    if (message && message.via !== "confirmation" && message.from !== "node") {
+    if (message && message.via !== "confirmation" && message.from !== "node" && message.from !== "external") {
       const text = message.text.replace(/\s+$/, "");
       parts.push(
         `<article class="chat-message user${message.pending ? " is-pending" : ""}" data-view-key="${esc(`${key}:user`)}"><div class="message-copy">${filesMarkup(message.files)}${text ? `<div class="user-message-bubble"><div class="markdown-body">${userText(esc(text))}</div></div>` : ""}</div></article>`
       );
+    }
+    if (turn.notice) {
+      const external = turn.notice.type === "external-notice";
+      const text = turn.notice.choices ? ui("你想答复哪件工作？") : turn.notice.text;
+      const body = external ? userText(esc(text)) : renderMarkdown(text, { linkify: true });
+      parts.push(
+        `<article class="chat-message main" data-view-key="${esc(key)}:notice" data-answer-kind="final"><div class="message-copy">${queenAuthor}<div class="markdown-body">${body}</div>${external ? "" : jobsOf(turn)}${replyActions(turn, latest, key)}</div></article>`
+      );
+      return parts.join("");
     }
     const active = !turn.settled && Boolean(message) && !message.pending;
     if (!active && !turn.settled) return parts.join("");
@@ -339,7 +365,7 @@ export function createTurnView({
 }
 
 /**
- * The personal Agent in the work sidebar and its one conversation in the
+ * The personal Agent in the work sidebar and its selected conversation in the
  * main column. Both follow the brain's event stream while paired; the kept
  * history fills in what came before.
  */
@@ -380,6 +406,8 @@ export function createPersonalAgentView({
         input,
         pane,
         side: $("#queen-pane"),
+        workById: (id) => side.pick([id])[0],
+        continueWork: (id, compose) => side.show(id, { compose }),
         client,
         isBusy: () => Boolean(brain?.busy),
         onChange: () => paintComposer(),
@@ -392,6 +420,10 @@ export function createPersonalAgentView({
     toggle: $("#queen-pane-toggle"),
     layout,
     request: client.request,
+    topics: () => topics.options(),
+    currentTopic: () => topics.selected(),
+    openTopic: (id) => topics.open(id),
+    showToast,
     computerOf,
     openSession: openJobSession,
     hydrate: (root) => extras?.hydrate(root)
@@ -448,10 +480,19 @@ export function createPersonalAgentView({
     isActivityOpen: (key) => Boolean(activityOpen.get(key)),
     isErrorOpen: (id) => errorOpen.has(id),
     canRetry: () => agentOffers(agentStatus, "retry"),
-    jobsOf: (turn) => jobsCard(side.pick(turn.jobs), side.look())
+    jobsOf: (turn) => jobsCard(side.pick(turn.jobs), side.look()) + workReceipt(turn, side.pick)
   });
 
   const paired = () => Boolean(status?.agent);
+  const topics = createQueenConversations({
+    sidebar,
+    topbar,
+    client,
+    onSelect: selectTopic,
+    paint: renderSidebar,
+    showToast
+  });
+  const busy = () => Boolean(brain?.busy || brain?.queued || topics.busy());
 
   /* ---------------------------------------------------------------- sidebar */
 
@@ -469,11 +510,11 @@ export function createPersonalAgentView({
     const agent = status.agent;
     const online = agent.connected && !offline;
     const asking = side.asking();
-    const pending = proposals.size + asking;
-    const waiting = asking ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
+    const pending = proposals.size + side.askingHere() + topics.pending();
+    const waiting = asking || topics.pending() ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
     reconcileMarkup(
       sidebar,
-      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${brain?.busy || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${pending ? `<span class="pa-badge">${esc(waiting)}</span>` : ""}${brain?.busy ? `<formicand-spinner class="pa-activity" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>` : ""}</button><button class="project-settings" type="button" data-pa-settings aria-label="Queen 设置" title="Queen 设置">${icon("settings")}</button></div></section>`
+      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${busy() || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${pending ? `<span class="pa-badge">${esc(waiting)}</span>` : ""}${busy() ? `<formicand-spinner class="pa-activity ui-spinner" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>` : ""}</button><button class="project-settings" type="button" data-pa-settings aria-label="Queen 设置" title="Queen 设置">${icon("settings")}</button></div>${topics.markup(opened)}</section>`
     );
   }
 
@@ -494,22 +535,14 @@ export function createPersonalAgentView({
     if (revision !== refreshRevision) return;
     const switched = status?.agent?.fingerprint !== next.agent?.fingerprint;
     if (switched) {
-      pairing++;
-      sending = false;
-      stopping = false;
       profile = null;
-      historyOpen.clear();
-      activityOpen.clear();
-      toolControls.clear();
-      pictures.clear();
-      errorOpen.clear();
       dismissedUpdate = null;
+      topics.reset();
       forgetConversation();
-      list.replaceChildren();
     }
     status = next;
     client.bindAgent?.(status.agent?.fingerprint);
-    extras?.select(status.agent);
+    extras?.select(status.agent, topics.selected());
     if (!paired() && opened) close();
     if (paired() && !following && !document.hidden) void follow();
     renderSidebar();
@@ -555,6 +588,8 @@ export function createPersonalAgentView({
       markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>Queen 需要升级</strong><small>${esc(update && !update.automatic && update.reason ? ui`它不能自己升级：${update.reason}` : ui`它的版本 ${agentStatus?.version ?? ""} 比这台电脑上的 Formicand 旧`)}</small></span>${canUpgrade(update) ? upgradeButton() : ui`<button type="button" class="app-button is-secondary" data-pa-settings-open>查看</button>`}`;
     else if (brain?.state === "unconfigured")
       markup = ui`${icon("plug")}<span class="pa-banner-copy"><strong>Queen 还没有设置模型</strong></span><button type="button" class="app-button is-secondary" data-pa-model>去设置</button>`;
+    else if (brain?.state === "stopped" && brain.problem)
+      markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>对话无法恢复</strong><small>${esc(brain.problem)}</small></span>`;
     else if (brain?.state === "restarting")
       markup = ui`${icon("triangle-alert")}<span class="pa-banner-copy"><strong>大脑正在重启</strong>${brain.problem ? `<small>${esc(brain.problem)}</small>` : ""}</span>`;
     else if (asksToUpgrade(update) && dismissedUpdate !== target) {
@@ -597,7 +632,7 @@ export function createPersonalAgentView({
    */
   async function upgrade({ confirmed = false } = {}) {
     if (upgrading) return;
-    if (brain?.busy && !confirmed && !confirmingUpgrade) {
+    if (busy() && !confirmed && !confirmingUpgrade) {
       confirmingUpgrade = true;
       paintBanner();
       return;
@@ -689,11 +724,12 @@ export function createPersonalAgentView({
     if (retry) {
       if (retry.disabled) return;
       retry.disabled = true;
+      const target = pairing;
       const id = retry.closest(".request-error").dataset.viewKey.split(":")[1];
       try {
         await client.request("/brain/retry", { method: "POST", body: { id } });
       } catch (error) {
-        showToast(error.message);
+        if (target === pairing) showToast(error.message);
       } finally {
         if (retry.isConnected) retry.disabled = false;
       }
@@ -709,13 +745,13 @@ export function createPersonalAgentView({
   });
   list.addEventListener("click", (event) => {
     const job = event.target.closest?.("[data-queen-job]");
-    if (job) side.show(job.dataset.queenJob);
+    if (job) side.show(job.dataset.queenJob, { question: job.dataset.workChoice });
   });
   /** What the turns say of the jobs they sent changed: the jobs, the computers they are on, or just the time. */
   function paintJobs() {
     let any = false;
     for (const turn of turns.turns.values()) {
-      if (!turn.jobs.length) continue;
+      if (!turn.jobs.length && !turn.notice && !turn.deliveries) continue;
       any = true;
       settledMarkup.delete(turn.id);
     }
@@ -749,6 +785,7 @@ export function createPersonalAgentView({
   proposalsTray.addEventListener("submit", (event) => event.preventDefault());
 
   async function answer(card, approve) {
+    const target = pairing;
     const id = card.dataset.paProposal;
     const proposal = proposals.get(id);
     if (!proposal || answering.get(id)?.busy) return;
@@ -768,9 +805,11 @@ export function createPersonalAgentView({
         method: "POST",
         body: approve ? { approve, ...(secrets.values ? { secrets: secrets.values } : {}) } : { approve }
       });
+      if (target !== pairing) return;
       answering.delete(id);
       proposals.delete(id);
     } catch (failure) {
+      if (target !== pairing) return;
       answering.set(id, { error: failure.message });
     }
     paintProposals();
@@ -799,9 +838,11 @@ export function createPersonalAgentView({
       sending ||
       uploading ||
       !agentStatus ||
+      !brain ||
+      (brain.state === "stopped" && Boolean(brain.problem)) ||
       Boolean(offline) ||
       Boolean(mismatch) ||
-      brain?.state === "unconfigured";
+      brain.state === "unconfigured";
     sendButton.title = sending ? ui("正在发送…") : uploading ? ui("文件还在上传") : ui("发送（Enter）");
   }
   input.addEventListener("input", paintComposer);
@@ -820,13 +861,26 @@ export function createPersonalAgentView({
     void send();
   });
   function stop() {
+    if (!brain?.busy || stopping) return;
+    const target = pairing;
+    const id = brain.activeId;
+    const body = topics.selected() ? { id } : undefined;
     stopping = true;
     paintComposer();
-    client.request("/brain/stop", { method: "POST" }).catch((error) => {
-      stopping = false;
-      paintComposer();
-      showToast(error.message);
-    });
+    client.request("/brain/stop", { method: "POST", body }).then(
+      (result) => {
+        if (!result?.stopped && target === pairing && brain?.activeId === id) {
+          stopping = false;
+          paintComposer();
+        }
+      },
+      (error) => {
+        if (target !== pairing || brain?.activeId !== id) return;
+        stopping = false;
+        paintComposer();
+        showToast(error.message);
+      }
+    );
   }
   stopButton.addEventListener("click", stop);
 
@@ -838,10 +892,7 @@ export function createPersonalAgentView({
     sending = true;
     paintComposer();
     try {
-      if ((await post(text, files)) && target === pairing) {
-        if (input.value === text) input.value = "";
-        extras?.sent(files);
-      }
+      await post(text, files, undefined, extras?.receipt(text, files));
     } finally {
       if (target === pairing) {
         sending = false;
@@ -851,13 +902,14 @@ export function createPersonalAgentView({
   }
 
   /** Send a message, and the files kept for it, to the brain; false when it was refused, after saying why. */
-  async function post(text, files = [], choice) {
+  async function post(text, files = [], choice, accepted) {
     const target = pairing;
     try {
       const { id } = await client.request("/brain/messages", {
         method: "POST",
         body: files.length ? { text, files: files.map((file) => file.path) } : { text, choice }
       });
+      accepted?.();
       if (target !== pairing) return false;
       const pending = turns.sent(id, text, files, choice);
       schedulePaint();
@@ -877,7 +929,12 @@ export function createPersonalAgentView({
   });
 
   function event(value) {
-    if (value.type === "state") {
+    if (value.type === "conversations") {
+      topics.receive(value.conversations);
+      if (side.hasWork()) side.paint();
+      onVersion();
+    } else if (value.type === "state") {
+      if (brain?.activeId !== value.activeId) stopping = false;
       brain = value;
       if (turns.apply(value)) schedulePaint();
       paintBanner();
@@ -905,7 +962,10 @@ export function createPersonalAgentView({
       renderSidebar();
     } else if (turns.apply(value)) {
       if (value.type === "settled") settledMarkup.delete(value.id);
-      if (value.type === "message" && turns.turns.size > KEPT_TURNS) {
+      if (
+        (value.type === "message" || value.type === "work-notice" || value.type === "external-notice") &&
+        turns.turns.size > KEPT_TURNS
+      ) {
         turns.trim(KEPT_TURNS);
         for (const id of settledMarkup.keys()) if (!turns.turns.has(id)) settledMarkup.delete(id);
       }
@@ -931,11 +991,23 @@ export function createPersonalAgentView({
       if (following !== controller) return;
       agentStatus = info;
       mismatch = upgradeNeeded(agentStatus);
+      const previous = topics.selected();
+      await topics.connect(
+        status.agent.fingerprint,
+        !mismatch && agentOffers(agentStatus, "conversations"),
+        controller.signal
+      );
+      if (following !== controller) return;
+      if (previous !== topics.selected()) clearTopic();
+      extras?.select(status.agent, topics.selected());
       extras?.setAgent(mismatch ? null : agentStatus);
-      side.setOffered({
-        jobs: !mismatch && agentOffers(agentStatus, "jobs"),
-        outputs: !mismatch && agentOffers(agentStatus, "outputs")
-      });
+      side.setOffered(
+        {
+          jobs: !mismatch && agentOffers(agentStatus, "jobs"),
+          outputs: !mismatch && agentOffers(agentStatus, "outputs")
+        },
+        status.agent.fingerprint
+      );
       if (mismatch) {
         await versionsDiffer(controller);
         return;
@@ -957,7 +1029,10 @@ export function createPersonalAgentView({
       await Promise.race([started, ended]);
       if (following !== controller) return;
       const [history, listed] = await Promise.race([
-        Promise.all([client.request("/brain/history"), client.request("/proposals")]),
+        Promise.all([
+          client.request("/brain/history", { signal: controller.signal }),
+          client.request("/proposals", { signal: controller.signal })
+        ]),
         ended
       ]);
       if (following !== controller) return;
@@ -1054,6 +1129,37 @@ export function createPersonalAgentView({
     if (!document.hidden && !following) reconnect();
   });
 
+  function clearTopic() {
+    pairing++;
+    sending = false;
+    stopping = false;
+    brain = null;
+    historyOpen.clear();
+    activityOpen.clear();
+    toolControls.clear();
+    pictures.clear();
+    errorOpen.clear();
+    turns.clear();
+    settledMarkup.clear();
+    proposals.clear();
+    answering.clear();
+    side.reset();
+    list.replaceChildren();
+    paintProposals();
+    paintComposer();
+  }
+
+  function selectTopic() {
+    following?.abort();
+    following = undefined;
+    clearTopic();
+    extras?.select(status.agent, topics.selected());
+    paintBanner();
+    renderSidebar();
+    void follow();
+    input.focus({ preventScroll: true });
+  }
+
   function forgetConversation() {
     clearTimeout(retryTimer);
     following?.abort();
@@ -1066,12 +1172,7 @@ export function createPersonalAgentView({
     update = null;
     upgrading = null;
     confirmingUpgrade = false;
-    turns.clear();
-    settledMarkup.clear();
-    proposals.clear();
-    answering.clear();
-    side.reset();
-    paintProposals();
+    clearTopic();
     paintVersion();
   }
 
@@ -1106,6 +1207,7 @@ export function createPersonalAgentView({
     side.setVisible(false);
     countJobs();
     hostMenu.close();
+    topics.leave();
     extras?.close();
     renderSidebar();
     onClose();
@@ -1142,7 +1244,7 @@ export function createPersonalAgentView({
       mismatch,
       update,
       upgrading: Boolean(upgrading),
-      busy: Boolean(brain?.busy)
+      busy: busy()
     })
   };
 }

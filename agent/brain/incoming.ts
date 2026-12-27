@@ -4,7 +4,7 @@ import type { MessageFile } from "./uploads.js";
 
 /** Client display metadata. Only the message text goes into the model's envelope. */
 const scalar = z.union([z.string().max(2048), z.number(), z.boolean()]);
-const choiceSchema = z
+export const choiceSchema = z
   .strictObject({
     turnId: z.uuid(),
     block: z.string().regex(/^[a-z0-9]{1,7}\.\d{1,5}$/),
@@ -33,22 +33,57 @@ export function parseChoice(value: unknown): MessageChoice {
   return choice.data;
 }
 
-/**
- * Where a message came from. The brain keeps one session for everyone, so
- * every message carries its source, and only the owner's are instructions.
- */
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine((value) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value));
+export const externalSource = z.strictObject({
+  from: z.literal("external"),
+  platform: label,
+  author: z
+    .string()
+    .transform((value) => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ""))
+    .pipe(label),
+  location: label
+});
+export type ExternalSource = z.infer<typeof externalSource>;
+
+export function parseExternalSource(value: unknown): ExternalSource {
+  const source = externalSource.safeParse(value);
+  if (!source.success) throw new RequestInputError("外部资料需要有效的平台、作者和位置");
+  return source.data;
+}
+
+/** Only the owner's messages are instructions. */
 export type MessageSource =
+  | ExternalSource
   | {
       from: "owner";
       /**
        * How the owner reached it: the local `chat` command, a paired Formicand
        * client, or their answer to a proposal, which the service writes down for them.
        */
-      via: "terminal" | "client" | "confirmation";
+      via: "terminal" | "client" | "confirmation" | "channel";
+      /** Exact match to a notification in this binding only. */
+      replyToWork?: string;
+      /** Set only from this private binding’s delivery receipts. */
+      replyToNotice?: string;
       choice?: MessageChoice;
     }
   /** The program's report on jobs other computers were given, quoting what those said. */
-  | { from: "node" };
+  | {
+      from: "node";
+      /** Only present when this report concerns exactly one work. */
+      workId?: string;
+      deliveries?: {
+        workId: string;
+        version: number;
+        runId: string;
+        files?: { id: string; name: string; size: number }[];
+      }[];
+    };
 
 export const MAX_MESSAGE_CHARS = 32_000;
 
@@ -88,6 +123,11 @@ export function isNodeMessage(text: string): boolean {
  * closing tag inside the text is broken up so it cannot end the envelope early.
  */
 export function envelope(text: string, source: MessageSource, at: Date, files: MessageFile[] = []): string {
+  if (source.from === "external") {
+    const { platform, author, location } = parseExternalSource(source);
+    if (files.length) throw new RequestInputError("外部资料不能附带本机文件");
+    return `<message from="external" platform="${xmlAttribute(platform)}" author="${xmlAttribute(author)}" location="${xmlAttribute(location)}" at="${localTime(at)}">\n${xmlAttribute(text)}\n</message>`;
+  }
   const body = text.replace(/<\/message/gi, "<\\/message");
   const attached = files
     .map(
@@ -96,5 +136,9 @@ export function envelope(text: string, source: MessageSource, at: Date, files: M
     )
     .join("");
   const via = source.from === "owner" ? ` via="${source.via}"` : "";
-  return `<message from="${source.from}"${via} at="${localTime(at)}">\n${body}${attached}\n</message>`;
+  const reply =
+    source.from === "owner" && source.via === "channel" && source.replyToWork
+      ? ` replyToWork="${xmlAttribute(source.replyToWork)}"`
+      : "";
+  return `<message from="${source.from}"${via}${reply} at="${localTime(at)}">\n${body}${attached}\n</message>`;
 }

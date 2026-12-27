@@ -561,8 +561,10 @@ test("a computer with no model and no project keeps the sidebar as it is", async
   try {
     await page.goto(computers.here.base);
     await expect(row(page, "here-one")).toBeVisible();
-    const before = await places();
     await page.locator("[data-pa-open]").click();
+    // Compare computers with Queen's topic list expanded on both sides of the switch.
+    await expect(page.locator('#personal-agent-sidebar [data-pa-topic="main"]')).toBeVisible();
+    const before = await places();
     await tab(page, "服务器").click();
     await expect(page.locator(".sidebar-empty-state")).toBeVisible();
     await expect(page.locator("#app-layout")).toHaveClass(/is-onboarding/);

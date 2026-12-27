@@ -337,6 +337,8 @@ export function createPairedDevice({
         throw new Error("本机的 Queen 没有回应", { cause: error });
       throw error;
     }
+    // While opening or draining its queues Queen cannot accept a new pairing.
+    if (path === "/status" && answer.status === 503) return undefined;
     let value: unknown;
     try {
       value = JSON.parse(answer.text);
@@ -696,7 +698,7 @@ export function createPairedDevice({
       };
     },
 
-    async reference(input: { path?: unknown; fingerprint?: unknown } | undefined) {
+    async reference(input: { path?: unknown; fingerprint?: unknown; conversationId?: unknown } | undefined) {
       const reached = await current();
       const agent = reached && peer.get(reached);
       if (
@@ -710,7 +712,15 @@ export function createPairedDevice({
         client !== reached
       )
         throw new Error("当前 Queen 无法引用本机文件");
-      const kept = (await localRequest("/brain/local-reference", AbortSignal.timeout(10000), "POST", {
+      // The main conversation uses the original route, including on older Queens.
+      const id = input.conversationId === "main" ? undefined : input.conversationId;
+      if (
+        id !== undefined &&
+        (typeof id !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))
+      )
+        throw new Error("对话标识无效");
+      const route = id ? `/conversations/${id}/brain/local-reference` : "/brain/local-reference";
+      const kept = (await localRequest(route, AbortSignal.timeout(10000), "POST", {
         path: input.path,
         publicKey: agent.publicKey
       })) as { path?: unknown } | undefined;

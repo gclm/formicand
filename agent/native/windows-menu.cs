@@ -45,6 +45,8 @@ sealed class Reply
 {
     public int Status;
     public byte[] Body;
+    // A local pipe timeout and a Queen restoring its conversations can both return 503.
+    public bool FromService;
 
     public static Reply Error(int status, string message)
     {
@@ -183,7 +185,7 @@ static class Service
                 return Reply.Error(502, "personal Agent 的回应格式不支持");
             var content = new byte[response.Length - split - 4];
             Array.Copy(response, split + 4, content, 0, content.Length);
-            return new Reply { Status = status, Body = content };
+            return new Reply { Status = status, Body = content, FromService = true };
         }
     }
 }
@@ -277,7 +279,7 @@ sealed class Keeper
     {
         if (stopping || checking || (child != null && !child.HasExited)) return;
         checking = true;
-        Task.Run(() => Service.Request("GET", "/status", new byte[0]).Status == 200)
+        Task.Run(() => Service.Request("GET", "/status", new byte[0]).FromService)
             .ContinueWith(task =>
             {
                 checking = false;
@@ -573,6 +575,25 @@ sealed class PopupForm : Form
         if (message == null || !message.TryGetValue("action", out action)) return;
         if ((action as string) == "copy" && message.TryGetValue("text", out text) && text is string)
             Clipboard.SetText((string)text);
+        else if ((action as string) == "githubLogin" || (action as string) == "githubInstall")
+        {
+            string url = "https://github.com/login/device";
+            if ((action as string) == "githubInstall")
+            {
+                object app;
+                if (!message.TryGetValue("app", out app) || !(app is string) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch((string)app, @"\A[A-Za-z0-9][A-Za-z0-9-]{0,99}\z")) return;
+                url = "https://github.com/apps/" + (string)app + "/installations/new";
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show("请用浏览器打开 " + url, "GitHub");
+            }
+        }
         else if ((action as string) == "startService" && Keeper != null)
             Keeper.EnsureRunning();
     }

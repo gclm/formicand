@@ -15,6 +15,7 @@ import {
 } from "../../src/kit/browser/windows-browser-handoff.js";
 import { registerComputerTools, type ComputerSend } from "../../src/kit/computer/computer-tools.js";
 import { createVisualFeedback, type ToolResult } from "../../src/kit/visual-feedback.js";
+import { conversationPrefix } from "../conversation.js";
 import { controlAddress, controlExchange } from "../../src/kit/link/local.js";
 
 /** The name the browser extension shows for the brain among Formicand's Tasks. */
@@ -45,11 +46,17 @@ const text = (value: unknown, isError = false): ToolResult => ({
  * extension connects to, as a Formicand Task's does. Uploads read only the
  * working folder; downloads land in it.
  */
-export function registerComputer(pi: ExtensionAPI, home: string, work: string) {
+export function registerComputer(pi: ExtensionAPI, home: string, work: string, conversationId?: string) {
   const address = controlAddress(home);
   const send: ComputerSend = async (operation, body, signal) => {
     const path = operation === "session" ? "/computer" : `/computer/${operation}`;
-    const reply = await controlExchange(address, path, body === undefined ? "GET" : "POST", body, signal);
+    const reply = await controlExchange(
+      address,
+      conversationPrefix(conversationId) + path,
+      body === undefined ? "GET" : "POST",
+      body,
+      signal
+    );
     return { status: reply.status, body: JSON.parse(reply.text) as Record<string, unknown> };
   };
   const visual = createVisualFeedback();

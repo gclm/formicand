@@ -127,6 +127,11 @@ test("the brain keeps one session for the owner's messages and continues it afte
           "message_job",
           "answer_job",
           "stop_job",
+          "start_work",
+          "read_work",
+          "message_work",
+          "answer_work",
+          "stop_work",
           "search_history",
           "read_history",
           "computer_status",
@@ -1210,6 +1215,12 @@ test(
       /\.\.\/sessions\/x\.jsonl is the personal Agent's own data/
     );
     assert.match(refused("bash", { command: "formicand-agent model set" }), /own data/);
+    for (const command of [
+      'grep -rn "/channels" src',
+      "curl http://localhost:3000/channels",
+      "cat docs/queen channels.md"
+    ])
+      assert.equal(refused("bash", { command }), undefined);
     assert.match(refused("bash", { command: "killall node" }), /killall stops every process/);
     assert.equal(refused("write", { path: "notes/today.md", content: "x" }), undefined);
     assert.equal(refused("write", { path: join(work, "a.txt"), content: "x" }), undefined);

@@ -79,7 +79,7 @@ export function jobMark(job, { away = false } = {}) {
 
 /** The computer a job is on and the project it is in. */
 export const jobPlace = (job, mark) =>
-  `<span class="queen-job-place">${mark}<span>${esc(job.computerName)}</span><i aria-hidden="true">·</i><span>${esc(job.projectName)}</span></span>`;
+  `<span class="queen-job-place">${mark}<span>${esc(job.kind === "queen" ? "Queen" : job.computerName)}</span><i aria-hidden="true">·</i><span>${esc(job.kind === "queen" ? ui("本机") : job.projectName)}</span></span>`;
 
 /** The jobs a turn sent out, under what Queen said about them; each opens in the side panel. */
 export function jobsCard(jobs, { mark, away, now }) {
@@ -95,6 +95,13 @@ export function jobsCard(jobs, { mark, away, now }) {
 /** What happened at a step, as a line of the job's course. */
 export function stepLine(step, job, first) {
   const { what, text = "" } = step;
+  if (what === "progress")
+    return step.completed === undefined ? text : `${text} · ${step.completed} / ${step.total}`;
+  if (job.kind === "queen" && what === "stopped") return ui("已停止");
+  if (job.kind === "queen" && what === "sent") return text;
+  if (job.kind === "queen" && what === "done") return ui("已完成");
+  if (job.kind && what === "answered") return ui`已答复：${text}`;
+  if (job.kind && what === "message") return ui`已补充：${text}`;
   if (what === "sent") return ui("派给{name}").replace("{name}", () => job.computerName);
   if (what === "queued") return ui("排队等空位");
   if (what === "working") return first ? ui("开始做") : ui("继续做");

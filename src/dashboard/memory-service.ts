@@ -29,6 +29,7 @@ export function createMemoryService(options: {
   home: string;
   projectForId(projectId: string): Promise<ProjectSummary | null | undefined>;
   taskProjectId(taskId: string): Promise<string | null | undefined>;
+  isExternalTask(taskId: string): Promise<boolean>;
 }) {
   const { home } = options;
 
@@ -155,6 +156,8 @@ export function createMemoryService(options: {
           name
         );
       }
+      if (await options.isExternalTask(taskId))
+        throw new HttpError(403, "外部工作只能读取记忆", "external_memory_read_only");
       const memoryTarget = await taskTarget(taskId, action.scope);
       if (action.action === "write") {
         const memory = await guard(() => writeMemory(home, memoryTarget, action.memory));

@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isAbsolute, resolve } from "node:path";
 import { Type } from "typebox";
+import { conversationPrefix } from "../conversation.js";
 import { controlAddress, controlRequest } from "../../src/kit/link/local.js";
 
 const WAITING =
@@ -12,10 +13,15 @@ const WAITING =
  * with the service, which shows it to the owner and applies it when they
  * approve; the brain hears the answer as a message from them.
  */
-export function registerSetupTools(pi: ExtensionAPI, home: string, work: string) {
+export function registerSetupTools(pi: ExtensionAPI, home: string, work: string, conversationId?: string) {
   const address = controlAddress(home);
   const propose = async (body: Record<string, unknown>) => {
-    const proposal = (await controlRequest(address, "/proposals", "POST", body)) as { id: string };
+    const proposal = (await controlRequest(
+      address,
+      conversationPrefix(conversationId) + "/proposals",
+      "POST",
+      body
+    )) as { id: string };
     const result = { proposal: proposal.id, status: "waiting for the owner", note: WAITING };
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result };
   };

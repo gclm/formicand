@@ -86,7 +86,9 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **配对或重连**　[配对页](../web/assets/controllers/personal-agent-pairing.js) → [桌面连接](../desktop/personal-agent.cjs)或[服务器版连接](../src/server-edition/queen-link.ts) → [共用设备连接](../src/kit/link/paired-device.ts) → [配对测试](../test/agent-pairing.test.js)。
 - **切换电脑**　[电脑标签](../web/assets/controllers/computer-tabs.js) → [电脑列表](../web/assets/controllers/computers.js) → [桌面宿主](../desktop/personal-agent.cjs) → [电脑直连](../src/kit/link/computers.ts)。新电脑返回目录后，[项目列表](../web/assets/controllers/project-controller.js)整体入场。见[直连测试](../test/computer-window.test.js)和[切换用例](../e2e/computers.spec.js)。
 - **多电脑侧栏**　宽屏「工作」视图里，[选中的电脑标签和会话列表](../web/assets/styles/work/computers.css)与主面板共用底色。[侧栏调宽](../web/assets/sidebar-layout.js)只在列表上方露出的右边缘响应拖动。
+- **让 Queen 在后台工作**　[工作工具](../agent/brain/work-tools.ts) → [独立执行与回报](../agent/work-sessions.ts) → [工作侧栏](../web/assets/controllers/queen-work.js)与[本机草稿](../web/assets/controllers/queen-work-drafts.js) → [后台工作回归](../test/agent-work.test.js)、[Queen 界面用例](../e2e/personal-agent.spec.js)和[双桌面答复与恢复用例](../e2e/queen-node-desktop.spec.js)。
 - **让 Queen 派活**　[派活工具](../agent/brain/node-tools.ts) → [派活记录](../agent/node-jobs.ts) → [目标节点](../src/dashboard/node-jobs.ts) → [节点任务测试](../test/node-jobs.test.js)和 [Queen 侧栏用例](../e2e/queen-side.spec.js)。
+- **分话题聊天**　[对话列表](../web/assets/controllers/queen-conversations.js) → [客户端路由](../web/assets/controllers/personal-agent-client.js) → [会话目录](../agent/conversations.ts) → [消息队列](../agent/brain/inbox.ts) → [Pi 会话恢复](../agent/brain/session-binding.ts) → [并发与恢复回归](../test/agent-conversations.test.js)。
 - **对话和交互回复**　[发送区](../web/assets/controllers/personal-agent-composer.js) → [服务接口](../agent/service-routes.ts) → [大脑](../agent/brain/brain.ts) → [消息视图](../web/assets/controllers/personal-agent-view.js) → [跨端对话用例](../e2e/personal-agent.spec.js)。
 - **命令和配对窗口**　[Queen 命令表](../agent/commands/usage.ts)与[配对窗口](../agent/window/)共用[服务设置](../agent/settings.ts)。窗口资源由[构建脚本](../scripts/agent-window-assets.mjs)装配，见[窗口用例](../e2e/queen-window.spec.js)。
 
@@ -173,9 +175,29 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 #### Queen 派活与对话
 
-- **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传。
+- **本人私聊。** 本机 [Queen 窗口](../agent/window/window.js)和 [`queen channels`](../agent/commands/channels.ts)通过 `GET /channels`、`POST /channels/<平台>` 和 `DELETE /channels/<平台>?session=<本次绑定编号>` 访问[通道服务](../agent/channels/hub.ts)。[飞书](../agent/channels/feishu.ts)、[微信 Bot](../agent/channels/weixin.ts)、[QQBot](../agent/channels/qqbot.ts)、[Telegram](../agent/channels/telegram.ts)、[Discord](../agent/channels/discord.ts)、[Slack](../agent/channels/slack.ts)等适配器校验平台事件，凭据只由 SecretStore 保存。绑定口令使用 8 位字母和数字，10 分钟到期，单次绑定跨重连累计 5 条错误口令即作废，平台重投不重复计次。每次绑定有独立对话。`inbox.sqlite` 中的[通道记录](../agent/channels/records.ts)与收件队列在同一事务写入，提交后才确认收件。HTTP 和 WebSocket 沿用[网络代理规则](../src/kit/model/http-transport.ts)。回报按原对话入队，取令牌失败或限流按队头的持久期限重试，领取后中断标为待核对。按绑定内的投递编号解析 `replyToWork`。本机模型的 `message_work` 和 `answer_work` 经 `POST /conversations/<来源>/works/<工作>/{message|answer}` 保留补充来源和原交付地址。
+
+- **群聊。** [群记录](../agent/channels/group-records.ts)与收件、投递共用 `inbox.sqlite`，每次启用产生独立群编号。停用、移出、解散和撤销绑定使该编号、对话和待批准请求失效。[问答](../agent/channels/group-dialogue.ts)用 `completeWithoutTools`，只传本群本话题最近 12 轮和明确引用的外部资料。[群服务](../agent/channels/groups.ts)逐群串行处理，只有绑定本人直接交办或对指定私聊通知回复「同意」才启动工作。各平台通过 [`Provider.replyTo`](../agent/channels/transport.ts) 提供回复方式，群请求、选项目和 GitHub 通知按绑定生成提示，默认使用引用回复。沿用群消息对应的工作编号恢复派活，项目工作走 `NodeJobs.dispatchExternal`，其他工作走独立的 `WorkSessions`。[选择项目](../agent/channels/group-projects.ts)使用私聊中引用的列表与稳定编号，按群存入 `channel_group_project`。本人直接发送「同意」时，仅最近一条机器人私聊是群请求才提醒本人对原通知回复。本人交办时从当前交付的完整正文提取「群聊结论」一行，拒绝路径、网址和代码块，成员请求只发预设结论。
+  - [飞书适配器](../agent/channels/feishu-groups.ts)用机器人的 `open_id` 与 `mentions` 核对直接提及，按 `chat_id`、`thread_id` 和原消息编号回复。
+  - [QQ 群](../agent/channels/qqbot.ts)只接收 `GROUP_AT_MESSAGE_CREATE`，优先用 `member_openid` 匹配本人，编号不同时由本人私聊请求[一次性口令](../agent/channels/codes.ts)，按群启用编号记录成员身份。私聊和群回复识别 `err_code` 与 `code`。收到 `GROUP_DEL_ROBOT` 清除该群。`channel_group_context` 保存必要的显示信息和引用索引，`channel_group_passive` 逐原消息分配序号，限流重试沿用原序号，超时或次数用尽将结论改投本人私聊。
+  - [Telegram 群](../agent/channels/telegram-groups.ts)按 `getMe` 身份核对实体和直接回复，仅 `is_topic_message` 为真时以 `message_thread_id` 区分、核对和回复话题，`my_chat_member` 和离群消息清理原群。升级事件在确认偏移量之前迁移原群，旧消息编号隔离，跨升级的回复不引用可能重号的原消息。
+  - [Discord](../agent/channels/discord-groups.ts)核对 `READY.user.id`、`mentions` 和正文标签。频道按服务器和频道编号区分，只有类型 10、11、12 以父频道为群，帖子或线程为话题。删除帖子或机器人退出线程仅清该话题。服务器临时不可用时保留群，移除机器人时按服务器清除。
+  - [Slack](../agent/channels/slack-groups.ts)按 `auth.test` 和 Socket Mode 回调核对应用、工作区、机器人与提及。`app_mention` 和 `message` 共用频道与 `ts` 去重，用 `thread_ts ?? ts` 作为话题和回复目标，顶层提问和后续问答留在同一线程。交办时用 [`conversations.info`](https://docs.slack.dev/reference/methods/conversations.info/) 和 [`users.info`](https://docs.slack.dev/reference/methods/users.info/) 补齐名称，取不到时保留编号。私聊按通知线程的 `thread_ts` 匹配回执。退出或删除频道清理整群。
+- **GitHub 通知与派活。** [窗口](../agent/window/github.js)从本机 `GET /channels` 读取登录状态，通过 `POST /channels/github/login` 发起设备登录，`GET /channels/github/repositories?session=<编号>` 返回可选仓库和项目，`POST /channels/github/repositories` 保存订阅、项目关联和每仓库的 `automatic` 开关，`DELETE /channels/github?session=<编号>` 断开。[GitHub 服务](../agent/channels/github.ts)读取 `FORMICAND_AGENT_GITHUB_CLIENT_ID` 和可选的 `FORMICAND_AGENT_GITHUB_APP_SLUG`，由 [API 客户端](../agent/channels/github-api.ts)走通道网络获取令牌、查询安装范围、列表和详情。轮换后优先保存新凭据，SecretStore 暂时不可用时保留新凭据并重试。[收件记录](../agent/channels/github-records.ts)在 `inbox.sqlite` 保存仓库编号、查询进度和事项版本，与私聊投递同事务入队。GitHub 对话按通知编号补送。见[使用手册](guide.md#接收-github-通知)和[回归用例](../test/agent-github.test.js)。
+- **GitHub 公网推送。** 只有本机能用 `POST /channels/github/push` 保存 `session` 和 `address`，空地址停用。HTTPS 代理将 `POST /github/webhook` 转发到[独立接收端](../agent/channels/github-webhook.ts)，只监听 `127.0.0.1`，端口由 `FORMICAND_AGENT_GITHUB_WEBHOOK_PORT` 指定，默认 47823。请求体最多 2 MiB，按原始字节验签并等时比较，再解析 JSON，核对仓库和 Webhook 编号。[推送管理](../agent/channels/github-push.ts)把每个 Webhook 的签名密钥放进 SecretStore，凭本机保存的编号探测和清理。[推送记录](../agent/channels/github-hook-records.ts)在 `inbox.sqlite` 保存地址、创建记录、首次测试故障和待取详情的编号。提交后才响应，已处理的投递编号保留一天。`github_hook_cleanup` 按账号保留待删除编号，重启、重新登录和保存推送设置时重试，GitHub 返回 204 或 404 后清除。推送和查询共用详情、分流和派活记录。列表补查、待查 PR 和推送探测分别计时。见[推送回归](../test/agent-github-push.test.js)。
+- **GitHub 分流。** [分类器](../agent/channels/github-triage.ts)对新建、重新打开和新提交调用[单次无工具模型](../src/kit/model/model-provider.ts)。[路由](../agent/channels/github-routing.ts)按作者身份、类别、差异、检查结果、进行中的工作和每日额度决定是否自动派活。`github_check` 随原通知保存待查 PR，事项列表返回 304 时仍复查，最多等 24 小时。结果通知有独立回执，引用时映射到原判断。[分流记录](../agent/channels/github-routing-records.ts)与通知同事务保存判断和预留工作编号，重启时按 [NodeJobs](../agent/node-jobs.ts) 中的编号恢复投递。本人通过本私聊的消息回执或已收编号批准处理指定事项。缺失判断时重试一次，风险随派活正文交给节点。[Brain](../agent/brain/brain.ts)单独处理修复回复，把对话中的 GitHub 通知作为外部资料提供给模型。见[样本](../test/fixtures/github-routing-samples.mjs)与[派活回归](../test/agent-github-routing.test.js)。
+
+- **派活。** 大脑通过[派活工具](../agent/brain/node-tools.ts)调用[派活记录](../agent/node-jobs.ts)，由[目标后端](../src/dashboard/node-jobs.ts)按同一任务编号去重。Queen 只能跟进自己派出的活，不能代答 `ownerOnly` 提案。结果和提问通过原连接回传，归入发起派活的对话。
+- **工作与对话。** 本机控制接口 `POST /conversations/<id>/works` 发起工作，私有 Pi 会话在独立目录执行，通过 `POST /works/<work>/report` 记录进度、问题或交付。最多同时执行两件本地工作。等待回答会让出名额。工作结束后，[工作记录](../agent/work-records.ts)按发起对话保存待发回执，写入对话历史后标为已送达。重启时先核对已领取的执行，无法确认的操作留给用户核对。
+- **跨对话跟进。** 支持 `work` 的 Queen 在连接和重连时向已配对的桌面端发送 `works` 快照，合并本地工作和 Maestro 派活。后续 `delta: true` 的事件按工作编号更新，`removed` 指出要移除的编号。`GET /works` 与快照使用同一份摘要，只含最新一步和最近可用的文件。打开详情时用 `GET /works/<work>` 取步骤、完整问题和各版交付。`POST /works/<work>/{message,answer,stop}` 带执行编号 `runId` 和操作编号 `operationId`，回答还需问题编号。多端同时作答时只接受第一份有效答复。`check` 核对节点和交付，`retry-message` 重用原消息编号，`redeliver` 重投缺失的原对话回执。旧版设备仍可读取当前对话的 `/jobs` 和原有产出。
+- **交付文件。** [节点文件读取](../src/dashboard/node-job-files.ts)只选择答复中点名、属于本次执行的任务产物，按摘要分块提供给 Queen。每次交付最多 10 个文件，每个最多 20 MiB。[版本副本](../agent/work-files.ts)校验后独立保存，桌面用 `GET /works/<work>/files/<file>` 预览或下载当时的文件，同名新文件不覆盖旧版本。重连和例行核对会补收连接中断的文件，明确缺失的文件由用户恢复后手动重取。Queen 的 `read_work` 接受工作编号、从 1 起的版本号和文件编号，通过当前对话本地控制接口 `POST /works/<work>/copy` 把核验过的交付副本放入 `work/inputs/`。返回的 `path` 可供 `read` 读取，`input` 可交给 `start_work`。
+- **外部派活。** [来源封装](../agent/brain/incoming.ts)用 `from="external"`、`platform`、`author`、`location` 标明资料。个人对话队列拒收外部来源。程序调用 `NodeJobs.dispatchExternal`，将资料与任务指令分开，按普通名额排队。[节点接口](../src/dashboard/node-routes.ts)在 `GET /api/node/projects` 中用 `externalJobs: true` 声明支持。只有 `POST /api/node/external-jobs` 接受带 `external: true` 的新活。Queen 重发时重新确认支持，旧节点只触发 `external-notice` 通知，不回退到普通派活。Queen 和[节点记录](../src/dashboard/node-job-board.ts)都保留标记，节点为每件外部工作新建会话，排队恢复和补充沿用同一工作编号，始终不进入常驻池。节点按已保存的会话归属签发专用运行凭据，[记忆服务](../src/dashboard/memory-service.ts)拒绝两级记忆写入和删除，[历史服务](../src/dashboard/history-service.ts)拒绝跨会话搜索和读取。
 - **执行名额。** 新活和后续回答、补充分别使用[常驻与接续名额](../src/domain/main-capacity.ts)，默认 3 和 2。接续设为 0 时共用常驻名额。本机主动开的会话不计入。只剩提问待答时释放名额。复用会话时，未合入的工作树和提问仍归原任务，见[常驻会话测试](../test/node-job-residents.test.js)。
-- **Queen 对话。** [命令与设置](../agent/commands/)和[大脑进程](../agent/brain/)各有入口。主动重载时，旧进程退出即报告 `starting`，新进程完成 Pi 初始化后才报告 `ready`。见[重载回归](../test/agent-brain.test.js)。回复中的产出由[产出记录](../agent/outputs.ts)登记。交互卡片的显示、提交与恢复见[页面约定](#页面约定)。配对、撤销授权和切换设备的操作见 [Queen 使用说明](guide.md#formicand-queen)。
+- **对话选择。** 声明 `conversations` 能力后，桌面通过 `GET /conversations` 读取目录，`POST /conversations` 新建话题，`PUT /conversations/<id>` 改名、归档或恢复。选择保存在每个窗口中。客户端将 `/brain`、`/jobs`、`/proposals` 路径加上 `/conversations/<id>` 前缀，设备权限仍按原路径检查。无前缀的旧接口和 [Queen 命令](../agent/commands/) 始终指向 `main`。配对和设置见 [Queen 使用说明](guide.md#formicand-queen)。
+- **服务启停。** [Queen 服务](../agent/service.ts)在恢复记录前占用本机控制通道。退出时停止接收新的对话读写，等已开始的加载、记录修复、目录写入和设备改名完成，再关闭收件队列并释放通道。设备改名会同步更新各段对话的派活记录。过渡期间服务返回 503，桌面端暂不提供本机配对。[启停命令](../agent/commands/run.ts)查询状态或[命令行](../agent/commands/context.ts)读取设置时，遇到 503 或连接中断会在一分钟内重试，每次重新验证连接，写入请求只发一次。[安装命令](../agent/commands/setup.ts)等新进程就绪后再读设置，超时处理见 [Queen 启动排查](guide.md#formicand-queen)。
+- **队列与停止。** [会话目录](../agent/conversations.ts)为每段对话分别持有 [Brain](../agent/brain/brain.ts)、派活记录和[产出记录](../agent/outputs.ts)。事件流返回本对话的历史增量和各话题的列表状态。停止请求提交当前状态的 `activeId`，只取消对应的一次执行。重试保留消息 ID 并另发执行 ID。窗口操作按对话持有，执行结束时只释放自己的窗口。交互卡片见[页面约定](#页面约定)。
+- **Pi 进程。** 主对话常驻，其他话题由第一条消息或设备回报唤醒，空闲五分钟后退出。仅主对话首次接管旧目录时使用 `--continue`。之后按保存的 Pi ID 和独立工作目录恢复，核对文件、会话 ID 和已有历史。无法恢复时保留可见记录并报错。所有对话共用模型、个人记忆、技能和 MCP 服务，批准的安装与移除按顺序写入。
+- **设置生效。** [模型设置](../agent/settings.ts)保存后，运行中的对话在当前轮结束后切换模型。调整推理强度时，支持直接切换的进程收到同一份新设置，正在退出或休眠的话题在下次启动时读取。未配置模型时，修改提示词和搜索设置仍保留待配置状态。见[重载回归](../test/agent-brain.test.js)和[多对话回归](../test/agent-conversations.test.js)。
 
 ## 需求交付流程
 
@@ -228,6 +250,10 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 [凭据文件](../src/security/host-credentials.ts)默认在生效的配置文件旁，名为 `credentials.json`。`FORMICAND_CREDENTIALS` 可单独覆盖。`FORMICAND_WORKSPACE`、`FORMICAND_GLOBAL_INDEX` 和 `PI_CODING_AGENT_DIR` 也可单独设置。排障只记录路径和状态，隐藏密钥、会话凭据和请求原文。
 
+Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。主对话沿用原路径，其他话题位于 `conversations/<id>/`。每段对话有自己的 `brain/session.json`、`brain/sessions/`、`brain/transcript.jsonl`、`brain/work/`、`references/`、`jobs.json` 和 `outputs.json`。归档只改变目录状态。
+
+[收件队列](../agent/brain/inbox.ts)用 Queen 数据目录下的 `inbox.sqlite` 暂存已接收的用户消息。服务先写入队列再确认收到，按对话和执行 ID 标记开始后才调用 Pi。对话记录写入磁盘后清除对应的队列条目。重启时，各对话继续处理未开始的消息，已经开始的一轮保留完成或中断记录，避免重做有外部影响的操作。同库的 `queen_work` 表保存工作、执行队列、问题、版本和原对话回执。当前话题尚未送入 Pi 的工作提问和交付通知按序作为数据附在用户消息末尾。已接收的轮次在结束记录中保存通知序号，避免重启后重发。私有会话使用 `conversations/<工作编号>/brain`，不加入对话目录。交付副本按 `deliveries/<工作编号>/<文件编号>` 存放。各对话的 `jobs.json` 继续保存节点报告回执，新增的执行编号、待确认消息、版本和文件传输清单均为可选字段。
+
 ### 单个任务
 
 `workspace/index.sqlite` 索引本机项目、目录绑定和会话。下表路径相对 `workspace/<taskId>/`。
@@ -246,7 +272,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 以下路径相对数据根目录。
 
 - **后端状态**　在 `runtime/` 下查实例 `backend-instance.json`、[项目库](#项目数据) `project-data.sqlite`、开发现场 `development-workspaces/` 及其 `direct/` 草稿。`events/` 存事件账本，`operations/` 存写操作回执。
-- **队列与限额**　`runtime/main-capacity/state.json` 记录运行名额与排队情况，`runtime/node-jobs.json` 记录 Queen 派来的活。因限流或额度耗尽而暂停使用的搜索服务见 `runtime/web-search-rests.json`。
+- **队列与限额**　`runtime/main-capacity/state.json` 记录运行名额与排队情况，`runtime/node-jobs.json` 记录 Queen 派来的活和每次实际开始时的文件基线。节点在返回文件清单前，把已点名且校验过的文件按工作编号、文件编号和内容摘要保存在 `runtime/node-deliveries/`。后续工作覆盖同名文件时，Queen 仍可补取早先的版本。因限流或额度耗尽而暂停使用的搜索服务见 `runtime/web-search-rests.json`。
 - **桌面状态**　`client-sessions.json` 保存[会话凭据](../desktop/session-credentials.cjs)，`composer-drafts.json` 保存[输入草稿](../desktop/composer-drafts.cjs)，`ui-preferences.json` 保存[界面偏好](../desktop/ui-preferences.cjs)。
 - **配对**　`personal-agent.json` 保存配对记录、通讯录和设备密钥。桌面加密保存密钥，服务器版以文件权限 `0600` 保护原始密钥。两者互换时重新配对。
 - **运行记录**　`pi/` 保存 Pi 状态，`memory/` 按用户和项目保存[记忆](adr/0003-memory-is-user-and-project-scoped.md)，`logs/` 保存[启动和后端日志](#定位故障)。
@@ -289,10 +315,10 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 ### 工具详情与图片
 
-- Queen 的对话记录保留约 4000 字符的工具输出。命令保留末尾，改文件保留差异，派活和搜索只记录展示字段，整份列表共用长度上限。可选的 `toolSummary` 保存截短前的统计，`clipped` 标记内容不全。旧记录没有计数且正文以「…」结束时，界面省略行数。回归见[会话工具详情](../test/tool-activity-details.test.js)。
+- Queen 的对话记录保留约 4000 字符的工具输出。命令保留末尾，改文件保留差异，后台工作、派活和搜索只记录展示字段，整份列表共用长度上限。开始后台工作的回执保留工作编号以关联对话卡片，完整交付版本只保存在工作记录里。可选的 `toolSummary` 保存截短前的统计，`clipped` 标记内容不全。旧记录没有计数且正文以「…」结束时，界面省略行数。回归见[会话工具详情](../test/tool-activity-details.test.js)。
 - 客户端展开工具行时，按需从[会话服务](../src/dashboard/task-conversation-service.ts)读取 `GET /api/tasks/:taskId/tool-call?callId=…&runId=…`。详情中的图片保留说明，二进制内容单独读取。旧记录请求文字详情时可省略 `runId`。
 - `GET /api/tasks/:taskId/tool-call/image?runId=…&callId=…&index=0` 从[指定 Run](../src/runtime/tool-image.ts)中查找唯一匹配的已结束调用。`index` 从 0 开始，只计图片。图片列表或未变动的截图可以沿用该工具结果登记的本任务图片引用，并核对摘要。Run 凭据不能调用这个接口。
-- 支持 `tool-images` 的 Queen 通过 [`GET /brain/tool-image`](../agent/service-routes.ts) 向所有者和配对的客户端提供图片，同样传这三个参数，`runId` 填本轮对话的 ID。[内存缓存](../agent/brain/tool-images.ts)只为仍在对话中的调用取图，最多保留 128 次调用、32 MiB 编码内容，重启后清空。
+- 支持 `tool-images` 的 Queen 通过 [`GET /conversations/:id/brain/tool-image`](../agent/service-routes.ts) 向所有者和配对的客户端提供图片，旧路径 `GET /brain/tool-image` 读取主对话。同样传这三个参数，`runId` 填本轮对话的 ID。每段对话只能读取自身历史中仍保留的调用。所有对话共用一份[内存缓存](../agent/brain/tool-images.ts)，最多保留 128 次调用、32 MiB 编码内容，重启后清空。
 - 两个取图接口使用[同一套校验](../src/kit/tool-image.ts)，三个查询参数必须各出现一次，不接收文件路径、网址或其他参数。参数无效返回 400，找不到图片返回 404。成功时返回 PNG、JPEG、GIF 或 WebP，响应标记为 `no-store`。回归见[工具取图测试](../test/tool-image.test.js)。
 
 ### 本机程序接口
@@ -350,7 +376,7 @@ Antigravity 从 `agy` 1.5.1 起通过 `agy acp` 接入。探测和派活均保�
 先判断执行端拿到的是副本还是原件引用，再区分 Agent 解析、界面预览和原件下载。三条路径分别验收。
 
 - **保存。** [选择与拖放](../web/assets/controllers/attachment-picker.js)默认上传副本。显式引用或按住 Option / Alt 拖入时保留原件。Maestro 按上传 ID 读取，宿主通过 `POST /api/host/attachment-reference` 注册原件，读取时[重新核对](../src/kit/attachments/reference.ts)。
-- **跨设备。** [Queen 附件](../agent/brain/attachments.ts)按路径读取。只有核实同机且对端声明 `local-references` 后，才能经本机通道注册原件。配对链路使用 `references/<id>`，文件副本经 `/brain/files` 分块上传。[附件草稿](../web/assets/controllers/queen-attachments.js)按设备指纹隔离。
+- **跨设备。** [Queen 附件](../agent/brain/attachments.ts)按路径读取。只有核实同机且对端声明 `local-references` 后，才能经本机通道注册原件。配对链路使用 `references/<id>`，文件副本经 `/brain/files` 分块上传。[附件草稿](../web/assets/controllers/queen-attachments.js)按设备指纹和对话 ID 保存。主对话继续使用旧草稿键。
 - **解析。** `read_attachment` 在 Maestro 使用 `id`，在 Queen 使用 `path`。文本按 `offset` 续读，分页文档用 `page`。[压缩包](../src/kit/attachments/archive.ts)用 `entryStart` 列成员、`entry` 选成员，界面只下载压缩包原件。两端共用[格式识别](../src/kit/attachments/formats.ts)和[解析工作线程](../src/kit/attachments/parser.ts)。
 - **预览。** [PDF](../src/kit/attachments/pdf-page-worker.ts)按页渲染，[现代 Office](../src/kit/attachments/office.ts)、[旧版 Office](../src/kit/attachments/legacy-office.ts)和[图片转换](../src/kit/attachments/image-worker.ts)使用随包组件。HEIC、HEIF、AVIF 的[文件响应](../src/dashboard/file-response.ts)用 `raw=1&display=1` 返回转换图片，单独的 `raw=1` 或 `download=1` 保留原件。
 - **音视频。** [媒体脚本](../scripts/read-attachment.py)在执行端调用 Python 3.11、`ffmpeg` 和 `ffprobe`。`time` 以秒定位，`render` 抽帧。`transcribe` 另需 `pywhispercpp`、NumPy 和 `FORMICAND_WHISPER_MODEL` 指向的本地 Whisper GGML 模型。解释器默认 `python3`，可用 `FORMICAND_PYTHON` 指定。
@@ -462,7 +488,7 @@ Maestro 用 `load_skill` 加载内置的 [prototype-design](../.pi/skills/protot
 仅 Queen 的 [Markdown](../web/assets/markdown.js) 启用交互块。普通会话和普通 JSX 围栏仍展示代码。模型通过 [ui_reference](../agent/brain/ui-reference.ts) 按需读取用法。
 
 - `ui` 使用严格 JSON。[渐进解析](../web/assets/genui/spec.js)展示已完整的组件，围栏结束后才允许发送。[渲染](../web/assets/genui/render.js)负责变量、表达式和图表，新增组件写在[展示](../web/assets/genui/parts-display.js)或[控件](../web/assets/genui/parts-control.js)里。定稿、换主题和恢复历史时，[视图](../web/assets/ui/genui-blocks.js)保持区块身份与控件值。
-- `POST /brain/messages` 可随消息提交 [choice](../agent/brain/incoming.ts)。按原回复、区块和按钮组去重。排队中用 `pendingChoices` 同步，出队后随 `message.source.choice` 持久化。重连时先恢复已选记录，再对照队列。
+- `POST /brain/messages` 及对应的分话题接口可随消息提交 [choice](../agent/brain/incoming.ts)。按原回复、区块和按钮组去重。排队中用 `pendingChoices` 同步，出队后随 `message.source.choice` 持久化。重连时先恢复已选记录，再对照队列。
 - `queen-jsx` 仅作本地演算。[沙箱](../web/assets/genui/jsx-sandbox.js)在完整围栏可见时启动 [Worker](../web/assets/genui/jsx-worker.js)。解析和 QuickJS 执行都在 Worker 中，虚拟机不调用宿主。[页面](../web/assets/genui/jsx-dom.js)只创建允许的元素和属性，演示不能给 Queen 发消息。
 
 修改交互块时跑[组件测试](../test/genui.test.js)和[浏览器用例](../e2e/genui-interactive.spec.js)，覆盖流式定稿、联动、重连、键盘和隔离。

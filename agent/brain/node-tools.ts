@@ -1,14 +1,16 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { conversationPrefix } from "../conversation.js";
 import { controlAddress, controlRequest } from "../../src/kit/link/local.js";
 
 export const JOB_TOOLS = ["dispatch_job", "read_jobs", "message_job", "answer_job", "stop_job"];
 
 /** Tools for the owner's computers, which the service reaches over their links. */
-export function registerNodeTools(pi: ExtensionAPI, home: string) {
+export function registerNodeTools(pi: ExtensionAPI, home: string, conversationId?: string) {
   const address = controlAddress(home);
   const ask = async (path: string, body?: Record<string, unknown>) => {
-    const result = await controlRequest(address, path, body === undefined ? "GET" : "POST", body);
+    const target = path === "/nodes" ? path : conversationPrefix(conversationId) + path;
+    const result = await controlRequest(address, target, body === undefined ? "GET" : "POST", body);
     return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: result };
   };
   const job = Type.String({ description: "The job's id." });

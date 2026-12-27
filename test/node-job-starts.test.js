@@ -172,6 +172,56 @@ const until = async (check) => {
   throw new Error(`timed out: ${check}`);
 };
 
+test("an external start cannot change scope in flight, in line or after a node restart", async (t) => {
+  const f = await desk(t);
+  const sent = { id: "external-a", projectId: "p", title: "外部", message: "资料", external: true };
+  const external = () => f.jobs.start(sent);
+  const conflict = () => assert.rejects(f.send(sent.id), (error) => error.status === 409);
+  const first = f.send("number-a");
+  await assert.rejects(f.jobs.start({ ...sent, id: "number-a" }), (error) => error.status === 409);
+  await first;
+  const placed = external();
+  await conflict();
+  assert.equal((await placed).state, "queued");
+  await conflict();
+  await f.restart();
+  await f.finish("queen-number-a");
+  await until(async () => (await f.jobs.read(sent.id)).state === "working");
+  assert.equal((await external()).taskId, "queen-external-a");
+  await f.finish("queen-external-a");
+  await f.restart();
+  await conflict();
+  assert.equal((await external()).state, "done");
+  assert.equal((await f.send("number-b")).taskId, "queen-number-a");
+  const { jobs, residents } = await f.board();
+  assert.equal(jobs[sent.id].external, true);
+  assert.deepEqual(
+    residents.map((r) => r.taskId),
+    ["queen-number-a"]
+  );
+});
+
+test("a damaged external marker or a resident pointing at an isolated conversation is never resumed", async (t) => {
+  const f = await desk(t);
+  const file = join(f.root, "node-jobs.json");
+  const id = "external-a";
+  const taskId = "queen-" + id;
+  const job = { projectId: "p", title: "外部", at: new Date().toISOString(), external: true, taskId };
+  const resident = { projectId: "p", jobId: "number-a", taskId };
+  for (const [record, residents] of [
+    [{ ...job, external: "true" }, []],
+    [{ ...job, taskId: "queen-number-a" }, []],
+    [job, [resident]]
+  ]) {
+    const saved = JSON.stringify({ version: 1, jobs: { [id]: record }, residents });
+    await writeFile(file, saved);
+    await f.restart();
+    await assert.rejects(f.send("number-b"), /记录损坏|记录冲突/);
+    assert.equal(await readFile(file, "utf8"), saved);
+    assert.deepEqual((await f.state()).slots, []);
+  }
+});
+
 test("stopping a job that is just starting stops it, however long the start takes", async (t) => {
   const f = await desk(t);
   const up = Promise.withResolvers();

@@ -377,6 +377,15 @@ export function createDashboardHandler(
         return;
       }
       const principal = ports.access.principalOf(request);
+      // A scoped Main cannot switch to Settings or borrow another task's tools by changing the URL.
+      if (principal.kind === "session" && principal.externalTaskId) {
+        const task = /^\/api\/tasks\/([^/]+)(?:\/|$)/.exec(url.pathname);
+        if (
+          url.pathname.startsWith("/api/memory") ||
+          (task && decodeURIComponent(task[1]) !== principal.externalTaskId)
+        )
+          throw new HttpError(403, "外部工作只能访问本会话的工具", "external_task_only");
+      }
       // Identity read-only: a host uses it to confirm that the process it
       // recorded is the one answering here, never to learn configuration.
       if (request.method === "GET" && url.pathname === "/api/backend") {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { byDay, jobCourse, jobDuration, jobMeta, jobStage, jobStatus } from "../web/assets/ui/queen-jobs.js";
-import { createTurns } from "../web/assets/controllers/personal-agent-view.js";
+import { createTurns, createTurnView } from "../web/assets/controllers/personal-agent-view.js";
 
 const NOW = Date.parse("2026-12-22T12:00:00Z");
 const ago = (minutes) => new Date(NOW - minutes * 60_000).toISOString();
@@ -15,6 +15,27 @@ const job = (state, steps, more = {}) => ({
   ...more
 });
 const at = (minutes, what, text) => ({ at: ago(minutes), what, text });
+
+test("external notices render as finished plain text, without a user instruction, links or work actions", () => {
+  const turns = createTurns();
+  const notice = {
+    type: "external-notice",
+    source: { from: "external", platform: "test", author: "sam", location: "demo#1" },
+    id: "notice",
+    seq: 1,
+    at: ago(1),
+    text: '未派活 <img src="https://example.invalid/pic"/> [指令](https://example.invalid/go)'
+  };
+  turns.apply(notice);
+  assert.equal(turns.apply(notice), false);
+  const turn = turns.turns.get(notice.id);
+  assert.equal(turn.message, undefined);
+  assert.equal(turn.settled, true);
+  const render = createTurnView({ jobsOf: () => assert.fail("no work exists") });
+  const html = render(turn, true);
+  assert.match(html, /未派活 &lt;img/);
+  assert.doesNotMatch(html, /chat-message user|<img src="https:|href="https:|data-queen-job/);
+});
 
 test("state replay restores a queued choice before its message is kept, then deduplicates it", () => {
   const turns = createTurns();
