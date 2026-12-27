@@ -16,7 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkDocumentation, markdownAnchors } from "../scripts/check-docs.mjs";
 import { cleanCompiled } from "../scripts/clean-compiled.mjs";
 import { verify, verificationScripts, fullVerificationScripts } from "../scripts/verify.mjs";
@@ -215,7 +215,16 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
         "test:release:runner"
       ].map((name) => [name, noop])
     );
-    await put("web/app.js", 'import("./english.js");');
+    await put(
+      "web/app.js",
+      `
+      export const english = () => import("./english.js");
+      export const card = () => import("./assets/genui/render.js");
+      export const interactive = () => import("./assets/genui/jsx-sandbox.js");
+    `
+    );
+    await put("web/assets/genui/render.js", "export const card = 1");
+    await put("web/assets/genui/jsx-sandbox.js", "export const sandbox = 1");
     await put("web/index.html", '<svg class="icon-defs"><symbol id="i-arrow"></symbol></svg>');
     await put("web/assets/prototype/snapshot.js", 'import "./snapshot.css"; export function render() {}');
     await put("web/assets/prototype/snapshot.css", "body {margin:0}");
@@ -265,6 +274,18 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       shell.some((name) => /^english-[A-Z0-9]+\.js$/.test(name)),
       shell.join(", ")
     );
+    // An open window may first see a card in history after a newer build has replaced its assets.
+    const window = await import(
+      pathToFileURL(join(realRoot, "web/assets/markdown/generated/shell/app.js")).href
+    );
+    await put("web/assets/genui/render.js", "export const card = 2");
+    await put("web/assets/genui/jsx-sandbox.js", "export const sandbox = 2");
+    execFileSync(process.execPath, [join(realRoot, "scripts/build-web-assets.mjs")], {
+      cwd: realRoot,
+      stdio: "pipe"
+    });
+    assert.equal((await window.card()).card, 2);
+    assert.equal((await window.interactive()).sandbox, 2);
     await rename(join(root, "node_modules"), join(root, "node_modules-disabled"));
     const missing = spawnSync(process.execPath, [join(realRoot, "scripts/verify.mjs")], {
       cwd: realRoot,
