@@ -769,7 +769,7 @@ function drawChannel() {
   const github = item.id === "github";
   $("channel-copy").setAttribute("aria-label", github ? "复制登录码" : "复制绑定口令");
   $("github-browser").hidden = !(github && item.code);
-  showRepositories(github && item.connected ? item.session : undefined);
+  showRepositories(github && item.connected ? item.session : undefined, item.push);
   if (github) {
     fields.replaceChildren();
     fields.hidden = true;

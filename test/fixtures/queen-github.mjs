@@ -80,10 +80,11 @@ async function github(t, customize = {}) {
         refresh_token_expires_in: 15_552_000
       };
     }
-    assert.equal(req.method, "GET");
     assert.ok(req.headers.authorization === "Bearer " + auth.access);
     assert.equal(req.headers.accept, "application/vnd.github+json");
     auth.requests.push({ path, query: url.search, etag: req.headers["if-none-match"] });
+    if (customize.hooks && path.includes("/hooks")) return customize.hooks.handle(url, body, req, res, auth);
+    assert.equal(req.method, "GET");
     if (path === "/user") return auth.account;
     if (path === "/user/installations") return { installations: auth.installations };
     if (path === "/user/installations/37/repositories") return { repositories: auth.repos };
@@ -113,6 +114,9 @@ async function github(t, customize = {}) {
     githubNow: () => auth.clock
   });
   const status = () => q.status("github");
+  if (customize.hooks) customize.hooks.status = status;
+  const push = async (address) =>
+    q.post("/channels/github/push", { session: (await status()).session, address });
   const begin = async () => {
     const reply = await q.post(login, { session: (await status()).session });
     const pending = reply.find((item) => item.id === "github");
@@ -136,7 +140,7 @@ async function github(t, customize = {}) {
   const sql = (query) => q.database((db) => db.prepare(query).all());
   const events = async () =>
     (await q.request("/conversations/" + (await status()).conversation + "/brain/history")).events;
-  return { ...q, auth, status, begin, signIn, signedIn, list, select, sql, events };
+  return { ...q, auth, status, begin, signIn, signedIn, list, select, sql, events, push };
 }
 
 export { github, repo, other, login, repositories, user, now, iso, issue };

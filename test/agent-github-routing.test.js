@@ -6,6 +6,7 @@ import { repairRequest } from "../dist/agent/channels/github-routing.js";
 import { github, repo, other, issue, now, iso } from "./fixtures/queen-github.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
 import { routingSamples } from "./fixtures/github-routing-samples.mjs";
+import { fakeHooks, address } from "./fixtures/queen-github-hooks.mjs";
 
 const target = { computer: "mac", project: "project-one" };
 const patch = "@@ -1 +1 @@\n-return n + 1\n+return n";
@@ -81,6 +82,7 @@ async function setup(t, options = {}) {
     return results.get(path.split("/")[1]);
   });
   const f = await github(t, {
+    hooks: options.hooks,
     telegram: options.telegram,
     model: (body) => {
       if (JSON.stringify(body.messages).includes("You sort one GitHub issue")) {
@@ -885,4 +887,52 @@ test("a failed follow-up write rolls back the work reservation and retries the c
   assert.equal(f.sent.length, 1);
   assert.equal(f.reviews.length, 1);
   assert.equal(f.sql("SELECT * FROM github_check WHERE followup IS NULL").length, 0);
+});
+
+test("a pushed fix PR gets minute checks even without a list scan and is dispatched only once across catch-up and restart", async (t) => {
+  let ready = false;
+  const hooks = fakeHooks();
+  const f = await setup(t, { hooks, checks: () => checks(ready ? "success" : null) });
+  await f.select(repo.id, target);
+  await f.push(address);
+  const hook = await hooks.wait();
+  await hooks.active();
+  const scans = () => f.auth.requests.filter((r) => r.path.endsWith("/issues")).length;
+  await waitFor(() => scans() === 1, "initial list scan");
+  const pull = pr(90);
+  f.items.set(repo.full_name, [pull]);
+  const signal = () =>
+    hooks.send(hook, "pull_request", {
+      action: "opened",
+      pull_request: { number: 90, body: "payload should not reach classifier" }
+    });
+  assert.equal(await signal(), 204);
+  assert.match((await f.wait(1))[0].text, /检查通过后自动派活/);
+  assert.ok(!JSON.stringify(f.reviews).includes("payload should not reach classifier"));
+  assert.equal(f.sent.length, 0);
+  ready = true;
+  f.auth.clock += 60000;
+  assert.match((await f.wait(2))[1].text, /已派给/);
+  assert.equal(scans(), 1);
+  assert.equal(f.sent.length, 1);
+  assert.equal(await signal(), 204);
+  f.auth.clock += 14 * 60000;
+  await waitFor(() => scans() === 2, "15 minute catch-up");
+  await f.list();
+  assert.equal(f.reviews.length, 1);
+  assert.equal(f.sent.length, 1);
+  Object.assign(pull, { updated_at: iso(f.auth.clock + 1), comments: 1 });
+  assert.equal(
+    await hooks.send(hook, "issue_comment", { action: "created", issue: { number: 90, pull_request: {} } }),
+    204
+  );
+  assert.match((await f.wait(3))[2].text, /有新评论/);
+  await f.stop();
+  await f.start();
+  await hooks.active();
+  await f.list();
+  assert.equal(f.reviews.length, 1);
+  assert.equal(f.sent.length, 1);
+  assert.equal((await f.notices()).length, 3);
+  assert.equal(hooks.created.length, 1);
 });

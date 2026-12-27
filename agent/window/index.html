@@ -215,6 +215,31 @@
           <button id="github-save" class="primary" type="button" hidden>接收通知</button>
           <button id="github-stop" class="secondary" type="button" hidden>停止接收此仓库的通知</button>
         </section>
+        <details id="github-push" hidden>
+          <summary class="label">公网推送（可选）</summary>
+          <div class="field">
+            <p>GitHub 会向此地址发送所有已选仓库的事件，可能包含私有内容。请使用自己控制的地址。</p>
+            <p id="github-forward"></p>
+            <label class="field" for="github-address">
+              <span class="label">公网 HTTPS 地址</span>
+              <span class="input">
+                <input
+                  id="github-address"
+                  inputmode="url"
+                  spellcheck="false"
+                  maxlength="512"
+                  autocapitalize="none"
+                  placeholder="https://hooks.example.com"
+                />
+              </span>
+            </label>
+            <div class="label-row">
+              <button type="button" class="secondary small" id="github-enable">启用推送</button>
+              <button type="button" class="secondary small" id="github-disable" hidden>停用推送</button>
+            </div>
+            <p id="github-push-info" role="status" hidden></p>
+          </div>
+        </details>
         <p id="channel-problem" class="banner danger" role="alert" hidden></p>
         <button class="primary" id="channel-connect" disabled>开始绑定</button>
         <button type="button" id="channel-revoke" class="secondary" hidden>撤销绑定</button>
@@ -223,7 +248,8 @@
         <h2 id="channel-title"></h2>
         <p id="channel-consequence">不再接收私聊或发送待发回报。本机的对话和工作记录会保留。</p>
         <p id="github-consequence" hidden>
-          清除本机的 GitHub 凭据、仓库选择和待发通知，保留对话记录。要撤销应用授权，请到 GitHub 设置中操作。
+          删除 Queen 创建的仓库 Webhook，清除本机的 GitHub
+          凭据、仓库选择和待发通知，保留对话记录。要撤销应用授权，请到 GitHub 设置中操作。
         </p>
         <div class="request-actions">
           <button type="button" id="channel-cancel" class="secondary">取消</button>

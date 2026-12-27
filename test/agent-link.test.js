@@ -314,6 +314,7 @@ test(
         ["POST", "/channels/github/login"],
         ["GET", "/channels/github/repositories?session=" + randomUUID()],
         ["POST", "/channels/github/repositories"],
+        ["POST", "/channels/github/push"],
         ["DELETE", "/channels/github?session=" + randomUUID()],
         ["DELETE", "/channels/feishu?session=" + randomUUID()]
       ])

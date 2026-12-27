@@ -354,6 +354,14 @@ const ROUTES: [string, string | RegExp, Route][] = [
   ],
   [
     "POST",
+    "/channels/github/push",
+    async ({ channels, github }, { body, reply }) => {
+      await github.configurePush(await body());
+      reply(200, [...channels.list(), github.status()]);
+    }
+  ],
+  [
+    "POST",
     "/channels/github/repositories",
     async ({ channels, github }, { body, reply }) => {
       await github.configure(await body());

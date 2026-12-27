@@ -335,6 +335,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
     lists = 0,
     checks = 0;
   const edits = [];
+  const pushEdits = [];
   const project = { computer: "device-id", project: "project-id" };
   const entry = {
     id: 19,
@@ -355,6 +356,16 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
           session: "challenge",
           status: "等待授权",
           hint: "请核对应用后授权。"
+        };
+      } else if (path === "/api/channels/github/push") {
+        const input = req.postDataJSON();
+        pushEdits.push(input);
+        if (input.address.startsWith("http:"))
+          return route.fulfill({ status: 400, json: { error: "请填写公网 HTTPS 地址" } });
+        github = {
+          ...github,
+          push: { ...github.push, address: input.address },
+          status: input.address ? "等待测试请求" : "定时查询中"
         };
       } else if (path === "/api/channels/github/repositories") {
         if (req.method() === "GET") {
@@ -394,6 +405,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
     ...guest,
     session: "signed-in",
     conversation: "github-chat",
+    push: { address: "", port: 47823, path: "/github/webhook" },
     account: "owner",
     connected: true,
     status: "已登录"
@@ -424,6 +436,35 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   await page.getByRole("button", { name: "接收通知", exact: true }).click();
   const save = page.getByRole("button", { name: "保存关联" });
   await expect(save).toBeVisible();
+  await page.getByText("公网推送（可选）").click();
+  await expect(page.locator("#github-forward")).toContainText("127.0.0.1:47823");
+  const address = page.getByLabel("公网 HTTPS 地址");
+  const enable = page.getByRole("button", { name: "启用推送" });
+  await expect(enable).toBeDisabled();
+  await address.fill("http://example.test");
+  await enable.click();
+  await expect(page.locator("#github-push-info")).toContainText("请填写公网 HTTPS 地址");
+  await address.fill("https://first.example.test");
+  const before = checks;
+  await expect.poll(() => checks).toBeGreaterThan(before);
+  await expect(address).toBeFocused();
+  await expect(address).toHaveValue("https://first.example.test");
+  await enable.click();
+  await expect(page.locator("#channel-status")).toHaveText("等待测试请求");
+  await expect(page.getByRole("button", { name: "重新测试" })).toBeVisible();
+  await address.fill("https://second.example.test");
+  await page.getByRole("button", { name: "保存并测试" }).click();
+  await expect(page.getByRole("button", { name: "重新测试" })).toBeVisible();
+  expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "停用推送" }).click();
+  await expect(address).toHaveValue("");
+  await expect(page.locator("#channel-status")).toHaveText("定时查询中");
+  expect(pushEdits).toEqual(
+    ["http://example.test", "https://first.example.test", "https://second.example.test", ""].map(
+      (address) => ({ session: "signed-in", address })
+    )
+  );
+  expect(lists).toBe(2);
   offline = true;
   Object.assign(entry, { enabled: true, target: project, automatic: true });
   await page.getByRole("button", { name: "刷新列表" }).click();
@@ -446,6 +487,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   await dialog.getByRole("button", { name: "断开 GitHub" }).click();
   await expect(page.getByRole("button", { name: "登录 GitHub" })).toBeVisible();
   await expect(page.locator("#github-settings")).toBeHidden();
+  await expect(page.locator("#github-push")).toBeHidden();
   await platform.selectOption("feishu");
   await expect(page.locator("#channel-fields input")).toHaveCount(1);
 });

@@ -172,7 +172,21 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 
 选择私有仓库前，请核对 Queen 使用的模型和已绑定的私聊。Queen 会把事项的标题、正文和 PR 差异发给配置的模型判断。仓库名、编号、标题、作者、链接和判断摘要会发到桌面「GitHub」对话和所有已绑定的本人私聊。
 
-Queen 每分钟检查一次，限流时按 GitHub 要求等待。新建、重新打开和 PR 有新提交时会重新判断。新评论、关闭和合并只通知。单独改标签或指派不通知。
+Queen 默认每分钟查询一次，限流时按 GitHub 要求等待。新建、重新打开和 PR 有新提交时会重新判断。新评论、关闭和合并只通知。单独改标签或指派不通知。
+
+#### 公网推送（可选）
+
+没有公网地址时，保持定时查询即可。启用推送后，GitHub 会把**所有已选仓库**的事件发到填写的地址，可能含有私有仓库的正文和评论。只使用自己控制的地址和可信的转发服务。
+
+1. 为 GitHub App 增加仓库的 [Webhooks 读写权限](https://docs.github.com/en/rest/repos/webhooks#create-a-repository-webhook)。如果提示权限不足，请有权管理应用的人到[应用安装设置](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps)同意新增权限。当前账号也要能管理仓库的 Webhook。
+2. 用 HTTPS 反向代理或隧道，把公网的 `POST /github/webhook` 原样转发到 Queen 所在电脑的 `http://127.0.0.1:47823/github/webhook`，保留请求头和原始请求体。只转发这一条路径。端口被占用时，可在 Queen 服务启动前设置 `FORMICAND_AGENT_GITHUB_WEBHOOK_PORT`，转发端口以窗口显示为准。
+3. 展开「通道 → GitHub → 公网推送」，填入 `https://hooks.example.com` 这样的公网地址，点「启用推送」。Queen 逐个仓库创建 Webhook。30 秒内收到签名正确的测试请求后，状态变为「推送中」。超时会删除新建的 Webhook，继续每分钟查询。检查转发和权限后可点「重新测试」。
+
+推送只提供事项编号。Queen 从 GitHub 重新读取详情，每 15 分钟补查一次，等待检查的 PR 仍每分钟复查。Queen 每 5 分钟探测推送，中断时显示原因并退回每分钟查询，恢复后自动切回。地址变更时填入新地址，点「保存并测试」。
+
+点「停用推送」会保留订阅，改用定时查询。更换地址、停用推送、停止接收某仓库或断开 GitHub 时，Queen 会删除自己创建的对应 Webhook。如果删除失败，请按窗口提示到该仓库的 **Settings → Webhooks** 核对编号后手动删除。若创建时未取得编号，只删除能确认由 Queen 创建的条目。
+
+#### GitHub 派活
 
 **自动派活**仅适用于仓库所有者、成员和协作者提交的内容。每个仓库按本地日期每天最多自动派 5 件。同一事项有工作在进行时不会重复派活。
 

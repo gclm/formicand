@@ -147,8 +147,95 @@ window.queenGitHubRepositories = function (request, changed, install) {
   save.addEventListener("click", () => void configure(true));
   stop.addEventListener("click", () => void configure(false));
 
-  return function show(id) {
-    if (id === session) return;
+  // This setting applies to all selected repositories, including ones temporarily absent from the list.
+  const push = $("github-push");
+  const address = $("github-address");
+  const enable = $("github-enable");
+  const disable = $("github-disable");
+  const notice = $("github-push-info");
+  let saved = "",
+    saving = false,
+    revision = 0;
+
+  function buttons() {
+    const value = address.value.trim();
+    enable.textContent = !saved ? "启用推送" : value === saved ? "重新测试" : "保存并测试";
+    disable.hidden = !saved;
+    address.disabled = disable.disabled = saving;
+    enable.disabled = saving || !value;
+  }
+
+  function drawPush(state, reset) {
+    if (!state) return;
+    if (reset || (saved !== state.address && address.value === saved)) address.value = state.address;
+    saved = state.address;
+    const target = `将 ${state.path} 原样转发到本机 http://127.0.0.1:${state.port}。测试超时后仍会定时查询。`;
+    if ($("github-forward").textContent !== target) $("github-forward").textContent = target;
+    if (address.value === saved && saved && (reset || notice.getAttribute("role") !== "alert")) {
+      const text =
+        state.problem ||
+        (state.waiting
+          ? "正在等待测试请求，最多 30 秒。"
+          : state.active
+            ? `${state.active} 个仓库已启用推送。`
+            : "已保存，将为已选仓库测试推送。");
+      if (notice.textContent !== text) notice.textContent = text;
+      notice.hidden = false;
+    }
+    buttons();
+  }
+
+  async function configurePush(value) {
+    if (saving || !session) return;
+    const seq = ++revision;
+    saving = true;
+    buttons();
+    notice.hidden = true;
+    try {
+      const reply = await request("/api/channels/github/push", "POST", { session, address: value });
+      if (seq !== revision) return;
+      drawPush(reply.find((item) => item.id === "github")?.push, true);
+      notice.setAttribute("role", "status");
+      if (!value) notice.textContent = "已停用推送，改用每分钟查询。";
+      changed();
+    } catch (error) {
+      if (seq !== revision) return;
+      notice.setAttribute("role", "alert");
+      notice.textContent = error.message || "推送设置保存失败，请重试。";
+    } finally {
+      if (seq === revision) {
+        notice.hidden = false;
+        saving = false;
+        buttons();
+      }
+    }
+  }
+
+  address.addEventListener("input", () => {
+    notice.hidden = true;
+    buttons();
+  });
+  address.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (!event.isComposing) enable.click();
+    }
+  });
+  enable.addEventListener("click", () => void configurePush(address.value.trim()));
+  disable.addEventListener("click", () => void configurePush(""));
+
+  return function show(id, state) {
+    push.hidden = !id || !state;
+    if (id === session) {
+      if (id && !saving) drawPush(state, false);
+      return;
+    }
+    revision++;
+    saving = false;
+    saved = address.value = "";
+    notice.hidden = true;
+    push.open = false;
+    if (id) drawPush(state, true);
     session = id;
     generation++;
     data = undefined;

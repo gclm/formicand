@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { clarify, GitHubRouting, repairRequest } from "./github-routing.js";
+import { GitHubPush, publicAddress } from "./github-push.js";
 import type { OwnerMessage } from "../brain/inbox.js";
 import { z } from "zod";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
@@ -16,12 +17,16 @@ import {
   GitHubUnauthorized,
   credentials,
   type GitHubCredentials,
+  type GitHubItem,
   type Repository
 } from "./github-api.js";
 import type { GitHubRecords, GitHubAccount, Subscription } from "./github-records.js";
 
 const secret = "channel-github";
 const interval = 60_000;
+const pushSettings = z.strictObject({ session: z.uuid(), address: z.string().max(512) });
+const newSchedule = () => ({ lastScan: -Infinity, checks: 0, signal: 0, retry: 0 });
+type Schedule = ReturnType<typeof newSchedule>;
 const mapping = z.strictObject({
   session: z.uuid(),
   repository: z.number().int().positive(),
@@ -60,7 +65,8 @@ export class GitHub {
   private saveAt?: number;
   private challenge?: Challenge;
   private problem?: string;
-  private readonly due = new Map<number, number>();
+  private readonly due = new Map<number, Schedule>();
+  private readonly push: GitHubPush;
   private readonly issues = new Map<number, string>();
   private available?: Map<number, Repository>;
   private refreshListAt = 0;
@@ -76,6 +82,18 @@ export class GitHub {
     this.now = options.now ?? Date.now;
     this.api = new GitHubApi(options.network ?? network, this.now, (until) => this.pause(until));
     this.records = options.records;
+    this.push = new GitHubPush({
+      api: this.api,
+      records: this.records.hooks,
+      store: options.store,
+      now: this.now,
+      request: (action) => this.authenticated((token) => action(token, this.stop.signal)),
+      onFailure: (error) => this.failure(error),
+      wake: (repo) => {
+        const schedule = this.due.get(repo);
+        if (schedule) schedule.signal = 0;
+      }
+    });
     this.routing = new GitHubRouting({ ...options, api: this.api, now: this.now });
   }
 
@@ -98,7 +116,7 @@ export class GitHub {
 
   private restore() {
     this.due.clear();
-    for (const repo of this.records.subscriptions()) this.due.set(repo.id, 0);
+    for (const repo of this.records.subscriptions()) this.due.set(repo.id, newSchedule());
     this.pending = true;
     this.available = undefined;
   }
@@ -108,6 +126,7 @@ export class GitHub {
     clearInterval(this.timer);
     this.stop.abort();
     await this.queued;
+    await this.push.close();
     this.token = undefined;
     this.challenge = undefined;
   }
@@ -129,6 +148,14 @@ export class GitHub {
     const device = this.challenge;
     const configured = Boolean(this.client);
     const count = this.due.size;
+    const push = this.push.status();
+    const mode = push.active
+      ? push.active === count
+        ? "推送中"
+        : "部分推送中"
+      : push.waiting
+        ? "等待测试请求"
+        : "定时查询中";
     const paused = account && account.pause > this.now();
     const connected = Boolean(account && this.token && !device);
     const status = !configured
@@ -144,8 +171,13 @@ export class GitHub {
               : this.problem || this.issues.size
                 ? "需要检查"
                 : count
-                  ? "定时查询中"
+                  ? mode
                   : "已登录";
+    const overview = push.active
+      ? `${push.active} 个仓库已启用推送，每 15 分钟补查一次。${push.active < count ? "其余仓库每分钟查询。" : ""}`
+      : push.waiting
+        ? "正在等待 GitHub 的测试请求，期间每分钟查询。"
+        : "每分钟检查一次。";
     const hint = !configured
       ? "尚未配置 GitHub App Client ID。"
       : device
@@ -157,13 +189,14 @@ export class GitHub {
               ? "登录已失效，请重新登录 GitHub。"
               : (this.issues.values().next().value ??
                 (connected
-                  ? `${account?.login} · 已选 ${count} 个仓库。每分钟检查一次，通知发到「GitHub」对话和已绑定的私聊。`
+                  ? `${account?.login} · 已选 ${count} 个仓库。${overview}通知发到「GitHub」对话和已绑定的私聊。`
                   : "登录后选择已安装 GitHub App 的仓库，接收 Issue 和 PR 更新。"))));
     return {
       id: "github",
       name: "GitHub",
       status,
-      hint,
+      hint: [hint, push.problem, push.warning].filter(Boolean).join(" "),
+      push,
       configured,
       connected,
       session: device?.id ?? account?.session,
@@ -204,6 +237,7 @@ export class GitHub {
         return;
       }
       this.ensureSession(session);
+      await this.push.configure("");
       try {
         await this.options.store.delete(secret);
         this.records.unsubscribe();
@@ -248,6 +282,7 @@ export class GitHub {
         this.records.expire();
         this.saveAt = undefined;
         this.token = undefined;
+        void this.push.close();
       }
       this.challenge = undefined;
       this.problem = error.message || "登录已失效，请重新登录 GitHub。";
@@ -368,6 +403,18 @@ export class GitHub {
     });
   }
 
+  configurePush(input: unknown) {
+    return this.serial(async () => {
+      const parsed = pushSettings.safeParse(input);
+      if (!parsed.success) throw new RequestInputError("请填写有效的公网 HTTPS 地址");
+      this.ensureSession(parsed.data.session);
+      const address = publicAddress(parsed.data.address);
+      if (address && !this.token) throw new RequestInputError("请重新登录 GitHub");
+      await this.push.configure(address);
+      for (const schedule of this.due.values()) schedule.retry = 0;
+    });
+  }
+
   configure(input: unknown) {
     return this.serial(async () => {
       const parsed = mapping.safeParse(input);
@@ -376,6 +423,7 @@ export class GitHub {
       this.ensureSession(session);
       if (!this.token) throw new RequestInputError("请重新登录 GitHub");
       if (!enabled) {
+        await this.push.remove(repository);
         this.records.unsubscribe(repository);
         this.due.delete(repository);
         this.issues.delete(repository);
@@ -402,7 +450,7 @@ export class GitHub {
         parsed.data.automatic ??
         (existing?.project ? this.records.routing.automatic(repository) : Boolean(target));
       this.records.subscribe(repo, this.now(), target, automatic);
-      if (!this.due.has(repository)) this.due.set(repository, 0);
+      if (!this.due.has(repository)) this.due.set(repository, newSchedule());
     });
   }
 
@@ -496,6 +544,85 @@ export class GitHub {
     this.pending = false;
   }
 
+  private scanDue(id: number, schedule: Schedule) {
+    return this.now() - schedule.lastScan >= (this.push.active(id) ? 15 : 1) * interval;
+  }
+
+  private ready(id: number, schedule: Schedule) {
+    const now = this.now();
+    return (
+      schedule.retry <= now &&
+      (schedule.signal <= now || schedule.checks <= now || this.scanDue(id, schedule) || this.push.due(id))
+    );
+  }
+
+  private async receiveSignals(repo: Subscription, token: string) {
+    const { hooks } = this.records;
+    const signal = this.stop.signal;
+    let failure: unknown;
+    for (const hint of hooks.pending(repo.id)) {
+      let item: GitHubItem;
+      try {
+        item = await this.api.item(token, repo, hint.number, hint.pull, signal);
+      } catch (error) {
+        if (signal.aborted || error instanceof GitHubUnauthorized || error instanceof GitHubLimit)
+          throw error;
+        // A transferred or removed item must not block all later hints or a pending PR in this repo.
+        if (error instanceof GitHubDenied && error.status === 404)
+          hooks.consumed(repo.id, hint.number, hint.through);
+        else failure = error;
+        continue;
+      }
+      signal.throwIfAborted();
+      this.pending = true;
+      await this.routing.receive(repo, item, token, signal);
+      hooks.consumed(repo.id, hint.number, hint.through);
+    }
+    if (failure) throw failure;
+  }
+
+  private async pollRepository(repo: Subscription, schedule: Schedule) {
+    const current = this.available?.get(repo.id);
+    if (!current) throw new GitHubDenied();
+    const target = { ...repo, full_name: current.full_name };
+    await this.push.maintain(current, this.stop.signal);
+    await this.authenticated(async (token) => {
+      let failure: unknown;
+      const remember = (error: unknown) => {
+        if (this.stop.signal.aborted || error instanceof GitHubUnauthorized || error instanceof GitHubLimit)
+          throw error;
+        failure = error;
+      };
+      if (schedule.signal <= this.now()) {
+        // Set this before the first await. A newer receipt can wake this repository again.
+        schedule.signal = Infinity;
+        try {
+          await this.receiveSignals(target, token);
+        } catch (error) {
+          schedule.signal = 0;
+          remember(error);
+        }
+      }
+      if (this.scanDue(repo.id, schedule)) {
+        try {
+          await this.scan(repo, token);
+          schedule.lastScan = this.now();
+        } catch (error) {
+          remember(error);
+        }
+      }
+      if (schedule.checks <= this.now()) {
+        const waiting = this.records.routing.waiting(repo.id);
+        if (waiting.length) {
+          this.pending = true;
+          await this.routing.recheck(target, waiting, token, this.stop.signal);
+        }
+        schedule.checks = this.now() + interval;
+      }
+      if (failure) throw failure;
+    });
+  }
+
   private async poll() {
     if (!this.account || !this.token || this.challenge || this.account.pause > this.now()) return;
     if (this.account.pause) {
@@ -503,42 +630,32 @@ export class GitHub {
       this.records.pause(0);
       this.problem = undefined;
     }
-    const ready = this.records.subscriptions().filter((repo) => (this.due.get(repo.id) ?? 0) <= this.now());
+    const ready = this.records.subscriptions().flatMap((repo) => {
+      const schedule = this.due.get(repo.id);
+      return schedule && this.ready(repo.id, schedule) ? [{ repo, schedule }] : [];
+    });
     if (!ready.length) return;
     if (!this.available || this.refreshListAt <= this.now()) {
       try {
         await this.refreshList();
       } catch (error) {
         if (!(error instanceof GitHubLimit)) {
-          for (const repo of ready) this.due.set(repo.id, this.now() + interval);
+          for (const { schedule } of ready) schedule.retry = this.now() + interval;
         }
         throw error;
       }
     }
-    for (const repo of ready) {
+    for (const { repo, schedule } of ready) {
       this.stop.signal.throwIfAborted();
-      this.due.set(repo.id, this.now() + interval);
       try {
-        await this.authenticated(async (token) => {
-          await this.scan(repo, token);
-          const waiting = this.records.routing.waiting(repo.id);
-          if (waiting.length) {
-            this.pending = true;
-            await this.routing.recheck(
-              { ...repo, ...this.available?.get(repo.id) },
-              waiting,
-              token,
-              this.stop.signal
-            );
-          }
-        });
+        await this.pollRepository(repo, schedule);
         this.issues.delete(repo.id);
         this.problem = undefined;
       } catch (error) {
         if (error instanceof GitHubLimit || error instanceof GitHubSignedOut || this.stop.signal.aborted) {
-          this.due.set(repo.id, 0);
           throw error;
         }
+        schedule.retry = this.now() + interval;
         this.issues.set(
           repo.id,
           repo.full_name +
@@ -556,7 +673,7 @@ export class GitHub {
       : this.token &&
         this.account &&
         now >= this.account.pause &&
-        (this.account.pause || [...this.due.values()].some((time) => time <= now));
+        (this.account.pause || [...this.due].some(([id, schedule]) => this.ready(id, schedule)));
     if (!ready && !this.pending && (this.saveAt === undefined || now < this.saveAt)) return;
     this.ticking = true;
     void this.serial(async () => {

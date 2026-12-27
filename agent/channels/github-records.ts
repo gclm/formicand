@@ -13,6 +13,7 @@ import {
 import { githubSource, visible, type Decision } from "./github-triage.js";
 import type { ChannelRecords } from "./records.js";
 import type { GitHubItem, Repository } from "./github-api.js";
+import { HookRecords } from "./github-hook-records.js";
 
 const account = z.object({
   session: z.uuid(),
@@ -46,11 +47,13 @@ const pending = z.object({
 /** The cursor moves only after a complete scan. A crash in the middle replays individual receipts. */
 export class GitHubRecords {
   readonly routing: RoutingRecords;
+  readonly hooks: HookRecords;
   constructor(
     private readonly db: DatabaseSync,
     private readonly channels: ChannelRecords
   ) {
     this.routing = new RoutingRecords(db);
+    this.hooks = new HookRecords(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS github_account (
         singleton INTEGER PRIMARY KEY CHECK(singleton=1), session TEXT NOT NULL, client TEXT NOT NULL,
@@ -147,6 +150,7 @@ export class GitHubRecords {
         )
         .run(id ?? null, id ?? null);
       this.routing.forget(id);
+      this.hooks.forget(id);
       if (id === undefined) {
         this.db.exec(
           "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_item; DELETE FROM github_notice;"

@@ -1480,11 +1480,24 @@ input::placeholder {
   color: var(--color-text-2);
   font: 400 var(--type-caption)/1.55 var(--ui-font);
 }
-#github-info {
+#github-info,
+#github-push p {
   margin: 0;
   color: var(--color-text-2);
   font-size: var(--type-caption);
   overflow-wrap: anywhere;
+}
+#github-push summary {
+  cursor: pointer;
+}
+#github-push > .field {
+  margin-top: 12px;
+}
+#github-push p {
+  line-height: 1.55;
+}
+#github-push-info[role="alert"] {
+  color: var(--color-danger);
 }
 #github-settings select {
   min-width: 0;

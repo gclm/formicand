@@ -82,7 +82,11 @@ export class GitHubLimit extends Error {
 export class GitHubSignedOut extends Error {}
 export class GitHubUnauthorized extends Error {}
 const refreshRejected = z.object({ error: z.enum(["bad_refresh_token", "invalid_grant"]) });
-export class GitHubDenied extends Error {}
+export class GitHubDenied extends Error {
+  constructor(readonly status?: number) {
+    super("无权访问 GitHub 资源");
+  }
+}
 
 function received(value: unknown, now: number): GitHubCredentials {
   const token = grant.parse(value);
@@ -138,7 +142,7 @@ export class GitHubApi {
     if (oauthError && body && refreshRejected.safeParse(JSON.parse(body)).success)
       throw new GitHubSignedOut();
     if (res.status === 401) throw new GitHubUnauthorized();
-    if (res.status === 403 || res.status === 404) throw new GitHubDenied();
+    if (res.status === 403 || res.status === 404) throw new GitHubDenied(res.status);
     throw new Error("GitHub 请求失败");
   }
 
@@ -202,20 +206,63 @@ export class GitHubApi {
     return received(value, this.now());
   }
 
-  private get(access: string, path: string, signal: AbortSignal, etag?: string) {
+  private rest(
+    access: string,
+    path: string,
+    signal: AbortSignal,
+    options: {
+      method?: "POST" | "DELETE";
+      body?: string;
+      etag?: string;
+    } = {}
+  ) {
     return this.request(
       api + path,
       {
+        method: options.method,
+        body: options.body,
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: "Bearer " + access,
           "X-GitHub-Api-Version": "2026-03-10",
           "User-Agent": "Formicand-Queen",
-          ...(etag ? { "If-None-Match": etag } : {})
+          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(options.etag ? { "If-None-Match": options.etag } : {})
         }
       },
       signal
     );
+  }
+
+  private get(access: string, path: string, signal: AbortSignal, etag?: string) {
+    return this.rest(access, path, signal, { etag });
+  }
+
+  async createHook(access: string, repo: Repository, url: string, secret: string, signal: AbortSignal) {
+    const response = await this.rest(access, `/repos/${repo.full_name}/hooks`, signal, {
+      method: "POST",
+      body: JSON.stringify({
+        name: "web",
+        active: true,
+        events: ["issues", "issue_comment", "pull_request"],
+        config: { url, content_type: "json", insecure_ssl: "0", secret }
+      })
+    });
+    return z.object({ id: positive }).parse(await response.json()).id;
+  }
+
+  async pingHook(access: string, repo: Repository, id: number, signal: AbortSignal) {
+    const response = await this.rest(access, `/repos/${repo.full_name}/hooks/${id}/pings`, signal, {
+      method: "POST"
+    });
+    await response.body?.cancel();
+  }
+
+  async deleteHook(access: string, repo: Repository, id: number, signal: AbortSignal) {
+    const response = await this.rest(access, `/repos/${repo.full_name}/hooks/${id}`, signal, {
+      method: "DELETE"
+    });
+    await response.body?.cancel();
   }
 
   async user(access: string, signal: AbortSignal) {

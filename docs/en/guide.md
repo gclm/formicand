@@ -172,7 +172,21 @@ Set `FORMICAND_AGENT_GITHUB_CLIENT_ID` in the Queen service's startup environmen
 
 Before selecting a private repository, check which model and private chats you use with Queen. Queen sends the title, body and PR diff to the configured model for assessment. The desktop **GitHub** conversation and all bound private chats receive the repository name, number, title, author, link and assessment summary.
 
-Queen checks every minute and respects GitHub rate limits. It assesses new and reopened items and PRs with new commits. Comments, closures and merges trigger notifications only. Label or assignee changes alone stay silent.
+Queen polls every minute by default and respects GitHub rate limits. It assesses new and reopened items and PRs with new commits. Comments, closures and merges trigger notifications only. Label or assignee changes alone stay silent.
+
+#### Public webhooks (optional)
+
+Keep polling if you have no public HTTPS endpoint. GitHub sends events for **all selected repositories** to the address you enter. They can include private issue bodies and comments. Use an endpoint you control and a forwarding service you trust.
+
+1. Grant the GitHub App [read and write access to repository Webhooks](https://docs.github.com/en/rest/repos/webhooks#create-a-repository-webhook). If access is denied, ask an installation administrator to approve the new permissions in the [app installation settings](https://docs.github.com/en/apps/using-github-apps/reviewing-and-modifying-installed-github-apps). Your account must also be able to manage hooks for the repository.
+2. Use an HTTPS reverse proxy or tunnel on Queen's computer to forward only `POST /github/webhook` to `http://127.0.0.1:47823/github/webhook`. Preserve the headers and raw request body. To change a busy port, set `FORMICAND_AGENT_GITHUB_WEBHOOK_PORT` before starting the Queen service. Use the port shown in the window.
+3. Open **Channels → GitHub → Public webhooks**, enter an address such as `https://hooks.example.com` and choose **Enable**. Queen creates a hook per selected repository. It switches to push delivery after receiving a correctly signed test within 30 seconds. On timeout it removes the new hook and keeps polling every minute. Check forwarding and permissions, then choose **Test again**.
+
+Queen uses only the item number to fetch fresh details from GitHub. It polls every 15 minutes to catch missed events and still reviews pending PR checks every minute. Queen tests delivery every five minutes, explains any outage, polls every minute until delivery recovers and switches back automatically. If your address changes, enter the new one and choose **Save and test**.
+
+**Disable** keeps subscriptions and switches back to polling. Changing the address, disabling push, unsubscribing or disconnecting GitHub removes the corresponding hooks created by Queen. If removal fails, open the repository's **Settings → Webhooks** and check the ID shown in Queen. If Queen never received an ID, remove a hook only if you can confirm Queen created it.
+
+#### Assigning GitHub work
 
 **Automatic assignments** apply only to submissions by repository owners, members and collaborators. Queen assigns up to five items automatically per repository per local calendar day and skips work already in progress.
 
