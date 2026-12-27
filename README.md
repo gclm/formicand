@@ -9,7 +9,7 @@
 
 <p align="center">
   Choose your model and write code with Maestro. Ask Queen to send work to any of your computers.<br>
-  <sub>MIT licensed · Data stored on your computers · No telemetry</sub>
+  <sub>Source available under MITNC-1.0 · Data stored on your computers · No telemetry</sub>
 </p>
 
 <p align="center">
@@ -136,7 +136,7 @@ To write code, you install a coding agent such as [Codex](https://github.com/ope
 | Review        | **Important changes can't merge until they pass independent review** | Most can review, but you decide what merges | You read the diff and decide      | Hands the result to you        |
 | Assistant     | **Queen remembers what you say and sends work to your computers**    | Not the focus                               | Orca has Bots                     | Yes                            |
 | Runs on       | **Your own computers or servers**                                    | Your computer, some also in the cloud       | Your computers or servers         | The provider's cloud computers |
-| Open source   | **MIT**                                                              | Some                                        | Yes                               | No                             |
+| Licensing     | **[MITNC-1.0](LICENSE) (source available)**                          | Partly open source                          | Open source                       | Closed source                  |
 
 <sub>Based on public information as of December 2026. If we got something wrong, [let us know](https://github.com/suntianc/formicand/issues/new/choose). Formicand doesn't have a phone app or scheduled tasks yet.</sub>
 
@@ -204,17 +204,7 @@ To submit code:
 3. Run `npm run verify` and the [relevant tests](docs/testing.md) (in Chinese).
 4. Open a pull request against `main`. Use the template to say what changed, which checks you ran and what remains untested. Keep each pull request to one change.
 
-See the [contributing guide](CONTRIBUTING.en.md) for code rules and review requirements. Contributions are released under the [MIT License](LICENSE).
-
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-The Windows signing process covers the installer and `Formicand.exe`. The release page identifies unsigned beta builds. macOS release builds use the project’s own certificate. [GitHub Actions](.github/workflows/release-mac.yml) builds the packages from this repository.
-
-[suntianc](https://github.com/suntianc) serves as committer, reviewer and signing approver. A committer makes or reviews every change, including changes to build scripts and workflows. Before signing, the approver checks that the build came from the tagged source.
-
-Formicand collects no telemetry. Apart from the requests listed under [Privacy](docs/en/guide.md#privacy), the program sends information to other networked systems only when the user or the person installing or operating it explicitly asks it to.
+See the [contributing guide](CONTRIBUTING.en.md) for code rules and review requirements. Original contributions are licensed under [MITNC-1.0](LICENSE).
 
 ## Credits and license
 
@@ -226,4 +216,6 @@ Formicand builds on these open source projects. Thank you to everyone behind the
 - **Fonts** — [Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
 - **Model data and logos** — [models.dev](https://models.dev) · [Lobe Icons](https://github.com/lobehub/lobe-icons)
 
-Formicand is available under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for other licenses and exceptions.
+Formicand’s original work is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a source-available license. Section 2 excludes Anthropic, its affiliates, people acting on their behalf and covered systems operating for their benefit. Independent users may choose tools such as Claude Code for their own purposes unrelated to Anthropic. This grants Anthropic no right to retain the work or use it for training or evaluation.
+
+Earlier MIT releases keep their original license. See the [third-party notices](THIRD_PARTY_NOTICES.md) for the terms covering CoworkOS code, fonts and other third-party components.

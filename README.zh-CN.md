@@ -9,7 +9,7 @@
 
 <p align="center">
   自选模型，和 Maestro 一起写代码。让 Queen 把活派到你的任意一台电脑。<br>
-  <sub>MIT 开源 · 数据存在自己的电脑上 · 不收集遥测</sub>
+  <sub>源码可用（MITNC-1.0） · 数据存在自己的电脑上 · 不收集遥测</sub>
 </p>
 
 <p align="center">
@@ -137,7 +137,7 @@ Queen 常驻在一台电脑上，记得你说过的话。你可以分话题和�
 | 审查 | **重要改动没过独立审查，合不进去** | 多数能审，合不合你定 | 你看差异来定     | 做完交给你看   |
 | 助手 | **Queen 常驻，给各台电脑派活**     | 不是重点             | Orca 有 Bots     | 有             |
 | 位置 | **你自己的电脑或服务器**           | 你的电脑，部分有云端 | 你的电脑或服务器 | 厂商的云端电脑 |
-| 开源 | **MIT**                            | 部分开源             | 开源             | 不开源         |
+| 许可 | **[MITNC-1.0](LICENSE)** 源码可用  | 部分开源             | 开源             | 不开源         |
 
 <sub>按各产品 2026 年 12 月的公开资料整理，有错欢迎[告诉我们](https://github.com/suntianc/formicand/issues/new/choose)。Formicand 目前还没有手机应用和定时任务。</sub>
 
@@ -205,17 +205,7 @@ npm run desktop
 3. 运行 `npm run verify` 和[相关测试](docs/testing.md)。
 4. 向 `main` 提 PR，按模板写清改了什么、跑过哪些检查、还有什么没验证。一个 PR 只做一件事。
 
-代码规则和审查要求见[贡献约定](CONTRIBUTING.md)。提交的代码按 [MIT 许可](LICENSE)发布。
-
-## 代码签名说明（Code signing policy）
-
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-Windows 签名流程覆盖安装程序和 `Formicand.exe`，当前未签名的测试包会在发布页标明。macOS 发布版使用项目自己的证书。[GitHub Actions](.github/workflows/release-mac.yml) 从仓库源码构建安装包。
-
-[suntianc](https://github.com/suntianc) 担任提交者、审查者和签名批准人。仓库改动（包括构建脚本和工作流）由提交者完成或审查。签名前，批准人核对构建产物与对应标签的源码。
-
-Formicand 不收集遥测数据。除[隐私说明](docs/guide.md#隐私)列出的情况外，只有使用者或负责安装、运行程序的人明确要求时，程序才会向其他联网系统发送信息。
+代码规则和审查要求见[贡献约定](CONTRIBUTING.md)。原创贡献按 [MITNC-1.0](LICENSE) 发布。
 
 ## 致谢与许可
 
@@ -227,4 +217,6 @@ Formicand 不收集遥测数据。除[隐私说明](docs/guide.md#隐私)列出�
 - **字体**　[Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
 - **模型资料和标志**　[models.dev](https://models.dev) · [Lobe Icons](https://github.com/lobehub/lobe-icons)
 
-Formicand 采用 [MIT 许可](LICENSE)。第三方组件的许可和例外见[第三方软件说明](THIRD_PARTY_NOTICES.md)。
+Formicand 的原创部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条不向 Anthropic、其关联方、代表它们行事的人员及为其利益运行的相关系统授权。独立用户仍可使用 Claude Code 等工具完成自己的工作，前提是用途与 Anthropic 无关。Anthropic 不会因此获得保留这些内容或用其训练、评估模型的权利。
+
+此前按 MIT 发布的版本沿用随附的许可。CoworkOS 代码、字体和其他第三方组件的许可见[第三方软件说明](THIRD_PARTY_NOTICES.md)。

@@ -137,7 +137,7 @@
       "blueprint.sp2k": "记忆与扩展",
       "blueprint.sp2v": "用户/项目双层记忆 · SKILL.md · 自定义 Agent · MCP · Exa",
       "blueprint.sp3k": "隐私与许可",
-      "blueprint.sp3v": "0 bytes 遥测 · MIT 开源 · SignPath Windows 代码签名",
+      "blueprint.sp3v": "0 bytes 遥测 · 源码可用（MITNC-1.0）",
       "providers.h2": "不绑定任何模型厂商。",
       "providers.lead": "预置 25+ 云端与本地供应商，自动匹配接口格式、推理档位与视觉能力。",
       "providers.custom": "+ 自定义 OpenAI / Anthropic 端点",
@@ -151,7 +151,7 @@
       "closing.st0": "填入 API Key 并一键验通流式与工具调用",
       "closing.st1": "在侧栏添加本机仓库或新建目录",
       "closing.st2": "新建会话，委派你的第一个需求",
-      "footer.legal": "MIT License · 零遥测 · Windows 代码签名由 SignPath.io 提供",
+      "footer.legal": "MITNC-1.0 · 源码可用 · 零遥测",
       "footer.l0": "文档",
       "footer.l3": "隐私与许可"
     },
@@ -280,7 +280,7 @@
       "blueprint.sp2k": "Memory & Tools",
       "blueprint.sp2v": "User & project memory · SKILL.md · Custom Agents · MCP · Exa",
       "blueprint.sp3k": "Privacy & License",
-      "blueprint.sp3v": "0 bytes telemetry · MIT open source · SignPath Windows signing",
+      "blueprint.sp3v": "0 bytes telemetry · Source available under MITNC-1.0",
       "providers.h2": "Zero model lock-in.",
       "providers.lead":
         "25+ preset cloud and local providers with automatic protocol handling, reasoning levels, and vision support.",
@@ -295,7 +295,7 @@
       "closing.st0": "Add your API key & verify streaming + tool calls",
       "closing.st1": "Register a local repo or folder in the sidebar",
       "closing.st2": "Start a session and delegate your first task",
-      "footer.legal": "MIT License · Zero telemetry · Free Windows code signing by SignPath.io",
+      "footer.legal": "MITNC-1.0 · Source available · Zero telemetry",
       "footer.l0": "Docs",
       "footer.l3": "Privacy & License"
     }

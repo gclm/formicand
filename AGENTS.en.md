@@ -128,4 +128,4 @@ Exercise real lifecycles where relevant. Mock assertions alone are insufficient.
 - **Release acceptance.** Record separate evidence for third-party notices, distribution channels, signing and notarization, clean-machine installation, actual model connections and release approval. Never report incomplete checks as passing.
 - **Version requirements.** Stable releases from 1.0.0 must pass the applicable P0 checks. For limited public betas before 1.0, follow the [contributing guide](CONTRIBUTING.en.md) to state the supported scope, disclose self-signing and lack of notarization, and list outstanding checks.
 
-Formicand’s own code uses MIT. See [third-party notices](THIRD_PARTY_NOTICES.md) for exceptions and [packaging and releases](docs/development.md#打包和发布) for the full procedure.
+Formicand’s own code uses [MITNC-1.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for upstream code, dependencies and fonts. For the full procedure, see [packaging and releases](docs/development.md#打包和发布).

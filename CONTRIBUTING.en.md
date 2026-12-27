@@ -2,7 +2,7 @@
 
 English | [中文](CONTRIBUTING.md)
 
-Use Node >=22.19.0 and `npm ci`. People and coding agents start with [AGENTS](AGENTS.en.md), the [code map](docs/development.md#代码地图) (Chinese), and target-directory instructions. Source uses [MIT](LICENSE); dependency origins/licenses are in [third-party notices](THIRD_PARTY_NOTICES.md).
+Use Node >=22.19.0 and `npm ci`. People and coding agents start with [AGENTS](AGENTS.en.md), the [code map](docs/development.md#代码地图) (Chinese), and target-directory instructions. By submitting original contributions, you agree to license them under [MITNC-1.0](LICENSE). When adding third-party code, preserve its license and copyright notices and update the [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Definition of a completed change
 

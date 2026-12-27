@@ -2,7 +2,7 @@
 
 [English](CONTRIBUTING.en.md) | 中文
 
-使用 Node >=22.19.0 和 `npm ci`。人和编码 Agent 从 [AGENTS](AGENTS.md)、[代码地图](docs/development.md#代码地图) 开始，读取目标目录指引。源码使用 [MIT](LICENSE)；第三方来源和许可见 [声明](THIRD_PARTY_NOTICES.md)。
+使用 Node >=22.19.0 和 `npm ci`。人和编码 Agent 从 [AGENTS](AGENTS.md)、[代码地图](docs/development.md#代码地图) 开始，读取目标目录指引。提交原创贡献时，你同意按 [MITNC-1.0](LICENSE) 授权这些内容。引入第三方代码时保留原有许可和版权声明，并更新[第三方软件说明](THIRD_PARTY_NOTICES.md)。
 
 ## 一项修改的完成标准
 

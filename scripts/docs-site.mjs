@@ -90,7 +90,7 @@ async function readPage(file) {
   };
   const html =
     file === "LICENSE"
-      ? `<h1>MIT License</h1><pre><code>${escape(markdown)}</code></pre>`
+      ? `<h1>${escape(markdown.split(/\r?\n/, 1)[0])}</h1><pre><code>${escape(markdown)}</code></pre>`
       : marked.parse(markdown, { renderer, gfm: true });
   const title =
     headings.find((item) => item.depth === 1)?.text ||

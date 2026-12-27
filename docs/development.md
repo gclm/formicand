@@ -572,7 +572,7 @@ Claude SDK 使用本机的 `claude`。[npm 覆盖项](../package.json)以无可�
 - **编译**由[构建脚本](../scripts/build-setup-window.mjs)调用系统自带的 C# 5 编译器完成。界面字体从桌面端的字库转成 TrueType，只保留窗口源码里出现的字。
 - **看界面**时运行 `build\formicand-setup-window.exe --render=<目录>`，把中英文、深浅色的每个状态画成 PNG。[点击验收](../scripts/windows-setup-window-smoke.ps1)在干净的 Windows 上选位置安装、移动、更新再卸载，逐步截图，CI 会对主应用单独包运行一次。加 `-Previous <旧版安装包>` 改为从旧版移动。
 
-**依赖与许可。** 主应用按[依赖清单](../scripts/package-dependencies.mjs)归档 JS 包。Pi、原生组件和外部工具需要保留可访问的真实路径。依赖里运行时用不到的文件统一写在[裁剪清单](../scripts/unused-files.cjs)，桌面、Queen 和服务器版共用。往清单里加规则前，先确认没有代码引用这些文件。随包浏览器的语言包全部保留，网站靠它得知系统语言。检查桌面与 Queen 各自的运行时依赖、随包浏览器及[第三方声明](../THIRD_PARTY_NOTICES.md)。
+**依赖与许可。** 桌面、Queen 和服务器版均随包带上[项目许可](../LICENSE)与[第三方声明](../THIRD_PARTY_NOTICES.md)。[文档站](../scripts/docs-site.mjs)从 `LICENSE` 首行读取许可页标题。主应用按[依赖清单](../scripts/package-dependencies.mjs)归档 JS 包。Pi、原生组件和外部工具需要保留可访问的真实路径。依赖里运行时用不到的文件统一写在[裁剪清单](../scripts/unused-files.cjs)，桌面、Queen 和服务器版共用。往清单里加规则前，先确认没有代码引用这些文件。随包浏览器的语言包全部保留，网站靠它得知系统语言。核对桌面与 Queen 各自的运行时依赖、随包浏览器和对应许可。
 
 ### 服务器版与命令安装的 Queen
 

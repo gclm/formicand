@@ -1,12 +1,42 @@
 # 第三方软件 / Third-party software
 
-Formicand 自有代码使用 [MIT](LICENSE)。第三方代码、依赖与外部运行时保留其许可证、版权和分发条件；根 MIT 文件不替代这些许可证。
+Formicand 的原创部分采用 [MITNC-1.0](LICENSE)。下列上游代码、字体、依赖和外部运行时各自保留原有的版权、许可和分发条件。
 
-Formicand's original code is licensed under [MIT](LICENSE). Third-party sources, dependencies and external runtimes retain their own licenses, copyrights and distribution terms. The root MIT license does not replace them.
+Formicand's original work is licensed under [MITNC-1.0](LICENSE). The upstream code, fonts, dependencies and external runtimes below retain their respective copyrights, licenses and distribution terms.
 
 本文许可链接指向锁定版本的上游文件或 npm 源包（其中包含 LICENSE、NOTICE 或 README 许可章节），源码仓库不再维护根目录 `licenses/` 副本。发行包中实际保留的许可仍按最终包内容单独校验。
 
 License links below point to versioned upstream files or npm source archives containing the LICENSE, NOTICE or README license section. This checkout no longer maintains root `licenses/` copies. License retention in distributed artifacts is checked against the actual packages separately.
+
+## CoworkOS
+
+Formicand 以 [CoworkOS](https://github.com/RUC-NLPIR/CoworkOS) 为基础。以下 MIT 许可适用于从 CoworkOS 引入的代码。
+
+Formicand builds on [CoworkOS](https://github.com/RUC-NLPIR/CoworkOS). The following MIT license applies to the code incorporated from CoworkOS.
+
+```text
+MIT License
+
+Copyright (c) 2026 CoworkOS contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## 界面、阅读和代码字体 / UI, reading and code fonts
 
