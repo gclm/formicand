@@ -188,6 +188,20 @@ test("external material cannot create an owner turn or forge a second envelope",
   assert.equal(brain.status().queued, 0);
 });
 
+test("external author names keep visible emoji and text while zero-width-only names are rejected", async (t) => {
+  const side = await jobsSide(t);
+  const input = external(side);
+  input.source.author = "小明👨‍💻\u200b\u2060";
+  await side.jobs.dispatchExternal(input);
+  const [notice] = side.brain.notices;
+  assert.equal(notice.source.author, "小明👨💻");
+  assert.ok(notice.text.includes("小明👨💻"));
+  assert.match(envelope(input.brief, input.source, new Date()), /author="小明👨💻"/);
+  input.source.author = " \u200b\u200d\ufe0f ";
+  await assert.rejects(side.jobs.dispatchExternal(input), /外部资料/);
+  assert.equal(side.brain.notices.length, 1);
+});
+
 test("legacy nodes only produce a durable owner notice, with no work, prompt or dispatch", async (t) => {
   const side = await jobsSide(t);
   const brain = new Brain(side.home, undefined);

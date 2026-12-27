@@ -8,7 +8,11 @@ import type { RuntimeToolResult } from "../helpers.ts";
 export function registerMemoryTool(pi: ExtensionAPI, context: FormicandToolContext) {
   const dashboardUrl = process.env.FORMICAND_DASHBOARD_URL;
   if (!dashboardUrl) return undefined;
-  const tool = createMemoryTool({ dashboardUrl, taskId: context.taskId });
+  const tool = createMemoryTool({
+    dashboardUrl,
+    taskId: context.taskId,
+    readOnly: process.env.FORMICAND_EXTERNAL_JOB === "1"
+  });
   pi.registerTool({
     name: tool.name,
     label: tool.label,

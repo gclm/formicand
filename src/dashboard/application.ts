@@ -485,6 +485,8 @@ export function createDashboardApplication(options: DashboardOptions) {
     projectRoot,
     dashboardUrl,
     runCredential: access.runCredential(),
+    externalRunCredential: async (taskId) =>
+      (await nodeJobs.isExternalTask(taskId)) ? access.externalRunCredential(taskId) : undefined,
     runBackendEndpoint: options.runBackendEndpoint,
     coordinator,
     subagents,
@@ -698,11 +700,13 @@ export function createDashboardApplication(options: DashboardOptions) {
     nodeResources: createNodeResources(),
     linkPreviews: createLinkPreviewService({ cacheRoot: join(data.home, "cache", "link-previews") }),
     memories: createMemoryService({
+      isExternalTask: (taskId) => nodeJobs.isExternalTask(taskId),
       home: data.home,
       projectForId: workspaces.projectForId,
       taskProjectId: async (taskId) => (await workspaces.locateTask(taskId)).projectId
     }),
     history: createHistoryService({
+      isExternalTask: (taskId) => nodeJobs.isExternalTask(taskId),
       taskProjectId: async (taskId) => (await workspaces.locateTask(taskId)).projectId,
       projectTasks: workspaces.projectTasks
     }),

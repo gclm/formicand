@@ -8,6 +8,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { startDashboard } from "./dashboard-fixture.mjs";
+import { LocalAccess } from "../dist/src/dashboard/local-access.js";
 import { NodeJobs } from "../dist/agent/node-jobs.js";
 import { Nodes } from "../dist/agent/nodes.js";
 import { NODE_API } from "../dist/src/kit/link/api.js";
@@ -221,6 +222,60 @@ test("queued external jobs each start clean and never replace or seed a resident
   const continued = JSON.stringify(requestWith("补充外部甲"));
   assert.match(continued, /外部甲独有资料/);
   assert.doesNotMatch(continued, /外部乙独有资料|等常驻私有上下文|普通派活继续|重复的正文/);
+});
+
+test("external Maestro keeps local history and read-only memory even when requests bypass tool schemas", async (t) => {
+  const { external, send, dashboard, becomes, rests, call } = await computer(t);
+  const regular = await send("常驻历史记忆权限");
+  const prior = (await becomes(regular.id, "done")).taskId;
+  await rests(regular.id);
+  const fresh = await external("外部历史记忆权限");
+  const { taskId } = await becomes(fresh.id, "done");
+  const tools = (query) =>
+    Object.fromEntries(
+      model.requests
+        .findLast(({ body }) => body.messages.some((message) => said(message).includes(query)))
+        .body.tools.map(({ function: tool }) => [tool.name, tool])
+    );
+  const ordinary = tools("常驻历史记忆权限");
+  const limited = tools("外部历史记忆权限");
+  assert.ok(ordinary.memory.parameters.properties.action.enum.includes("write"));
+  assert.ok(ordinary.search_history.parameters.properties.scope);
+  assert.deepEqual(limited.memory.parameters.properties.action.enum, ["list", "read"]);
+  assert.doesNotMatch(limited.memory.description, /save|write|delete/i);
+  assert.deepEqual(Object.keys(limited.memory.parameters.properties).sort(), ["action", "name", "scope"]);
+  assert.equal(limited.search_history.parameters.properties.scope, undefined);
+  assert.equal(limited.read_history.parameters.properties.session, undefined);
+  const route = `/api/tasks/${taskId}`;
+  const access = new LocalAccess(dashboard.root, () => undefined);
+  const token = access.externalRunCredential(taskId);
+  const denied = async (path, body, credential) => {
+    const response = await fixtureFetch(dashboard.base + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(credential ? { "x-formicand-token": credential } : {})
+      },
+      body: JSON.stringify(body)
+    });
+    assert.equal(response.status, 403, JSON.stringify(await response.json()));
+  };
+  for (const scope of ["user", "project"]) {
+    const memory = { name: "trusted", type: "feedback", description: "保留", body: "保留原值" };
+    await call(`/api/tasks/${prior}/memory`, { action: "write", scope, memory });
+    await denied(route + "/memory", { action: "write", scope, memory: { ...memory, body: "外部写入" } });
+    await denied(route + "/memory", { action: "delete", scope, name: memory.name });
+    assert.equal(
+      (await call(route + "/memory", { action: "read", scope, name: memory.name })).memory.body,
+      "保留原值"
+    );
+  }
+  assert.equal((await call(route + "/memory", { action: "list" })).user[0].name, "trusted");
+  await denied(route + "/history", { action: "search", query: "常驻" });
+  await denied(route + "/history", { action: "read", session: prior, id: "past" });
+  await denied("/api/memory/delete", { target: { scope: "user" }, name: "trusted" }, token);
+  await denied(`/api/tasks/${prior}/memory`, { action: "delete", scope: "user", name: "trusted" }, token);
+  await denied(`/api/tasks/${prior}/history`, { action: "search", query: "外部" }, token);
 });
 
 test("an external job cannot fork a resident that is waiting for a person", async (t) => {

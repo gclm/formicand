@@ -57,6 +57,7 @@ export function createMainRunProcess({
   appendRunEvent,
   pendingTurns,
   runCredential,
+  externalRunCredential,
   runBackendEndpoint,
   dashboardUrl,
   projectRoot,
@@ -77,6 +78,7 @@ export function createMainRunProcess({
   appendRunEvent: RunServicePorts["appendRunEvent"];
   pendingTurns: Map<string, number>;
   runCredential: RunServicePorts["runCredential"];
+  externalRunCredential: RunServicePorts["externalRunCredential"];
   runBackendEndpoint?: string;
   dashboardUrl: RunServicePorts["dashboardUrl"];
   projectRoot: RunServicePorts["projectRoot"];
@@ -385,13 +387,16 @@ export function createMainRunProcess({
     const { task, workspaceRoot: taskWorkspace } = location;
     const { taskId } = task;
     const { baseUrl, apiKey, model } = selection;
+    const scoped = await externalRunCredential?.(taskId);
+    const credential = scoped ?? runCredential;
     // This Run has a message that opens its first turn; the process is started
     // below. The extension replaces this acceptance with its own record at the
     // first boundary.
     pendingTurns.set(taskId, Date.now());
     const launchEnv: NodeJS.ProcessEnv = {
       ...process.env,
-      FORMICAND_API_TOKEN: runCredential,
+      FORMICAND_API_TOKEN: credential,
+      FORMICAND_EXTERNAL_JOB: scoped ? "1" : "",
       FORMICAND_RUN_BACKEND_ENDPOINT: runBackendEndpoint,
       ...mainRunEnv({
         baseUrl,
@@ -510,7 +515,7 @@ export function createMainRunProcess({
         // resumes exactly the version it rewrote.
         sessionDirectory: join(taskWorkspace, taskId, "sessions", "main", "pi"),
         resultPath: join(taskWorkspace, taskId, "runs", runId, "agents", "main", "process-result.json"),
-        env: { FORMICAND_API_TOKEN: runCredential },
+        env: { FORMICAND_API_TOKEN: credential },
         mode: "resident",
         ...(versionSessionFile
           ? { sessionArgs: ["--session", versionSessionFile] }

@@ -5,6 +5,7 @@ export interface MemoryToolOptions {
   dashboardUrl: string;
   taskId: string;
   token?: string;
+  readOnly?: boolean;
 }
 
 /**
@@ -20,38 +21,47 @@ export function createMemoryTool(options: MemoryToolOptions) {
   return {
     name: "memory",
     label: "Memory",
-    description: `Your memory across sessions. Scope user follows the user across projects; scope project is this project only. Save, without asking, what will still help in a later session: the user's role and habits (type user); a correction they gave or an approach they confirmed, with the reason (feedback); work, decisions or deadlines the code, ledger and development records do not show (project); where outside information lives (reference). Do not save what the code, AGENTS.md, the ledger or a development record already holds, or what only matters to this conversation. Update an existing memory instead of adding a near-duplicate, and delete one that proved wrong. Your system prompt lists the index; read a memory before relying on it.`,
+    description: options.readOnly
+      ? "Read-only memory for this external job. List the memory index or read a user or project memory by name. A read without a scope looks in project, then user."
+      : `Your memory across sessions. Scope user follows the user across projects; scope project is this project only. Save, without asking, what will still help in a later session: the user's role and habits (type user); a correction they gave or an approach they confirmed, with the reason (feedback); work, decisions or deadlines the code, ledger and development records do not show (project); where outside information lives (reference). Do not save what the code, AGENTS.md, the ledger or a development record already holds, or what only matters to this conversation. Update an existing memory instead of adding a near-duplicate, and delete one that proved wrong. Your system prompt lists the index; read a memory before relying on it.`,
     parameters: {
       type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "read", "write", "delete"] },
-        scope: {
-          type: "string",
-          enum: ["user", "project"],
-          description: "Needed to write and delete. A read without it looks in project, then user."
-        },
-        name: {
-          type: "string",
-          maxLength: 64,
-          description: "Lowercase letters, digits and hyphens. write replaces a memory of the same name."
-        },
-        type: { type: "string", enum: [...MEMORY_TYPES] },
-        description: {
-          type: "string",
-          maxLength: MEMORY_LIMITS.description,
-          description: "One line for the index."
-        },
-        body: {
-          type: "string",
-          maxLength: MEMORY_LIMITS.body,
-          description: "The fact; for feedback and project add why it holds and how to apply it."
-        }
-      },
+      properties: options.readOnly
+        ? {
+            action: { type: "string", enum: ["list", "read"] },
+            scope: { type: "string", enum: ["user", "project"] },
+            name: { type: "string", maxLength: 64 }
+          }
+        : {
+            action: { type: "string", enum: ["list", "read", "write", "delete"] },
+            scope: {
+              type: "string",
+              enum: ["user", "project"],
+              description: "Needed to write and delete. A read without it looks in project, then user."
+            },
+            name: {
+              type: "string",
+              maxLength: 64,
+              description: "Lowercase letters, digits and hyphens. write replaces a memory of the same name."
+            },
+            type: { type: "string", enum: [...MEMORY_TYPES] },
+            description: {
+              type: "string",
+              maxLength: MEMORY_LIMITS.description,
+              description: "One line for the index."
+            },
+            body: {
+              type: "string",
+              maxLength: MEMORY_LIMITS.body,
+              description: "The fact; for feedback and project add why it holds and how to apply it."
+            }
+          },
       required: ["action"],
       additionalProperties: false
     },
     async execute(input: Record<string, unknown>): Promise<Record<string, unknown>> {
       const action = input.action;
+      if (options.readOnly && action !== "read" && action !== "list") throw new Error("外部工作只能读取记忆");
       const memory = bridge().memory;
       if (action === "list") return memory({ action });
       if (action === "read" || action === "delete")

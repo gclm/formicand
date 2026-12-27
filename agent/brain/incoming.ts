@@ -42,7 +42,10 @@ const label = z
 export const externalSource = z.strictObject({
   from: z.literal("external"),
   platform: label,
-  author: label,
+  author: z
+    .string()
+    .transform((value) => value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, ""))
+    .pipe(label),
   location: label
 });
 export type ExternalSource = z.infer<typeof externalSource>;

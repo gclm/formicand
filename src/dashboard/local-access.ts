@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { atomicWriteSync } from "../storage/atomic-file.js";
 import { mkdir, open, rename } from "node:fs/promises";
@@ -22,7 +22,8 @@ import { HttpError, presentedCredential, sameSecret } from "./http.js";
  * policy and the principal; the transport (Host/Origin) stays in http.ts.
  */
 export type LocalPrincipal =
-  { kind: "host"; principalId: "host" } | { kind: "session"; principalId: string; sessionId: string };
+  | { kind: "host"; principalId: "host" }
+  | { kind: "session"; principalId: string; sessionId: string; externalTaskId?: string };
 
 const HOST_PRINCIPAL: LocalPrincipal = { kind: "host", principalId: "host" };
 
@@ -124,6 +125,17 @@ export class LocalAccess {
   /** In-memory business credential for child runs; never a host credential. */
   runCredential(): string {
     return this.runToken;
+  }
+
+  /** A scoped child credential survives backend adoption without exposing the general run token. */
+  externalRunCredential(taskId: string): string {
+    const prefix = `external.${taskId}`;
+    return `${prefix}.${createHmac("sha256", this.runToken).update(prefix).digest("base64url")}`;
+  }
+
+  private externalTask(presented: string | undefined): string | undefined {
+    const taskId = presented && /^external\.(queen-[a-z0-9-]{8,64})\./.exec(presented)?.[1];
+    return taskId && sameSecret(presented, this.externalRunCredential(taskId)) ? taskId : undefined;
   }
 
   /**
@@ -283,7 +295,8 @@ export class LocalAccess {
   }
 
   isRunRequest(request: IncomingMessage): boolean {
-    return sameSecret(presentedCredential(request), this.runToken);
+    const credential = presentedCredential(request);
+    return sameSecret(credential, this.runToken) || Boolean(this.externalTask(credential));
   }
 
   principalOf(request: IncomingMessage): LocalPrincipal {
@@ -293,6 +306,11 @@ export class LocalAccess {
     if (expected && sameSecret(presented, expected)) return HOST_PRINCIPAL;
     if (sameSecret(presented, this.runToken))
       return { kind: "session", principalId: `session:${this.runSessionId}`, sessionId: this.runSessionId };
+    const externalTaskId = this.externalTask(presented);
+    if (externalTaskId) {
+      const sessionId = `${this.runSessionId}:${externalTaskId}`;
+      return { kind: "session", principalId: `session:${sessionId}`, sessionId, externalTaskId };
+    }
     if (sameSecret(presented, this.linkToken))
       return { kind: "session", principalId: `session:${LINK_SESSION}`, sessionId: LINK_SESSION };
     const record = this.findPresented(presented);

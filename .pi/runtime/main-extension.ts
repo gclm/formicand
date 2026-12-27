@@ -102,7 +102,7 @@ export async function registerMainExtension(pi: ExtensionAPI) {
   // The other sessions of this project, through the Dashboard that owns the catalog.
   registerSessionHistoryTools(
     pi,
-    dashboardUrl
+    dashboardUrl && process.env.FORMICAND_EXTERNAL_JOB !== "1"
       ? (input) =>
           (historyBridge ??= createProjectLedgerClient({ dashboardUrl, taskId, label: "历史搜索" })).history(
             input

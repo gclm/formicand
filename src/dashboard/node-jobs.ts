@@ -881,7 +881,15 @@ export function createNodeJobs(
     for (const id of calledOff) await leaveLine(id);
   }
 
-  return { list, read, output, start, message, answer, stop, take, leaveProject };
+  /** Only the saved assignment can grant a task the external-job identity. */
+  async function isExternalTask(taskId: string): Promise<boolean> {
+    const id = NEW_JOB.exec(taskId)?.[1];
+    if (!id) return false;
+    const record = await board.job(id);
+    return record?.external === true && record.taskId === taskId;
+  }
+
+  return { list, read, output, start, message, answer, stop, take, leaveProject, isExternalTask };
 }
 
 export type NodeJobs = ReturnType<typeof createNodeJobs>;
