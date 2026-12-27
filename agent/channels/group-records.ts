@@ -9,6 +9,7 @@ import type { GroupDetails, GroupReply, Mention } from "./transport.js";
 const details = z.object({
   author: z.string().optional(),
   title: z.string().optional(),
+  quotation: z.object({ author: z.string(), text: z.string(), forwarded: z.boolean().optional() }).optional(),
   reference: z.string().optional(),
   replyUntil: z.number().optional(),
   workNotice: z.string().optional()
@@ -178,6 +179,35 @@ export class GroupRecords {
       )
       .run(...args);
     this.db.prepare("DELETE FROM channel_group WHERE " + where).run(...args);
+  }
+
+  /** Keep the activation and its pending approvals. Message ids are local to the old
+   * chat, so a reused number in the new chat must never resolve to an old quote. */
+  migrate(conversation: string, room: string, from: string, to: string) {
+    if (from === to) return;
+    if (this.room(conversation, to)) {
+      // Never combine two separately enabled rooms.
+      this.clear(conversation, from);
+      return;
+    }
+    const prefix = from + "/";
+    this.db
+      .prepare(
+        `UPDATE channel_group_turn SET message=?||message,parent=?||parent,reply=?||reply WHERE room=?`
+      )
+      .run(prefix, prefix, prefix, room);
+    this.db
+      .prepare(
+        "UPDATE channel_group_context SET chat=?,message=?||message,reference=NULL,reply=NULL WHERE conversation=? AND chat=?"
+      )
+      .run(to, prefix, conversation, from);
+    this.db
+      .prepare("UPDATE channel_group_out SET chat=?,parent=?||parent WHERE conversation=? AND chat=?")
+      .run(to, prefix, conversation, from);
+    this.db
+      .prepare("UPDATE channel_group_passive SET chat=?,parent=?||parent WHERE conversation=? AND chat=?")
+      .run(to, prefix, conversation, from);
+    this.db.prepare("UPDATE channel_group SET chat=? WHERE id=?").run(to, room);
   }
 
   enqueue(binding: Binding, room: string, id: string, m: Mention) {

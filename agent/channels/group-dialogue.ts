@@ -60,7 +60,8 @@ async function quotations(
     if (known.original)
       items = [{ author: known.peer, text: known.text, forwarded: Boolean(known.forwarded) }];
     else if (known.answer) items = [{ author: "Queen", text: known.answer }];
-  } else if (owner && adapter.quote) items = await adapter.quote(m, signal);
+  } else if (owner && m.details?.quotation) items = [m.details.quotation];
+  else if (owner && adapter.quote) items = await adapter.quote(m, signal);
   if (!items.length) items = [{ author: "原作者不可见", text: "未取得本话题内的引用原文，不要猜测。" }];
   return items.map((item) => ({
     from: "external",
@@ -107,7 +108,8 @@ export async function discuss(
     text: t.text,
     topic: t.topic,
     chat: t.chat,
-    reply: t.parent ?? undefined
+    reply: t.parent ?? undefined,
+    details: records.details(t.conversation, t.chat, t.message)
   };
   const context = [...contextFor(records, t), ...(await quotations(records, adapter, t, m, owner, signal))];
   const current = {
@@ -139,10 +141,9 @@ export async function discuss(
   if (!owner && t.text.length > 2800) return { answer: "请把任务简化到 2800 字以内，方便本人核对原话。" };
   if ([choice.computer, choice.project].some((name) => name && !t.text.includes(name)))
     return { answer: "请在本条消息中写明目标电脑和项目名称。" };
-  const data = records.details(t.conversation, t.chat, t.message);
   const { chat, author } = adapter.describe
     ? await adapter.describe(m, signal)
-    : { chat: label(data.title, t.chat), author: label(data.author, t.peer) };
+    : { chat: label(m.details?.title, t.chat), author: label(m.details?.author, t.peer) };
   const location = chat + (t.topic ? " · 话题 " + t.topic : "") + " · " + t.message;
   const source = parseExternalSource({ from: "external", platform: runtime.platform, author, location });
   // The owner approves exactly the guest text shown in the DM, never hidden context.

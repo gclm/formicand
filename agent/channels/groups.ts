@@ -6,7 +6,7 @@ import { discuss, type GroupRuntime } from "./group-dialogue.js";
 import { availableProjects, destinationFor, projectLabel, type Destination } from "./group-projects.js";
 import type { GroupOrder, GroupTurn } from "./group-records.js";
 import type { Binding, ChannelRecords } from "./records.js";
-import { channelProblem, type GroupAdapter, type GroupReply, type Mention } from "./transport.js";
+import { channelProblem, type GroupAdapter, type GroupReply, type GroupEvent } from "./transport.js";
 
 interface Services extends GroupRuntime {
   channels: ChannelRecords;
@@ -129,9 +129,22 @@ export class Groups {
     this.adapter = undefined;
   }
 
-  receive(m: Mention | { removed: true; chat: string; id?: string }, receipt: string) {
+  receive(m: GroupEvent, receipt: string) {
     const { conversation, peer } = this.b;
     const room = this.records.room(conversation, m.chat);
+    if ("migrateTo" in m) {
+      if (!room || m.chat === m.migrateTo) return;
+      const prior = this.services.channels.receive(receipt, randomUUID(), () => {
+        this.records.migrate(conversation, room, m.chat, m.migrateTo);
+      });
+      if (!prior) {
+        this.running.get(room)?.stop.abort();
+        if (this.sending?.chat === m.chat) this.sending.stop.abort();
+        this.pump(room);
+        this.services.flush();
+      }
+      return;
+    }
     const removed = "removed" in m;
     const command = !removed && (m.text === "启用" || m.text === "停用");
     if (command && (m.peer !== peer || m.forwarded)) return;
@@ -143,6 +156,7 @@ export class Groups {
         this.records.clear(conversation, m.chat);
         if (removed) return;
       }
+      if (m.details?.quotation && (m.peer !== peer || m.forwarded)) delete m.details.quotation;
       this.records.rememberMessage(conversation, m);
       if (command && m.text === "停用") this.records.reply(conversation, m, "已停用。");
       else if (command) this.records.enable(this.b, m);
@@ -191,7 +205,7 @@ export class Groups {
       })
       .finally(() => {
         this.running.delete(room);
-        if (!failed && !stop.signal.aborted) this.pump(room);
+        if (!failed) this.pump(room);
       });
     this.running.set(room, { stop, done });
   }

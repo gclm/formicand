@@ -1,14 +1,20 @@
 import { z } from "zod";
+import type { Outcome } from "./records.js";
 import { api, post, type Provider } from "./transport.js";
+import { telegramGroup } from "./telegram-groups.js";
 
 const id = z.number().int().positive();
-const me = z.object({ ok: z.literal(true), result: z.object({ id, is_bot: z.literal(true) }) });
+const me = z.object({
+  ok: z.literal(true),
+  result: z.object({ id, is_bot: z.literal(true), username: z.string().optional() })
+});
 const batch = z.object({
   ok: z.literal(true),
   result: z.array(
     z.object({
       update_id: z.number().int().nonnegative(),
-      message: z.unknown().optional()
+      message: z.unknown().optional(),
+      my_chat_member: z.unknown().optional()
     })
   )
 });
@@ -17,7 +23,13 @@ const direct = z.object({
   chat: z.object({ id, type: z.literal("private") }),
   from: z.object({ id, is_bot: z.literal(false) }),
   text: z.string().optional(),
-  reply_to_message: z.object({ message_id: id }).optional(),
+  reply_to_message: z
+    .object({
+      message_id: id,
+      chat: z.object({ id: z.number().int() }).optional(),
+      from: z.object({ id }).optional()
+    })
+    .optional(),
   forward_origin: z.never().optional(),
   forward_date: z.never().optional(),
   forward_from: z.never().optional(),
@@ -48,7 +60,13 @@ export const telegram: Provider = {
     if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) throw new Error("无效的机器人令牌");
     const base = "https://api.telegram.org/bot" + token + "/";
     const bot = me.parse(await api(io, base + "getMe")).result;
-    io.ready(String(bot.id), async (address, text, signal) => {
+    const send = async (
+      address: { chat: string; topic?: string; parent?: string },
+      text: string,
+      signal: AbortSignal
+    ): Promise<Outcome> => {
+      // Service migrations preserve a room but do not map its old message numbers.
+      const parent = Number(address.parent);
       const data = receipt.parse(
         await api(
           io,
@@ -56,6 +74,10 @@ export const telegram: Provider = {
           post(
             {
               chat_id: Number(address.chat),
+              ...(address.topic ? { message_thread_id: Number(address.topic) } : {}),
+              ...(Number.isSafeInteger(parent) && parent > 0
+                ? { reply_parameters: { message_id: parent } }
+                : {}),
               text,
               link_preview_options: { is_disabled: true }
             },
@@ -72,27 +94,39 @@ export const telegram: Provider = {
       );
       if (!data.ok) return { state: "failed" };
       return data.result ? { state: "sent", message: String(data.result.message_id) } : { state: "unknown" };
-    });
+    };
+    io.ready(String(bot.id), send, { reply: send });
     let offset = Number(io.keys.offset) || 0;
     while (!io.signal.aborted) {
       const { result } = batch.parse(
-        await api(io, base + "getUpdates", post({ offset, timeout: 25, allowed_updates: ["message"] }), 35000)
+        await api(
+          io,
+          base + "getUpdates",
+          post({ offset, timeout: 25, allowed_updates: ["message", "my_chat_member"] }),
+          35000
+        )
       );
       if (!result.length) continue;
       let next = offset;
       for (const update of result) {
         next = Math.max(next, update.update_id + 1);
         const parsed = direct.safeParse(update.message);
-        if (!parsed.success) continue;
+        if (!parsed.success) {
+          const event = telegramGroup(bot, update);
+          if (event) io.group(event);
+          continue;
+        }
         const m = parsed.data;
         if (m.from.id !== m.chat.id) continue;
+        const parent = m.reply_to_message;
+        if (parent?.chat && parent.chat.id !== m.chat.id) continue;
         await io.accept({
           id: String(m.message_id),
           peer: String(m.from.id),
           chat: String(m.chat.id),
           text: m.text ?? "",
           media: !m.text?.trim(),
-          reply: m.reply_to_message && String(m.reply_to_message.message_id)
+          reply: parent && (!parent.from || parent.from.id === bot.id) ? String(parent.message_id) : undefined
         });
       }
       // The next getUpdates request with a higher offset confirms all earlier updates.
