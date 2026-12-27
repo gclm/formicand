@@ -1,11 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { atomicWriteDurable } from "../storage/atomic-file.js";
 
+/** The place in line and the new conversation's id when a job opens its own. */
+export const requestOf = (id: string) => `queen-${id}`;
+
 /** What this computer keeps of a job a paired Queen sent. */
 export interface JobRecord {
   projectId: string;
   title: string;
   at: string;
+  /** External work owns a fresh conversation and can never enter the resident pool. */
+  external?: true;
   /** The conversation that took it up; none while it is in line. */
   taskId?: string;
   /** The reply it ended with and what it was for, once that conversation has gone on with another job. */
@@ -30,12 +35,15 @@ export interface JobBoard {
   residents: Resident[];
 }
 
-const strings = (value: unknown, ...fields: string[]) =>
+const strings = <T extends string>(
+  value: unknown,
+  ...fields: T[]
+): value is Record<T, string> & Record<string, unknown> =>
   typeof value === "object" &&
   value !== null &&
   fields.every((field) => typeof (value as Record<string, unknown>)[field] === "string");
 
-function validBase(base: JobRecord["outputBase"]) {
+function validBase(base: unknown) {
   return (
     base === undefined ||
     (strings(base, "at", "taskId") &&
@@ -63,14 +71,26 @@ async function read(path: string): Promise<JobBoard> {
     !Object.values(jobs).every(
       (job: unknown) =>
         strings(job, "projectId", "title", "at") &&
-        validBase((job as JobRecord).outputBase) &&
-        ((job as JobRecord).ended === undefined || strings((job as JobRecord).ended, "messageId", "at"))
+        (job.external === undefined || job.external === true) &&
+        validBase(job.outputBase) &&
+        (job.ended === undefined || strings(job.ended, "messageId", "at"))
     ) ||
     !Array.isArray(residents) ||
     !residents.every((resident) => strings(resident, "projectId", "taskId", "jobId"))
   )
     throw new Error(`Queen 派来的活的记录损坏：${path}（原文件已保留）`);
-  return { jobs: new Map(Object.entries(jobs as Record<string, JobRecord>)), residents };
+  const records = new Map(Object.entries(jobs as Record<string, JobRecord>));
+  for (const [id, record] of records) {
+    if (!record.external) continue;
+    const taskId = requestOf(id);
+    if (
+      record.ended ||
+      (record.taskId !== undefined && record.taskId !== taskId) ||
+      residents.some((resident: Resident) => resident.jobId === id || resident.taskId === taskId)
+    )
+      throw new Error(`外部工作与常驻会话的记录冲突：${path}（原文件已保留）`);
+  }
+  return { jobs: records, residents };
 }
 
 /**

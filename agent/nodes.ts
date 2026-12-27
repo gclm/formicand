@@ -37,6 +37,8 @@ export interface NodeView {
   /** The Formicand version, when it is online and says so. */
   version?: string;
   projects?: NodeProject[];
+  /** Explicit opt-in. A legacy node ignores unknown fields on its normal job endpoint. */
+  externalJobs?: true;
   /** Why an online computer has no project list. */
   problem?: string;
 }
@@ -98,6 +100,15 @@ export class NodeUnsureError extends LinkError {}
 
 /** The node was not there to be asked: nothing reached it, and the same request may later. */
 export class NodeAwayError extends LinkError {}
+
+/** The connection may have changed between the project list and the start. */
+export class NodeIsolationError extends LinkError {
+  constructor() {
+    super("无法确认这台电脑支持为外部工作单开会话，请检查连接并升级 Formicand");
+  }
+}
+
+const EXTERNAL_JOBS = "/node/external-jobs";
 
 function isJobAnswer(value: unknown): value is NodeJobAnswer {
   if (typeof value !== "object" || value === null) return false;
@@ -162,7 +173,7 @@ export class Nodes {
     const { version } = reached.hello;
     const view = { id, name, online: true, ...(version === undefined ? {} : { version }) };
     try {
-      return { ...view, projects: await this.projects(id) };
+      return { ...view, ...(await this.projects(id)) };
     } catch (error) {
       if (!(error instanceof LinkError)) throw error;
       // Its link may have dropped while it was asked.
@@ -175,12 +186,15 @@ export class Nodes {
     return { id, name, online: false, ...(device ? { lastSeenAt: device.lastSeenAt } : {}) };
   }
 
-  private async projects(id: string): Promise<NodeProject[]> {
+  private async projects(id: string) {
     const answer = await this.ask(id, "/node/projects");
-    const { projects } = answer as { projects?: unknown };
+    const { projects, externalJobs } = answer as { projects?: unknown; externalJobs?: unknown };
     if (!Array.isArray(projects) || !projects.every(isProject))
       throw new LinkError("这台电脑给出的项目列表格式不对");
-    return projects.map(({ id: project, name, directory }) => ({ id: project, name, directory }));
+    return {
+      projects: projects.map(({ id: project, name, directory }) => ({ id: project, name, directory })),
+      ...(externalJobs === true ? { externalJobs: true as const } : {})
+    };
   }
 
   async resources(id: string): Promise<NodeResources> {
@@ -231,7 +245,9 @@ export class Nodes {
 
   /** Read one job, or with a body send it or something about it. */
   async jobRequest(id: string, path: string, body?: object): Promise<NodeJobAnswer> {
-    const answer = await this.ask(id, `/node/jobs${path}`, body);
+    // A distinct route fails closed even if an older backend takes over after discovery.
+    const external = !path && body && "external" in body && body.external === true;
+    const answer = await this.ask(id, external ? EXTERNAL_JOBS : `/node/jobs${path}`, body);
     const expected = path ? path.split("/")[1] : (body as { id?: unknown } | undefined)?.id;
     if (!isJobAnswer(answer) || answer.id !== expected)
       throw new NodeUnsureError("这台电脑给出的活的状态格式不对");
@@ -280,6 +296,7 @@ export class Nodes {
     }
     if (typeof value !== "object" || value === null)
       throw new NodeUnsureError(`这台电脑返回了无法识别的内容（${String(answer.status)}）`);
+    if (answer.status === 404 && path === EXTERNAL_JOBS) throw new NodeIsolationError();
     if (answer.status !== 200) {
       const { error } = value as { error?: unknown };
       const said = typeof error === "string" ? error : `这台电脑返回 ${String(answer.status)}`;

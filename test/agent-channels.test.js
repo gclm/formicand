@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readFile, readdir } from "node:fs/promises";
 import protobuf from "protobufjs";
+import { Brain } from "../dist/agent/brain/brain.js";
 import { channelQueen, platform } from "./fixtures/queen-channels.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
 
@@ -198,6 +199,35 @@ test("Feishu commits before ACK, rejects other identities and rolls back failed 
   await waitFor(async () => (await f.status()).status === "已连接", "reconnect");
   assert.equal((await f.send("第二次", {}, "owner", "two")).received, 2);
   await f.clean();
+});
+
+test("an external notice reaches only its bound chat once after recovery without creating an owner turn", async (t) => {
+  const f = await fixture(t);
+  const topic = await f.bind(await f.begin());
+  await f.stop();
+  const brain = new Brain(f.home, undefined, topic);
+  const notice = {
+    type: "external-notice",
+    id: randomUUID(),
+    at: new Date().toISOString(),
+    source: { from: "external", platform: "test", author: "sam", location: "demo#1" },
+    text: "demo#1 未派活，请升级。"
+  };
+  await brain.open();
+  await brain.deliver(notice);
+  await brain.close();
+  await f.start();
+  const copies = () => f.sent.filter((entry) => entry.text === notice.text);
+  await waitFor(() => copies().length, "external notification");
+  await f.stop();
+  await f.start();
+  await waitFor(async () => (await f.status()).status === "已连接", "reconnected");
+  assert.equal(copies().length, 1);
+  assert.deepEqual((await f.request("/brain/history")).events, []);
+  assert.equal(
+    f.database((db) => db.prepare("SELECT count(*) AS n FROM inbox").get().n),
+    0
+  );
 });
 
 test("Feishu persists unsent and unknown outcomes, deduplicates across restart and revokes the old destination", async (t) => {

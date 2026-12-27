@@ -8,7 +8,6 @@ import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import { SessionBinding, SessionProblem } from "./session-binding.js";
 import type { Inbox } from "./inbox.js";
-import type { WorkNotice } from "../work-records.js";
 import { conversationHome, MAIN_CONVERSATION } from "../conversation.js";
 import { readAgentModel, readModelConnection } from "../model.js";
 import { brainSearch } from "../search.js";
@@ -21,7 +20,7 @@ import { TurnImages } from "./tool-images.js";
 import type { ToolImageQuery } from "../../src/kit/tool-image.js";
 import { activityRecord, type ActivityRecord } from "./activity.js";
 import { PiRpc, type PiRecord } from "./pi-rpc.js";
-import { Transcript, type KeptEvent, type TurnEvent } from "./transcript.js";
+import { Transcript, type KeptEvent, type Notice, type TurnEvent } from "./transcript.js";
 import type { MessageFile } from "./uploads.js";
 
 export type BrainState = "unconfigured" | "starting" | "ready" | "restarting" | "stopped";
@@ -169,9 +168,9 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   }
 
   /** Preserve event order while a receipt is being flushed. A failed receipt stays in the outbox. */
-  async deliver(notice: WorkNotice, valid = () => true) {
+  async deliver(notice: Notice, valid = () => true) {
     if (this.closing) throw new AgentTransitionError();
-    if (!valid() || this.history().some((e) => e.id === notice.id && e.type === "work-notice")) return;
+    if (!valid() || this.history().some((e) => e.id === notice.id && e.type === notice.type)) return;
     const receipt = { saved: false };
     this.unconfirmed.add(notice.id);
     try {
@@ -180,11 +179,9 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       });
       await this.transcript.flush();
       if (!receipt.saved) {
-        this.transcript.forgetReceipt(notice.id);
-        this.deferred = this.deferred.filter(
-          (event) => event.type !== "work-notice" || event.id !== notice.id
-        );
-        throw new Error("没能保存工作回报");
+        this.transcript.forgetReceipt(notice);
+        this.deferred = this.deferred.filter((event) => event.type !== notice.type || event.id !== notice.id);
+        throw new Error(notice.type === "work-notice" ? "没能保存工作回报" : "没能保存外部通知");
       }
     } finally {
       this.unconfirmed.delete(notice.id);
@@ -501,6 +498,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   }
 
   private enqueue(turn: Waiting, receipt?: string) {
+    if (turn.source.from === "external") throw new RequestInputError("外部资料不能发起个人对话");
     if (turn.source.from === "owner") {
       const previous = this.inbox?.accept(this.conversationId, { ...turn, source: turn.source }, receipt);
       if (previous) return { id: previous };

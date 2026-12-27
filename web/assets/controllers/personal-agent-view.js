@@ -138,13 +138,14 @@ export function createTurns() {
       if (event.type === "state") return syncQueue(event.pendingChoices);
       if (typeof event.id !== "string") return false;
       const current = turn(event.id);
-      if (event.type === "work-notice") {
+      if (event.type === "work-notice" || event.type === "external-notice") {
         current.notice = event;
         current.settled = true;
         current.settledAt = event.at;
-        current.message = event.request
-          ? { text: event.request, files: [], from: "owner", via: "client", at: event.at, pending: false }
-          : undefined;
+        current.message =
+          event.type === "work-notice" && event.request
+            ? { text: event.request, files: [], from: "owner", via: "client", at: event.at, pending: false }
+            : undefined;
       } else if (event.type === "message") {
         current.deliveries = event.source?.deliveries;
         remember(event.source?.choice);
@@ -289,16 +290,18 @@ export function createTurnView({
     };
     // The program's own notes to the brain: an answer to a proposal, whose card already
     // showed it, and a report on jobs, which the reply tells the owner about.
-    if (message && message.via !== "confirmation" && message.from !== "node") {
+    if (message && message.via !== "confirmation" && message.from !== "node" && message.from !== "external") {
       const text = message.text.replace(/\s+$/, "");
       parts.push(
         `<article class="chat-message user${message.pending ? " is-pending" : ""}" data-view-key="${esc(`${key}:user`)}"><div class="message-copy">${filesMarkup(message.files)}${text ? `<div class="user-message-bubble"><div class="markdown-body">${userText(esc(text))}</div></div>` : ""}</div></article>`
       );
     }
     if (turn.notice) {
+      const external = turn.notice.type === "external-notice";
       const text = turn.notice.choices ? ui("你想答复哪件工作？") : turn.notice.text;
+      const body = external ? userText(esc(text)) : renderMarkdown(text, { linkify: true });
       parts.push(
-        `<article class="chat-message main" data-view-key="${esc(key)}:notice" data-answer-kind="final"><div class="message-copy">${queenAuthor}<div class="markdown-body">${renderMarkdown(text, { linkify: true })}</div>${jobsOf(turn)}${replyActions(turn, latest, key)}</div></article>`
+        `<article class="chat-message main" data-view-key="${esc(key)}:notice" data-answer-kind="final"><div class="message-copy">${queenAuthor}<div class="markdown-body">${body}</div>${external ? "" : jobsOf(turn)}${replyActions(turn, latest, key)}</div></article>`
       );
       return parts.join("");
     }
@@ -959,7 +962,10 @@ export function createPersonalAgentView({
       renderSidebar();
     } else if (turns.apply(value)) {
       if (value.type === "settled") settledMarkup.delete(value.id);
-      if ((value.type === "message" || value.type === "work-notice") && turns.turns.size > KEPT_TURNS) {
+      if (
+        (value.type === "message" || value.type === "work-notice" || value.type === "external-notice") &&
+        turns.turns.size > KEPT_TURNS
+      ) {
         turns.trim(KEPT_TURNS);
         for (const id of settledMarkup.keys()) if (!turns.turns.has(id)) settledMarkup.delete(id);
       }

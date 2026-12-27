@@ -23,6 +23,7 @@ export async function handleNodeRequest(
   response.setHeader("cache-control", "no-store");
   if (request.method === "GET" && url.pathname === "/api/node/projects") {
     sendJson(response, 200, {
+      ...(ports.nodeJobs ? { externalJobs: true } : {}),
       projects: (await ports.listProjects()).map(({ projectId, projectName, projectDirectory }) => ({
         id: projectId,
         name: projectName,
@@ -36,6 +37,15 @@ export async function handleNodeRequest(
     return true;
   }
   const jobs = ports.nodeJobs;
+  // Legacy nodes silently ignore extra fields on /jobs. External starts use their own route.
+  const external = url.pathname === "/api/node/external-jobs";
+  if (jobs && request.method === "POST" && (external || url.pathname === "/api/node/jobs")) {
+    const input = await readJsonBody(request);
+    if (external ? input.external !== true : input.external !== undefined)
+      throw new HttpError(400, "派活入口与外部来源标记不符");
+    sendJson(response, 200, await jobs.start(input));
+    return true;
+  }
   const path = /^\/api\/node\/jobs(?:\/([^/]+)(?:\/(message|stop|answer|output)(?:\/([^/]+))?)?)?$/.exec(
     url.pathname
   );
@@ -56,8 +66,7 @@ export async function handleNodeRequest(
     if (!offset || !/^\d+$/.test(offset) || !hash || !/^[a-f0-9]{64}$/.test(hash))
       throw new HttpError(400, "交付文件的分段参数无效");
     sendJson(response, 200, await jobs.output(id, questionId, hash, Number(offset)));
-  } else if (route === "POST") sendJson(response, 200, await jobs.start(await readJsonBody(request)));
-  else if (route === "POST id message")
+  } else if (route === "POST id message")
     sendJson(response, 200, await jobs.message(id, await readJsonBody(request)));
   else if (route === "POST id stop") sendJson(response, 200, await jobs.stop(id));
   else if (route === "POST id answer question")

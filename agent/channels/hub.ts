@@ -42,7 +42,7 @@ function bindingCode() {
 }
 const keyName = (id: string) => "channel-" + id;
 const saved = z.record(z.string(), z.string());
-type Source = Extract<KeptEvent, { type: "work-notice" | "settled" }>;
+type Source = Extract<KeptEvent, { type: "work-notice" | "external-notice" | "settled" }>;
 type Link = {
   provider: Provider;
   id: string;
@@ -321,7 +321,8 @@ export class Channels {
   private watch(link: Link, brain: Brain) {
     link.brain = brain;
     const record = (event: BrainEvent) => {
-      if (event.type !== "settled" && event.type !== "work-notice") return;
+      if (event.type !== "settled" && event.type !== "work-notice" && event.type !== "external-notice")
+        return;
       try {
         this.collect(link, brain.history(), event);
         this.flush(link);
@@ -333,7 +334,8 @@ export class Channels {
     link.detach = () => brain.off("event", record);
     const history = brain.history();
     for (const e of history)
-      if (e.type === "work-notice" || e.type === "settled") this.collect(link, history, e);
+      if (e.type === "work-notice" || e.type === "external-notice" || e.type === "settled")
+        this.collect(link, history, e);
   }
 
   private collect(link: Link, history: KeptEvent[], event: Source) {
@@ -342,7 +344,8 @@ export class Channels {
     let body: string;
     let work: string | undefined;
     let notice = event.id;
-    if (event.type === "work-notice") {
+    if (event.type === "external-notice") body = event.text;
+    else if (event.type === "work-notice") {
       work = event.workId;
       body = event.text + (event.files?.length ? "\n文件请在桌面「产出」查看。" : "");
     } else {
@@ -350,7 +353,7 @@ export class Channels {
       const request = history.find((e) => e.id === event.id && e.type === "message");
       if (request?.type !== "message") return;
       const from = request.source;
-      if (from.from === "owner" && from.via !== "channel") return;
+      if (from.from === "external" || (from.from === "owner" && from.via !== "channel")) return;
       if (from.from === "node") work = from.workId;
       const entries = history.filter((e) => e.id === event.id && e.seq < event.seq);
       let start = 0;

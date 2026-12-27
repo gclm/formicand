@@ -1,11 +1,30 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { replaceFile } from "../../src/kit/replace-file.js";
 import type { ActivityRecord } from "./activity.js";
-import type { MessageSource } from "./incoming.js";
+import type { ExternalSource, MessageSource } from "./incoming.js";
 import type { MessageFile } from "./uploads.js";
 import type { WorkNotice } from "../work-records.js";
 
-const TURN_TYPES = new Set(["message", "retry", "activity", "error", "settled", "work-notice"]);
+const TURN_TYPES = new Set([
+  "message",
+  "retry",
+  "activity",
+  "error",
+  "settled",
+  "work-notice",
+  "external-notice"
+]);
+
+/** A program notification to the owner. No model turn or associated work is implied. */
+export type ExternalNotice = {
+  type: "external-notice";
+  id: string;
+  at: string;
+  source: ExternalSource;
+  text: string;
+};
+
+export type Notice = WorkNotice | ExternalNotice;
 
 /** A line the service wrote: an object with a known type, a turn id and a number. */
 function isKept(value: unknown): value is KeptEvent {
@@ -28,7 +47,7 @@ function isKept(value: unknown): value is KeptEvent {
  * runs on from where it broke off and ends again.
  */
 export type TurnEvent =
-  | WorkNotice
+  | Notice
   | { type: "message"; id: string; source: MessageSource; text: string; files?: MessageFile[]; at: string }
   | { type: "retry"; id: string; at: string }
   | { type: "activity"; id: string; record: ActivityRecord }
@@ -156,8 +175,8 @@ export class Transcript {
   }
 
   /** An unsuccessful program notification can be retried under the same id. */
-  forgetReceipt(id: string) {
-    this.entries = this.entries.filter((event) => event.type !== "work-notice" || event.id !== id);
+  forgetReceipt({ id, type }: Notice) {
+    this.entries = this.entries.filter((event) => event.type !== type || event.id !== id);
   }
 
   /** Wait for the writes so far. */

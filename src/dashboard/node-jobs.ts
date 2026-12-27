@@ -18,7 +18,7 @@ import {
 import { runCommand } from "./management-commands.js";
 import type { JobOutput } from "../kit/link/job-outputs.js";
 import { jobChunk, pinOutputs, outputBaseline } from "./node-job-files.js";
-import { createJobBoard, type JobBoard, type JobRecord, type Resident } from "./node-job-board.js";
+import { createJobBoard, requestOf, type JobBoard, type JobRecord, type Resident } from "./node-job-board.js";
 import { hasUnreadTurn } from "./resident-main.js";
 import type { DashboardRoutePorts } from "./routes.js";
 import { isMissingTask, type TaskLocation } from "./workspace-directory.js";
@@ -63,6 +63,7 @@ export interface UnreadableNodeJob {
 
 export interface NodeJob {
   id: string;
+  external?: true;
   projectId: string;
   title?: string;
   /** The conversation it is in, once one has taken it up. */
@@ -102,8 +103,6 @@ function text(value: unknown, what: string): string {
   return value.trim();
 }
 
-/** The id of a job's place in line, and of the conversation opened for it if one is. */
-const requestOf = (id: string) => `queen-${id}`;
 const NEW_JOB = /^queen-(.+)$/;
 
 const goalOf = (prompt: string) => prompt.slice(0, 4_000);
@@ -177,7 +176,8 @@ export function createNodeJobs(
     }
 ) {
   const board = createJobBoard(ports.path);
-  const starting = new Map<string, Promise<void>>();
+  type Target = Pick<JobRecord, "projectId" | "external">;
+  const starting = new Map<string, Target & { run: Promise<void> }>();
   /** Why a job that is being sent could not start, for the answer to that. */
   const refusals = new Map<string, unknown>();
   /** Conversations being stopped: no new job goes there meanwhile. */
@@ -215,7 +215,7 @@ export function createNodeJobs(
 
   /** The job, once a start under way has come to its end. */
   async function settled(id: string): Promise<FoundJob> {
-    await Promise.allSettled([starting.get(id)]);
+    await Promise.allSettled([starting.get(id)?.run]);
     return required(id);
   }
 
@@ -268,6 +268,7 @@ export function createNodeJobs(
       projectId,
       title,
       taskId,
+      ...(record.external ? { external: record.external } : {}),
       messageId: record.said,
       ...(record.said && record.said === record.outputBase?.messageId ? { continuationId: record.said } : {})
     };
@@ -423,7 +424,9 @@ export function createNodeJobs(
     // An earlier try that was cut short may have named one already.
     const atWork = await ports.mainCapacity.residentTasks(requestId);
     const free: Array<{ resident: Resident; location: TaskLocation; reply?: string; over: boolean }> = [];
-    for (const resident of residents.filter((each) => each.projectId === projectId)) {
+    // External jobs may neither reuse a finished resident nor fork an unfinished one.
+    const candidates = record.external ? [] : residents.filter((each) => each.projectId === projectId);
+    for (const resident of candidates) {
       const { taskId } = resident;
       if (atWork.has(taskId)) continue;
       try {
@@ -496,7 +499,7 @@ export function createNodeJobs(
         dispatchedBy: "queen"
       });
     if (from) Object.assign(from.resident, { taskId, jobId: id });
-    else residents.push({ projectId, taskId, jobId: id });
+    else if (!record.external) residents.push({ projectId, taskId, jobId: id });
     record.taskId = taskId;
     return { taskId, opened: true };
   }
@@ -563,17 +566,20 @@ export function createNodeJobs(
     return true;
   }
 
-  async function begin(
-    id: string,
-    { projectId, title, message }: Record<"projectId" | "title" | "message", string>
-  ): Promise<void> {
+  function sameTarget(previous: Target, target: Target) {
+    if (previous.projectId !== target.projectId)
+      throw new HttpError(409, "这件活已经派到这台电脑的另一个项目里");
+    if (previous.external !== target.external)
+      throw new HttpError(409, "不能用同一编号切换普通工作和外部工作");
+  }
+
+  async function begin(id: string, target: Target, title: string, message: string): Promise<void> {
+    const { projectId } = target;
     await board.change(async ({ jobs }) => {
       const record = jobs.get(id);
-      if (record && record.projectId !== projectId)
-        throw new HttpError(409, "这件活已经派到这台电脑的另一个项目里");
-      if (record) return;
+      if (record) return sameTarget(record, target);
       await requireListed(projectId);
-      jobs.set(id, { projectId, title, at: new Date().toISOString() });
+      jobs.set(id, { ...target, title, at: new Date().toISOString() });
     });
     const job = await find(id);
     if (job?.waiting?.state === "failed") await ports.mainCapacity.retry(job.waiting.requestId);
@@ -624,16 +630,22 @@ export function createNodeJobs(
     const title = text(input.title, "标题");
     if (title.length > 100 || /[\r\n]/.test(title)) throw new RequestInputError("标题需为 1–100 个字符");
     const message = text(input.message, "要做的事");
+    if (input.external !== undefined && input.external !== true)
+      throw new RequestInputError("外部来源标记无效");
+    const target: Target = { projectId, ...(input.external ? { external: true } : {}) };
     // A repeat that arrives while the first is still starting waits for that one.
-    let run = starting.get(id);
-    if (!run) {
-      run = begin(id, { projectId, title, message }).finally(() => {
+    const active = starting.get(id);
+    if (active) {
+      sameTarget(active, target);
+      await active.run;
+    } else {
+      const run = begin(id, target, title, message).finally(() => {
         starting.delete(id);
         refusals.delete(id);
       });
-      starting.set(id, run);
+      starting.set(id, { ...target, run });
+      await run;
     }
-    await run;
     return seen(id);
   }
 

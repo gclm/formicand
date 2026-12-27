@@ -226,6 +226,8 @@ Name the computer, the project and the result you want. For example, you might b
 
 Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know in the conversation where you assigned the job when it finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
 
+**Work triggered by external material** includes the platform, author and source location. Each job starts in a fresh Maestro conversation on the target computer. Follow-ups stay in that conversation. It inherits no resident chat history and later jobs cannot reuse it. If the computer cannot confirm support for this isolation, Queen sends you a notice and leaves the job unassigned. Check the connection and update Formicand on that computer.
+
 #### Switch computers yourself
 
 In **Work**, select a computer tab above the project list. With the sidebar collapsed, select **Computers**, then a computer and a session. To resize the expanded sidebar, drag its right edge above the tabs. Double-click that edge to reset the width.

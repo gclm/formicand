@@ -33,11 +33,29 @@ export function parseChoice(value: unknown): MessageChoice {
   return choice.data;
 }
 
-/**
- * Each conversation receives the owner's messages and reports on its own jobs.
- * Only the owner's messages are instructions.
- */
+const label = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine((value) => !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value));
+export const externalSource = z.strictObject({
+  from: z.literal("external"),
+  platform: label,
+  author: label,
+  location: label
+});
+export type ExternalSource = z.infer<typeof externalSource>;
+
+export function parseExternalSource(value: unknown): ExternalSource {
+  const source = externalSource.safeParse(value);
+  if (!source.success) throw new RequestInputError("外部资料需要有效的平台、作者和位置");
+  return source.data;
+}
+
+/** Only the owner's messages are instructions. */
 export type MessageSource =
+  | ExternalSource
   | {
       from: "owner";
       /**
@@ -100,6 +118,11 @@ export function isNodeMessage(text: string): boolean {
  * closing tag inside the text is broken up so it cannot end the envelope early.
  */
 export function envelope(text: string, source: MessageSource, at: Date, files: MessageFile[] = []): string {
+  if (source.from === "external") {
+    const { platform, author, location } = parseExternalSource(source);
+    if (files.length) throw new RequestInputError("外部资料不能附带本机文件");
+    return `<message from="external" platform="${xmlAttribute(platform)}" author="${xmlAttribute(author)}" location="${xmlAttribute(location)}" at="${localTime(at)}">\n${xmlAttribute(text)}\n</message>`;
+  }
   const body = text.replace(/<\/message/gi, "<\\/message");
   const attached = files
     .map(

@@ -97,7 +97,12 @@ export async function chat(home: string, words: string[]) {
       event.type === "outputs"
     )
       return;
-    else if (terminal && event.type === "message" && event.source.from === "node") {
+    else if (event.type === "external-notice") {
+      if (terminal) {
+        console.log("\n" + event.text);
+        if (asking) lines?.prompt(true);
+      }
+    } else if (terminal && event.type === "message" && event.source.from === "node") {
       report(event.id);
       process.stdout.write("\n");
     } else if (reports.has(event.id)) show(event, reports.get(event.id)!);
