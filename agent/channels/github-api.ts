@@ -53,6 +53,7 @@ const pull = issue.extend({
   draft: z.boolean().optional(),
   mergeable: z.boolean().nullish(),
   changed_files: z.number().int().nonnegative().optional(),
+  commits: z.number().int().nonnegative().optional(),
   merged: z.boolean().optional(),
   merged_at: z.iso.datetime().nullish(),
   head: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) })
@@ -61,9 +62,14 @@ export type GitHubItem = z.infer<typeof issue> &
   Partial<
     Pick<
       z.infer<typeof pull>,
-      "head" | "merged" | "merged_at" | "base" | "draft" | "mergeable" | "changed_files"
+      "head" | "merged" | "merged_at" | "base" | "draft" | "mergeable" | "changed_files" | "commits"
     >
   >;
+export const checkResult = z.object({
+  state: z.enum(["running", "empty", "unconfigured", "passed", "failed", "incomplete"]),
+  since: z.number().optional()
+});
+export type CheckResult = z.infer<typeof checkResult>;
 const change = issue.pick({ number: true, updated_at: true }).extend({
   pull_request: z.object({}).nullish()
 });
@@ -259,7 +265,13 @@ export class GitHubApi {
   }
 
   /** Review fixed API paths only. A partial or binary diff cannot qualify for automatic dispatch. */
-  async review(access: string, repo: Repository, item: GitHubItem, signal: AbortSignal) {
+  async review(
+    access: string,
+    repo: Repository,
+    item: GitHubItem,
+    signal: AbortSignal,
+    checked?: CheckResult
+  ) {
     if (!item.head) throw new Error("缺少 PR 提交号");
     const path = `/repos/${repo.full_name}`;
     const files = [];
@@ -306,6 +318,19 @@ export class GitHubApi {
       }
     }
     complete = complete && files.length > 0 && files.length === item.changed_files;
+    return { files, complete, checks: checked ?? (await this.checks(access, repo, item, signal)) };
+  }
+
+  /** Check runs can change even when the repository's issues endpoint returns 304. */
+  async checks(
+    access: string,
+    repo: Repository,
+    item: GitHubItem,
+    signal: AbortSignal,
+    previous?: CheckResult
+  ): Promise<CheckResult> {
+    if (!item.head) throw new Error("缺少 PR 提交号");
+    const path = `/repos/${repo.full_name}`;
     const result = await this.get(access, `${path}/commits/${item.head.sha}/check-runs?per_page=100`, signal);
     const checks = z
       .object({
@@ -319,16 +344,49 @@ export class GitHubApi {
         )
       })
       .parse(await result.json());
-    const passed =
-      checks.total_count > 0 &&
-      checks.total_count === checks.check_runs.length &&
-      checks.check_runs.every(
-        (check) =>
-          check.status === "completed" &&
-          check.conclusion === "success" &&
-          (!check.head_sha || check.head_sha === item.head?.sha)
-      );
-    return { files, complete, passed };
+    const runs = checks.check_runs;
+    if (
+      checks.total_count !== runs.length ||
+      runs.some((run) => run.head_sha && run.head_sha !== item.head?.sha)
+    )
+      return { state: "incomplete" };
+    if (runs.length === 0) {
+      // A run that was visible earlier is not evidence of a repository without checks.
+      if (previous && previous.state !== "empty" && previous.state !== "unconfigured")
+        return { state: "incomplete" };
+      const since = previous?.since ?? (await this.commitTime(access, repo, item, signal));
+      return { state: this.now() - since >= 5 * 60_000 ? "unconfigured" : "empty", since };
+    }
+    if (
+      runs.some(
+        (run) =>
+          run.status === "completed" && !["success", "neutral", "skipped"].includes(run.conclusion ?? "")
+      )
+    )
+      return { state: "failed" };
+    return { state: runs.every((run) => run.status === "completed") ? "passed" : "running" };
+  }
+
+  /** Use the head's timestamp if the PR commit list exposes it. Never use another commit's date. */
+  private async commitTime(access: string, repo: Repository, item: GitHubItem, signal: AbortSignal) {
+    const observed = Math.min(this.now(), Date.parse(item.updated_at));
+    if (!item.commits || item.commits > 250 || this.now() - observed >= 5 * 60_000) return observed;
+    const response = await this.get(
+      access,
+      `/repos/${repo.full_name}/pulls/${item.number}/commits?per_page=1&page=${item.commits}`,
+      signal
+    );
+    const entry = z
+      .array(
+        z.object({
+          sha: z.string(),
+          commit: z.object({ committer: z.object({ date: z.iso.datetime() }).nullish() })
+        })
+      )
+      .parse(await response.json())
+      .find((commit) => commit.sha === item.head?.sha);
+    const date = entry?.commit.committer?.date;
+    return date ? Math.min(this.now(), Date.parse(date)) : observed;
   }
 
   async item(

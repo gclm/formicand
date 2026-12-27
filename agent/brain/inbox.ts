@@ -50,7 +50,8 @@ export class Inbox {
   githubReply?: (
     conversation: string,
     text: string,
-    source: OwnerMessage["source"]
+    source: OwnerMessage["source"],
+    approval: string
   ) => Promise<string> | undefined;
   private constructor(private readonly db: DatabaseSync) {
     this.work = new WorkRecords(db);

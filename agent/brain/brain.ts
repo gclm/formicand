@@ -678,7 +678,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
         next.text
       : next.text;
     if (next.source.from === "owner" && !next.files.length && !next.retry) {
-      const reply = this.inbox?.githubReply?.(this.conversationId, next.text, next.source);
+      const reply = this.inbox?.githubReply?.(this.conversationId, next.text, next.source, next.id);
       if (reply) {
         void reply.then(
           (answer) => this.programReply(next, answer),

@@ -3,7 +3,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { decision, type Decision } from "./github-triage.js";
 
-export type Plan = { decision: Decision; note: string; automaticDay?: string };
+export type Plan = { decision: Decision; note: string; automaticDay?: string; waitForChecks?: boolean };
+export type AwaitingChecks = { notice: string; number: number; started: number; decision: Decision };
+export const deliveriesForRepo = `WITH selected AS (SELECT id FROM github_notice WHERE ? IS NULL OR repo=?)
+  SELECT id FROM selected UNION ALL SELECT followup FROM github_check WHERE notice IN (SELECT id FROM selected) AND followup IS NOT NULL`;
 const identity = z.object({
   repo: z.number(),
   number: z.number(),
@@ -28,6 +31,9 @@ export class RoutingRecords {
     db.exec(`
       CREATE TABLE IF NOT EXISTS github_automatic(repo INTEGER PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS github_review(notice TEXT PRIMARY KEY, decision TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS github_check(
+        notice TEXT PRIMARY KEY, started INTEGER NOT NULL, followup TEXT UNIQUE
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS github_job(
         id TEXT PRIMARY KEY, notice TEXT UNIQUE NOT NULL, repo INTEGER NOT NULL, number INTEGER NOT NULL,
         day TEXT, reserved INTEGER NOT NULL
@@ -39,7 +45,10 @@ export class RoutingRecords {
 
   forget(id?: number) {
     const notices = "SELECT id FROM github_notice WHERE ? IS NULL OR repo=?";
-    for (const table of ["channel_hold", "github_review"])
+    this.db
+      .prepare(`DELETE FROM channel_hold WHERE notice IN (${deliveriesForRepo})`)
+      .run(id ?? null, id ?? null);
+    for (const table of ["github_check", "github_review"])
       this.db.prepare(`DELETE FROM ${table} WHERE notice IN (${notices})`).run(id ?? null, id ?? null);
     this.db.prepare("DELETE FROM github_automatic WHERE ? IS NULL OR repo=?").run(id ?? null, id ?? null);
     // Keep only historical job references for the active-work check and today's cap after re-subscription.
@@ -55,15 +64,50 @@ export class RoutingRecords {
 
   setAutomatic(repo: number, enabled: boolean) {
     if (enabled) this.db.prepare("INSERT OR IGNORE INTO github_automatic VALUES(?)").run(repo);
-    else this.db.prepare("DELETE FROM github_automatic WHERE repo=?").run(repo);
+    else {
+      this.db.prepare("DELETE FROM github_automatic WHERE repo=?").run(repo);
+      this.cancelChecks(repo);
+    }
   }
 
   /** Called inside the receipt transaction. Hold fan-out until the dispatch outcome can be included. */
-  save(notice: string, repo: number, number: number, plan: Plan) {
-    this.db.prepare("INSERT INTO github_review VALUES(?,?)").run(notice, JSON.stringify(plan.decision));
+  save(notice: string, repo: number, number: number, plan: Plan, now: number) {
+    this.saveDecision(notice, plan.decision);
+    if (plan.waitForChecks)
+      this.db.prepare("INSERT INTO github_check(notice,started) VALUES(?,?)").run(notice, now);
     if (!plan.automaticDay) return;
     this.db.prepare("INSERT INTO channel_hold VALUES(?)").run(notice);
     return this.reserve(notice, repo, number, plan.automaticDay);
+  }
+
+  saveDecision(notice: string, value: Decision) {
+    this.db.prepare("INSERT OR REPLACE INTO github_review VALUES(?,?)").run(notice, JSON.stringify(value));
+  }
+
+  cancelChecks(repo: number, number?: number) {
+    this.db
+      .prepare(
+        `DELETE FROM github_check WHERE followup IS NULL AND notice IN
+      (SELECT id FROM github_notice WHERE repo=? AND (? IS NULL OR number=?))`
+      )
+      .run(repo, number ?? null, number ?? null);
+  }
+
+  /** The first notification must have reached the conversation before we reuse its outbox slot. */
+  waiting(repo: number): AwaitingChecks[] {
+    return this.db
+      .prepare(
+        `SELECT c.notice,c.started,n.number,v.decision FROM github_check c
+      JOIN github_notice n ON n.id=c.notice JOIN github_review v ON v.notice=c.notice
+      WHERE n.repo=? AND n.pending IS NULL AND c.followup IS NULL ORDER BY c.rowid`
+      )
+      .all(repo)
+      .map((row) => ({
+        notice: String(row.notice),
+        number: Number(row.number),
+        started: Number(row.started),
+        decision: decision.parse(JSON.parse(String(row.decision)))
+      }));
   }
 
   reserve(notice: string, repo: number, number: number, day: string | null) {
@@ -81,7 +125,11 @@ export class RoutingRecords {
   finish(job: Reservation, sent: boolean) {
     if (sent) this.db.prepare("UPDATE github_job SET reserved=0 WHERE id=?").run(job.id);
     else this.db.prepare("DELETE FROM github_job WHERE id=? AND reserved=1").run(job.id);
-    this.db.prepare("DELETE FROM channel_hold WHERE notice=?").run(job.notice);
+    this.db
+      .prepare(
+        "DELETE FROM channel_hold WHERE notice=? OR notice=(SELECT followup FROM github_check WHERE notice=?)"
+      )
+      .run(job.notice, job.notice);
   }
 
   capped(repo: number, day: string) {
@@ -108,9 +156,10 @@ export class RoutingRecords {
         COALESCE((SELECT earlier.id FROM github_notice earlier JOIN github_review v ON v.notice=earlier.id
           WHERE earlier.repo=n.repo AND earlier.number=n.number AND earlier.rowid<=n.rowid
           ORDER BY earlier.rowid DESC LIMIT 1),'') AS quotedReview FROM github_notice n
-      JOIN github_repo r ON r.id=n.repo JOIN github_item i ON i.repo=n.repo AND i.number=n.number WHERE n.id=?`
+      JOIN github_repo r ON r.id=n.repo JOIN github_item i ON i.repo=n.repo AND i.number=n.number
+      WHERE n.id=COALESCE((SELECT notice FROM github_check WHERE followup=?),?)`
       )
-      .get(notice);
+      .get(notice, notice);
     return row && identity.parse(row);
   }
 
@@ -122,7 +171,18 @@ export class RoutingRecords {
       AND EXISTS(SELECT 1 FROM github_notice n WHERE n.repo=i.repo AND n.number=i.number) LIMIT 2`
       )
       .all(number, name ?? null, name ?? null);
-    return rows.length === 1 ? identity.parse(rows[0]) : undefined;
+    // null means that the number is known but belongs to more than one repository.
+    return rows.length > 1 ? null : rows.length ? identity.parse(rows[0]) : undefined;
+  }
+
+  unreviewed(key: ItemKey) {
+    const row = this.db
+      .prepare(
+        `SELECT id,updated FROM github_notice WHERE repo=? AND number=? AND head=?
+      ORDER BY rowid DESC LIMIT 1`
+      )
+      .get(key.repo, key.number, key.head);
+    return row && { notice: String(row.id), updated: Number(row.updated) };
   }
 
   latest(key: ItemKey) {

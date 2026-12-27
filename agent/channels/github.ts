@@ -448,13 +448,19 @@ export class GitHub {
   }
 
   /** Invoked only for real owner turns. No model-facing tool or public approval endpoint. */
-  reply(conversation: string, text: string, source: OwnerMessage["source"]) {
+  reply(conversation: string, text: string, source: OwnerMessage["source"], approval: string) {
     const account = this.account;
     if (!account || source.via === "confirmation" || source.replyToWork) return;
     const channel = source.via === "channel";
     if (!channel && conversation !== account.conversation) return;
     const request = repairRequest(text);
     if (!request) return;
+    if (
+      channel &&
+      !source.replyToNotice &&
+      (!request.number || this.records.routing.numbered(request.number, request.name) === undefined)
+    )
+      return;
     return this.serial(async () => {
       if (this.account?.session !== account.session || this.challenge)
         return "GitHub 登录状态已改变，请确认当前账号。";
@@ -468,7 +474,9 @@ export class GitHub {
           this.available && this.refreshListAt > this.now() ? this.available : await this.refreshList();
         if (visible.get(repo.id)?.full_name !== repo.full_name)
           return "仓库访问权限或名称发生变化，请刷新仓库列表。";
-        return await this.authenticated((token) => this.routing.repair(key, token, repo, this.stop.signal));
+        return await this.authenticated((token) =>
+          this.routing.repair(key, token, repo, this.stop.signal, approval)
+        );
       } catch (error) {
         if (!this.stop.signal.aborted) this.failure(error);
         return "未能确认 GitHub 事项。" + (this.problem ?? "请稍后重试。");
@@ -511,7 +519,19 @@ export class GitHub {
       this.stop.signal.throwIfAborted();
       this.due.set(repo.id, this.now() + interval);
       try {
-        await this.authenticated((token) => this.scan(repo, token));
+        await this.authenticated(async (token) => {
+          await this.scan(repo, token);
+          const waiting = this.records.routing.waiting(repo.id);
+          if (waiting.length) {
+            this.pending = true;
+            await this.routing.recheck(
+              { ...repo, ...this.available?.get(repo.id) },
+              waiting,
+              token,
+              this.stop.signal
+            );
+          }
+        });
         this.issues.delete(repo.id);
         this.problem = undefined;
       } catch (error) {

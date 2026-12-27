@@ -87,7 +87,7 @@ export async function completeWithoutTools(
         {
           apiKey: input.apiKey,
           signal: input.signal,
-          maxTokens: Math.min(2048, model.maxTokens),
+          maxTokens: Math.min(8192, model.maxTokens),
           maxRetries: 0,
           fetch: (request, init) => transport.fetch(request, init)
         }

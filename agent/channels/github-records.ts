@@ -3,8 +3,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { externalSource } from "../brain/incoming.js";
 import type { ExternalNotice } from "../brain/transcript.js";
-import { RoutingRecords, type Reservation, type Plan } from "./github-routing-records.js";
-import { githubSource, visible } from "./github-triage.js";
+import {
+  deliveriesForRepo,
+  RoutingRecords,
+  type AwaitingChecks,
+  type Reservation,
+  type Plan
+} from "./github-routing-records.js";
+import { githubSource, visible, type Decision } from "./github-triage.js";
 import type { ChannelRecords } from "./records.js";
 import type { GitHubItem, Repository } from "./github-api.js";
 
@@ -68,11 +74,12 @@ export class GitHubRecords {
     `);
   }
 
-  private transaction(work: () => void) {
+  private transaction<T>(work: () => T) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      work();
+      const value = work();
       this.db.exec("COMMIT");
+      return value;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -125,9 +132,8 @@ export class GitHubRecords {
 
   unsubscribe(id?: number) {
     this.transaction(() => {
-      this.routing.forget(id);
       // A private binding stays connected. Its late send result must not put a canceled notice back in the queue.
-      const notices = "SELECT id FROM github_notice WHERE ? IS NULL OR repo=?";
+      const notices = deliveriesForRepo;
       this.db
         .prepare(
           `DELETE FROM channel_retry WHERE sequence IN
@@ -140,6 +146,7 @@ export class GitHubRecords {
         WHERE state IN ('pending','sending') AND notice IN (${notices})`
         )
         .run(id ?? null, id ?? null);
+      this.routing.forget(id);
       if (id === undefined) {
         this.db.exec(
           "DELETE FROM github_account; DELETE FROM github_repo; DELETE FROM github_item; DELETE FROM github_notice;"
@@ -224,11 +231,51 @@ export class GitHubRecords {
         .run(notice.id, repo.id, item.number, updated, head, state, item.comments, JSON.stringify(notice));
       if (!changes) return;
       update();
-      if (plan) job = this.routing.save(notice.id, repo.id, item.number, plan);
+      if (change !== "有新评论") this.routing.cancelChecks(repo.id, item.number);
+      if (plan) job = this.routing.save(notice.id, repo.id, item.number, plan, now);
       for (const binding of this.channels.bindings())
         this.channels.enqueue(binding.conversation, notice.id, notice.text);
     });
     return job;
+  }
+
+  /** The outcome has its own platform message id, but quotes refer to the original reviewed version. */
+  checkOutcome(repo: Subscription, wait: AwaitingChecks, now: number, report: string, day?: string) {
+    const notice: ExternalNotice = {
+      type: "external-notice",
+      id: randomUUID(),
+      at: new Date(now).toISOString(),
+      source: wait.decision.source,
+      text: `GitHub · ${repo.full_name}#${wait.number} · PR 检查\n${report}\n${wait.decision.source.location}`
+    };
+    let job: Reservation | undefined;
+    this.transaction(() => {
+      const { changes } = this.db
+        .prepare("UPDATE github_check SET followup=? WHERE notice=? AND followup IS NULL")
+        .run(notice.id, wait.notice);
+      if (!changes) return;
+      this.routing.saveDecision(wait.notice, wait.decision);
+      this.db
+        .prepare("UPDATE github_notice SET pending=? WHERE id=?")
+        .run(JSON.stringify(notice), wait.notice);
+      if (day) {
+        this.db.prepare("INSERT INTO channel_hold VALUES(?)").run(notice.id);
+        job = this.routing.reserve(wait.notice, repo.id, wait.number, day);
+      }
+      for (const binding of this.channels.bindings())
+        this.channels.enqueue(binding.conversation, notice.id, notice.text);
+    });
+    return job;
+  }
+
+  approve(notice: string, repo: number, number: number, value: Decision, approval: string) {
+    return this.transaction(() => {
+      this.routing.saveDecision(notice, value);
+      this.routing.cancelChecks(repo, number);
+      // Preserve the first receipt and daily accounting if the owner starts new work after a finished job.
+      const previous = this.db.prepare("SELECT 1 FROM github_job WHERE notice=?").get(notice);
+      return this.routing.reserve(previous ? approval : notice, repo, number, null);
+    });
   }
 
   finishJob(job: Reservation, sent: boolean, report: string) {
@@ -244,7 +291,7 @@ export class GitHubRecords {
         .run(JSON.stringify(notice), job.notice);
       this.db
         .prepare("UPDATE channel_delivery SET body=? WHERE notice=? AND state='pending'")
-        .run(notice.text, job.notice);
+        .run(notice.text, notice.id);
     });
   }
 
@@ -256,6 +303,11 @@ export class GitHubRecords {
   }
 
   delivered(id: string) {
-    this.db.prepare("UPDATE github_notice SET pending=NULL WHERE id=?").run(id);
+    this.db
+      .prepare(
+        `UPDATE github_notice SET pending=NULL WHERE
+      id=COALESCE((SELECT notice FROM github_check WHERE followup=?),?)`
+      )
+      .run(id, id);
   }
 }

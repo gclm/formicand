@@ -174,10 +174,17 @@ Before selecting a private repository, check which model and private chats you u
 
 Queen checks every minute and respects GitHub rate limits. It assesses new and reopened items and PRs with new commits. Comments, closures and merges trigger notifications only. Label or assignee changes alone stay silent.
 
-- **Automatic assignments** apply only to submissions by repository owners, members and collaborators. Each repository gets up to five automatic assignments per local calendar day. Queen skips items that already have work in progress. A bug report needs enough detail to attempt reproduction. If Maestro cannot reproduce it, it stops and reports back. A fix-only PR needs a complete diff and passing GitHub checks.
-- **Your decision** comes first for bugs and fixes from other authors. Quote the notification in a bound private chat and reply `修` or `fix`. You can also send `fix #42` in a private chat or the desktop **GitHub** conversation. If multiple repositories use that number, send `fix owner/repo#42`. Queen asks for clarification if the quote and number disagree. Approving a PR from an outside author allows local verification of that commit.
-- **Try again later** if the computer is offline, needs an upgrade, has no linked project or the checks are pending. Queen keeps the assessment. Once ready, reply as above. Queen rechecks the item and PR revision. For a new commit, refer to the latest notification.
-- **Notifications only** cover features, mixed changes, incomplete, uncertain or risky items, and PRs touching automation, dependencies, installation, authentication, permissions or release configuration.
+**Automatic assignments** apply only to submissions by repository owners, members and collaborators. Queen assigns up to five items automatically per repository per local calendar day and skips work already in progress.
+
+- A bug report needs enough detail to try to reproduce it. Starting the app and running commands from the project's documentation are ordinary reproduction steps. If Maestro cannot reproduce the bug, it stops and reports back.
+- A fix-only PR needs a complete diff. If GitHub checks are the only outstanding requirement, Queen notifies you, checks again every minute and resumes after a restart. Once all checks finish with success, skipped or neutral results, Queen assigns the work and sends a follow-up notification. If there are still no checks five minutes after the commit, Queen treats the repository as having no checks and asks Maestro to verify locally. A failed check or a 24-hour wait ends monitoring and triggers a notification.
+- Queen leaves submissions by other authors, feature or mixed changes, incomplete reports, risky items and PRs touching automation, dependencies, installation, authentication, permissions or release configuration for your decision.
+
+**Replying `fix` approves work on that item.** Quote a GitHub notification in a bound private chat and reply `fix` or `修`. You can also send `fix #42` in a private chat or the desktop **GitHub** conversation. Use `fix owner/repo#42` if multiple repositories use that number. Queen asks for clarification if the quote and number disagree. A private message like `fix` without a GitHub quote or a matching item number stays in the ordinary conversation.
+
+You can approve items with incomplete diffs, failing checks or other risks. Queen passes those cautions to Maestro. Approving an outside author's PR allows local verification of that commit. If Queen could not assess the item earlier, it tries once more and tells you if the assessment still fails.
+
+Queen rechecks the item and commit before assigning work. Approval does not carry over to closed, merged or changed items. If the computer is offline, requires an upgrade or lacks a project link, reply again once it is ready.
 
 Maestro works in a separate session and stops before merging. Queen does not automatically merge, push, post replies or close items on GitHub.
 

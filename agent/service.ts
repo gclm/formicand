@@ -152,7 +152,8 @@ async function openService(options: ServiceOptions) {
     appSlug: process.env.FORMICAND_AGENT_GITHUB_APP_SLUG,
     now: options.githubNow
   });
-  inbox.githubReply = (conversation, text, source) => github.reply(conversation, text, source);
+  inbox.githubReply = (conversation, text, source, approval) =>
+    github.reply(conversation, text, source, approval);
   let addressTimer: NodeJS.Timeout | undefined;
   async function close() {
     clearInterval(addressTimer);

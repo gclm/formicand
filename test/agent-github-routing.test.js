@@ -71,7 +71,11 @@ async function setup(t, options = {}) {
   t.mock.method(Nodes.prototype, "jobRequest", async (id, path, body) => {
     if (!path && body) {
       sent.push({ computer: id, ...body });
-      results.set(body.id, { id: body.id, state: "working", taskId: "external-" + body.id });
+      results.set(body.id, {
+        id: body.id,
+        state: options.jobState?.(sent.length) ?? "working",
+        taskId: "external-" + body.id
+      });
       return results.get(body.id);
     }
     return results.get(path.split("/")[1]);
@@ -91,12 +95,18 @@ async function setup(t, options = {}) {
     api: (url, req, res, auth) => {
       const [, , owner, name, kind, num, sub] = url.pathname.split("/");
       const rows = items.get(owner + "/" + name);
-      if (kind === "issues" && !num)
+      if (kind === "issues" && !num) {
+        if (options.unchanged && req.headers["if-none-match"] === '"unchanged"') {
+          res.writeHead(304).end();
+          return;
+        }
+        if (options.unchanged) res.setHeader("ETag", '"unchanged"');
         return rows.map((entry) => ({
           number: entry.number,
           updated_at: entry.updated_at,
           ...(entry.head ? { pull_request: {} } : {})
         }));
+      }
       if (kind === "commits") {
         assert.equal(sub, "check-runs");
         return (
@@ -110,6 +120,7 @@ async function setup(t, options = {}) {
       assert.ok(entry, url.pathname);
       assert.equal(kind, entry.head ? "pulls" : "issues");
       if (sub === "files") return options.files?.(entry) ?? [file()];
+      if (sub === "commits") return options.commits(entry, url);
       return options.detail?.(entry, auth, res) ?? entry;
     }
   });
@@ -270,10 +281,12 @@ test("repair instructions require affirmative wording and resolve issue, PR, rep
 
 test("only a bound Telegram owner can approve a stranger PR by exact message ID, with no implicit latest fallback", async (t) => {
   const outbound = [];
+  let failed = false;
   let poll,
     serial = 0;
   const f = await setup(t, {
     classify: () => json({ category: "fix_pr" }),
+    checks: (head) => (head.startsWith("d") ? checks(failed ? "failure" : null) : undefined),
     telegram: (url, raw, req, res) => {
       const op = url.pathname.split("/").at(-1);
       if (op === "getMe") return { ok: true, result: { id: 100, is_bot: true } };
@@ -330,7 +343,11 @@ test("only a bound Telegram owner can approve a stranger PR by exact message ID,
     await emit(text, id);
     return (await waitFor(() => outbound[n], "program reply", 800)).text;
   };
-  assert.match(await reply("修", 9999), /写明仓库/);
+  for (const [text, id] of [["修一下"], ["修", 9999], ["修 #999"], ["修 demo/missing#5"]]) {
+    assert.match(await reply(text, id), /正在核对已收到的通知/);
+    assert.ok(JSON.stringify(f.chats.at(-1).messages.at(-1)).includes(text));
+  }
+  assert.equal(f.chats.length, 4);
   assert.match(await reply("修 #6", quote), /写明仓库/);
   assert.equal(f.sent.length, 0);
   assert.match(await reply("修", quote), /已派给/);
@@ -341,7 +358,7 @@ test("only a bound Telegram owner can approve a stranger PR by exact message ID,
   f.items.get(repo.full_name)[2].head.sha = "c".repeat(40);
   assert.match(await reply("修 #7"), /已变化/);
   assert.match(await reply("修", quote), /未重复/);
-  assert.equal(f.chats.length, 0);
+  assert.equal(f.chats.length, 4);
   assert.equal(f.sent.length, 2);
   const oldQuote = outbound.find((m) => m.text.includes("demo/one#7")).message_id;
   const seventh = f.items.get(repo.full_name)[2];
@@ -358,6 +375,32 @@ test("only a bound Telegram owner can approve a stranger PR by exact message ID,
   assert.equal(f.sent.length, 2);
   assert.match(await reply("修", reopened.message_id), /已派给/);
   assert.equal(f.sent.length, 3);
+
+  // A CI follow-up has its own platform receipt, but still identifies the original reviewed PR.
+  const at = iso(f.auth.clock + 60000);
+  f.items
+    .get(repo.full_name)
+    .unshift(pr(81, { created_at: at, updated_at: at, head: { sha: "d".repeat(40) } }));
+  f.items.get(other.full_name).push(pr(81, { created_at: at, updated_at: at, author_association: "NONE" }));
+  await f.select(other.id, target);
+  f.auth.clock += 60000;
+  await f.wait(7);
+  await waitFor(
+    () => outbound.filter((m) => m.text.includes("#81")).length === 2,
+    "same number in both chats"
+  );
+  assert.match(await reply("修 #81"), /写明仓库/);
+  failed = true;
+  f.auth.clock += 60000;
+  const checkNotice = await waitFor(
+    () => outbound.find((m) => m.text.includes("#81") && m.text.includes("检查未通过")),
+    "PR check failure notification"
+  );
+  assert.match(await reply("修", checkNotice.message_id), /已派给/);
+  assert.match(f.sent.at(-1).message, /demo\/one\/pull\/81/);
+  assert.match(f.sent.at(-1).message, /检查未通过/);
+  assert.equal(f.chats.length, 4);
+  assert.equal(f.sent.length, 4);
 });
 
 test("the program vetoes incomplete or risky decisions, unreviewed changes and sensitive PRs even on a positive model verdict", async (t) => {
@@ -410,14 +453,29 @@ test("the program vetoes incomplete or risky decisions, unreviewed changes and s
   assert.equal(f.sent.length, 0);
   for (const note of notes.slice(0, 7)) assert.match(note.text, /本人审查/);
   for (const note of notes.slice(7, 9)) assert.match(note.text, /差异不完整/);
-  for (const note of notes.slice(9, 11)) assert.match(note.text, /检查通过/);
+  assert.match(notes[9].text, /检查.*未通过|检查.*失败/);
+  assert.match(notes[10].text, /检查通过后自动派活/);
   assert.match(notes[11].text, /草稿/);
   assert.match(notes[12].text, /发生变化/);
   assert.match(notes[13].text, /未取得可靠/);
   assert.match(notes[16].text, /未取得可靠/);
   assert.match(notes[18].text, /链接、脚本或命令/);
-  assert.match(await f.ask("修 #1"), /本人审查/);
-  assert.equal(f.sent.length, 0);
+  for (const [number, warning] of [
+    [1, /自动化/],
+    [8, /差异不完整/],
+    [10, /检查.*未通过|检查.*失败/],
+    [12, /草稿/],
+    [15, /不确定/],
+    [19, /链接、脚本或命令/]
+  ]) {
+    assert.match(await f.ask("修 #" + number), /已派给/);
+    const dispatched = f.sent.at(-1);
+    assert.equal(dispatched.external, true);
+    assert.match(dispatched.message, warning);
+    assert.match(dispatched.message, /主人已.*回复/);
+    assert.doesNotMatch(dispatched.message, /example.invalid/);
+  }
+  assert.equal(f.sent.length, 6);
 });
 
 test("the daily cap is per repository, survives restart, and a project can turn off automatic dispatch", async (t) => {
@@ -502,13 +560,15 @@ test("an owner retry after CI finishes rechecks the files and the PR head before
   f.items.set(repo.full_name, [pr(51), pr(52), pr(53), pr(54, { author_association: "NONE" })]);
   await f.select(repo.id, target);
   const notes = await f.wait(4);
-  assert.ok(notes.every((note) => note.text.includes("检查通过")));
-  assert.match(await f.ask("修 #51"), /没有确认全部检查通过/);
+  assert.ok(notes.slice(0, 3).every((note) => note.text.includes("检查通过后自动派活")));
+  assert.doesNotMatch(notes[3].text, /检查通过后自动派活/);
+  assert.match(await f.ask("修 #51"), /已派给/);
+  assert.match(f.sent[0].message, /检查.*未完成|检查.*进行中/);
   ready = true;
   assert.match(await f.ask("修 #52"), /已变化/);
   assert.match(await f.ask("修 #53"), /已变化/);
-  assert.equal(f.sent.length, 0);
-  assert.match(await f.ask("修 #51"), /已派给/);
+  assert.equal(f.sent.length, 1);
+  assert.match(await f.ask("修 #51"), /未重复/);
   assert.match(await f.ask("修 #54"), /已派给/);
   assert.equal(f.sent.length, 2);
   assert.equal(f.reviews.length, 4);
@@ -544,4 +604,285 @@ test("receipts without a recorded job become retryable and a missing project kee
   assert.match(await f.ask("修 #78"), /已派给/);
   assert.equal(f.sent.length, 1);
   assert.equal(f.reviews.length, 1);
+});
+
+const checks = (...results) => ({
+  total_count: results.length,
+  check_runs: results.map((conclusion) => ({ status: conclusion ? "completed" : "in_progress", conclusion }))
+});
+
+test("a documented reproduction command is ordinary, fenced replies use the full output budget and still require the schema", async (t) => {
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  const f = await setup(t, {
+    classify: (_body, n) =>
+      "判断如下\n```json\n" +
+      json(n === 1 ? { brief: "按项目文档启动应用并打开侧栏，预期为空。" } : { dispatch: true }) +
+      "\n```"
+  });
+  f.items.set(repo.full_name, [item(90, { body: "按项目文档执行 npm start，再打开侧栏。" }), item(91)]);
+  await f.select(repo.id, target);
+  const notes = await f.wait(2);
+  const report = f.reviews[0];
+  assert.match(
+    report.messages[0].content,
+    /Starting the app or running the project's own documented commands is an ordinary step, not a risk/
+  );
+  assert.match(report.messages[0].content, /changes credentials or settings outside the project/);
+  assert.equal(report.max_completion_tokens ?? report.max_tokens, 8192);
+  assert.ok(timeout.mock.calls.some((call) => call.arguments[0] === 120_000));
+  assert.match(notes[0].text, /已派给/);
+  assert.match(notes[1].text, /未取得可靠/);
+  assert.equal(f.sent.length, 1);
+  assert.doesNotMatch(f.sent[0].message, /npm start/);
+});
+
+test("owner approval carries a feature, risks and missing details, and retries an absent assessment exactly once", async (t) => {
+  const f = await setup(t, {
+    classify: (body, n) => {
+      if (n === 1)
+        return json({ category: "feature_pr", risks: ["标题与差异不符"], brief: "增加批量导出。" });
+      if (n === 2) return json({ missing: ["系统版本"], enough: false, brief: "" });
+      if (n === 5) return json({ brief: "重新判断后取得的症状" });
+      return "unavailable";
+    }
+  });
+  f.items.set(repo.full_name, [pr(25, { author_association: "NONE" }), item(26), item(27), item(28)]);
+  await f.select(repo.id, target);
+  await f.wait(4);
+  assert.equal(f.sent.length, 0);
+  assert.match(await f.ask("修 #25"), /已派给/);
+  assert.match(f.sent[0].message, /新功能|功能改动/);
+  assert.match(f.sent[0].message, /标题与差异不符/);
+  assert.match(await f.ask("修 #26"), /已派给/);
+  assert.match(f.sent[1].message, /系统版本/);
+  assert.equal(f.reviews.length, 4);
+  assert.match(await f.ask("修 #27"), /已派给/);
+  assert.equal(f.reviews.length, 5);
+  assert.match(f.sent[2].message, /重新判断后取得的症状/);
+  assert.match(await f.ask("修 #28"), /未取得可靠|判断失败/);
+  assert.equal(f.reviews.length, 6);
+  assert.equal(f.sent.length, 3);
+  assert.match(await f.ask("修 #25"), /未重复/);
+  assert.equal(f.reviews.length, 6);
+});
+
+test("pending checks resume across restart and 304, notify success or failure once, never reclassify or wait for strangers", async (t) => {
+  let ready = false;
+  const requested = [];
+  const f = await setup(t, {
+    unchanged: true,
+    checks: (head) => {
+      requested.push(head[0]);
+      if (!ready) return checks(null);
+      return head[0] === "b" ? checks("failure", null) : checks("skipped", "neutral", "success");
+    }
+  });
+  f.items.set(repo.full_name, [
+    pr(31),
+    pr(32, { head: { sha: "b".repeat(40) } }),
+    pr(33, { head: { sha: "c".repeat(40) }, author_association: "NONE" })
+  ]);
+  await f.select(repo.id, target);
+  const notes = await f.wait(3);
+  assert.match(notes[0].text, /检查通过后自动派活/);
+  assert.match(notes[1].text, /检查通过后自动派活/);
+  assert.doesNotMatch(notes[2].text, /检查通过后自动派活/);
+  assert.equal(f.sent.length, 0);
+  f.auth.clock += 60000;
+  await waitFor(() => requested.filter((x) => x === "b").length >= 2, "recheck while CI is running");
+  assert.equal((await f.notices()).length, 3);
+  await f.stop();
+  ready = true;
+  f.auth.clock += 120000;
+  await f.start();
+  const done = await f.wait(5);
+  assert.ok(f.auth.requests.some((r) => r.etag === '"unchanged"'));
+  assert.match(done.find((e) => e.id !== notes[0].id && e.text.includes("#31")).text, /已派给/);
+  assert.match(
+    done.find((e) => e.id !== notes[1].id && e.text.includes("#32")).text,
+    /检查.*失败|检查.*未通过/
+  );
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].message, /pull\/31/);
+  assert.equal(requested.filter((x) => x === "c").length, 1);
+  const calls = requested.length;
+  await f.stop();
+  await f.start();
+  await f.list();
+  assert.equal(requested.length, calls);
+  assert.equal((await f.notices()).length, 5);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.reviews.length, 3);
+  assert.match(await f.ask("修 #32"), /已派给/);
+  assert.match(f.sent[1].message, /检查.*失败|检查.*未通过/);
+});
+
+test("empty check sets get five minutes and running checks expire after 24 hours without a late assignment", async (t) => {
+  let passed = false;
+  const f = await setup(t, {
+    unchanged: true,
+    checks: (head) => {
+      if (head[0] === "a") return checks();
+      if (head[0] === "b") return passed ? checks("success") : checks(null);
+      return checks("neutral", "skipped");
+    }
+  });
+  f.items.set(repo.full_name, [
+    pr(61),
+    pr(62, { head: { sha: "b".repeat(40) } }),
+    pr(63, { head: { sha: "c".repeat(40) } })
+  ]);
+  await f.select(repo.id, target);
+  const notes = await f.wait(3);
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].message, /pull\/63/);
+  assert.match(notes[0].text, /5 分钟/);
+  f.auth.clock += 4 * 60000;
+  await waitFor(
+    () => f.auth.requests.filter((r) => r.path.endsWith("/check-runs")).length >= 5,
+    "still checking"
+  );
+  assert.equal(f.sent.length, 1);
+  f.auth.clock += 60000;
+  const five = await f.wait(4);
+  assert.match(five.at(-1).text, /没有检查结果|未配置检查/);
+  assert.equal(f.sent.length, 2);
+  assert.match(f.sent[1].message, /没有检查结果|未配置检查/);
+  passed = true;
+  f.auth.clock += 24 * 3600000;
+  assert.match((await f.wait(5)).at(-1).text, /24 小时/);
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.reviews.length, 3);
+});
+
+test("an unreviewed notification can be assessed on demand but an edit cannot reuse the old approval", async (t) => {
+  const f = await setup(t);
+  const old = item(91, { author_association: "NONE" });
+  const changed = item(92, { author_association: "NONE" });
+  f.items.set(repo.full_name, [old, changed]);
+  await f.select(repo.id, target);
+  await f.wait(2);
+  // Simulate a topic already received before the classifier existed.
+  f.database((db) => db.exec("DELETE FROM github_review"));
+  changed.updated_at = iso(now + 90000);
+  changed.body = "a different issue";
+  assert.match(await f.ask("修 #92"), /已变化/);
+  assert.equal(f.reviews.length, 2);
+  assert.match(await f.ask("修 #91"), /已派给/);
+  assert.equal(f.reviews.length, 3);
+  assert.equal(f.sent.length, 1);
+  changed.state = "closed";
+  assert.match(await f.ask("修 #92"), /已关闭/);
+  assert.equal(f.sent.length, 1);
+});
+
+test("disabled, manually approved, edited and superseded PRs leave the check queue without a second assignment", async (t) => {
+  let ready = false;
+  const requested = [];
+  const f = await setup(t, {
+    unchanged: true,
+    checks: (head) => {
+      requested.push(head[0]);
+      return checks(ready ? "success" : null);
+    }
+  });
+  const pulls = ["a", "b", "c", "d", "e"].map((id, i) => pr(40 + i, { head: { sha: id.repeat(40) } }));
+  f.items.set(repo.full_name, pulls);
+  f.items.set(other.full_name, [pr(45, { head: { sha: "f".repeat(40) } })]);
+  await f.select(repo.id, target);
+  await f.select(other.id, target);
+  await f.wait(6);
+  assert.match(await f.ask("修 #40"), /已派给/);
+  assert.match(f.sent[0].message, /检查还在进行中/);
+  await f.select(other.id, target, true, false);
+  pulls[1].body = "changed while pending";
+  pulls[2].state = "closed";
+  pulls[3].head.sha = "9".repeat(40);
+  requested.length = 0;
+  ready = true;
+  f.auth.clock += 60000;
+  const final = await f.wait(7);
+  assert.match(final.at(-1).text, /#44[\s\S]*已派给/);
+  assert.equal(f.sent.length, 2);
+  assert.deepEqual(requested, ["e"]);
+  assert.equal(f.sql("SELECT * FROM github_check WHERE followup IS NULL").length, 0);
+  assert.equal(f.reviews.length, 6);
+});
+
+test("only a matching head date can satisfy the five-minute wait and previously running checks cannot disappear into a pass", async (t) => {
+  let changed = false;
+  const f = await setup(t, {
+    unchanged: true,
+    checks: (head) => (head.startsWith("c") && !changed ? checks(null) : checks()),
+    commits: (entry, url) => {
+      assert.equal(url.searchParams.get("per_page"), "1");
+      assert.equal(url.searchParams.get("page"), String(entry.commits));
+      return [
+        {
+          sha: entry.number === 72 ? sha : entry.head.sha,
+          commit: { committer: { date: iso(now - 360000) } }
+        }
+      ];
+    }
+  });
+  f.items.set(repo.full_name, [
+    pr(71, { commits: 3 }),
+    pr(72, { head: { sha: "b".repeat(40) }, commits: 4 }),
+    pr(73, { head: { sha: "c".repeat(40) } })
+  ]);
+  await f.select(repo.id, target);
+  const notes = await f.wait(3);
+  assert.equal(f.sent.length, 1);
+  assert.match(f.sent[0].message, /pull\/71/);
+  assert.match(f.sent[0].message, /没有检查结果/);
+  assert.match(notes[1].text, /5 分钟/);
+  changed = true;
+  f.auth.clock += 60000;
+  assert.match((await f.wait(4)).at(-1).text, /结果不完整/);
+  assert.equal(f.sent.length, 1);
+  f.auth.clock += 4 * 60000;
+  assert.match((await f.wait(5)).at(-1).text, /#72[\s\S]*已派给/);
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.reviews.length, 3);
+});
+
+test("a fresh owner request after a finished assignment is separate from an automatic replay", async (t) => {
+  const f = await setup(t, { jobState: (n) => (n === 1 ? "failed" : "working") });
+  f.items.set(repo.full_name, [item(93)]);
+  await f.select(repo.id, target);
+  await f.wait(1);
+  assert.equal(f.sent.length, 1);
+  assert.match(await f.ask("修 #93"), /已派给/);
+  assert.notEqual(f.sent[0].id, f.sent[1].id);
+  assert.match(await f.ask("修 #93"), /未重复/);
+  assert.equal(f.sent.length, 2);
+  assert.equal(f.sql("SELECT * FROM github_job WHERE day IS NOT NULL").length, 1);
+  assert.equal(f.reviews.length, 1);
+});
+
+test("a failed follow-up write rolls back the work reservation and retries the checks after restart", async (t) => {
+  let complete = false;
+  const f = await setup(t, { unchanged: true, checks: () => checks(complete ? "success" : null) });
+  f.items.set(repo.full_name, [pr(94)]);
+  await f.select(repo.id, target);
+  await f.wait(1);
+  f.database((db) =>
+    db.exec(`CREATE TRIGGER block_outcome BEFORE INSERT ON github_job
+    BEGIN SELECT RAISE(ABORT,'local fixture unable to save'); END;`)
+  );
+  complete = true;
+  f.auth.clock += 60000;
+  await waitFor(async () => (await f.status()).hint.includes("查询失败"), "rolled back result");
+  assert.equal(f.sent.length, 0);
+  assert.equal((await f.notices()).length, 1);
+  assert.equal(f.sql("SELECT * FROM github_check WHERE followup IS NULL").length, 1);
+  assert.equal(f.sql("SELECT * FROM channel_hold").length, 0);
+  assert.equal(f.sql("SELECT * FROM github_job").length, 0);
+  await f.stop();
+  f.database((db) => db.exec("DROP TRIGGER block_outcome"));
+  await f.start();
+  assert.match((await f.wait(2)).at(-1).text, /已派给/);
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.reviews.length, 1);
+  assert.equal(f.sql("SELECT * FROM github_check WHERE followup IS NULL").length, 0);
 });
