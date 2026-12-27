@@ -5,10 +5,11 @@ import { taskGoalText } from "./work-title.js";
 function noticeFor(previous, task) {
   const active = ["running", "waiting"].includes(previous.status);
   if (active && task.status === "completed")
-    return { id: task.completedAt || previous.activeRunId, title: "任务已完成" };
-  if (active && task.status === "failed") return { id: `failed:${task.updatedAt}`, title: "任务失败" };
+    return { id: task.completedAt || previous.activeRunId, title: "任务已完成", sound: "done" };
+  if (active && task.status === "failed")
+    return { id: `failed:${task.updatedAt}`, title: "任务失败", sound: "failed" };
   if (task.pendingQuestion && !previous.pendingQuestion)
-    return { id: `question:${task.updatedAt}`, title: "Maestro 有问题等你回答" };
+    return { id: `question:${task.updatedAt}`, title: "Maestro 有问题等你回答", sound: "question" };
   return undefined;
 }
 
@@ -17,7 +18,12 @@ function noticeFor(previous, task) {
  * A result in a session the person is looking at needs no notice; any other
  * one marks the session unseen and asks the host for a system notification.
  */
-export function createTaskNotifications({ notify, isViewing = () => false, markUnseen }) {
+export function createTaskNotifications({
+  notify,
+  isViewing = () => false,
+  markUnseen,
+  claimSound = () => true
+}) {
   let backendId;
   let tasks = new Map();
   function observe(task) {
@@ -25,7 +31,9 @@ export function createTaskNotifications({ notify, isViewing = () => false, markU
     const previous = tasks.get(task.taskId);
     tasks.set(task.taskId, task);
     const notice = previous && noticeFor(previous, task);
-    if (!notice?.id || isViewing(task.taskId)) return;
+    if (!notice?.id) return;
+    const sound = notify && claimSound(task.taskId, notice.sound) ? notice.sound : undefined;
+    if (isViewing(task.taskId)) return;
     markUnseen?.(task.taskId);
     if (!notify) return;
     try {
@@ -33,6 +41,7 @@ export function createTaskNotifications({ notify, isViewing = () => false, markU
         backendId,
         taskId: task.taskId,
         completionId: notice.id,
+        sound,
         title: ui(notice.title),
         body: task.title || taskGoalText(task.goal) || task.taskId
       });

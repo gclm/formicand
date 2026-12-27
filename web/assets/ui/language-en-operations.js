@@ -493,6 +493,7 @@ export default {
   语言与区域: "Language and region",
   界面语言: "Interface language",
   时间格式: "Time format",
+  消息提示音: "Notification sounds",
   相对时间: "Relative",
   绝对时间: "Absolute",
   辅助模型: "Utility model",

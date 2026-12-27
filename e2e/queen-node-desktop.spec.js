@@ -137,6 +137,54 @@ test("desktop app is a node of the Queen it joined, and comes back when it opens
   }
 });
 
+test("Queen plays live replies and approvals from another topic in the desktop client", async () => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(120000);
+  const queen = await startQueen();
+  const model = await modelProtocolFixture("openai-completions", () => ({ text: "整理好了。" }));
+  const api = (path, method, body) => controlRequest(controlAddress(queen.home), path, method, body);
+  let native;
+  try {
+    await api("/model", "PUT", {
+      api: "openai-completions",
+      baseUrl: model.baseUrl,
+      model: "protocol-fixture",
+      apiKey: "sk-fixture"
+    });
+    const topic = (await api("/conversations", "POST", { title: "整理笔记" })).conversation.id;
+    native = await queen.launch("tones");
+    const page = await appPage(native);
+    await addProject(page, "提醒验收", join(queen.root, "project"));
+    await native.evaluate(({ webContents }) => {
+      for (const item of webContents.getAllWebContents()) item.setAudioMuted(true);
+    });
+    await page.evaluate(() => {
+      window.clips = [];
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        this.addEventListener("ended", () => window.clips.push(new URL(this.currentSrc).pathname));
+        return play.call(this);
+      };
+    });
+    const paired = page.waitForResponse("**/personal-agent/profile", { timeout: 30000 });
+    await page.evaluate(() => window.formicandDesktop.personalAgent.pairLocal());
+    await paired;
+    const clips = () => page.evaluate(() => window.clips);
+    await api(`/conversations/${topic}/brain/messages`, "POST", { text: "整理好了吗？" });
+    await expect.poll(clips, { timeout: 30000 }).toEqual(["/assets/sounds/dew.mp3"]);
+    await api(`/conversations/${topic}/proposals`, "POST", {
+      kind: "add_mcp_server",
+      name: "notes",
+      config: { url: "https://mcp.invalid/mcp" }
+    });
+    await expect.poll(clips).toEqual(["/assets/sounds/dew.mp3", "/assets/sounds/mist.mp3"]);
+  } finally {
+    await quitDesktop(native);
+    await queen.stop();
+    await model.close();
+  }
+});
+
 test("one desktop app works in another that joined the same Queen, also once she is gone", async () => {
   test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
   test.setTimeout(120000);

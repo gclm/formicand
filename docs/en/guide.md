@@ -329,7 +329,7 @@ Maestro uses the target computer’s models, skills and project rules. By defaul
 In **Work**, select a computer tab above the project list. With the sidebar collapsed, select **Computers**, then a computer and a session. To resize the expanded sidebar, drag its right edge above the tabs. Double-click that edge to reset the width.
 
 - Projects, sessions, models, skills and memory belong to the **selected computer**. Settings shows its name. For remote sessions, upload a copy of each attachment. You can only reference a local original when working on that computer.
-- Appearance, language and Queen settings stay with the **current window**. Select your own computer’s tab to return.
+- Appearance, language, notification sounds and Queen settings stay with the **current window**. Select your own computer’s tab to return.
 
 Queen needs to be online to send work. Paired computers connect directly, so you can still switch while Queen is offline. Keep the target computer online with Formicand running. Direct connections use port `47822` by default. You can change it with `FORMICAND_COMPUTER_PORT`. If the connection fails, check the firewall on the target computer.
 
@@ -456,6 +456,16 @@ If you reach a spend limit, the error tells you whether it applies to the API ke
 | Prompt polishing, automatic titles and summaries      | In **Settings → Models → Default models → Utility model**, keep **Same as the session** or choose an API model. There is no reasoning effort setting here.              |
 | Appearance and language                               | In **Settings → General**, choose System, Light, Dark, Ecosia or Yuna and switch between English and Simplified Chinese.                                                |
 | Font size                                             | In **Settings → General**, drag the slider to preview text from 90% to 150%. Release to apply it on this device. The default is 100%.                                   |
+| Notification sounds                                   | In **Settings → General**, mute the workspace and Queen together. Sounds are on by default. Unread indicators and system notifications stay on.                         |
+
+<details>
+<summary>Which messages play a sound?</summary>
+
+The workspace and Queen share three sounds for completed work, questions waiting for your answer and failures. Background Git clones use the completion and failure sounds too. Queen has three more sounds for replies, external notifications such as GitHub alerts and requests to approve skill or MCP changes.
+
+The session or topic you are viewing stays quiet while the window has focus. If you switch topics, you can still hear new replies from the previous one. Opening history, archiving a topic or stopping a turn does not play a sound.
+
+</details>
 
 <details>
 <summary>Switch models and reasoning effort</summary>

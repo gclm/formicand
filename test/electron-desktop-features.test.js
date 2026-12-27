@@ -53,6 +53,7 @@ test("completion notices follow the selected backend across replay and recovery"
   assert.equal(sent.length, 1);
   assert.equal(sent[0].backendId, "backend-a");
   assert.equal(sent[0].taskId, "task-one");
+  assert.equal(sent[0].sound, "done");
   notices.snapshot({ backendId: "backend-b", tasks: [{ ...task, title: "Other" }] });
   notices.event(event);
   assert.equal(sent.length, 1);
@@ -73,6 +74,10 @@ test("failures and new questions are noticed once, like completions", async () =
   const failed = { ...running, status: "failed", updatedAt: "t2" };
   notices.snapshot({ backendId: "backend-a", tasks: [failed] });
   notices.snapshot({ backendId: "backend-a", tasks: [{ ...failed, updatedAt: "t3" }] });
+  assert.deepEqual(
+    sent.map((notice) => notice.sound),
+    ["question", "failed"]
+  );
   assert.deepEqual(
     sent.map(({ title, taskId, completionId }) => [title, taskId, completionId]),
     [

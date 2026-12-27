@@ -47,6 +47,7 @@ export const AGENT_FEATURES = [
   "servers",
   "device-names",
   "conversations",
+  "topic-notices",
   "work",
   "channels"
 ] as const;

@@ -4,6 +4,7 @@
   const motionKey = "formicand.reduced-motion";
   const formatKey = "formicand.time-format";
   const sizeKey = "formicand.font-size";
+  const soundsKey = "formicand.notification-sounds";
   const fontSize = (value) => {
     const size = Number(value);
     return size >= 90 && size <= 150 && size % 10 === 0 ? size : 100;
@@ -27,6 +28,7 @@
   const storedFormat = read(formatKey);
   if (formatValues.includes(storedFormat)) format = storedFormat;
   let size = fontSize(read(sizeKey));
+  let sounds = read(soundsKey) !== "off";
 
   function previewSize(value) {
     const slider = document.querySelector("#font-size");
@@ -63,6 +65,7 @@
     const formatSelect = document.querySelector("#time-format-choices");
     if (motionSelect) motionSelect.value = motion;
     if (formatSelect) formatSelect.value = format;
+    document.querySelector("#notification-sounds")?.setAttribute("aria-checked", String(sounds));
     for (const listener of listeners) listener({ motion, format });
   }
 
@@ -79,6 +82,7 @@
   window.formicandPreferences = {
     motion: () => motion,
     format: () => format,
+    sounds: () => sounds,
     setMotion(value) {
       if (!motionValues.includes(value) || value === motion) return;
       motion = value;
@@ -99,7 +103,10 @@
   };
   window.addEventListener("storage", (event) => {
     if (event.key === sizeKey) applySize(event.newValue);
-    else if (event.key === motionKey && motionValues.includes(event.newValue)) {
+    else if (event.key === soundsKey) {
+      sounds = event.newValue !== "off";
+      paint();
+    } else if (event.key === motionKey && motionValues.includes(event.newValue)) {
       motion = event.newValue;
       paint();
     } else if (event.key === formatKey && formatValues.includes(event.newValue)) {
@@ -126,6 +133,11 @@
       document
         .querySelector("#time-format-choices")
         ?.addEventListener("change", (event) => window.formicandPreferences.setFormat(event.target.value));
+      document.querySelector("#notification-sounds")?.addEventListener("click", () => {
+        sounds = !sounds;
+        save(soundsKey, sounds ? "on" : "off");
+        paint();
+      });
       paint();
     },
     { once: true }

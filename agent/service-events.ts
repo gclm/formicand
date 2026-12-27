@@ -4,7 +4,8 @@ import {
   workSummary,
   type Conversation,
   type Conversations,
-  type ConversationView
+  type ConversationView,
+  type TopicNotice
 } from "./conversations.js";
 import type { BrainEvent } from "./brain/brain.js";
 import type { Device } from "./devices.js";
@@ -17,6 +18,7 @@ import type { Proposal, Proposals } from "./proposals.js";
 export type ServiceEvent =
   | { type: "works"; works: ReturnType<Conversations["workList"]>; delta?: true; removed?: string }
   | { type: "conversations"; conversations: ConversationView[] }
+  | ({ type: "topic-notice" } & TopicNotice)
   | { type: "proposal"; proposal: Proposal }
   | { type: "proposal-closed"; id: string; approved: boolean }
   | ({ type: "update" } & UpdateStatus)
@@ -100,6 +102,10 @@ export function streamEvents(
     }
   };
   const listed = () => write({ type: "conversations", conversations: conversations.list() });
+  const notice = (item: TopicNotice) => {
+    // The subscribed conversation already has its own ordered, numbered events.
+    if (item.conversationId !== conversationId) write({ type: "topic-notice", ...item });
+  };
   const updated = (update: UpdateStatus) => write({ type: "update", ...update });
   const present = () => write({ type: "devices", devices: deviceViews() });
   const moved = (job: JobCard) => write({ type: "job", job });
@@ -118,6 +124,7 @@ export function streamEvents(
     conversations.on("work", changed);
     link.on("presence", presence);
     conversations.on("change", listed);
+    conversations.on("notice", notice);
   }
   brain.on("event", write);
   proposals.on("proposal", proposed);
@@ -130,6 +137,7 @@ export function streamEvents(
   response.once("close", () => {
     brain.off("event", write);
     conversations.off("change", listed);
+    conversations.off("notice", notice);
     conversations.off("work", changed);
     link.off("presence", presence);
     proposals.off("proposal", proposed);

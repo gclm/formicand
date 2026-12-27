@@ -1,5 +1,6 @@
 import { workReceipt } from "../ui/queen-work.js";
 import { createQueenConversations } from "./queen-conversations.js";
+import { queenTurnSound, queenWorkSound } from "./queen-notifications.js";
 import { installQueenHostMenu, installQueenShortcuts, queenWelcome } from "./personal-agent-welcome.js";
 import { queenAuthor } from "../ui/reply-author.js";
 import { icon } from "../ui/icons.js";
@@ -161,6 +162,7 @@ export function createTurns() {
         // A stream replayed after its turn was kept can still send the pieces it had.
         if (current.settled) return false;
         const record = { ...event.record, runId: current.id };
+        if (record.type === "auto_retry_end" && record.success) current.errors = [];
         const job = sentJob(record);
         if (job) current.jobs.push(job);
         if (record.type === "message_end") {
@@ -177,6 +179,7 @@ export function createTurns() {
         current.settledAt = null;
         current.stopped = false;
         current.errors = [];
+        current.retryStart = current.events.length;
       } else if (event.type === "error") current.errors.push(event.message);
       else if (event.type === "settled") {
         current.settled = true;
@@ -380,6 +383,9 @@ export function createPersonalAgentView({
   onClose = () => {},
   onVersion = () => {},
   onDevices = () => {},
+  playSound = () => {},
+  claimJobSound = () => true,
+  viewingWork = () => false,
   /** What this window knows of a paired computer, by device id. */
   computerOf = () => undefined,
   /** Go to the session a job is in, on whichever computer that is. */
@@ -422,6 +428,13 @@ export function createPersonalAgentView({
     request: client.request,
     topics: () => topics.options(),
     currentTopic: () => topics.selected(),
+    onWorkChange(previous, work) {
+      const reason = queenWorkSound(previous, work);
+      if (!reason) return;
+      const computer = work.taskId && work.computer && computerOf(work.computer);
+      if (computer && !claimJobSound(computer, work.taskId, reason)) return;
+      sound(reason, work.origin, work.id);
+    },
     openTopic: (id) => topics.open(id),
     showToast,
     computerOf,
@@ -928,8 +941,22 @@ export function createPersonalAgentView({
     event.detail.result = post(text, [], event.detail.choice);
   });
 
+  function sound(reason, origin = topics.selected(), workId) {
+    if (!reason || topics.archived(origin)) return;
+    if (
+      opened &&
+      viewingWork() &&
+      (origin === topics.selected() || (workId && side.visibleDetail()?.id === workId))
+    )
+      return;
+    void playSound(reason);
+  }
+
   function event(value) {
-    if (value.type === "conversations") {
+    if (value.type === "topic-notice") {
+      if (agentOffers(agentStatus, "topic-notices") && value.conversationId !== topics.selected())
+        sound(value.reason, value.conversationId);
+    } else if (value.type === "conversations") {
       topics.receive(value.conversations);
       if (side.hasWork()) side.paint();
       onVersion();
@@ -951,6 +978,7 @@ export function createPersonalAgentView({
     } else if (value.type === "devices") {
       onDevices(value.devices);
     } else if (value.type === "proposal") {
+      if (!proposals.has(value.proposal.id)) sound("approval");
       proposals.set(value.proposal.id, value.proposal);
       paintProposals();
     } else if (value.type === "proposal-closed") {
@@ -961,7 +989,10 @@ export function createPersonalAgentView({
       countJobs();
       renderSidebar();
     } else if (turns.apply(value)) {
-      if (value.type === "settled") settledMarkup.delete(value.id);
+      if (value.type === "settled") {
+        settledMarkup.delete(value.id);
+        sound(queenTurnSound(turns.turns.get(value.id)));
+      } else if (value.type === "external-notice") sound("external");
       if (
         (value.type === "message" || value.type === "work-notice" || value.type === "external-notice") &&
         turns.turns.size > KEPT_TURNS
@@ -1228,6 +1259,10 @@ export function createPersonalAgentView({
     /** The owner changed the avatar in settings. */
     setProfile,
     isOpen: () => opened,
+    viewingTask(computer, taskId) {
+      const work = side.visibleDetail();
+      return work?.taskId === taskId && computerOf(work.computer)?.id === computer && viewingWork();
+    },
     /** A computer came, went or was renamed: what is said of the jobs on it follows. */
     computersChanged() {
       side.paint();

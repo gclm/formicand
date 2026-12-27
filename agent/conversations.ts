@@ -11,13 +11,14 @@ import { Brain } from "./brain/brain.js";
 import type { Inbox } from "./brain/inbox.js";
 import type { BrainModel } from "./brain/launch.js";
 import { TurnImages } from "./brain/tool-images.js";
+import type { KeptEvent } from "./brain/transcript.js";
 import { BRAIN_TASK } from "./computer.js";
 import { conversationHome, MAIN_CONVERSATION } from "./conversation.js";
 import type { Devices } from "./devices.js";
 import { JOB_CHECK_MS, NodeJobs } from "./node-jobs.js";
 import type { Nodes } from "./nodes.js";
 import { Outputs } from "./outputs.js";
-import type { Proposals } from "./proposals.js";
+import type { Proposal, Proposals } from "./proposals.js";
 import { WorkSessions } from "./work-sessions.js";
 import type { SecretStore } from "./secrets.js";
 
@@ -30,6 +31,39 @@ const entry = z.object({
 const catalog = z.object({ version: z.literal(1), conversations: z.array(entry) });
 type Entry = z.infer<typeof entry>;
 export type ConversationView = Entry & { busy: boolean; pending: number };
+/** Live attention only. A different topic's transcript and proposal stay on its own stream. */
+export type TopicNotice = {
+  conversationId: string;
+  reason: "reply" | "failed" | "approval" | "external";
+};
+
+/** Only an owner's final reply matters. Tool commentary, node reports and
+ * earlier failed attempts must not announce a result on another topic. */
+export function settledNotice(history: KeptEvent[], settled: Extract<KeptEvent, { type: "settled" }>) {
+  if (settled.stopped) return;
+  let owner = false;
+  let failed = false;
+  let answered = false;
+  for (const item of history) {
+    if (item.id !== settled.id || item.seq >= settled.seq) continue;
+    if (item.type === "message") owner = item.source.from === "owner";
+    if (item.type === "retry") failed = answered = false;
+    if (item.type === "error") failed = true;
+    if (item.type !== "activity") continue;
+    const record = item.record;
+    if (record.type === "auto_retry_end" && record.success === true) failed = false;
+    if (record.type === "message_end") {
+      const message = record.message as { content?: unknown } | undefined;
+      answered =
+        Array.isArray(message?.content) &&
+        message.content.some(
+          (part) => part?.type === "text" && typeof part.text === "string" && part.text.trim()
+        );
+    }
+  }
+  if (owner) return failed ? "failed" : answered ? "reply" : undefined;
+}
+
 export interface Conversation {
   conversationId: string;
   task: string;
@@ -52,7 +86,7 @@ function title(value: unknown) {
  * Routes by a durable id. Selection belongs to each client. The service shares owner
  * settings and devices, but each conversation owns its queue, work and callbacks.
  */
-export class Conversations extends EventEmitter<{ change: []; work: [id: string] }> {
+export class Conversations extends EventEmitter<{ change: []; work: [id: string]; notice: [TopicNotice] }> {
   readonly work: WorkSessions;
   private readonly file: string;
   private entries: Entry[] = [{ id: MAIN_CONVERSATION, title: "", archived: false }];
@@ -111,12 +145,22 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       if (id === MAIN_CONVERSATION || slot.jobs.cards().length || queued.has(id)) await this.get(id);
     }
     await this.work.recover();
-    this.proposals.on("proposal", this.changed);
+    this.proposals.on("proposal", this.proposed);
     this.proposals.on("closed", this.changed);
     return this.get(MAIN_CONVERSATION);
   }
 
   private readonly changed = () => this.emit("change");
+
+  private readonly proposed = ({ conversationId }: Proposal) => {
+    this.changed();
+    this.notice(conversationId, "approval");
+  };
+
+  private notice(conversationId: string, reason: TopicNotice["reason"]) {
+    if (this.entries.some((entry) => entry.id === conversationId && !entry.archived))
+      this.emit("notice", { conversationId, reason });
+  }
 
   private readonly workChanged = (id: string, pendingChanged = true) => {
     this.emit("work", id);
@@ -162,10 +206,15 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       if (event.type === "settled" || (event.type === "state" && event.state !== "ready"))
         this.computer.finishTask(task);
       if (event.type === "message" || event.type === "retry") outputs.began(event.id, event.at);
-      if (event.type === "settled")
+      if (event.type === "external-notice") this.notice(id, "external");
+      if (event.type === "settled") {
+        const history = brain.history();
         outputs
-          .settled(brain.history(), event.id, event.at)
+          .settled(history, event.id, event.at)
           .catch((error: unknown) => console.error("[outputs] 没能记下这一轮的产出：", error));
+        const reason = settledNotice(history, event);
+        if (reason) this.notice(id, reason);
+      }
       if (event.type === "state") this.changed();
       if (event.type === "message" && event.source.from === "owner" && event.source.via !== "confirmation")
         this.suggestTitle(id, event.text || event.files?.[0]?.name);
@@ -337,7 +386,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
   async close() {
     this.closing = true;
     clearInterval(this.timer);
-    this.proposals.off("proposal", this.changed);
+    this.proposals.off("proposal", this.proposed);
     this.proposals.off("closed", this.changed);
     await this.writing;
     try {

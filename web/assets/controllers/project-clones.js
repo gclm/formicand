@@ -80,6 +80,7 @@ export function createProjectClones({
       notify({
         backendId,
         completionId: `clone:${clone.cloneId}:${clone.state}:${clone.updatedAt}`,
+        sound: success ? "done" : "failed",
         title,
         body: detail,
         ...(success && clone.project ? { projectId: clone.project.projectId } : {})

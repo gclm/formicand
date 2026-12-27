@@ -476,7 +476,8 @@ const desktopNotifications = createDesktopNotifications({
   getBackendId: () => selectedBackend?.backendId,
   supported: () => Notification.isSupported(),
   show: ({ title, body, backendId, computer, taskId, projectId }) => {
-    const notice = new Notification({ title, body });
+    // The renderer plays the chosen cue once we accept the notice (or stays muted).
+    const notice = new Notification({ title, body, silent: true });
     shownNotices.add(notice);
     notice.on("click", () => {
       shownNotices.delete(notice);

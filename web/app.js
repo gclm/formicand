@@ -26,6 +26,10 @@ import { installUserText } from "./assets/controllers/conversation-user-text.js"
 import { createConnectionController } from "./assets/controllers/connection-controller.js";
 import { revealScrollbarsWhileScrolling } from "./assets/ui/scrollbars.js";
 import { createTaskNotifications } from "./assets/controllers/task-notifications.js";
+import {
+  createNotificationSounds,
+  createTaskSoundReceipts
+} from "./assets/controllers/notification-sounds.js";
 import { createSessionAttention } from "./assets/controllers/session-attention.js";
 import { createComputers, LOCAL } from "./assets/controllers/computers.js";
 import { createRailDock } from "./assets/controllers/rail-dock.js";
@@ -207,15 +211,16 @@ function markRead(taskId) {
   conversationReadState.setUnread(taskId, false);
   return true;
 }
-function isViewing(taskId) {
+function viewingWork() {
   return (
-    taskId === state.selected &&
-    showingParent() &&
     entryController.state().mode === "work" &&
     $("#settings-entry").hidden &&
     document.visibilityState === "visible" &&
     document.hasFocus()
   );
+}
+function isViewing(taskId) {
+  return taskId === state.selected && showingParent() && viewingWork();
 }
 function seeSelected() {
   const taskId = state.selected;
@@ -226,14 +231,23 @@ function markUnseen(taskId) {
   unseenWhileAway.add(taskId);
   conversationReadState.setUnread(taskId, true);
 }
+const sounds = createNotificationSounds({ notify: window.formicandDesktop?.notify });
+const claimSound = createTaskSoundReceipts();
+function workspaceSound(computer, taskId, reason) {
+  return (
+    claimSound("workspace", computer, taskId, reason) && !personalAgentView?.viewingTask(computer, taskId)
+  );
+}
 /** A notice about the computer on screen; clicking it comes back to that computer. */
 const notify =
-  window.formicandDesktop?.notify &&
-  ((notice) =>
-    window.formicandDesktop.notify(
-      computers.isLocal() ? notice : { ...notice, computer: computers.shown().id }
-    ));
-const taskNotifications = createTaskNotifications({ notify, isViewing, markUnseen });
+  sounds.notify &&
+  ((notice) => sounds.notify(computers.isLocal() ? notice : { ...notice, computer: computers.shown().id }));
+const taskNotifications = createTaskNotifications({
+  notify,
+  isViewing,
+  markUnseen,
+  claimSound: (taskId, reason) => workspaceSound(computers.shown().id, taskId, reason)
+});
 window.addEventListener("focus", seeSelected);
 document.addEventListener("visibilitychange", seeSelected);
 const sessionAttention = createSessionAttention({
@@ -274,7 +288,8 @@ const computers = createComputers({
   createNotices: (id) =>
     createTaskNotifications({
       // Another computer tells its own owner; from here a dot is enough.
-      notify: id === LOCAL ? window.formicandDesktop?.notify : undefined,
+      notify: id === LOCAL ? sounds.notify : undefined,
+      claimSound: (taskId, reason) => workspaceSound(id, taskId, reason),
       markUnseen(taskId) {
         markUnseen(taskId);
         computers.refresh();
@@ -829,6 +844,10 @@ const personalAgentPairing = createPersonalAgentPairing({
 personalAgentView = createPersonalAgentView({
   $,
   client: personalAgentClient,
+  playSound: sounds.play,
+  claimJobSound: (computer, taskId, reason) =>
+    claimSound("queen", computer.id, taskId, reason) && !(computer.shown && isViewing(taskId)),
+  viewingWork,
   layout: $("#app-layout"),
   openPairing: () => personalAgentPairing.open(),
   openSettings: (section) => personalAgentSettings.open(section),

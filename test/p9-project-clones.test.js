@@ -155,6 +155,7 @@ test("away from the window a failure becomes a system notice naming no project",
   await new Promise((done) => setTimeout(done, 0));
   assert.equal(notices.length, 1);
   assert.equal(notices[0].title, "big 克隆失败");
+  assert.equal(notices[0].sound, "failed");
   assert.equal(notices[0].body, "early EOF");
   assert.equal(notices[0].backendId, "backend-a");
   assert.equal("projectId" in notices[0], false);
@@ -164,13 +165,15 @@ test("away from the window a failure becomes a system notice naming no project",
 });
 
 test("a notice the host cannot show falls back to the window's own", async (t) => {
-  const f = fixture(t, { focused: false, notify: async () => false });
+  const notify = t.mock.fn(async () => false);
+  const f = fixture(t, { focused: false, notify });
   // The backend lists a clone from the moment it starts.
   f.list([view("site", "cloning")]);
   await f.clones.started(view("site", "cloning"));
   f.list([view("site", "completed", { progress: 100, project: { projectId: "project_1" } })]);
   await f.clones.refresh();
   await new Promise((done) => setTimeout(done, 0));
+  assert.equal(notify.mock.calls[0].arguments[0].sound, "done");
   assert.equal(f.toasts.length, 1);
   assert.equal(f.toasts[0].message, "site 已克隆完成");
 });

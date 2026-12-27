@@ -411,6 +411,10 @@ test("two Queen sessions run concurrently, stop only their own turn and resume t
   assert.equal((await a.ask("/brain/stop", "POST", { id: long })).stopped, true);
   assert.ok((await a.settled(long)).stopped);
   resume();
+  // The other topic's reply is audible without sharing the message or the turn id.
+  const notices = (events) => events.filter((event) => event.type === "topic-notice");
+  assert.deepEqual(notices(eventsA), [{ type: "topic-notice", conversationId: bId, reason: "reply" }]);
+  assert.deepEqual(notices(eventsB), [{ type: "topic-notice", conversationId: "main", reason: "reply" }]);
   assert.ok(eventsA.every((e) => e.id !== short));
   assert.ok(eventsB.every((e) => e.id !== long));
   assert.deepEqual(await legacy.history(), await a.history());
@@ -523,6 +527,9 @@ test("uploads, original work paths, outputs and setup proposals stay with their 
   assert.match(JSON.stringify(await b.history()), /Only for B/);
   const [pending] = (await b.ask("/proposals")).proposals;
   assert.equal(pending.kind, "install_skill");
+  assert.ok(
+    eventsA.some((e) => e.type === "topic-notice" && e.conversationId === id && e.reason === "approval")
+  );
   assert.deepEqual((await a.ask("/proposals")).proposals, []);
   assert.ok(
     (await request("/conversations")).conversations.find(

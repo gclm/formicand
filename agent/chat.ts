@@ -94,6 +94,7 @@ export async function chat(home: string, words: string[]) {
       event.type === "job" ||
       event.type === "job-gone" ||
       event.type === "conversations" ||
+      event.type === "topic-notice" ||
       event.type === "outputs"
     )
       return;

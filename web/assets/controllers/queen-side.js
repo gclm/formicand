@@ -37,6 +37,7 @@ export function createQueenSide({
   request,
   topics = () => [],
   currentTopic = () => "main",
+  onWorkChange = () => {},
   openTopic = () => {},
   showToast = () => {},
   /** What this window knows of a paired computer, by device id; undefined for one no longer paired. */
@@ -455,6 +456,7 @@ export function createQueenSide({
         if (value.removed) jobs.delete(value.removed);
         for (const entry of value.works) {
           const previous = before.get(entry.id);
+          if (value.delta) onWorkChange(previous?.refreshing ?? previous, entry);
           // Keep the complete record (including the question fields) in both the
           // renderer and the action handlers until the new detail is available.
           if (entry.compact && detail?.id === entry.id && previous && !previous.compact)
@@ -465,8 +467,10 @@ export function createQueenSide({
         work.receive(jobs, changed);
       } else if (work.enabled() && ["jobs", "job", "job-gone"].includes(value.type)) return false;
       else if (value.type === "jobs") jobs = new Map(value.jobs.map((job) => [job.id, job]));
-      else if (value.type === "job") jobs.set(value.job.id, value.job);
-      else if (value.type === "job-gone") jobs.delete(value.job);
+      else if (value.type === "job") {
+        onWorkChange(jobs.get(value.job.id), value.job);
+        jobs.set(value.job.id, value.job);
+      } else if (value.type === "job-gone") jobs.delete(value.job);
       else if (value.type === "outputs") outputs = value.outputs;
       else return false;
       paint();
@@ -485,6 +489,7 @@ export function createQueenSide({
       paint();
     },
     show,
+    visibleDetail: () => (isOpen() && detail ? jobs.get(detail.id) : undefined),
     asking,
     hasWork: work.enabled,
     askingHere: () =>
