@@ -427,7 +427,13 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 ### Maestro 交互原型
 
-`enable_tools` 选择 `design` 后，`design_prototype` 可创建、列出、查看或修订当前任务的原型。`create` 和 `revise` 通过原有交付物存储发布 `prototypes/<id>/v<版本>-<画板数>/<标题>.prototype.json`。`inspect` 可按 `boardId` 读取。`icons` 返回构建时从 Formicand 自绘图标库提取的名称，发布前检查原型使用的图标。修订以最新版的 `artifactPath` 为基准，用 `changes` 按稳定 ID 更新，`remove` 连同子图层删除，`boards` 按 ID 替换或追加画板。同一原型的修订串行执行，保留旧版本。画板和图层都支持可选的 `stroke` 与 `strokeWidth`。画板不接受图层专用字段，错误会指出画板 ID 和字段名。
+`enable_tools` 选择 `design` 后，`design_prototype` 可创建、列出、查看或修订当前任务的原型。`create` 和 `revise` 通过原有交付物存储发布 `prototypes/<id>/v<版本>-<画板数>/<标题>.prototype.json`。`inspect` 可按 `boardId` 读取。
+
+图标图层使用 `library`、`icon`、`fill` 和可选的 `weight`。`icons` 接受 `query`、`library`、`offset` 和 `limit`，默认每页 32 个名称。未指定库时搜索合并同名结果，Material Symbols 的三种样式共用名称。草稿和正式稿共用[名称解析](../src/kit/prototype/icons.ts)，优先匹配指定图库，默认使用 Material Symbols Rounded，找不到时跨库查找，最后使用方形占位。文件保存实际图库和图标名，`iconSubstitutions` 报告前 10 处替换。旧稿没有 `library` 的图标仍取自桌面 SVG 符号表，明确改图标时切换到设计图库。
+
+[构建脚本](../scripts/prototype-icons.mjs)给远端工具提供名称索引，给桌面[画布](../web/assets/prototype/icons.js)按每组 64 个图标准备本地图形。Lucide、Feather、Phosphor 用 SVG 符号，Material Symbols 在构建时提取轮廓和可变粗细的坐标差值。画布仅按需加载本地资源，应用界面仍使用[自绘图标](#自绘图标)。
+
+修订以最新版的 `artifactPath` 为基准，用 `changes` 按稳定 ID 更新，`remove` 连同子图层删除，`boards` 按 ID 替换或追加画板。同一原型的修订串行执行，保留旧版本。画板和图层都支持可选的 `stroke` 与 `strokeWidth`。画板不接受图层专用字段，错误会指出画板 ID 和字段名。
 
 [文档协议](../src/kit/prototype/schema.ts)使用 `formicand.open-pencil/1`。每份文档最多 1 MiB，最多 100 张画板、每张 1500 个图层、合计 5000 个节点。工具和预览器共用校验与场景构建。画板使用世界坐标，子图层相对父框。预览只执行声明的控件状态和定位操作。缩放、输入和点击不写回交付文件。
 
@@ -437,7 +443,7 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 [生成预览](../web/assets/prototype/streams.js)按会话、运行、工具调用和消息块接收现有 SSE 事件。[参数解析](../web/assets/prototype/arguments.js)按完整对象分段，只有打开画布才加载[场景更新](../web/assets/prototype/live-scene.js)。新原型的第一块画板出现时，[文件面板](../web/assets/controllers/artifact-controller.js)自动打开画布，每份设计只打开一次。面板正显示文件，或当前原型有评论、试用操作时保持原样。临时图层经过校验后按帧增量显示。停止或失败时撤销临时预览。切换会话关闭画布，返回时按仍在运行的消息恢复进度。正式文件通过身份、结构和引用校验后，内容一致的图层沿用已有节点。
 
-[会话渲染](../web/assets/controllers/conversation-rounds.js)从当前轮次成功发布的工具回执提取产物 ID、相对路径和 SHA-256，与当前任务的交付物索引核对，按版本去重。结果归档或模型省略链接时仍会显示卡片，旧回复中的链接继续可用。交付卡片位于回复正文和操作栏之间，打开卡片时才加载画布。样式加载失败后清除失败的样式表，点击卡片可重试。
+[会话渲染](../web/assets/controllers/conversation-rounds.js)从当前轮次成功发布的工具回执提取产物 ID、相对路径和 SHA-256，与当前任务的交付物索引核对，按版本去重。结果归档或模型省略链接时仍会显示卡片，旧回复中的链接继续可用。交付卡片位于回复正文和操作栏之间。首次打开时按需加载画布，内容就绪后播放入场动效。切换版本沿用视角。分栏复用[预览宽度控制](../web/assets/controllers/artifact-drawer-resize.js)，拖拽范围覆盖两栏间隙，画布和文件分别为会话保留至少 320 和 400 像素。样式加载失败后清除失败的样式表，点击卡片可重试。
 
 [评论消息](../web/assets/prototype/messages.js)携带版本路径、画板和图层 ID 或框选范围。坐标相对画板左上角。暂存评论按后端、会话与版本保存在本机，发送走现有会话或插话通道，服务接受后清空这一批。回看时用当前任务的交付物索引校验路径。[画布](../web/assets/prototype/space.js)在最新版跟随同一原型的更新，保留视角和工具模式。切换前再次检查编辑、草稿、控件操作和历史状态。
 

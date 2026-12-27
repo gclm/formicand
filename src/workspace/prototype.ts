@@ -9,8 +9,11 @@ import {
   designParameters,
   iconCatalog,
   type DesignRequest,
+  type IconCatalog,
+  type IconLibrary,
   type PrototypeDocument
 } from "../kit/prototype/schema.js";
+import { prototypeIcons, searchIcons } from "../kit/prototype/icons.js";
 import { boxedLayer, paintError } from "../kit/prototype/layout.js";
 import {
   maxPrototypeBytes,
@@ -27,11 +30,15 @@ interface Task {
   runId: string;
 }
 
-async function prototypeIcons() {
+let loadedIcons: IconCatalog | undefined;
+
+async function readIconCatalog() {
+  if (loadedIcons) return loadedIcons;
   const names: unknown = JSON.parse(
     await readFile(new URL("./prototype-icons.json", import.meta.url), "utf8")
   );
-  if (!Check(iconCatalog, names)) throw new Error("Invalid Formicand icon catalog.");
+  if (!Check(iconCatalog, names)) throw new Error("Invalid prototype icon catalog.");
+  loadedIcons = names;
   return names;
 }
 
@@ -89,6 +96,10 @@ function revise(doc: PrototypeDocument, request: DesignRequest) {
     if (index < 0) boards.push(next);
     else boards[index] = { x: boards[index].x, y: boards[index].y, ...next };
   }
+  // Leave all other glyphs alone, including old files with no library.
+  const changedIcons = new Set(
+    request.boards?.flatMap((b) => b.layers.filter((l) => l.type === "icon").map((l) => l.id))
+  );
   const nodes = new Map(boards.flatMap((b) => [b, ...b.layers]).map((n) => [n.id, n]));
   for (const patch of request.changes ?? []) {
     const node = nodes.get(patch.id);
@@ -98,9 +109,14 @@ function revise(doc: PrototypeDocument, request: DesignRequest) {
       if (invalid)
         throw new Error(`Board ${node.id} does not support ${invalid}. Apply it to a layer instead.`);
     }
+    if (patch.icon || patch.library || patch.weight !== undefined) changedIcons.add(node.id);
     Object.assign(node, patch);
   }
-  return { draft: { ...doc, version: doc.version + 1, title: request.title ?? doc.title, boards }, affected };
+  return {
+    draft: { ...doc, version: doc.version + 1, title: request.title ?? doc.title, boards },
+    affected,
+    changedIcons
+  };
 }
 
 function prepareBoard(board: InputBoard) {
@@ -121,7 +137,12 @@ function prepareBoard(board: InputBoard) {
   return { ...board, layers };
 }
 
-async function publish(task: Task, draft: InputDocument, affected?: ReadonlySet<string>) {
+async function publish(
+  task: Task,
+  draft: InputDocument,
+  affected?: ReadonlySet<string>,
+  changedIcons?: ReadonlySet<string>
+) {
   validateElementCount(draft.boards);
   const doc: PrototypeDocument = { ...draft, boards: draft.boards.map(prepareBoard) };
   doc.title = doc.title.trim();
@@ -145,17 +166,32 @@ async function publish(task: Task, draft: InputDocument, affected?: ReadonlySet<
     validateStructure(doc);
     await layoutBoards(flexible);
   }
-  const scene = parsePrototype(JSON.stringify(doc), relativePath);
-  const icons = [...scene.layers.values()].filter((layer) => layer.type === "icon");
+  const iconSubstitutions: {
+    id: string;
+    requested: string;
+    requestedLibrary?: IconLibrary;
+    used: string;
+    library: IconLibrary;
+  }[] = [];
+  const icons = doc.boards.flatMap((board) =>
+    board.layers.filter((l) => l.type === "icon" && (!changedIcons || changedIcons.has(l.id)))
+  );
   if (icons.length) {
-    const available = new Set(await prototypeIcons());
+    const catalog = prototypeIcons(await readIconCatalog());
     for (const layer of icons) {
-      if (!layer.icon || !available.has(layer.icon))
-        throw new Error(
-          `Unknown Formicand icon for ${layer.id}: ${layer.icon}. Use action "icons" for available names.`
-        );
+      if (!layer.icon) continue; // validateStructure reports missing required fields.
+      const { icon: requested, library: requestedLibrary } = layer;
+      const { icon: used, library } = catalog.resolve(requested, requestedLibrary);
+      if (
+        (used !== requested || (requestedLibrary && requestedLibrary !== library)) &&
+        iconSubstitutions.length < 10
+      )
+        iconSubstitutions.push({ id: layer.id, requested, requestedLibrary, used, library });
+      layer.library = library;
+      layer.icon = used;
     }
   }
+  const scene = parsePrototype(JSON.stringify(doc), relativePath);
   // Pin automatically positioned boards so later edits cannot shift their neighbours.
   const boards = scene.boards.map(({ id, x, y, name, width, height }, i) => {
     const board = doc.boards[i];
@@ -181,6 +217,7 @@ async function publish(task: Task, draft: InputDocument, affected?: ReadonlySet<
     artifactPath: relativePath,
     absolutePath: join(task.workspaceRoot, task.taskId, "artifacts", artifact.relativePath),
     ...(issues.length ? { layoutIssues: issues } : {}),
+    ...(iconSubstitutions.length ? { iconSubstitutions } : {}),
     boards,
     size: artifact.size,
     sha256: artifact.sha256
@@ -203,7 +240,7 @@ export async function designPrototype(task: Task, request: unknown) {
     );
   }
   const args = structuredClone(request);
-  if (args.action === "icons") return { icons: await prototypeIcons() };
+  if (args.action === "icons") return searchIcons(await readIconCatalog(), args);
   if (args.action === "list") {
     const entries = await versions(task);
     return { prototypes: entries.map(({ path, ...ref }) => ({ ...ref, artifactPath: path })) };
@@ -233,7 +270,7 @@ export async function designPrototype(task: Task, request: unknown) {
     const newer = (await versions(task)).find((v) => v.id === doc.id && v.version > doc.version);
     if (newer)
       throw new Error(`A newer version exists. Inspect the latest version before revising: ${newer.path}`);
-    const { draft, affected } = revise(doc, args);
-    return publish(task, draft, affected);
+    const { draft, affected, changedIcons } = revise(doc, args);
+    return publish(task, draft, affected, changedIcons);
   });
 }

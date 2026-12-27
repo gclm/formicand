@@ -2,6 +2,7 @@ import { liveScene } from "./live-scene.js";
 import { buildScene, parsePrototype } from "../../../src/kit/prototype/scene.ts";
 import { ui, language } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
+import { playMotion } from "../ui/motion.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { placePopover } from "../ui/popover-place.js";
 import { studioMark, boardCount } from "./messages.js";
@@ -343,9 +344,23 @@ export function mountSpace(root, options) {
     { capture: true, signal }
   );
 
+  // The reader can finish sliding in before the lazy canvas is ready. Move
+  // only the stage, never the world transform used for zoom and hit testing.
+  let arrival;
+  function revealStage(offset, opacity) {
+    arrival?.cancel();
+    arrival = playMotion(root.querySelector(".prototype-stage"), "panelIn", {
+      frames: [
+        { opacity, transform: `translateX(${offset}px)` },
+        { opacity: 1, transform: "none" }
+      ]
+    });
+  }
+  signal.addEventListener("abort", () => arrival?.cancel(), { once: true });
   function expand() {
     toggleFull();
     paintFull();
+    revealStage(expanded() ? 24 : -24, 0.65);
   }
   root.addEventListener(
     "click",
@@ -446,6 +461,7 @@ export function mountSpace(root, options) {
   if (options.draft) button("boards").disabled = true;
   progress(options.draft ?? options.revision);
   updateHeader();
+  if (!options.camera) revealStage(18, 0);
   return {
     update,
     progress,

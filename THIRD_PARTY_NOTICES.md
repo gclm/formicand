@@ -144,6 +144,10 @@ The prototype scene graph uses the unmodified OpenPencil packages above. The [we
 
 The server uses the unmodified Taffy package and its bundled WASM for layout. Its two MIT licenses cover Visly Inc. (2018), Taffy Authors (2026), and Danila Poyarkov and OpenPencil contributors (2026). The package retains both licenses and its Rust dependency notices. The build uses unmodified fontverter 2.1.0 (BSD-3-Clause, copyright 2012 Andreas Lind Petersen) and harfbuzzjs 1.6.4 (MIT, copyright 2019–2026 The harfbuzzjs project authors). Only the resulting advance tables ship alongside the fonts. Each build tool includes its license in `LICENSE`.
 
+原型图标使用 Iconify 整理的 [Lucide](https://lucide.dev/license)（`@iconify-json/lucide` 1.2.169，ISC，部分图标采用 MIT）、[Feather](https://github.com/feathericons/feather)（`@iconify-json/feather` 1.2.1，MIT）、[Phosphor](https://github.com/phosphor-icons/core)（`@iconify-json/ph` 1.2.2，MIT）以及 Google [Material Symbols](https://github.com/google/material-design-icons)（`material-symbols` 和 `@material-symbols/metadata` 0.51.0，Apache-2.0）。构建时将 SVG 分组，并用 Fontverter 和 HarfBuzz 提取 Material Symbols 的矢量轮廓，将坐标取整后保存粗细变化量。安装包在 `dist/src/kit/prototype/ICONS-LICENSE.txt` 保留完整的[版权与许可声明](src/kit/prototype/ICONS-LICENSE.txt)。
+
+Prototype artwork uses Lucide (ISC and MIT), Feather (MIT) and Phosphor (MIT) from the Iconify collections listed above, plus Google Material Symbols (Apache-2.0). The build groups SVG symbols for offline use and converts Material Symbols into rounded outline coordinates and stroke weight deltas using Fontverter and HarfBuzz. The distribution includes the full notices in `dist/src/kit/prototype/ICONS-LICENSE.txt`.
+
 ## Markdown document preview
 
 App 文档预览使用 Marked 18.1.1（MIT）和 DOMPurify 3.4.17（Apache-2.0 OR MPL-2.0）。构建将浏览器依赖打包到本地静态资源，并复制上游许可证；不依赖 CDN。完整许可见 [Marked](https://registry.npmjs.org/marked/-/marked-18.1.1.tgz) 与 [DOMPurify](https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz)。

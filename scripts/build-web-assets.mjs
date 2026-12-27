@@ -3,6 +3,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildMath } from "./build-math.mjs";
+import { buildPrototypeIcons } from "./prototype-icons.mjs";
 
 const web = fileURLToPath(new URL("../web/", import.meta.url));
 const pickerStyles = resolve(web, "../scripts/browser-handoff/extension/model-picker.css");
@@ -86,6 +87,15 @@ const options = {
     {
       name: "shipped-assets",
       setup(builder) {
+        // The catalog belongs to the lazy canvas chunk, never the chat entry.
+        let iconData;
+        builder.onResolve({ filter: /^formicand:prototype-icons$/ }, () => {
+          return { path: "catalog", namespace: "prototype-icons" };
+        });
+        builder.onLoad({ filter: /.*/, namespace: "prototype-icons" }, async () => {
+          iconData ??= buildPrototypeIcons(destination);
+          return { contents: JSON.stringify(await iconData), loader: "json" };
+        });
         builder.onLoad({ filter: /\.css$/ }, async ({ path }) => {
           const file = relative(web, path);
           if ((file.startsWith("..") && path !== pickerStyles) || file.split(sep).includes("generated"))

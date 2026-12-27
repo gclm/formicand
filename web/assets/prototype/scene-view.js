@@ -1,7 +1,8 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
 import { reducedMotion } from "../ui/motion.js";
-import { icon } from "../ui/icons.js";
+import { icon as legacyIcon } from "../ui/icons.js";
+import { designIcon } from "./icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
 
 // Only render the allowed scene properties. All text stays text and prototype
@@ -99,14 +100,16 @@ function draw(node, layer, board) {
   if (type === "path") {
     el.append(vector(node, layer, fill, stroke));
   } else {
-    if (type !== "text" && fill) style.background = fill;
+    if (type === "icon" && layer.library && !layer.color && fill) style.color = fill;
+    else if (type !== "text" && fill) style.background = fill;
     if (stroke && type === "board") {
       // Keep the canvas shadow and the board's content origin intact.
       style.outline = `${node.strokes[0].weight}px solid ${stroke}`;
       style.outlineOffset = -node.strokes[0].weight + "px";
     } else if (stroke) style.boxShadow = `inset 0 0 0 ${node.strokes[0].weight}px ${stroke}`;
     if (type === "icon") {
-      el.innerHTML = icon(layer.icon);
+      if (layer.library) el.append(designIcon(layer));
+      else el.innerHTML = legacyIcon(layer.icon);
     } else if (type === "input") {
       const input = document.createElement("input");
       input.autocomplete = "off";
@@ -116,7 +119,7 @@ function draw(node, layer, board) {
     } else if (layer && isChoice(layer)) {
       const tick = document.createElement("span");
       tick.className = "prototype-tick";
-      if (type === "checkbox") tick.innerHTML = icon("check");
+      if (type === "checkbox") tick.append(designIcon({ library: "lucide", icon: "check" }));
       el.append(tick, document.createTextNode(node.text));
     } else if (node.text) {
       const label = document.createElement("span");
@@ -430,7 +433,10 @@ export function mountScene(world, scene, focus) {
   }
 
   function thumbnail(board) {
-    const replica = mounted.get(board.id)?.root.cloneNode(true) ?? build(board).root;
+    const current = mounted.get(board.id)?.root;
+    // cloneNode does not copy a pending symbol's load callback.
+    const replica =
+      current && !current.querySelector("[data-pending-icon]") ? current.cloneNode(true) : build(board).root;
     replica.inert = true;
     replica.removeAttribute("data-layer");
     replica.querySelectorAll("[data-layer]").forEach((node) => node.removeAttribute("data-layer"));

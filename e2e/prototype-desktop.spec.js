@@ -58,6 +58,17 @@ test("桌面原型在客户端重启后保留暂存评论并能交给 Maestro �
     const task = await page.locator(".conversation-item.active").getAttribute("data-task");
     await cards().first().click();
     await expect(page.locator(".prototype-space .prototype-world > [data-shape=board]")).toHaveCount(4);
+    // Exercise both local formats through Electron's bundled web protocol.
+    const glyphs = page.locator(
+      '.prototype-world [data-icon="search"] path, .prototype-world [data-icon="server"] use'
+    );
+    await expect
+      .poll(() =>
+        glyphs.evaluateAll(
+          (nodes) => new Set(nodes.filter((n) => n.getBBox().width > 0).map((n) => n.localName)).size
+        )
+      )
+      .toBe(2);
     await tool("boards").click();
     await page.locator('[data-board="home"]').click();
     await tool("comment").click();

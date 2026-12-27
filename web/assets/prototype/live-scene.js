@@ -1,3 +1,4 @@
+import { designIcons } from "./icons.js";
 import { Check } from "typebox/value";
 import { boxedLayer, paintError } from "../../../src/kit/prototype/layout.ts";
 import { boardSchema, designParameters, inputLayerSchema } from "../../../src/kit/prototype/schema.ts";
@@ -93,12 +94,12 @@ export function liveScene(scene, drawing, layout, card) {
     spec.layers.push(layer);
     edit(spec.id, layer.id, kind);
   }
-  function prepare(layer, board) {
+  function prepare(layer, board, patch) {
     if (!Check(inputLayerSchema, layer)) return false;
     if (
       (layer.type === "radio" && !layer.group) ||
       (layer.type === "path" && !layer.path) ||
-      (layer.type === "icon" && (!layer.icon || !document.getElementById("i-" + layer.icon)))
+      (layer.type === "icon" && !layer.icon)
     )
       return false;
     let depth = 0;
@@ -106,7 +107,11 @@ export function liveScene(scene, drawing, layout, card) {
       if (++depth >= 24 || owner.get(p) !== board || layers.get(p)?.type !== "frame") return false;
     const parent = layer.parent && layer.parent !== board ? layers.get(layer.parent) : specs.get(board);
     const boxed = boxedLayer(layer, parent?.layout);
-    return typeof boxed === "string" ? false : boxed;
+    if (typeof boxed === "string") return false;
+    // A color or position edit on an old document preserves its original glyph.
+    if (boxed.type === "icon" && (!patch || patch.icon || patch.library || patch.weight !== undefined))
+      Object.assign(boxed, designIcons.resolve(boxed.icon, boxed.library));
+    return boxed;
   }
   function append(index, input) {
     const spec = slots[index];
@@ -175,7 +180,7 @@ export function liveScene(scene, drawing, layout, card) {
       graph.deleteNode(id);
     } else {
       const old = layers.get(id),
-        layer = prepare({ ...old, ...value }, board);
+        layer = prepare({ ...old, ...value }, board, value);
       if (!layer) return;
       const spec = writable(board);
       spec.layers[spec.layers.indexOf(old)] = layer;

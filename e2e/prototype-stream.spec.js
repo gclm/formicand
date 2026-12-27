@@ -95,6 +95,191 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
   }
 });
 
+test("原型六种图标样式离线按需绘制，改稿时可以切换图库和字重", async ({ page }, testInfo) => {
+  const icons = [
+    ["Material Symbols Rounded", "home", 100],
+    ["Material Symbols Rounded", "home", 700],
+    ["Material Symbols Outlined", "home"],
+    ["Material Symbols Sharp", "home"],
+    ["lucide", "layout-dashboard"],
+    ["feather", "box"],
+    ["phosphor", "house-duotone"]
+  ];
+  const wait = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      if (args.action === "create") {
+        args.boards = [
+          {
+            id: "home",
+            name: "图标",
+            width: 480,
+            height: 96,
+            layers: icons.map(([library, icon, weight], i) => ({
+              id: "icon" + i,
+              type: "icon",
+              library,
+              icon,
+              weight,
+              fill: "#3562C8",
+              x: 24 + i * 64,
+              y: 28,
+              width: 40,
+              height: 40
+            }))
+          }
+        ];
+      } else {
+        args.changes = [
+          { id: "icon0", weight: 700 },
+          { id: "icon4", library: "phosphor", icon: "heart-fill" }
+        ];
+      }
+      const text = JSON.stringify(args);
+      return pauseAfter(
+        text,
+        id,
+        text.length - 2,
+        args.action === "create" ? Promise.resolve() : wait.promise
+      );
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const assets = [];
+  page.on("request", (req) => {
+    if (req.url().includes("/prototype-icons/")) assets.push(req.url());
+  });
+  const world = page.locator(".prototype-world");
+  const vector = (i) => world.locator(`[data-layer="icon${i}"] > svg`);
+  const drawn = () =>
+    world
+      .locator("[data-shape=icon] > svg")
+      .evaluateAll((nodes) => nodes.filter((el) => el.getBBox().width > 0 && el.getBBox().height > 0).length);
+  try {
+    await page.goto(dashboard.base);
+    expect(assets).toHaveLength(0);
+    await send(page, "把常用界面图标并排画出来");
+    await expect(page.locator("#conversation .prototype-card").first()).toContainText("V1", {
+      timeout: 22000
+    });
+    if (!(await world.isVisible())) await page.locator("#conversation .prototype-card").first().click();
+    await expect.poll(drawn).toBe(icons.length);
+    for (const [i, [library, name]] of icons.entries()) {
+      await expect(vector(i)).toHaveAttribute("data-library", library);
+      await expect(vector(i)).toHaveAttribute("data-icon", name);
+      await expect(vector(i)).toHaveCSS("color", "rgb(53, 98, 200)");
+    }
+    expect(new Set(assets).size).toBe(6);
+    expect(assets.every((url) => new URL(url).origin === new URL(dashboard.base).origin)).toBe(true);
+    const path = (i) => vector(i).locator("path").getAttribute("d");
+    const bold = await path(1);
+    expect(await path(0)).not.toBe(bold);
+    await page.locator('[data-studio="boards"]').click();
+    await page.locator('[data-board="home"]').click();
+    await world
+      .locator('[data-layer="home"]')
+      .screenshot({ path: testInfo.outputPath("icons.png"), animations: "disabled" });
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await send(page, "第一个加粗，第五个换成实心爱心");
+    await expect(vector(4)).toHaveAttribute("data-icon", "heart-fill", { timeout: 17000 });
+    await expect.poll(() => path(0)).toBe(bold);
+    wait.resolve();
+    await expect(page.locator('[data-studio="versions"]')).toHaveText("V2", { timeout: 15000 });
+    await expect(vector(4)).toHaveAttribute("data-library", "phosphor");
+    await expect.poll(drawn).toBe(icons.length);
+  } finally {
+    wait.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发布", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const sample = { type: "icon", width: 20, height: 20, y: 10 };
+      args.boards[0].layers.unshift(
+        { ...sample, id: "brand", x: 10, icon: "box" },
+        { ...sample, id: "overview", x: 40, icon: "layout-dashboard" },
+        { ...sample, id: "custom", x: 70, icon: "not-in-catalog" }
+      );
+      const text = JSON.stringify(args);
+      return pauseAfter(text, id, text.indexOf('{"id":"heading"'), gate.promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawer = page.locator("#artifact-drawer");
+  const stage = drawer.locator(".prototype-stage");
+  const width = async () => Math.round((await drawer.boundingBox()).width);
+  const card = page.locator("#conversation .prototype-card");
+  const symbols = () =>
+    drawer
+      .locator(".prototype-world [data-shape=icon] > svg")
+      .evaluateAll((nodes) =>
+        nodes
+          .slice(0, 3)
+          .map((node) => (node.getBBox().width ? [node.dataset.library, node.dataset.icon] : null))
+      );
+  const expected = [
+    ["Material Symbols Rounded", "box"],
+    ["lucide", "layout-dashboard"],
+    ["Material Symbols Rounded", "square"]
+  ];
+  try {
+    await page.setViewportSize({ width: 1280, height: 810 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(dashboard.base);
+    // Sample as soon as the lazy stage mounts, before the test driver sees the card.
+    await page.evaluate(() => {
+      const drawer = document.querySelector("#artifact-drawer");
+      const observer = new MutationObserver(() => {
+        const stage = drawer.querySelector(".prototype-stage");
+        if (!stage) return;
+        observer.disconnect();
+        window.canvasEntrance = stage
+          .getAnimations()
+          .some((animation) => animation.effect.getKeyframes().some((frame) => Number(frame.opacity) < 1));
+      });
+      observer.observe(drawer, { childList: true, subtree: true });
+    });
+    await send(page, "画一个节点控制台");
+    await expect(card).toContainText("正在设计", { timeout: 22000 });
+    await expect(stage).toBeVisible();
+    expect(await page.evaluate(() => window.canvasEntrance)).toBe(true);
+    await expect(stage).toHaveCSS("transform", "none");
+    await expect.poll(symbols).toEqual(expected);
+    const chat = page.locator("#work-entry > .chat-body");
+    const bounds = await drawer.boundingBox();
+    const left = await chat.boundingBox();
+    const x = (left.x + left.width + bounds.x) / 2,
+      y = bounds.y + bounds.height / 2;
+    const initial = await width();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 56, y, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(width).toBe(initial + 56);
+    gate.resolve();
+    await expect(card).toContainText("V1", { timeout: 15000 });
+    expect(await symbols()).toEqual(expected);
+    expect(await width()).toBe(initial + 56);
+    await drawer.locator("[data-close-drawer]").click();
+    await expect(drawer).toBeHidden();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await card.click();
+    await expect(stage).toBeVisible();
+    expect(await stage.evaluate((el) => el.getAnimations().length)).toBe(0);
+    expect(await width()).toBe(initial + 56);
+    await page.mouse.dblclick((await drawer.boundingBox()).x, y);
+    await expect.poll(width).toBe(initial);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
 for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
   test(`设计期间${scenario}后不再自动打开，仍可从卡片查看`, async ({ page }) => {
     const gate = Promise.withResolvers();

@@ -74,19 +74,101 @@ test("OpenPencil hit testing, negative world offsets and clipped selections use 
   assert.equal(maxPrototypeBytes, TEXT_PREVIEW_BYTES);
 });
 
-test("published icons come from the shipped Formicand catalog and can be targeted without a painted box", async (t) => {
+test("search the offline design libraries by name without returning the entire catalog", async (t) => {
   const { run } = await fixture(t);
-  const { icons } = await run({ action: "icons" });
-  const { readUiIcons } = await import("../scripts/ui-icons.mjs");
-  assert.deepEqual(icons, [...(await readUiIcons()).keys()]);
-  await assert.rejects(
-    run(create(board("main", [box("info", "icon", { icon: "unknown-design-icon" })]))),
-    /Unknown Formicand icon/
-  );
+  const first = await run({ action: "icons", query: "Layout Dashboard" });
+  assert.equal(first.icons[0], "layout-dashboard");
+  assert.deepEqual(first.libraries, [
+    "Material Symbols Rounded",
+    "Material Symbols Outlined",
+    "Material Symbols Sharp",
+    "lucide",
+    "feather",
+    "phosphor"
+  ]);
+  const browse = { action: "icons", library: "lucide", query: "box", limit: 2 };
+  const page = await run(browse);
+  assert.equal(page.icons[0], "box");
+  assert.equal(page.nextOffset, 2);
+  assert.equal(page.icons.length, 2);
+  const next = await run({ ...browse, offset: page.nextOffset });
+  assert(!next.icons.some((n) => page.icons.includes(n)));
+  assert.equal((await run({ action: "icons", library: "feather", query: "layout-dashboard" })).total, 0);
+  assert((await run({ action: "icons" })).icons.length <= 40);
+  await assert.rejects(run({ action: "icons", library: "https://invalid.example" }), /library/);
+});
+
+test("design icons have stable hit targets and use Material Symbols Rounded by default", async (t) => {
+  const { run, inspect } = await fixture(t);
+  await assert.rejects(run(create(board("main", [box("info", "icon")]))), /Missing icon: info/);
   const ref = await run(create(board("main", [box("info", "icon", { icon: "check" })])));
+  assert.equal(ref.iconSubstitutions, undefined);
+  assert.equal((await inspect(ref)).boards[0].layers[0].library, "Material Symbols Rounded");
   const { graph, page } = parsePrototype(await readFile(ref.absolutePath, "utf8"), ref.artifactPath);
   assert.equal(graph.hitTestDeep(72, 32, page.id).id, "info");
   assert.equal((await run({ action: "list" })).prototypes.length, 1);
+});
+
+test("a revision preserves legacy artwork until its icon is explicitly changed", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const v1 = await run(
+    create(board("a", [box("old", "icon", { icon: "search" }), box("other", "icon", { icon: "settings" })]))
+  );
+  const raw = JSON.parse(await readFile(v1.absolutePath, "utf8"));
+  for (const l of raw.boards[0].layers) delete l.library;
+  await writeFile(v1.absolutePath, JSON.stringify(raw));
+  const v2 = await revise(v1, {
+    changes: [
+      { id: "old", color: "#0ff" },
+      { id: "other", icon: "arrow_back", library: "Material Symbols Sharp", weight: 600 }
+    ]
+  });
+  const [old, symbol] = (await inspect(v2)).boards[0].layers;
+  assert.equal(old.library, undefined);
+  assert.equal(old.color, "#0ff");
+  assert.equal(symbol.library, "Material Symbols Sharp");
+  assert.equal(symbol.icon, "arrow_back");
+  assert.equal(symbol.weight, 600);
+  assert.equal((await inspect(v1)).boards[0].layers[1].icon, "settings");
+  await assert.rejects(revise(v2, { changes: [{ id: "other", weight: 701 }] }), /weight/);
+  await assert.rejects(revise(v2, { changes: [{ id: "other", icon: "../file" }] }), /icon/);
+});
+
+test("unavailable icon names keep the whole prototype usable and can be revised by id", async (t) => {
+  const { run, inspect, revise } = await fixture(t);
+  const first = await run(
+    create(
+      board("nodes", [
+        box("brandicon", "icon", { icon: "box" }),
+        box("overviewicon", "icon", { icon: "layout-dashboard" })
+      ]),
+      board(
+        "add-node",
+        Array.from({ length: 12 }, (_, i) => box(`other${i}`, "icon", { icon: "unknown-design-icon" }))
+      )
+    )
+  );
+  assert.equal(first.iconSubstitutions.length, 10);
+  assert.equal(first.iconSubstitutions[0].id, "other0");
+  const { boards } = await inspect(first);
+  assert.deepEqual(
+    boards[0].layers.map((l) => [l.library, l.icon]),
+    [
+      ["Material Symbols Rounded", "box"],
+      ["lucide", "layout-dashboard"]
+    ]
+  );
+  assert.equal(boards[1].layers.length, 12);
+  assert(boards[1].layers.every((l) => l.icon === "square"));
+  const next = await revise(first, {
+    changes: [
+      { id: "other0", icon: "server" },
+      { id: "brandicon", icon: "custom-logo" }
+    ]
+  });
+  assert.equal(next.iconSubstitutions.find((s) => s.id === "brandicon").used, "square");
+  assert.equal((await inspect(next)).boards[1].layers[0].icon, "server");
+  assert.equal((await inspect(first)).boards[0].layers[0].icon, "box");
 });
 
 test("a board outline and a layer move publish together without changing the previous version", async (t) => {

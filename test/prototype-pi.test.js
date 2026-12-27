@@ -25,7 +25,13 @@ test(
         return call("enable_tools", { groups: ["design"] });
       }
       assert.ok(toolNames.includes("design_prototype"));
-      if (step === 2)
+      if (step === 2) {
+        const design = body.tools.find((t) => t.function.name === "design_prototype").function;
+        assert.ok(design.parameters.properties.library.enum.includes("lucide"));
+        return call("design_prototype", { action: "icons", query: "dashboard", library: "lucide" });
+      }
+      if (step === 3) {
+        assert.ok(result().icons.includes("layout-dashboard"));
         return call("design_prototype", {
           action: "create",
           title: "工作概览",
@@ -45,13 +51,25 @@ test(
                   width: 140,
                   height: 40,
                   focusBoard: "details"
+                },
+                {
+                  id: "dashboard",
+                  type: "icon",
+                  x: 180,
+                  y: 14,
+                  width: 26,
+                  height: 26,
+                  library: "lucide",
+                  icon: "layout-dashboard",
+                  fill: "#2563EB"
                 }
               ]
             },
             { id: "details", name: "详情", width: 340, height: 420, layers: [] }
           ]
         });
-      if (step === 3) {
+      }
+      if (step === 4) {
         first = result();
         assert.equal(first.version, 1);
         return call("design_prototype", {
@@ -60,22 +78,26 @@ test(
           boardId: "work"
         });
       }
-      if (step === 4) {
+      if (step === 5) {
         const doc = result();
+        assert.equal(doc.boards[0].layers[1].library, "lucide");
         assert.equal(doc.boards.length, 1);
         assert.equal(doc.boards[0].layers[0].id, "item");
         return call("design_prototype", {
           action: "revise",
           artifactPath: doc.artifactPath,
-          changes: [{ id: "item", text: "查看详情", x: 24 }]
+          changes: [
+            { id: "item", text: "查看详情", x: 24 },
+            { id: "dashboard", library: "Material Symbols Sharp", icon: "dashboard", weight: 550 }
+          ]
         });
       }
-      assert.equal(step, 5);
+      assert.equal(step, 6);
       next = result();
       return { text: `[${next.displayName}](<${next.absolutePath}>)` };
     });
     await runner.launch("为工作概览设计两张画板，再把查看按钮向右移并改名。");
-    assert.equal(runner.requests.length, 5);
+    assert.equal(runner.requests.length, 6);
     assert.equal(next.id, first.id);
     assert.equal(next.version, 2);
     const files = await listTaskArtifacts({ workspaceRoot: runner.workspace, taskId: runner.taskId });
@@ -85,6 +107,8 @@ test(
     const revised = await read(next);
     assert.equal(original.boards[0].layers[0].x, 10);
     assert.equal(revised.boards[0].layers[0].text, "查看详情");
+    assert.equal(revised.boards[0].layers[1].library, "Material Symbols Sharp");
+    assert.equal(revised.boards[0].layers[1].weight, 550);
     assert.deepEqual(revised.boards[1], original.boards[1]);
   }
 );

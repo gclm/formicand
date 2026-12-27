@@ -27,6 +27,8 @@ export function boxedLayer(layer: InputLayer, parent: Board["layout"]): Layer | 
   const flow = parent && layer.position !== "absolute";
   const problem = paintError(layer);
   if (problem) return problem;
+  if (type !== "icon" && (layer.library !== undefined || layer.weight !== undefined))
+    return `${id}: use library and weight on icon layers only. For text use fontWeight.`;
   if (layer.clip !== undefined && type !== "frame")
     return `${id}: set clip on the parent frame, not on a ${type}.`;
   if (layer.layout && type !== "frame")

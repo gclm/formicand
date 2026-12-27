@@ -161,7 +161,7 @@
     border: 1.5px solid #c3c9d3;
     border-radius: 4px;
   }
-  & .prototype-tick .ui-icon {
+  & .prototype-tick svg {
     color: white;
     width: 0.75em;
     height: 0.75em;
@@ -171,7 +171,7 @@
     background: #365fe0;
     border-color: #365fe0;
   }
-  &[aria-checked="true"] .prototype-tick .ui-icon {
+  &[aria-checked="true"] .prototype-tick svg {
     visibility: visible;
   }
   &[role="radio"] .prototype-tick {

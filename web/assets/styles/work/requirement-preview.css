@@ -11,6 +11,11 @@
   syntax: "*";
   inherits: false;
 }
+@property --reader-chat-min {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 400px;
+}
 @property --reader-width {
   syntax: "*";
   inherits: false;
@@ -25,10 +30,11 @@ html[data-theme] .artifact-drawer {
   --reader-width: clamp(
     420px,
     var(--preview-width, var(--reader-space) * 0.6),
-    var(--reader-space) - 400px - var(--panel-gap)
+    var(--reader-space) - var(--reader-chat-min) - var(--panel-gap)
   );
 }
 html[data-theme] .artifact-drawer {
+  --reader-chat-min: inherit;
   position: relative;
   z-index: 0;
   inset: auto;

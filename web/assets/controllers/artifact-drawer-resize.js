@@ -2,8 +2,6 @@ import { ui } from "../ui/language.js";
 
 const STORAGE_KEY = "formicand.preview-width";
 const MIN_WIDTH = 420;
-// The conversation column keeps this width even when the sidebar is visible.
-const CONVERSATION_WIDTH = 400;
 
 /**
  * The preview drawer's left edge drags to make it wider or narrower. The
@@ -29,7 +27,8 @@ export function createDrawerResize(anchorConversation) {
     const style = getComputedStyle(panel);
     const rail = Number.parseFloat(style.getPropertyValue("--rail-inset")) || 0;
     const gap = Number.parseFloat(style.getPropertyValue("--panel-gap")) || 0;
-    const max = panel.clientWidth - rail - gap - CONVERSATION_WIDTH;
+    const chatMin = Number.parseFloat(style.getPropertyValue("--reader-chat-min")) || 400;
+    const max = panel.clientWidth - rail - gap - chatMin;
     return { min: MIN_WIDTH, max: Math.max(MIN_WIDTH, max) };
   };
   const measure = () => {

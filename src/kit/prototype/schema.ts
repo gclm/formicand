@@ -7,8 +7,23 @@ export const maxCoordinate = 1_000_000;
 const point = Type.Number({ minimum: -maxCoordinate, maximum: maxCoordinate });
 const length = Type.Number({ exclusiveMinimum: 0, maximum: 16384 });
 const paint = Type.String({ pattern: "^#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{6}|[a-fA-F0-9]{8})$" });
-const iconName = Type.String({ pattern: "^[a-z][a-z0-9-]{0,50}$" });
-export const iconCatalog = Type.Array(iconName, { minItems: 1 });
+export const iconLibraries = [
+  "Material Symbols Rounded",
+  "Material Symbols Outlined",
+  "Material Symbols Sharp",
+  "lucide",
+  "feather",
+  "phosphor"
+] as const;
+export type IconLibrary = (typeof iconLibraries)[number];
+const library = Type.Enum(iconLibraries, { type: "string" });
+const iconName = Type.String({ pattern: "^[a-z0-9][a-z0-9_-]{0,63}$" });
+const names = Type.Array(iconName, { minItems: 1 });
+export const iconCatalog = Type.Object(
+  { material: names, lucide: names, feather: names, phosphor: names },
+  strict
+);
+export type IconCatalog = Static<typeof iconCatalog>;
 const optional = Type.Optional;
 const spacing = Type.Number({ minimum: 0, maximum: 8192 });
 const padding = Type.Union(
@@ -145,6 +160,10 @@ const style = {
     Type.String({ ...id, description: "Enable when this control, or radio group, is checked." })
   ),
   icon: optional(iconName),
+  library: optional(library),
+  weight: optional(
+    Type.Number({ minimum: 100, maximum: 700, description: "Material Symbols stroke weight, default 200." })
+  ),
   path: optional(Type.String({ maxLength: 12000, pattern: "^[Mm][MmLlHhVvCcSsQqTtAaZzEe0-9.,+ \\-]+$" }))
 };
 export const layerSchema = Type.Object(
@@ -236,6 +255,20 @@ export const designParameters = Type.Object(
       })
     ),
     boardId: optional(Type.String({ ...id, description: "Inspect just this board." })),
+    library: optional(
+      Type.Enum(iconLibraries, {
+        type: "string",
+        description: "Filter action icons only. For create or revise set library on each icon layer."
+      })
+    ),
+    query: optional(
+      Type.String({
+        maxLength: 80,
+        description: "For icons: English keywords or icon name. Omit library to search all sets."
+      })
+    ),
+    limit: optional(Type.Integer({ minimum: 1, maximum: 100 })),
+    offset: optional(Type.Integer({ minimum: 0, maximum: 100000 })),
     boards: optional(
       Type.Array(
         Type.Object({ ...boardSchema.properties, layers: Type.Array(inputLayerSchema, layerLimit) }, strict),
