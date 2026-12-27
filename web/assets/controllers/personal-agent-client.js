@@ -87,10 +87,13 @@ export function createPersonalAgentClient({
     ...extra
   });
 
-  async function request(path, { method = "GET", body, signal } = {}) {
+  async function request(path, { method = "GET", body, signal, target = fingerprint } = {}) {
+    // A settings form may outlive the pairing it was opened for. The host checks this same key.
+    if (target && fingerprint && target !== fingerprint)
+      throw new PersonalAgentError("Queen 已切换，请重新打开设置", { status: 409 });
     const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(path), {
       method,
-      headers: headers(body === undefined ? {} : { "content-type": "application/json" }),
+      headers: headers(body === undefined ? {} : { "content-type": "application/json" }, target),
       body: body === undefined ? undefined : JSON.stringify(body),
       signal
     });

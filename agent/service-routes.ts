@@ -158,7 +158,14 @@ function deviceMay(device: Device, request: IncomingMessage, target: string): bo
       (request.method === "PUT" && REACH.test(request.url ?? "")) ||
       (request.method === "DELETE" && request.url === `/devices/${device.id}`)
     );
-  return DEVICE_ROUTES.some(([method, path]) => request.method === method && path.test(target));
+  return (
+    DEVICE_ROUTES.some(([method, path]) => request.method === method && path.test(target)) ||
+    CHANNEL_ROUTES.some(
+      ([method, path]) =>
+        request.method === method &&
+        (typeof path === "string" ? request.url === path : path.test(request.url ?? ""))
+    )
+  );
 }
 
 /** The running service's parts, which the routes act on. */
@@ -331,9 +338,8 @@ const answerProposal: Route = async (
   reply(200, { approved: answer.approved, message });
 };
 
-/** Every route but the settings and the brain's computer tools, which answer in their own modules. */
-const ROUTES: [string, string | RegExp, Route][] = [
-  // These are local controls. Deliberately absent from DEVICE_ROUTES and SCOPED.
+/** Shared by the local tray and the owner's paired clients. Match the original URL, never a conversation scope. */
+const CHANNEL_ROUTES: [string, string | RegExp, Route][] = [
   [
     "GET",
     "/channels",
@@ -370,20 +376,25 @@ const ROUTES: [string, string | RegExp, Route][] = [
   ],
   [
     "POST",
-    /^\/channels\/([a-z]+)$/,
+    /^\/channels\/(feishu|weixin|qqbot|telegram|discord|slack)$/,
     async ({ channels, github }, { id, body, reply }) =>
       reply(200, [...channels.connect(id, await body()), github.status()])
   ],
   [
     "DELETE",
-    /^\/channels\/([a-z]+)\?session=[a-f0-9-]{36}$/,
+    /^\/channels\/(feishu|weixin|qqbot|telegram|discord|slack|github)\?session=[a-f0-9-]{36}$/,
     async ({ channels, github }, { id, query, reply }) => {
       const session = query.get("session");
       if (id === "github") await github.revoke(session);
       else await channels.revoke(id, session);
       reply(200, [...channels.list(), github.status()]);
     }
-  ],
+  ]
+];
+
+/** Every route but the settings and the brain's computer tools, which answer in their own modules. */
+const ROUTES: [string, string | RegExp, Route][] = [
+  ...CHANNEL_ROUTES,
   ["GET", "/works", ({ conversations }, { reply }) => reply(200, { works: conversations.workList() })],
   // A bounded index for read_work. The model can ask for one full record by id.
   [
@@ -685,7 +696,7 @@ async function handle(at: ServiceParts, request: IncomingMessage, response: Serv
   reply(404, { error: "没有这个接口" });
 }
 
-/** Answers this machine's requests and those of paired devices, within DEVICE_ROUTES. */
+/** Answers this machine's requests and those of paired devices allowed by deviceMay. */
 export function serviceHandler(at: ServiceParts) {
   return (request: IncomingMessage, response: ServerResponse) => {
     handle(at, request, response).catch((error: unknown) => {

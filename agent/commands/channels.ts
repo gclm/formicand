@@ -20,7 +20,8 @@ export async function channelsCommand(ctx: CommandContext, args: string[]) {
   if (!args.length) return list.forEach(print);
   const item = list.find((p) => p.id === id);
   if (!item || args.length !== 2) throw new UsageError("channels");
-  if (!("fields" in item)) throw new UsageError("channels", "请在本机 Queen 窗口的「通道」中管理 GitHub");
+  if (!("fields" in item))
+    throw new UsageError("channels", "请在「设置 → Queen → 通道」或 Queen 窗口的「通道」中管理 GitHub");
   const path = "/channels/" + item.id;
   if (action === "revoke" && item.session) {
     await ctx.request(path + "?session=" + item.session, "DELETE");

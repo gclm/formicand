@@ -307,18 +307,21 @@ test(
           path
         );
       }
-      // Pairing stays with this machine.
+      // Only an approved client can manage channels. Conversation paths cannot reach those controls.
+      assert.ok(JSON.parse(status.text).features.includes("channels"));
+      assert.equal((await linkRequest(link, { path: "/channels" })).status, 200);
       for (const [method, path] of [
-        ["GET", "/channels"],
-        ["POST", "/channels/feishu"],
-        ["POST", "/channels/github/login"],
-        ["GET", "/channels/github/repositories?session=" + randomUUID()],
-        ["POST", "/channels/github/repositories"],
-        ["POST", "/channels/github/push"],
-        ["DELETE", "/channels/github?session=" + randomUUID()],
-        ["DELETE", "/channels/feishu?session=" + randomUUID()]
+        ["PUT", "/channels"],
+        ["GET", "/channels?other=1"],
+        ["POST", "/channels/not-a-channel"],
+        ["POST", "/channels/github"],
+        ["POST", "/channels/github/other"],
+        ["GET", "/conversations/main/channels"],
+        ["POST", "/conversations/main/channels/feishu"],
+        ["DELETE", "/conversations/main/channels/feishu?session=" + randomUUID()]
       ])
-        assert.equal((await linkRequest(link, { method, path })).status, 404);
+        assert.equal((await linkRequest(link, { method, path })).status, 404, path);
+      // Pairing stays with this machine.
       assert.equal((await linkRequest(link, { method: "POST", path: "/pairing" })).status, 404);
       assert.equal(
         (await linkRequest(link, { method: "POST", path: "/pairing/answer", body: { id: "x", allow: true } }))
@@ -613,6 +616,14 @@ test(
           ["GET", `/computers/${macId}/api/state`],
           ["GET", `/computers/${boxId}/api/state`],
           ["GET", "/devices"],
+          ["GET", "/channels"],
+          ["POST", "/channels/feishu"],
+          ["POST", "/channels/github/login"],
+          ["GET", "/channels/github/repositories?session=" + randomUUID()],
+          ["POST", "/channels/github/repositories"],
+          ["POST", "/channels/github/push"],
+          ["DELETE", "/channels/github?session=" + randomUUID()],
+          ["DELETE", "/channels/feishu?session=" + randomUUID()],
           ["DELETE", `/devices/${macId}`],
           ["PUT", `/devices/${macId}/name`, { name: "x" }],
           ["PUT", `/devices/${boxId}/name`, { name: "x" }],

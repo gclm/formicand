@@ -131,6 +131,7 @@ export async function fixture(t, handler, groupApi) {
   };
   return {
     ...q,
+    credentials: { appId, appSecret },
     token: (down) => {
       offlineToken = down;
     },

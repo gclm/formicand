@@ -1,0 +1,33 @@
+/* Keep the masks and their relative URLs together for the standalone Queen window.
+   An unknown channel from a newer Queen keeps its space without fetching a URL. */
+[data-channel-logo] {
+  display: inline-block;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  --logo: linear-gradient(transparent, transparent);
+  background: currentColor;
+  -webkit-mask: var(--logo) center / contain no-repeat;
+  mask: var(--logo) center / contain no-repeat;
+}
+[data-channel-logo="feishu"] {
+  --logo: url("./feishu.svg");
+}
+[data-channel-logo="weixin"] {
+  --logo: url("./weixin.svg");
+}
+[data-channel-logo="qqbot"] {
+  --logo: url("./qqbot.svg");
+}
+[data-channel-logo="telegram"] {
+  --logo: url("./telegram.svg");
+}
+[data-channel-logo="discord"] {
+  --logo: url("./discord.svg");
+}
+[data-channel-logo="slack"] {
+  --logo: url("./slack.svg");
+}
+[data-channel-logo="github"] {
+  --logo: url("./github.svg");
+}

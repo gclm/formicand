@@ -162,10 +162,14 @@ The `queen chat` command and older clients use the main conversation. If the new
 
 ### Connect a private chat
 
-Configure the model first. On the computer running Queen, open the menu bar or tray window and choose **通道** (Channels). Select a platform, enter the application details and click **开始绑定**. Click **复制** (Copy) and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Only your own original messages enter this private conversation. Enable [group chats](#use-queen-in-a-group) individually.
+Configure Queen’s model first. On a paired Formicand desktop, open **Settings → Queen → Channels** between **Connection** and **Version**. Check the computer name or address at the top. You can also open **通道** (Channels) from Queen’s menu bar or tray window on the computer running Queen. Both windows manage the same connections.
+
+If Channels asks you to update Queen, update Queen on the computer shown at the top. Updating Formicand locally leaves Queen on another computer unchanged.
+
+Expand a platform, enter the application details and choose **Start binding**. For Weixin Bot, choose **Start binding** and scan the QR code. Click **Copy** and send the full code in a private message to the bot from your own account. If typing it, include `绑定` followed by a space and the eight letters or digits. Letters are case-insensitive. The code expires after ten minutes or five incorrect attempts. Start the binding process again if it expires. Keep it private. The linked account can direct Queen to operate your computer as you. Only your own original messages enter this private conversation. Enable [group chats](#use-queen-in-a-group) individually.
 
 - **Feishu** (`feishu`). Enable the bot in a custom enterprise app. Request `im:message.p2p_msg:readonly` and `im:message:send_as_bot`. Enter the App ID and App Secret. Once Queen connects, subscribe to `im.message.receive_v1` using a persistent connection, publish the app and grant yourself access. Start again if the code expires.
-- **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter any verification digits from your phone in the local window or terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
+- **Weixin Bot** (`weixin`). Scan with your own Weixin account with ClawBot access. Enter the code from your phone on the page where you started binding or in the terminal. Then send the code to ClawBot privately. Only self-binding is supported. Revoke and bind again if the session expires.
 - **QQBot** (`qqbot`). Create a QQ bot with one-to-one events and WebSocket access. Enter its AppID and AppSecret and grant yourself access. Add yourself to the test list in sandbox mode. QQ allows four replies per direct message within 60 minutes. Queen reserves the final minute and sends further reports as proactive messages, subject to platform and recipient permissions.
 - **Telegram** (`telegram`). Create a dedicated bot with @BotFather and enter the Bot Token. Turn off its webhook and other polling clients so Queen can use long polling. Open a private chat, press Start and send the code.
 - **Discord** (`discord`). Create a bot in the Developer Portal, enter its Bot Token and invite it to a shared server. Allow direct messages and send the code in a one-to-one DM with the bot. Queen works without the privileged Message Content intent.
@@ -177,7 +181,7 @@ Each channel has a separate text conversation. Checking progress or adding instr
 
 For images, files and voice messages, the bot asks you to send text. If your Weixin login expires, revoke the binding and scan again.
 
-The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries in order up to seven times over about seven minutes by default. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Local history stays available. Binding again starts a new conversation.
+The channel page shows pending, uncertain and failed deliveries. On token acquisition failure or rate limiting, Queen retries in order up to seven times over about seven minutes by default. For an uncertain delivery, check your chat first. Queen does not resend automatically. Revoking a binding stops incoming messages and cancels unsent reports. Queen keeps the conversation and work history. Binding again starts a new conversation.
 
 On the host, use `queen channels` for status, `queen channels bind <platform>` to connect and `queen channels revoke <platform>` to disconnect. Enter secrets at the prompt. Keep them out of commands and chat.
 
@@ -215,7 +219,7 @@ Quotes, forwards and earlier turns are attributed external material. When you qu
 
 Set `FORMICAND_AGENT_GITHUB_CLIENT_ID` in the Queen service's startup environment to the Client ID of a GitHub App with device flow enabled. Grant the app read access to Metadata, Issues, Pull requests and Checks. You do not need to enter a token or client secret. Optionally set `FORMICAND_AGENT_GITHUB_APP_SLUG` to the app name following `/apps/` in its GitHub URL. This adds **Install on GitHub** when the repository list is empty.
 
-1. In the local Queen window, open **Channels**, select **GitHub** and choose **Sign in to GitHub**. Enter the code from the window only at `github.com/login/device`. Check the app and its permissions before authorizing it.
+1. Open **Settings → Queen → Channels** or the **Channels** tab in Queen’s own window. Expand **GitHub** and choose **Sign in to GitHub**. Enter the code from the window only at `github.com/login/device`. Check the app and its permissions before authorizing it.
 2. Select a repository. If the list is empty, confirm that the app is installed on the repository and that you have access, then refresh the list. [Authorizing an app and installing it are separate steps](https://docs.github.com/en/apps/using-github-apps/authorizing-github-apps).
 3. For notifications alone, choose **Receive notifications**. To assign work automatically, link a Formicand project on an online computer, check **Automatically assign eligible bugs and fix PRs**, then choose **Receive notifications and assign automatically**. Existing links from versions without this option keep receiving notifications only. To pause automatic assignments for one repository, clear its checkbox and save the link. You can do this while the computer is offline.
 

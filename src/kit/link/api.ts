@@ -19,8 +19,8 @@ export const NODE_API = 1;
 
 /**
  * What an Agent of this version offers a device, beyond the routes every
- * version has. A device hides what its Agent does not list, so a feature can
- * be added without a new `AGENT_API`.
+ * version has. A device only calls features its Agent lists, so a feature
+ * can be added without a new `AGENT_API`.
  */
 export const AGENT_FEATURES = [
   "chat",
@@ -47,7 +47,8 @@ export const AGENT_FEATURES = [
   "servers",
   "device-names",
   "conversations",
-  "work"
+  "work",
+  "channels"
 ] as const;
 
 export type AgentFeature = (typeof AGENT_FEATURES)[number];

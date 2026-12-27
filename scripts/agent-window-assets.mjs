@@ -102,7 +102,8 @@ export async function writeWindowAssets(target) {
   await build({
     stdin: {
       contents: `export { revealScrollbarsWhileScrolling } from "./web/assets/ui/scrollbars.js";
-        export { installSelectionGlide } from "./web/assets/ui/motion.js";`,
+        export { installSelectionGlide } from "./web/assets/ui/motion.js";
+        export { installGitHubRepositories } from "./web/assets/controllers/queen-github.js";`,
       resolveDir: process.cwd()
     },
     bundle: true,
@@ -111,6 +112,7 @@ export async function writeWindowAssets(target) {
     outfile: join(target, "controls.js")
   });
   await cp("web/assets/fonts", join(target, "fonts"), { recursive: true });
+  await cp("web/assets/brand/channels", join(target, "channels"), { recursive: true });
   const presets = await windowPresets();
   await writeFile(
     join(target, "presets.js"),

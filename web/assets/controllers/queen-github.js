@@ -1,8 +1,6 @@
-"use strict";
-
 // Load only on a new login or an explicit refresh. Status polling must not reset a project being chosen.
-window.queenGitHubRepositories = function (request, changed, install) {
-  const $ = (id) => document.getElementById(id);
+export function installGitHubRepositories({ root, request, changed, install, ui = (text) => text }) {
+  const $ = (id) => root.querySelector("#" + id);
   const section = $("github-settings");
   const picker = $("github-repository");
   const projects = $("github-target");
@@ -16,7 +14,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
     generation = 0;
 
   function info(text) {
-    $("github-info").textContent = text;
+    $("github-info").textContent = ui(text);
     $("github-info").hidden = !text;
   }
 
@@ -28,11 +26,9 @@ window.queenGitHubRepositories = function (request, changed, install) {
     const repo = data.repositories[picker.selectedIndex];
     autoRow.hidden = !projects.value || !repo?.available;
     save.disabled = projects.value === "missing" && auto.checked;
-    save.textContent = repo?.enabled
-      ? "保存关联"
-      : !autoRow.hidden && auto.checked
-        ? "接收通知并自动派活"
-        : "接收通知";
+    save.textContent = ui(
+      repo?.enabled ? "保存关联" : !autoRow.hidden && auto.checked ? "接收通知并自动派活" : "接收通知"
+    );
   }
 
   function select() {
@@ -41,7 +37,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
     auto.checked = repo?.automatic ?? true;
     $("github-mapping").hidden = save.hidden = !repo?.available;
     stop.hidden = !repo?.enabled;
-    projects.replaceChildren(new Option("不关联项目", ""));
+    projects.replaceChildren(new Option(ui("不关联项目"), ""));
     if (!repo) return info("没有可选仓库。请先在 GitHub 为仓库安装此应用并授予访问权限，再刷新列表。");
     if (!repo.available) return info("已失去仓库访问权限。请检查 GitHub 上的安装设置，或停止接收通知。");
     for (const [index, target] of data.targets.entries()) {
@@ -51,7 +47,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
         option.selected = true;
     }
     if (repo.target && !projects.value) {
-      const missing = new Option("已关联的项目暂不可用", "missing");
+      const missing = new Option(ui("已关联的项目暂不可用"), "missing");
       projects.add(missing);
       missing.selected = true;
       missing.disabled = true;
@@ -66,7 +62,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
   function draw(id) {
     picker.replaceChildren(
       ...data.repositories.map(
-        (repo) => new Option((repo.enabled ? "已选 · " : "") + repo.name, String(repo.id))
+        (repo) => new Option((repo.enabled ? ui("已选 · ") : "") + repo.name, String(repo.id))
       )
     );
     picker.hidden = !picker.options.length;
@@ -80,7 +76,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
     busy(true);
     info("正在读取仓库和在线项目…");
     try {
-      const result = await request("/api/channels/github/repositories?session=" + session);
+      const result = await request("/channels/github/repositories?session=" + session);
       if (seq !== generation || result.session !== session) return;
       data = result;
       busy(false);
@@ -104,7 +100,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
         : undefined;
     busy(true);
     try {
-      await request("/api/channels/github/repositories", "POST", {
+      await request("/channels/github/repositories", "POST", {
         session,
         repository: repo.id,
         enabled,
@@ -159,7 +155,7 @@ window.queenGitHubRepositories = function (request, changed, install) {
 
   function buttons() {
     const value = address.value.trim();
-    enable.textContent = !saved ? "启用推送" : value === saved ? "重新测试" : "保存并测试";
+    enable.textContent = ui(!saved ? "启用推送" : value === saved ? "重新测试" : "保存并测试");
     disable.hidden = !saved;
     address.disabled = disable.disabled = saving;
     enable.disabled = saving || !value;
@@ -169,7 +165,9 @@ window.queenGitHubRepositories = function (request, changed, install) {
     if (!state) return;
     if (reset || (saved !== state.address && address.value === saved)) address.value = state.address;
     saved = state.address;
-    const target = `将 ${state.path} 原样转发到本机 http://127.0.0.1:${state.port}。测试超时后仍会定时查询。`;
+    const target =
+      ui("在运行 Queen 的电脑上，将以下路径原样转发到本机。测试超时后仍会定时查询。") +
+      ` ${state.path} → http://127.0.0.1:${state.port}`;
     if ($("github-forward").textContent !== target) $("github-forward").textContent = target;
     if (address.value === saved && saved && (reset || notice.getAttribute("role") !== "alert")) {
       const text =
@@ -177,9 +175,9 @@ window.queenGitHubRepositories = function (request, changed, install) {
         (state.waiting
           ? "正在等待测试请求，最多 30 秒。"
           : state.active
-            ? `${state.active} 个仓库已启用推送。`
+            ? `${state.active} ${ui("个仓库已启用推送。")}`
             : "已保存，将为已选仓库测试推送。");
-      if (notice.textContent !== text) notice.textContent = text;
+      if (notice.textContent !== ui(text)) notice.textContent = ui(text);
       notice.hidden = false;
     }
     buttons();
@@ -192,16 +190,16 @@ window.queenGitHubRepositories = function (request, changed, install) {
     buttons();
     notice.hidden = true;
     try {
-      const reply = await request("/api/channels/github/push", "POST", { session, address: value });
+      const reply = await request("/channels/github/push", "POST", { session, address: value });
       if (seq !== revision) return;
       drawPush(reply.find((item) => item.id === "github")?.push, true);
       notice.setAttribute("role", "status");
-      if (!value) notice.textContent = "已停用推送，改用每分钟查询。";
+      if (!value) notice.textContent = ui("已停用推送，改用每分钟查询。");
       changed();
     } catch (error) {
       if (seq !== revision) return;
       notice.setAttribute("role", "alert");
-      notice.textContent = error.message || "推送设置保存失败，请重试。";
+      notice.textContent = ui(error.message || "推送设置保存失败，请重试。");
     } finally {
       if (seq === revision) {
         notice.hidden = false;
@@ -248,4 +246,4 @@ window.queenGitHubRepositories = function (request, changed, install) {
     info("");
     if (id) void load();
   };
-};
+}
