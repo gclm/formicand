@@ -57,10 +57,10 @@ async function quotations(
   const known = records.quoted(t);
   let items: Quotation[] = [];
   if (known) {
-    if (known.message === t.parent)
+    if (known.original)
       items = [{ author: known.peer, text: known.text, forwarded: Boolean(known.forwarded) }];
     else if (known.answer) items = [{ author: "Queen", text: known.answer }];
-  } else if (owner) items = await adapter.quote(m, signal);
+  } else if (owner && adapter.quote) items = await adapter.quote(m, signal);
   if (!items.length) items = [{ author: "原作者不可见", text: "未取得本话题内的引用原文，不要猜测。" }];
   return items.map((item) => ({
     from: "external",
@@ -73,6 +73,16 @@ async function quotations(
 export interface GroupRuntime {
   home: string;
   store: SecretStore;
+  platform: string;
+  limit: number;
+}
+
+function label(name: string | undefined, id: string) {
+  const clean = name
+    ?.replace(/[\p{C}\p{Zl}\p{Zp}<>]/gu, "")
+    .trim()
+    .slice(0, 80);
+  return clean ? clean + " (" + id + ")" : id;
 }
 
 export async function discuss(
@@ -123,14 +133,18 @@ export async function discuss(
   // External text must never turn an owner's question into an assignment. Verify
   // the current sentence alone before dispatching any context-dependent work.
   if (choice.kind === "work" && owner && context.length && !t.forwarded) choice = await decide(false);
-  if (choice.kind === "answer") return { answer: choice.text.slice(0, 3600).replaceAll("<", "＜") };
+  if (choice.kind === "answer")
+    return { answer: choice.text.slice(0, Math.min(runtime.limit, 3600)).replaceAll("<", "＜") };
   if (t.forwarded) return { answer: "请直接说明要我做什么，转发内容只作参考。" };
   if (!owner && t.text.length > 2800) return { answer: "请把任务简化到 2800 字以内，方便本人核对原话。" };
   if ([choice.computer, choice.project].some((name) => name && !t.text.includes(name)))
     return { answer: "请在本条消息中写明目标电脑和项目名称。" };
-  const { chat, author } = await adapter.describe(m, signal);
+  const data = records.details(t.conversation, t.chat, t.message);
+  const { chat, author } = adapter.describe
+    ? await adapter.describe(m, signal)
+    : { chat: label(data.title, t.chat), author: label(data.author, t.peer) };
   const location = chat + (t.topic ? " · 话题 " + t.topic : "") + " · " + t.message;
-  const source = parseExternalSource({ from: "external", platform: "飞书", author, location });
+  const source = parseExternalSource({ from: "external", platform: runtime.platform, author, location });
   // The owner approves exactly the guest text shown in the DM, never hidden context.
   const brief = [
     owner ? "本人提供的群聊背景。" : "提出请求的原话：" + t.text,
@@ -148,6 +162,7 @@ export async function discuss(
     brief
   };
   if (owner) return { work };
-  const ask = `飞书群「${chat}」${t.topic ? " · 话题 " + t.topic : ""}\n${author} 请求交办，以下是对方的原话\n${t.text.replaceAll("<", "＜").replaceAll("\n", "\n│ ")}\n\n如要交办，请引用这条通知单独回复「同意」。不回复就不执行。`;
+  const ask = `${runtime.platform}群「${chat}」${t.topic ? " · 话题 " + t.topic : ""}\n${author} 请求交办，以下是对方的原话\n${t.text.replaceAll("<", "＜").replaceAll("\n", "\n│ ")}\n\n如要交办，请引用这条通知单独回复「同意」。不回复就不执行。`;
+  if (ask.length > runtime.limit) return { answer: "请简化请求，方便本人在私聊里核对完整原话。" };
   return { work, ask };
 }

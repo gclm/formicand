@@ -4,7 +4,15 @@ import { z } from "zod";
 import { externalSource } from "../brain/incoming.js";
 import { destination, projectMenu, selectedProject, type Destination } from "./group-projects.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
-import type { GroupReply, Mention } from "./transport.js";
+import type { GroupDetails, GroupReply, Mention } from "./transport.js";
+
+const details = z.object({
+  author: z.string().optional(),
+  title: z.string().optional(),
+  reference: z.string().optional(),
+  replyUntil: z.number().optional(),
+  workNotice: z.string().optional()
+});
 
 export const workTarget = z.object({
   target: z.enum(["queen", "project"]),
@@ -64,6 +72,14 @@ export class GroupRecords {
       ) STRICT;
       CREATE INDEX IF NOT EXISTS group_queue ON channel_group_turn(room,phase,sequence);
       CREATE INDEX IF NOT EXISTS group_history ON channel_group_turn(room,topic,sequence);
+      CREATE TABLE IF NOT EXISTS channel_group_context (
+        conversation TEXT NOT NULL, chat TEXT NOT NULL, message TEXT NOT NULL,
+        details TEXT NOT NULL, reference TEXT, reply TEXT, PRIMARY KEY(conversation,chat,message)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_group_passive (
+        notice TEXT PRIMARY KEY, conversation TEXT NOT NULL, chat TEXT NOT NULL,
+        parent TEXT NOT NULL, slot INTEGER NOT NULL, UNIQUE(conversation,chat,parent,slot)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_group_out (
         notice TEXT PRIMARY KEY, conversation TEXT NOT NULL, chat TEXT NOT NULL,
         topic TEXT NOT NULL, parent TEXT NOT NULL, turn TEXT
@@ -110,6 +126,23 @@ export class GroupRecords {
       .run(room, item.computer, item.project);
   }
 
+  rememberMessage(conversation: string, m: Mention) {
+    if (!m.details) return;
+    const data = details.parse(m.details);
+    this.db
+      .prepare(
+        "INSERT INTO channel_group_context(conversation,chat,message,details,reference) VALUES(?,?,?,?,?)"
+      )
+      .run(conversation, m.chat, m.id, JSON.stringify(data), data.reference ?? null);
+  }
+
+  details(conversation: string, chat: string, message: string): GroupDetails {
+    const row = this.db
+      .prepare("SELECT details FROM channel_group_context WHERE conversation=? AND chat=? AND message=?")
+      .get(conversation, chat, message);
+    return row ? details.parse(JSON.parse(String(row.details))) : {};
+  }
+
   /** Called in the same transaction as the platform receipt. */
   enable(binding: Binding, m: Mention) {
     this.db
@@ -134,6 +167,8 @@ export class GroupRecords {
       .prepare(`UPDATE channel_delivery SET state='revoked',body='' WHERE notice IN (${outgoing})`)
       .run(...args);
     this.db.prepare("DELETE FROM channel_group_out WHERE " + where).run(...args);
+    this.db.prepare("DELETE FROM channel_group_context WHERE " + where).run(...args);
+    this.db.prepare("DELETE FROM channel_group_passive WHERE " + where).run(...args);
     this.db
       .prepare(`DELETE FROM channel_group_turn WHERE room IN (SELECT id FROM channel_group WHERE ${where})`)
       .run(...args);
@@ -181,10 +216,20 @@ export class GroupRecords {
   }
 
   quoted(t: GroupTurn) {
-    const row = this.db
-      .prepare(query + `WHERE t.room=? AND t.topic=? AND sequence<? AND (message=? OR reply=?)`)
-      .get(t.room, t.topic, t.sequence, t.parent, t.parent);
-    return row && turn.parse(row);
+    const rows = this.db
+      .prepare(
+        query +
+          `LEFT JOIN channel_group_context c ON c.conversation=g.conversation AND c.chat=g.chat AND c.message=t.message
+        WHERE t.room=? AND t.topic=? AND t.sequence<? AND (t.message=? OR t.reply=? OR c.reference=? OR c.reply=?) LIMIT 2`
+      )
+      .all(t.room, t.topic, t.sequence, t.parent, t.parent, t.parent, t.parent);
+    if (rows.length !== 1) return;
+    const item = turn.parse(rows[0]);
+    return {
+      ...item,
+      original:
+        item.message === t.parent || this.details(t.conversation, t.chat, item.message).reference === t.parent
+    };
   }
 
   private route(
@@ -202,26 +247,54 @@ export class GroupRecords {
       .run(notice, conversation, chat, topic, parent, turn ?? null);
   }
 
-  reply(conversation: string, m: Pick<Mention, "chat" | "id" | "topic">, body: string, turn?: string) {
+  reply(
+    conversation: string,
+    m: Pick<Mention, "chat" | "id" | "topic">,
+    body: string,
+    turn?: string,
+    work?: string
+  ) {
     const notice = publicPrefix + randomUUID();
     this.route(conversation, notice, m.chat, m.topic, m.id, turn);
-    this.channels.enqueue(conversation, notice, body);
+    // Allocate the sequence in the same transaction as the reply, once even on retries.
+    if (this.details(conversation, m.chat, m.id).replyUntil !== undefined) {
+      this.db
+        .prepare(
+          `INSERT INTO channel_group_passive(notice,conversation,chat,parent,slot)
+        SELECT ?,?,?,?,COALESCE(MAX(slot),0)+1 FROM channel_group_passive
+        WHERE conversation=? AND chat=? AND parent=?`
+        )
+        .run(notice, conversation, m.chat, m.id, conversation, m.chat, m.id);
+    }
+    this.channels.enqueue(conversation, notice, body, work);
   }
 
   address(notice: string): GroupReply | undefined {
     if (!notice.startsWith(publicPrefix)) return;
-    const row = this.db.prepare("SELECT * FROM channel_group_out WHERE notice=?").get(notice);
+    const row = this.db
+      .prepare(
+        "SELECT o.*,p.slot FROM channel_group_out o LEFT JOIN channel_group_passive p USING(notice) WHERE o.notice=?"
+      )
+      .get(notice);
     if (!row) throw new Error("群回复缺少原消息");
+    const { reference, replyUntil } = this.details(
+      String(row.conversation),
+      String(row.chat),
+      String(row.parent)
+    );
     return {
       chat: String(row.chat),
       topic: String(row.topic),
       parent: String(row.parent),
-      uuid: notice.slice(publicPrefix.length)
+      uuid: notice.slice(publicPrefix.length),
+      reference,
+      replyUntil,
+      index: row.slot ? Number(row.slot) : undefined
     };
   }
 
   /** Runs inside ChannelRecords.finish, after a definitive send result. */
-  delivered(notice: string, body: string, result: Outcome) {
+  delivered(notice: string, body: string, result: Outcome, work?: string) {
     if (
       !notice.startsWith(publicPrefix) &&
       !notice.startsWith(askPrefix) &&
@@ -230,6 +303,9 @@ export class GroupRecords {
       return;
     const row = this.db.prepare("SELECT * FROM channel_group_out WHERE notice=?").get(notice);
     if (!row) return;
+    const conversation = String(row.conversation),
+      chat = String(row.chat),
+      parent = String(row.parent);
     if (notice.startsWith(askPrefix)) {
       const ok = result.state === "sent" && Boolean(result.message);
       if (!ok)
@@ -237,15 +313,36 @@ export class GroupRecords {
       this.reply(
         String(row.conversation),
         { id: String(row.parent), topic: String(row.topic), chat: String(row.chat) },
-        ok ? "已转告本人。" : "暂时无法联系本人，请稍后再问。",
+        ok
+          ? "已转告本人。" + (this.details(conversation, chat, parent).workNotice ?? "")
+          : "暂时无法联系本人，请稍后再问。",
         String(row.turn)
       );
     } else if (notice.startsWith(publicPrefix) && row.turn && result.state === "sent") {
       this.db
         .prepare("UPDATE channel_group_turn SET answer=?,reply=? WHERE id=?")
         .run(body, result.message ?? null, row.turn);
+      this.db
+        .prepare("UPDATE channel_group_context SET reply=? WHERE conversation=? AND chat=? AND message=?")
+        .run(result.reference ?? null, conversation, chat, parent);
+    } else if (result.state === "expired" && work) {
+      this.channels.enqueue(
+        conversation,
+        "group-fallback/" + work,
+        "群回复已过期或达到次数上限，结论仅发给本人。\n" + body,
+        work
+      );
     }
-    if (result.state === "sent") this.db.prepare("DELETE FROM channel_group_out WHERE notice=?").run(notice);
+    if (result.state === "sent" || result.state === "expired")
+      this.db.prepare("DELETE FROM channel_group_out WHERE notice=?").run(notice);
+    if (!row.turn) {
+      this.db
+        .prepare("DELETE FROM channel_group_context WHERE conversation=? AND chat=? AND message=?")
+        .run(conversation, chat, parent);
+      this.db
+        .prepare("DELETE FROM channel_group_passive WHERE conversation=? AND chat=? AND parent=?")
+        .run(conversation, chat, parent);
+    }
   }
 
   answer(t: GroupTurn, text: string) {
@@ -263,7 +360,12 @@ export class GroupRecords {
       const { changes } = this.db
         .prepare("UPDATE channel_group_turn SET phase=?,plan=? WHERE id=? AND phase='queued'")
         .run(ask ? "asking" : "approved", JSON.stringify(work), t.id);
-      if (!changes || !ask) return;
+      if (!changes) return;
+      if (!ask) {
+        const notice = this.details(t.conversation, t.chat, t.message).workNotice;
+        if (notice) this.reply(t.conversation, { chat: t.chat, topic: t.topic, id: t.message }, notice, t.id);
+        return;
+      }
       const notice = askPrefix + t.id;
       this.route(t.conversation, notice, t.chat, t.topic, t.message, t.id);
       this.channels.enqueue(t.conversation, notice, ask);
@@ -393,7 +495,14 @@ export class GroupRecords {
       const { changes } = this.db
         .prepare("UPDATE channel_group_turn SET phase='done' WHERE id=? AND phase='working'")
         .run(t.id);
-      if (changes) this.reply(t.conversation, { chat: t.chat, topic: t.topic, id: t.message }, body, t.id);
+      if (changes)
+        this.reply(
+          t.conversation,
+          { chat: t.chat, topic: t.topic, id: t.message },
+          body,
+          t.id,
+          t.work ?? undefined
+        );
     });
   }
 }

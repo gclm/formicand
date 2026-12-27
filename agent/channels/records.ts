@@ -12,7 +12,7 @@ const binding = z.object({
 export type Binding = z.infer<typeof binding>;
 export type Outcome =
   | { state: "sent"; message?: string; reference?: string }
-  | { state: "unknown" | "failed" }
+  | { state: "unknown" | "failed" | "expired" }
   | { state: "retry"; after?: number };
 
 const retrySeconds = [1, 3, 10, 30, 60, 120, 180];
@@ -168,17 +168,24 @@ export class ChannelRecords {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const retry = result.state === "retry" && attempt <= retrySeconds.length;
-      const state = result.state === "retry" ? (retry ? "pending" : "failed") : result.state;
+      const state =
+        result.state === "expired"
+          ? "revoked"
+          : result.state === "retry"
+            ? retry
+              ? "pending"
+              : "failed"
+            : result.state;
       const outbound =
         !retry &&
         this.db
           .prepare(
-            "SELECT notice,body FROM channel_delivery WHERE sequence=? AND state='sending' AND notice LIKE 'group-%'"
+            "SELECT notice,body,work FROM channel_delivery WHERE sequence=? AND state='sending' AND notice LIKE 'group-%'"
           )
           .get(sequence);
       const { changes } = this.db
         .prepare(
-          `UPDATE channel_delivery SET state=?,message=?,body=CASE WHEN ?='sent' THEN '' ELSE body END
+          `UPDATE channel_delivery SET state=?,message=?,body=CASE WHEN ? IN ('sent','revoked') THEN '' ELSE body END
         WHERE sequence=? AND state='sending'`
         )
         .run(state, result.state === "sent" ? (result.message ?? null) : null, state, sequence);
@@ -190,7 +197,13 @@ export class ChannelRecords {
         this.db
           .prepare("INSERT INTO channel_quote(sequence,reference) VALUES (?,?)")
           .run(sequence, result.reference);
-      if (changes && outbound) this.groups.delivered(String(outbound.notice), String(outbound.body), result);
+      if (changes && outbound)
+        this.groups.delivered(
+          String(outbound.notice),
+          String(outbound.body),
+          result,
+          outbound.work ? String(outbound.work) : undefined
+        );
       if (changes && result.state === "retry" && retry) {
         const wait = Math.max(1000 * retrySeconds[attempt - 1], Math.min(86400000, result.after ?? 0));
         this.db

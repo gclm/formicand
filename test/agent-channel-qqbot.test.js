@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { platform, channelQueen, gatewayServer } from "./fixtures/queen-channels.mjs";
+import { groupQueen } from "./fixtures/queen-groups.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
 
 test("QQBot C2C authenticates, commits before heartbeat and matches only a sent reference in this binding", async (t) => {
@@ -112,5 +113,186 @@ test("QQBot C2C authenticates, commits before heartbeat and matches only a sent 
     push("expired", "", { attachments: [{}], timestamp: new Date(Date.now() - 60 * 60000).toISOString() })
   );
   assert.equal(sent.at(-1).msg_id, undefined);
+  await q.revoke("qqbot");
+});
+
+async function qqRoom(t, handle) {
+  const sent = [],
+    dm = [],
+    token = randomUUID();
+  const fake = await platform(t, (url, raw, req, res) => {
+    if (url.pathname === "/app/getAppAccessToken") return { access_token: token, expires_in: 7200 };
+    assert.ok(req.headers.authorization === "QQBot " + token);
+    if (url.pathname === "/gateway") return { url: "wss://api.sgroup.qq.com/websocket" };
+    const body = JSON.parse(raw);
+    if (url.pathname === "/v2/users/owner/messages") {
+      const ref = "private" + dm.length;
+      dm.push({ ...body, ref });
+      return { id: "dm-" + ref, ext_info: { ref_idx: ref } };
+    }
+    const chat = /^\/v2\/groups\/(\w+)\/messages$/.exec(url.pathname)?.[1];
+    assert.ok(chat);
+    const ref = "reply" + sent.length;
+    sent.push({ ...body, chat, ref });
+    return handle?.(body, res, sent) ?? { id: "out-" + ref, ext_info: { ref_idx: ref } };
+  });
+  const g = gatewayServer(fake, { user: { id: "robot", bot: true } });
+  const q = await groupQueen(t, fake.network);
+  const { code } = await q.connect("qqbot", { appId: randomUUID(), clientSecret: randomUUID() });
+  await waitFor(async () => (await q.status("qqbot")).status === "等待私聊验证", "ready");
+  const direct = (content, ref, extra = {}) =>
+    g.event("C2C_MESSAGE_CREATE", {
+      id: randomUUID(),
+      content,
+      author: { user_openid: "owner" },
+      message_scene: { ext: ref ? ["ref_msg_idx=" + ref] : [] },
+      ...extra
+    });
+  const group = (id, content, user = "owner", extra = {}, event = "GROUP_AT_MESSAGE_CREATE") =>
+    g.event(event, {
+      id,
+      content,
+      author: { member_openid: user, member_nickname: "小明" },
+      group_openid: "room",
+      timestamp: new Date().toISOString(),
+      message_scene: { ext: ["msg_idx=idx-" + id, "auth_token=discard-this"] },
+      ...extra
+    });
+  group("no-dm", "启用");
+  direct(code);
+  await waitFor(() => dm.length, "binding");
+  const reply = (id) => waitFor(() => sent.find((m) => m.msg_id === id), "response " + id);
+  return { ...q, g, sent, dm, direct, group, reply };
+}
+
+test("QQ group uses the targeted event and member_openid, keeps references local and forgets a removed room", async (t) => {
+  const q = await qqRoom(t);
+  q.group("admin", "启用", "admin", {
+    author: { member_openid: "guest", user_openid: "owner", member_role: "owner" }
+  });
+  q.group("fake", "启用", "owner", { message_type: 102 });
+  q.group("all", "启用", "owner", {}, "GROUP_MESSAGE_CREATE");
+  q.group("other", "启用", "owner", { author: { user_openid: "owner" } });
+  q.group("pre", "静默");
+  q.group("start", " 启用 ");
+  const enabled = await q.reply("start");
+  assert.equal(q.sent.length, 1);
+  assert.deepEqual(q.rooms(), ["room"]);
+  assert.deepEqual(enabled.message_reference, { message_id: "idx-start" });
+  assert.equal(enabled.msg_seq, 1);
+  q.group("nudge", "戳一戳", "guest", { message_type: 104 });
+  q.group("bot", "自问", "robot");
+  q.group("bot2", "不处理", "guest", { author: { member_openid: "guest", bot: true } });
+  q.group("misc", "不处理", "guest", {}, "GROUP_MESSAGE_CREATE");
+  q.group("guest", " 问题一 ", "guest");
+  q.group("guest", "重投", "guest");
+  const first = await q.reply("guest");
+  assert.equal(first.content, "回答1");
+  assert.equal(q.calls[0].current.from, "external");
+  assert.equal(q.calls[0].current.text, "问题一");
+  await waitFor(() => q.rows("SELECT 1 FROM channel_group_turn WHERE answer IS NOT NULL").length, "sent");
+  await q.stop();
+  await q.start();
+  await waitFor(() => q.g.logins.length === 2, "resumed");
+  const quote = (ref) => ({ message_type: 103, message_scene: { ext: ["ref_msg_idx=" + ref] } });
+  q.group("quoted", "继续", "owner", quote(first.ref));
+  await q.reply("quoted");
+  assert.ok(
+    q.calls.at(-1).context.some((x) => x.from === "external" && x.kind === "quote" && x.text === "回答1")
+  );
+  q.group("original", "再问", "owner", quote("idx-guest"));
+  await q.reply("original");
+  assert.ok(q.calls.at(-1).context.some((x) => x.kind === "quote" && x.text === "问题一"));
+  assert.doesNotMatch(
+    JSON.stringify(q.rows("SELECT * FROM channel_group_context")),
+    /auth_token|discard-this/
+  );
+  q.group("otherStart", "启用", "owner", { group_openid: "elsewhere" });
+  q.group("different", "跨群", "owner", { group_openid: "elsewhere", ...quote(first.ref) });
+  await q.reply("different");
+  assert.doesNotMatch(JSON.stringify(q.calls.at(-1).context), /问题一|回答1/);
+  q.g.event("GROUP_DEL_ROBOT", { group_openid: "room", timestamp: 123 });
+  await q.g.through(q.group("ignored", "被移除", "guest"));
+  assert.deepEqual(q.rooms(), ["elsewhere"]);
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_context WHERE chat='room'"), []);
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_passive WHERE chat='room'"), []);
+  assert.equal(q.calls.length, 4);
+  await q.revoke("qqbot");
+});
+
+test("QQ asks privately, warns the group, preserves msg_seq on retry and delivers only the conclusion when approved", async (t) => {
+  let limited = true;
+  const q = await qqRoom(t, (body, res) => {
+    if (body.msg_id === "ask" && limited) {
+      limited = false;
+      res.statusCode = 429;
+      return { code: 429 };
+    }
+  });
+  q.group("start", "启用");
+  await q.reply("start");
+  q.group("ask", "请写报告", "reader");
+  const ask = await waitFor(() => q.dm.find((m) => m.content.includes("请写报告")), "approval");
+  assert.match(ask.content, /QQBot群「room」.*\n小明 \(reader\)/);
+  await waitFor(() => q.sent.filter((m) => m.msg_id === "ask").length === 2, "retry");
+  assert.match(q.sent.at(-1).content, /已转告本人.*只发给本人私聊/);
+  assert.deepEqual(
+    q.sent.slice(1).map((m) => m.msg_seq),
+    [1, 1]
+  );
+  q.direct("同意", ask.ref, { message_type: 102 });
+  q.direct("同意", ask.ref, { author: { user_openid: "stranger" } });
+  await q.g.through(q.direct("同意", ask.ref, { is_forwarded: true }));
+  assert.deepEqual((await q.request("/works")).works, []);
+  q.direct("同意", ask.ref);
+  await waitFor(() => q.sent.some((m) => m.content === "已整理报告。"), "approved public conclusion", 800);
+  assert.equal(q.assignments.length, 1);
+  assert.match(JSON.stringify(q.assignments[0]), /QQBot/);
+  assert.deepEqual(
+    q.sent.slice(1).map((m) => m.msg_seq),
+    [1, 1, 2]
+  );
+  assert.ok(q.sent.slice(1).every((m) => m.message_reference.message_id === "idx-ask"));
+  assert.doesNotMatch(JSON.stringify(q.sent), /private|内部详情|note\.md|私人文件/);
+  await q.revoke("qqbot");
+});
+
+test("QQ keeps expired or exhausted group conclusions in the owner DM, including expiry returned by QQ", async (t) => {
+  const q = await qqRoom(t, (body, res) => {
+    if (body.msg_id === "remote" && body.msg_seq === 2) {
+      res.statusCode = 400;
+      return { code: 40034128 };
+    }
+  });
+  q.group("start", "启用");
+  await q.reply("start");
+  q.group("remote", "请写报告，本人交办");
+  assert.match((await q.reply("remote")).content, /时限或次数/);
+  const fallback = () => q.dm.filter((m) => m.content.includes("结论仅发给本人"));
+  await waitFor(() => fallback().length === 1, "QQ rejected late conclusion", 800);
+  assert.match(fallback()[0].content, /已整理报告/);
+  assert.deepEqual(
+    q.sent.slice(1).map((m) => m.msg_seq),
+    [1, 2]
+  );
+  for (const id of ["limit", "expired"]) {
+    q.group(id, "请写报告 " + id, "reader");
+    const ask = await waitFor(() => q.dm.find((m) => m.content.includes("请写报告 " + id)), "approval");
+    await q.reply(id);
+    q.database((db) => {
+      if (id === "limit") db.prepare("UPDATE channel_group_passive SET slot=5 WHERE parent=?").run(id);
+      else
+        db.prepare(
+          "UPDATE channel_group_context SET details=json_set(details,'$.replyUntil',?) WHERE message=?"
+        ).run(Date.now() - 1000, id);
+    });
+    await q.stop();
+    await q.start();
+    await waitFor(async () => (await q.status("qqbot")).status === "已连接", "restart");
+    q.direct("同意", ask.ref);
+    await waitFor(() => fallback().length === (id === "limit" ? 2 : 3), "private conclusion " + id, 800);
+    assert.equal(q.sent.filter((m) => m.msg_id === id).length, 1);
+  }
+  assert.deepEqual(q.rows("SELECT notice FROM channel_delivery WHERE state='failed' OR state='unknown'"), []);
   await q.revoke("qqbot");
 });

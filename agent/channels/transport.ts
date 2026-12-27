@@ -73,6 +73,16 @@ export interface Mention {
   text: string;
   reply?: string;
   forwarded?: boolean;
+  details?: GroupDetails;
+}
+
+/** Only normalized display and reply data can cross the durable group queue. */
+export interface GroupDetails {
+  author?: string;
+  title?: string;
+  reference?: string;
+  replyUntil?: number;
+  workNotice?: string;
 }
 
 export interface GroupReply {
@@ -80,6 +90,9 @@ export interface GroupReply {
   topic: string;
   parent: string;
   uuid: string;
+  reference?: string;
+  replyUntil?: number;
+  index?: number;
 }
 
 export interface Quotation {
@@ -90,8 +103,8 @@ export interface Quotation {
 
 export interface GroupAdapter {
   reply(address: GroupReply, body: string, signal: AbortSignal): Promise<Outcome>;
-  quote(message: Mention, signal: AbortSignal): Promise<Quotation[]>;
-  describe(message: Mention, signal: AbortSignal): Promise<{ chat: string; author: string }>;
+  quote?(message: Mention, signal: AbortSignal): Promise<Quotation[]>;
+  describe?(message: Mention, signal: AbortSignal): Promise<{ chat: string; author: string }>;
 }
 
 export type Send = (

@@ -56,7 +56,9 @@ async function dispatch(
   const existing = s.conversations.workCard(t.id);
   if (existing?.origin === t.conversation) return { work: t.id };
   const title =
-    "飞书群 · " + (owner ? t.text.replace(/\s+/g, " ").slice(0, 75) : "成员请求 " + t.message.slice(-8));
+    order.source.platform +
+    "群 · " +
+    (owner ? t.text.replace(/\s+/g, " ").slice(0, 75) : "成员请求 " + t.message.slice(-8));
   const instruction =
     (owner
       ? "本人在群里交办：" + xmlAttribute(t.text)
@@ -139,8 +141,11 @@ export class Groups {
     const prior = this.services.channels.receive(receipt, id, () => {
       if (removed || (command && m.text === "停用")) {
         this.records.clear(conversation, m.chat);
-        if (!removed) this.records.reply(conversation, m, "已停用。");
-      } else if (command) this.records.enable(this.b, m);
+        if (removed) return;
+      }
+      this.records.rememberMessage(conversation, m);
+      if (command && m.text === "停用") this.records.reply(conversation, m, "已停用。");
+      else if (command) this.records.enable(this.b, m);
       else if (room) this.records.enqueue(this.b, room, id, m);
     });
     if (prior) return;
@@ -233,7 +238,8 @@ export class Groups {
           }
         );
         signal.throwIfAborted();
-        const label = "飞书群 · " + plan.source.location + " · " + plan.source.author + "\n";
+        const label =
+          plan.source.platform + "群 · " + plan.source.location + " · " + plan.source.author + "\n";
         if ("options" in result) this.records.choose(t, plan, result.options);
         else if ("work" in result) {
           const chosen = "chosen" in result ? result.chosen : undefined;

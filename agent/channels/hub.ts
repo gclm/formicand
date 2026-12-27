@@ -273,6 +273,8 @@ export class Channels {
     if (!link.binding || !link.groupAdapter) return;
     link.groups ??= new Groups(link.binding, {
       ...this.groupService,
+      platform: link.provider.name,
+      limit: link.provider.limit,
       store: this.store,
       channels: this.records,
       conversations: this.conversations,
@@ -329,7 +331,10 @@ export class Channels {
       return;
     }
     const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
-    if (link.groups?.approval(receipt, text, quoted?.notice, Boolean(m.reply))) return;
+    if (link.groups?.approval(receipt, text, quoted?.notice, Boolean(m.reply))) {
+      this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+      return;
+    }
     brain.receiveChannel(m.text, receipt, quoted?.work, quoted?.notice);
     this.records.offerReply(binding.conversation, m.id, m.replyUntil);
   }
