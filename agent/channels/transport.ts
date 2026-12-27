@@ -89,7 +89,9 @@ export interface GroupDetails {
 }
 
 export type GroupEvent =
-  Mention | { removed: true; chat: string; id?: string } | { migrateTo: string; chat: string; id: string };
+  | Mention
+  | { removed: true; chat: string; id?: string; topic?: string }
+  | { migrateTo: string; chat: string; id: string };
 
 export interface GroupReply {
   chat: string;
@@ -129,6 +131,7 @@ export interface Session {
   save(fields: Record<string, string>): Promise<void>;
   ready(account: string, send: Send, groups?: GroupAdapter): void;
   acceptsGroup(chat: string, peer: string): boolean;
+  activeGroups(): string[];
   group(event: GroupEvent): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
   accept(message: PrivateText): Promise<void>;

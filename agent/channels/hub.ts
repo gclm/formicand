@@ -228,6 +228,10 @@ export class Channels {
               (binding.peer === peer || this.records.groups.room(binding.conversation, chat))
             );
           },
+          activeGroups: () =>
+            link.binding && link.account === link.binding.account && link.groupAdapter
+              ? this.records.groups.chats(link.binding.conversation)
+              : [],
           group: (event) => {
             signal.throwIfAborted();
             if (!link.account || !link.binding || link.account !== link.binding.account || !link.groupAdapter)

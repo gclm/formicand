@@ -1,9 +1,12 @@
 import { z } from "zod";
+import { discordGroups, snowflake as id } from "./discord-groups.js";
+import type { Outcome } from "./records.js";
 import { gateway } from "./gateway.js";
 import { api, post, Rejected, type Provider } from "./transport.js";
 
 const base = "https://discord.com/api/v10";
-const id = z.string().regex(/^\d{1,20}$/);
+const intents = (1 << 0) | (1 << 9) | (1 << 12);
+const throttle = z.object({ retry_after: z.number().positive() });
 const ready = z.object({ user: z.object({ id, bot: z.literal(true) }), resume_gateway_url: z.string() });
 const dm = z.object({ id, type: z.literal(1), recipients: z.array(z.object({ id })).optional() });
 const message = z.object({
@@ -50,31 +53,65 @@ export const discord: Provider = {
       "User-Agent": "DiscordBot (https://github.com/suntianc/formicand, 1.0)",
       "Content-Type": "application/json"
     };
+    // RESUME keeps the previous intents. An existing DM-only binding must identify once.
+    if (io.keys.intents !== String(intents)) {
+      io.keys.session = "";
+      io.keys.sequence = "";
+    }
     const url =
       io.keys.session && io.keys.resumeUrl
         ? io.keys.resumeUrl
         : z.object({ url: z.string() }).parse(await api(io, base + "/gateway/bot", { headers })).url;
     let verified: { channel: string; peer: string } | undefined;
+    const getChannel = (channel: string) => api(io, base + "/channels/" + id.parse(channel), { headers });
+    const send = async (
+      channel: string,
+      text: string,
+      signal: AbortSignal,
+      reply?: string
+    ): Promise<Outcome> => {
+      const body = {
+        content: text,
+        flags: 4,
+        allowed_mentions: reply ? { parse: [], replied_user: false } : { parse: [] },
+        ...(reply
+          ? { message_reference: { message_id: reply, channel_id: channel, fail_if_not_exists: true } }
+          : {})
+      };
+      const result = await api(
+        io,
+        base + "/channels/" + id.parse(channel) + "/messages",
+        {
+          ...post(body, undefined, signal),
+          headers
+        },
+        15000,
+        undefined,
+        (value) => throttle.safeParse(value).data?.retry_after ?? false
+      );
+      const ack = z.object({ id }).safeParse(result);
+      return ack.success ? { state: "sent", message: ack.data.id } : { state: "unknown" };
+    };
+    const groups = discordGroups(io, getChannel, send);
     await gateway(io, endpoint(url), {
       token,
-      identify: { intents: 1 << 12, properties: { os: process.platform, browser: "Queen", device: "Queen" } },
+      identify: { intents, properties: { os: process.platform, browser: "Queen", device: "Queen" } },
       ready(data, resumed) {
         if (!resumed) {
           const login = ready.parse(data);
           io.keys.bot = login.user.id;
+          io.keys.intents = String(intents);
           io.keys.resumeUrl = endpoint(login.resume_gateway_url);
         }
-        io.ready(id.parse(io.keys.bot), async (address, text, signal) => {
-          const result = await api(io, base + "/channels/" + id.parse(address.chat) + "/messages", {
-            ...post({ content: text, allowed_mentions: { parse: [] }, flags: 4 }, undefined, signal),
-            headers
-          });
-          const ack = z.object({ id }).safeParse(result);
-          return ack.success ? { state: "sent", message: ack.data.id } : { state: "unknown" };
-        });
+        io.ready(
+          id.parse(io.keys.bot),
+          (address, text, signal) => send(address.chat, text, signal),
+          groups.adapter
+        );
       },
-      async event(name, data) {
-        if (name !== "MESSAGE_CREATE") return;
+      async event(name, data, sequence) {
+        if (name !== "MESSAGE_CREATE" || (typeof data === "object" && data && "guild_id" in data))
+          return groups.receive(name, data, sequence);
         const parsed = message.safeParse(data);
         if (!parsed.success) return;
         const m = parsed.data,
@@ -85,7 +122,7 @@ export const discord: Provider = {
         if (verified?.channel !== chat || verified.peer !== peer) {
           let channel;
           try {
-            channel = dm.safeParse(await api(io, base + "/channels/" + chat, { headers }));
+            channel = dm.safeParse(await getChannel(chat));
           } catch (error) {
             if (error instanceof Rejected) return;
             throw error;

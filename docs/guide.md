@@ -149,7 +149,7 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 - **微信 Bot**（`weixin`）。使用已开放微信 ClawBot 的本人账号扫码，若手机显示验证码，在本机窗口或终端输入。随后在 ClawBot 私聊发送口令。仅支持本人扫码，登录过期后撤销并重新绑定。
 - **QQBot**（`qqbot`）。在 QQ 开放平台创建机器人，开启单聊事件和 WebSocket 接入，配置 AppID、AppSecret 并授予本人使用权限。沙箱需将本人加入测试名单。QQ 单聊每条消息在 60 分钟内最多被动回复 4 次。Queen 预留 1 分钟，超过时限或次数后改用主动消息，需要平台和本人允许。
 - **Telegram**（`telegram`）。用 @BotFather 创建专用机器人，填入 Bot Token。Queen 用长轮询收消息，请先关闭这个机器人的 webhook 和其他轮询程序。打开机器人私聊，点「开始」后发送口令。
-- **Discord**（`discord`）。在开发者门户创建 Bot，填 Bot Token。把机器人邀请到一个共同服务器，允许私信，再打开与机器人的一对一私信发送口令。仅订阅私信事件，无需开启服务器消息内容特权。
+- **Discord**（`discord`）。在开发者门户创建 Bot，填 Bot Token。把机器人邀请到一个共同服务器，允许私信，再打开与机器人的一对一私信发送口令。无需开启 Message Content 特权。
 - **Slack**（`slack`）。创建专用应用，开启 Socket Mode，生成具备 `connections:write` 的 App-Level Token。为机器人授权 `im:history`、`chat:write`，订阅 `message.im`，在 App Home 允许发送私信。将应用安装或重新安装到工作区，填入同一应用的 App-Level Token 和 Bot User OAuth Token。
 
 从程序坞启动 Queen 或让它开机自启时，Queen 不会继承仅在终端中设置的代理环境变量，依赖这些变量的通道可能无法连接。
@@ -175,6 +175,8 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 Queen 按[普通群回复额度](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/overview.html)处理，每条原消息 60 分钟内最多 5 次，预留最后 1 分钟。开始处理时会在群里提示，超过时限或次数后只向本人私聊发结论。
 
 **Telegram。** 通过 @BotFather 的 `/setjoingroups` 允许加入群，`/setprivacy` 保持 [Group Privacy](https://core.telegram.org/bots/features#privacy-mode) 开启。把机器人作为普通成员加入，允许发消息，无需管理员权限或更换 Token。可发 `/queen@你的机器人用户名 启用`，将用户名替换为实际值。提问时在同样的前缀后写问题，或直接回复机器人的消息。平台投递的普通 @ 提及也会响应。单独回复「启用」「停用」无效。普通超级群里的接续回复沿用群对话，开了话题的群按话题分别记住问答。群升级为超级群时会延续原对话和待处理请求，升级前的工作会在新群发结论。
+
+**Discord。** 给已绑定的 Bot 补齐目标频道的[查看频道、发送消息、读取消息历史](https://docs.discord.com/developers/topics/permissions)权限，引用回复需要读取消息历史。帖子和线程还要「在线程中发送消息」，私有线程要邀请机器人加入。Queen 自动订阅服务器和频道消息事件，处理[直接提及](https://docs.discord.com/developers/events/gateway#message-content-intent)，不需要 Message Content 或 Server Members 特权。每个频道单独启用。论坛可在任一帖子里 @ 机器人启用该论坛。帖子和线程各自保留问答，普通回复沿用频道对话。只点回复时仍请在正文 @ 机器人。
 
 **启用和停用。** 把机器人拉进群。用绑定的账号在群里从 @ 列表选中机器人，发送「启用」。只有本人能启停。要停用时同样 @ 它发送「停用」。停用、移出机器人、解散群或撤销绑定都会清除相应群的对话和待批准请求。已交办的工作仍可在桌面查看。
 

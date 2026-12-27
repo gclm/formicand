@@ -18,7 +18,7 @@ export async function gateway(
     token: string;
     identify: Record<string, unknown>;
     ready: (data: unknown, resumed: boolean) => void;
-    event: (name: string, data: unknown) => Promise<void>;
+    event: (name: string, data: unknown, sequence: number) => Promise<void>;
   }
 ) {
   let last = io.keys.session ? Number(io.keys.sequence) : null;
@@ -75,7 +75,7 @@ export async function gateway(
             authenticated = true;
           }
           if (!authenticated) throw new Error("网关尚未就绪");
-          await options.event(t, d);
+          await options.event(t, d, s);
         }
         await io.save({ sequence: String(s) });
         last = s;

@@ -108,7 +108,7 @@ async function dispatch(
  * synchronous up to the platform ACK. The model is never on the ACK path. */
 export class Groups {
   private readonly running = new Map<string, { stop: AbortController; done: Promise<void> }>();
-  private sending?: { chat: string; stop: AbortController };
+  private sending?: { chat: string; topic: string; stop: AbortController };
   private readonly records;
   private closed = false;
   private adapter?: GroupAdapter;
@@ -146,6 +146,19 @@ export class Groups {
       return;
     }
     const removed = "removed" in m;
+    if (removed && m.topic !== undefined) {
+      const topic = m.topic;
+      if (!room || !topic) return;
+      const active = this.records.next(room)?.topic === topic;
+      const prior = this.services.channels.receive(receipt, randomUUID(), () => {
+        this.records.clearTopic(conversation, room, m.chat, topic);
+      });
+      if (prior) return;
+      if (active) this.running.get(room)?.stop.abort();
+      if (this.sending?.chat === m.chat && this.sending.topic === topic) this.sending.stop.abort();
+      this.services.flush();
+      return;
+    }
     const peer = this.records.owner(room, this.b.peer);
     if (!removed && m.activationCode !== undefined) {
       if (m.forwarded || m.text !== "启用" || (room && m.peer !== peer)) return;
@@ -193,7 +206,7 @@ export class Groups {
     const adapter = this.adapter;
     if (!adapter) return { state: "retry" as const };
     const stop = new AbortController();
-    this.sending = { chat: address.chat, stop };
+    this.sending = { chat: address.chat, topic: address.topic, stop };
     try {
       return await adapter.reply(address, text, AbortSignal.any([signal, stop.signal]));
     } finally {

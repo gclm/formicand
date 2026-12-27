@@ -122,6 +122,13 @@ export class GroupRecords {
       .map((r) => String(r.id));
   }
 
+  chats(conversation: string) {
+    return this.db
+      .prepare("SELECT chat FROM channel_group WHERE conversation=?")
+      .all(conversation)
+      .map((r) => String(r.chat));
+  }
+
   previous(room: string) {
     const row = this.db.prepare("SELECT computer,project FROM channel_group_project WHERE room=?").get(room);
     return row && { computer: String(row.computer), project: String(row.project) };
@@ -168,10 +175,7 @@ export class GroupRecords {
     return row ? String(row.peer) : bound;
   }
 
-  clear(conversation: string, chat?: string) {
-    if (chat === undefined) this.codes.clear(conversation);
-    const args = [conversation, chat ?? null, chat ?? null];
-    const where = "conversation=? AND (? IS NULL OR chat=?)";
+  private revokeReplies(where: string, args: (string | null)[]) {
     const outgoing = "SELECT notice FROM channel_group_out WHERE " + where;
     // Keep delivery sequence numbers and sent private receipt ids. A late callback must
     // never settle a new delivery or approve a new turn after a stop / rebind.
@@ -185,6 +189,33 @@ export class GroupRecords {
       .prepare(`UPDATE channel_delivery SET state='revoked',body='' WHERE notice IN (${outgoing})`)
       .run(...args);
     this.db.prepare("DELETE FROM channel_group_out WHERE " + where).run(...args);
+  }
+
+  clearTopic(conversation: string, room: string, chat: string, topic: string) {
+    const where = "conversation=? AND chat=? AND topic=?";
+    const messages =
+      "SELECT message FROM channel_group_turn WHERE room=? AND topic=? UNION SELECT parent FROM channel_group_out WHERE " +
+      where;
+    const args = [conversation, chat, room, topic, conversation, chat, topic];
+    this.db
+      .prepare(
+        `DELETE FROM channel_group_context WHERE conversation=? AND chat=? AND message IN (${messages})`
+      )
+      .run(...args);
+    this.db
+      .prepare(
+        `DELETE FROM channel_group_passive WHERE conversation=? AND chat=? AND parent IN (${messages})`
+      )
+      .run(...args);
+    this.revokeReplies(where, [conversation, chat, topic]);
+    this.db.prepare("DELETE FROM channel_group_turn WHERE room=? AND topic=?").run(room, topic);
+  }
+
+  clear(conversation: string, chat?: string) {
+    if (chat === undefined) this.codes.clear(conversation);
+    const args = [conversation, chat ?? null, chat ?? null];
+    const where = "conversation=? AND (? IS NULL OR chat=?)";
+    this.revokeReplies(where, args);
     this.db.prepare("DELETE FROM channel_group_context WHERE " + where).run(...args);
     this.db.prepare("DELETE FROM channel_group_passive WHERE " + where).run(...args);
     this.db
