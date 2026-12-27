@@ -733,3 +733,115 @@ test("limited Feishu scopes keep exact identities, public and private delivery i
   assert.equal(f.calls.length, 2);
   assert.ok(!f.sent.some((m) => m.text.includes("可以回答")));
 });
+
+test("private project selection survives restart, disambiguates names, stays per group and yields to an explicit target", async (t) => {
+  const { node, jobs } = computer(t);
+  node.projects.push({ id: "p2", name: "网页" });
+  const second = { ...node, id: "other", name: "出差电脑", projects: [{ id: "p3", name: "网页" }] };
+  Nodes.prototype.list.mock.mockImplementation(async () => [node, second]);
+  Nodes.prototype.find.mock.mockImplementation(async (id) => (id === node.id ? node : second));
+  const f = await room(t, {
+    model: () => work()
+  });
+  await f.bind(await f.begin());
+  await f.enable();
+  const ask = async (id, chat = "group-a", text = "查登录") => {
+    await f.group(text + " " + id, { id, user: "guest", chat });
+    await f.reply(id);
+    return f.sent.find((m) => m.text.includes("请求交办") && m.text.includes(" " + id));
+  };
+  const consent = await ask("one");
+  const approve = (m) => f.send("同意", { parent_id: m.id });
+  await approve(consent);
+  const menu = await waitFor(
+    () => f.sent.find((m) => m.text.includes("办公电脑 / 网页")),
+    "private selection",
+    120
+  );
+  assert.match(menu.text, /出差电脑 \/ 网页/);
+  await restart(f);
+  await f.send("网页", { parent_id: menu.id });
+  await f.send("办公电脑 / 网页", { parent_id: menu.id }, "stranger");
+  await approve(consent);
+  assert.equal(jobs.length, 0);
+  await f.send("办公电脑 / 网页", { parent_id: menu.id });
+  await waitFor(() => jobs.length === 1, "selected once");
+  assert.equal(jobs[0].projectId, "p2");
+  await f.send("演示项目", { parent_id: menu.id });
+  await restart(f);
+  const remembered = await ask("two");
+  assert.match(remembered.text, /办公电脑 \/ 网页/);
+  await approve(remembered);
+  await waitFor(() => jobs.length === 2, "remembered destination");
+  assert.equal(jobs[1].projectId, "p2");
+  const explicit = await ask("three", "group-a", "修演示项目");
+  assert.match(explicit.text, /办公电脑 \/ 演示项目/);
+  await approve(explicit);
+  await waitFor(() => jobs.length === 3, "explicit project");
+  assert.equal(jobs[2].projectId, "p1");
+  await f.enable("group-b");
+  assert.doesNotMatch((await ask("another", "group-b")).text, /办公电脑|出差电脑/);
+  await f.group("停用", { id: "disable" });
+  await f.reply("disable");
+  await f.enable();
+  assert.doesNotMatch((await ask("after")).text, /办公电脑|出差电脑/);
+  assert.doesNotMatch(JSON.stringify(f.replies), /办公电脑|出差电脑|演示项目|网页/);
+});
+
+test("a bare approval belongs to the latest private bot turn, never an older outstanding invitation", async (t) => {
+  const { jobs } = computer(t);
+  const chat = [];
+  const f = await room(t, {
+    model: () => work(),
+    private: (body) => {
+      chat.push(body);
+      return { text: chat.length === 1 ? "要继续吗？" : "普通同意已收到" };
+    }
+  });
+  await f.bind(await f.begin());
+  await f.enable();
+  await f.group("修一下", { id: "older", user: "other" });
+  await f.reply("older");
+  await f.send("同意");
+  await waitFor(() => f.sent.some((m) => m.text.includes("请引用对应")), "prompt to quote");
+  assert.equal(chat.length, 0);
+  await f.send("接着讨论我私聊的事");
+  await waitFor(() => f.sent.some((m) => m.text === "要继续吗？"), "unrelated private message");
+  await f.send("同意");
+  await waitFor(() => f.sent.some((m) => m.text === "普通同意已收到"), "bare agreement goes to Queen", 160);
+  assert.equal(chat.length, 2);
+  assert.equal(jobs.length, 0);
+});
+
+test("only the owner's explicit public conclusion can leave the private Maestro report", async (t) => {
+  const { jobs, results } = computer(t);
+  const f = await room(t, { model: () => work() });
+  await f.bind(await f.begin());
+  await f.enable();
+  const conclusion = "登录失败是因为会话已过期。重新登录后就能继续。";
+  const cases = [
+    conclusion,
+    "请看 /Users/example/private",
+    "请看 C:\\private\\token",
+    "详见 https://example.org/abc",
+    "排查结果在 src/login.ts",
+    "```js alert(1)```",
+    "见 www.example.org"
+  ];
+  for (const [i, line] of cases.entries()) {
+    const id = "owner-" + i;
+    await f.group("查登录原因", { id, topic: id });
+    await waitFor(() => jobs[i], "assigned");
+    assert.match(jobs[i].message, /200/);
+    const key = jobs[i].id;
+    results.set(key, {
+      ...results.get(key),
+      state: "done",
+      reply: "私人内容".repeat(200) + "\n群聊结论：" + line + "\n其他私密内容"
+    });
+    await f.post("/works/" + key + "/check");
+    const response = await f.reply(id);
+    assert.equal(response.text, i === 0 ? conclusion : "这项工作已完成。");
+  }
+  assert.doesNotMatch(JSON.stringify(f.replies), /私密内容|私人内容/);
+});

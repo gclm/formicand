@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { externalSource } from "../brain/incoming.js";
+import { destination, projectMenu, selectedProject, type Destination } from "./group-projects.js";
 import type { Binding, ChannelRecords, Outcome } from "./records.js";
 import type { GroupReply, Mention } from "./transport.js";
 
@@ -11,6 +12,8 @@ export const workTarget = z.object({
   computer: z.string().max(256).optional()
 });
 const order = workTarget.extend({
+  destination: destination.optional(),
+  selection: z.object({ notice: z.string(), items: z.array(destination) }).optional(),
   source: externalSource,
   brief: z.string()
 });
@@ -37,6 +40,7 @@ const query =
   "SELECT t.*,g.conversation,g.chat FROM channel_group_turn t JOIN channel_group g ON g.id=t.room ";
 const publicPrefix = "group-reply/";
 const askPrefix = "group-ask/";
+const selectionPrefix = "group-select/";
 
 /** A new room id on every activation fences off unfinished turns from an earlier membership.
  * Neither this queue nor its transcript can ever be opened as a personal conversation. */
@@ -48,6 +52,9 @@ export class GroupRecords {
     db.exec(`
       CREATE TABLE IF NOT EXISTS channel_group (
         id TEXT PRIMARY KEY, conversation TEXT NOT NULL, chat TEXT NOT NULL, UNIQUE(conversation,chat)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_group_project (
+        room TEXT PRIMARY KEY, computer TEXT NOT NULL, project TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_group_turn (
         sequence INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, room TEXT NOT NULL, topic TEXT NOT NULL,
@@ -92,6 +99,17 @@ export class GroupRecords {
       .map((r) => String(r.id));
   }
 
+  previous(room: string) {
+    const row = this.db.prepare("SELECT computer,project FROM channel_group_project WHERE room=?").get(room);
+    return row && { computer: String(row.computer), project: String(row.project) };
+  }
+
+  private remember(room: string, item: Destination) {
+    this.db
+      .prepare("INSERT OR REPLACE INTO channel_group_project(room,computer,project) VALUES(?,?,?)")
+      .run(room, item.computer, item.project);
+  }
+
   /** Called in the same transaction as the platform receipt. */
   enable(binding: Binding, m: Mention) {
     this.db
@@ -118,6 +136,11 @@ export class GroupRecords {
     this.db.prepare("DELETE FROM channel_group_out WHERE " + where).run(...args);
     this.db
       .prepare(`DELETE FROM channel_group_turn WHERE room IN (SELECT id FROM channel_group WHERE ${where})`)
+      .run(...args);
+    this.db
+      .prepare(
+        `DELETE FROM channel_group_project WHERE room IN (SELECT id FROM channel_group WHERE ${where})`
+      )
       .run(...args);
     this.db.prepare("DELETE FROM channel_group WHERE " + where).run(...args);
   }
@@ -199,7 +222,12 @@ export class GroupRecords {
 
   /** Runs inside ChannelRecords.finish, after a definitive send result. */
   delivered(notice: string, body: string, result: Outcome) {
-    if (!notice.startsWith(publicPrefix) && !notice.startsWith(askPrefix)) return;
+    if (
+      !notice.startsWith(publicPrefix) &&
+      !notice.startsWith(askPrefix) &&
+      !notice.startsWith(selectionPrefix)
+    )
+      return;
     const row = this.db.prepare("SELECT * FROM channel_group_out WHERE notice=?").get(notice);
     if (!row) return;
     if (notice.startsWith(askPrefix)) {
@@ -212,7 +240,7 @@ export class GroupRecords {
         ok ? "已转告本人。" : "暂时无法联系本人，请稍后再问。",
         String(row.turn)
       );
-    } else if (row.turn && result.state === "sent") {
+    } else if (notice.startsWith(publicPrefix) && row.turn && result.state === "sent") {
       this.db
         .prepare("UPDATE channel_group_turn SET answer=?,reply=? WHERE id=?")
         .run(body, result.message ?? null, row.turn);
@@ -242,15 +270,52 @@ export class GroupRecords {
     });
   }
 
+  choose(t: GroupTurn, work: GroupOrder, items: Destination[]) {
+    this.write(() => {
+      const notice = selectionPrefix + t.id + "/" + randomUUID();
+      const plan = { ...work, selection: { notice, items } };
+      const { changes } = this.db
+        .prepare("UPDATE channel_group_turn SET phase='asking',plan=? WHERE id=? AND phase='approved'")
+        .run(JSON.stringify(plan), t.id);
+      if (!changes) return;
+      this.route(t.conversation, notice, t.chat, t.topic, t.message, t.id);
+      this.channels.enqueue(
+        t.conversation,
+        notice,
+        projectMenu(items, work.source.location + " · " + work.source.author + "\n" + t.text.slice(0, 120))
+      );
+    });
+  }
+
+  private latestRequest(conversation: string) {
+    const row = this.db
+      .prepare(
+        `SELECT notice FROM channel_delivery WHERE conversation=? AND state='sent'
+      AND notice NOT LIKE 'group-reply/%' ORDER BY sequence DESC LIMIT 1`
+      )
+      .get(conversation);
+    if (!row || !String(row.notice).startsWith(askPrefix)) return false;
+    const target = this.db
+      .prepare(query + "WHERE g.conversation=? AND t.id=? AND phase='asking'")
+      .get(conversation, String(row.notice).slice(askPrefix.length));
+    return Boolean(target && !this.planned(turn.parse(target))?.selection);
+  }
+
   /** The hub already authenticated both peer and private chat. No text or model-supplied id
    * is used to find a request. The only lookup key is the private send receipt. */
-  approval(conversation: string, receipt: string, text: string, notice?: string) {
-    const quoted = notice?.startsWith(askPrefix) ? notice.slice(askPrefix.length) : undefined;
+  approval(conversation: string, receipt: string, text: string, notice?: string, hasQuote = false) {
+    const choice = notice?.startsWith(selectionPrefix);
+    const quoted = notice?.startsWith(askPrefix)
+      ? notice.slice(askPrefix.length)
+      : choice
+        ? notice?.split("/")[1]
+        : undefined;
     const agree = text === "同意";
     if (
       !quoted &&
       (!agree ||
         notice ||
+        (!hasQuote && !this.latestRequest(conversation)) ||
         !this.db.prepare(query + "WHERE g.conversation=? AND phase='asking' LIMIT 1").get(conversation))
     )
       return false;
@@ -260,13 +325,31 @@ export class GroupRecords {
         this.db
           .prepare(query + "WHERE g.conversation=? AND t.id=? AND phase='asking'")
           .get(conversation, quoted);
-      if (!target || (!agree && text !== "不同意")) {
+      const plan = target ? this.planned(turn.parse(target)) : undefined;
+      if (target && plan?.selection && plan.selection.notice === notice && text !== "不同意") {
+        const selected = selectedProject(plan.selection.items, text);
+        if (!selected && text !== "刷新") {
+          this.channels.enqueue(
+            conversation,
+            "group-check/" + receipt,
+            "项目名未匹配或同名。请引用原列表回复「电脑名 / 项目名」，或回复「刷新」。"
+          );
+          return;
+        }
+        if (selected) this.remember(String(target.room), selected);
+        this.db
+          .prepare("UPDATE channel_group_turn SET phase='approved',plan=? WHERE id=?")
+          .run(JSON.stringify({ ...plan, selection: undefined, destination: selected }), target.id);
+        return;
+      }
+      const stale = plan?.selection ? plan.selection.notice !== notice : choice;
+      if (!target || stale || (!agree && text !== "不同意")) {
         this.channels.enqueue(
           conversation,
           "group-check/" + receipt,
           !quoted
             ? "请引用对应的群请求通知，单独回复「同意」。"
-            : target
+            : target && !stale
               ? "请单独回复「同意」或「不同意」。"
               : "该请求已处理或已失效。"
         );
@@ -280,12 +363,13 @@ export class GroupRecords {
     return true;
   }
 
-  started(t: GroupTurn, work: string | undefined, privateText: string) {
+  started(t: GroupTurn, work: string | undefined, privateText: string, chosen?: Destination) {
     this.write(() => {
       const { changes } = this.db
         .prepare("UPDATE channel_group_turn SET phase=?,work=?,plan=NULL WHERE id=? AND phase='approved'")
         .run(work ? "working" : "done", work ?? null, t.id);
       if (!changes) return;
+      if (work && chosen) this.remember(t.room, chosen);
       this.channels.enqueue(t.conversation, "group-start/" + t.id, privateText, work);
       if (!work)
         this.reply(

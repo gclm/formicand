@@ -329,7 +329,7 @@ export class Channels {
       return;
     }
     const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
-    if (link.groups?.approval(receipt, text, quoted?.notice)) return;
+    if (link.groups?.approval(receipt, text, quoted?.notice, Boolean(m.reply))) return;
     brain.receiveChannel(m.text, receipt, quoted?.work, quoted?.notice);
     this.records.offerReply(binding.conversation, m.id, m.replyUntil);
   }

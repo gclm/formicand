@@ -342,6 +342,12 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
     return this.jobs.map((job) => this.card(job)).reverse();
   }
 
+  /** Public conclusion lines may follow a long private report, beyond the card preview. */
+  resultSummary(id: string) {
+    const job = this.jobs.find((item) => item.id === id);
+    return job?.versions?.find((v) => v.runId === (job.runId ?? job.id))?.summary;
+  }
+
   workCards(origin: string, id?: string) {
     return (id ? this.jobs.filter((job) => job.id === id) : this.jobs).map((job) => ({
       ...this.card(job),

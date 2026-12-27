@@ -64,6 +64,10 @@ export class WorkSessions {
   has(id: string) {
     return Boolean(this.host.records.get(id));
   }
+  resultSummary(id: string) {
+    const work = this.host.records.get(id);
+    return work?.versions.find((v) => v.runId === work.runId)?.summary;
+  }
   card(id: string) {
     const work = this.host.records.get(id);
     return work && { ...workCard(work), steps: work.steps };
