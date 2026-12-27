@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="window.css" />
     <script src="controls.js" defer></script>
     <script src="presets.js" defer></script>
+    <script src="github.js" defer></script>
     <script src="window.js" defer></script>
   </head>
   <body>
@@ -175,7 +176,7 @@
     <main id="channels" class="page" role="tabpanel" aria-labelledby="tab-channels" hidden>
       <form id="channel-form" class="form" autocomplete="off">
         <label class="field"
-          ><span class="label">私聊通道</span
+          ><span class="label">通道</span
           ><select id="channel-platform"></select
         ></label>
         <section class="card channel-info">
@@ -189,16 +190,36 @@
             <span id="channel-code" class="mono"></span>
             <button id="channel-copy" type="button" class="copy" aria-label="复制绑定口令"></button>
           </div>
+          <button type="button" class="secondary small" id="github-browser" hidden>
+            打开 github.com/login/device
+          </button>
           <p id="channel-counts" hidden></p>
         </section>
         <div id="channel-fields"></div>
+        <section id="github-settings" hidden>
+          <div class="label-row">
+            <label class="label" for="github-repository">仓库</label>
+            <button id="github-refresh" class="secondary small" type="button">刷新列表</button>
+          </div>
+          <select id="github-repository" hidden></select>
+          <label class="field" id="github-mapping" hidden>
+            <span class="label">关联项目（可选）</span>
+            <select id="github-target"></select>
+          </label>
+          <p id="github-info" role="status" hidden></p>
+          <button id="github-save" class="primary" type="button" hidden>接收通知</button>
+          <button id="github-stop" class="secondary" type="button" hidden>停止接收此仓库的通知</button>
+        </section>
         <p id="channel-problem" class="banner danger" role="alert" hidden></p>
         <button class="primary" id="channel-connect" disabled>开始绑定</button>
         <button type="button" id="channel-revoke" class="secondary" hidden>撤销绑定</button>
       </form>
       <dialog id="channel-confirm" class="request" aria-labelledby="channel-title">
         <h2 id="channel-title"></h2>
-        <p>不再接收私聊或发送待发回报。本机的对话和工作记录会保留。</p>
+        <p id="channel-consequence">不再接收私聊或发送待发回报。本机的对话和工作记录会保留。</p>
+        <p id="github-consequence" hidden>
+          清除本机的 GitHub 凭据、仓库选择和待发通知，保留对话记录。要撤销应用授权，请到 GitHub 设置中操作。
+        </p>
         <div class="request-actions">
           <button type="button" id="channel-cancel" class="secondary">取消</button>
           <button type="button" id="channel-remove" class="primary">撤销绑定</button>

@@ -20,6 +20,7 @@ import type { PairingCodes } from "./pairing.js";
 import { svgQr } from "./qr.js";
 import { writePrivate } from "./secrets.js";
 import type { Channels } from "./channels/hub.js";
+import type { GitHub } from "./channels/github.js";
 import type { AgentStatus } from "./service.js";
 import { streamEvents, type EventSources } from "./service-events.js";
 import { settingsAnswer, type SettingsHome } from "./settings.js";
@@ -164,6 +165,7 @@ function deviceMay(device: Device, request: IncomingMessage, target: string): bo
 export interface ServiceParts extends EventSources {
   status: AgentStatus;
   channels: Channels;
+  github: GitHub;
   loadSelf: () => Promise<AgentIdentity>;
   settings: SettingsHome;
   pairing: PairingCodes;
@@ -332,16 +334,47 @@ const answerProposal: Route = async (
 /** Every route but the settings and the brain's computer tools, which answer in their own modules. */
 const ROUTES: [string, string | RegExp, Route][] = [
   // These are local controls. Deliberately absent from DEVICE_ROUTES and SCOPED.
-  ["GET", "/channels", ({ channels }, { reply }) => reply(200, channels.list())],
+  [
+    "GET",
+    "/channels",
+    ({ channels, github }, { reply }) => reply(200, [...channels.list(), github.status()])
+  ],
+  [
+    "POST",
+    "/channels/github/login",
+    async ({ channels, github }, { body, reply }) => {
+      await github.login((await body()).session);
+      reply(200, [...channels.list(), github.status()]);
+    }
+  ],
+  [
+    "GET",
+    /^\/channels\/github\/repositories\?session=[a-f0-9-]{36}$/,
+    async ({ github }, { query, reply }) => reply(200, await github.repositories(query.get("session")))
+  ],
+  [
+    "POST",
+    "/channels/github/repositories",
+    async ({ channels, github }, { body, reply }) => {
+      await github.configure(await body());
+      reply(200, [...channels.list(), github.status()]);
+    }
+  ],
   [
     "POST",
     /^\/channels\/([a-z]+)$/,
-    async ({ channels }, { id, body, reply }) => reply(200, channels.connect(id, await body()))
+    async ({ channels, github }, { id, body, reply }) =>
+      reply(200, [...channels.connect(id, await body()), github.status()])
   ],
   [
     "DELETE",
     /^\/channels\/([a-z]+)\?session=[a-f0-9-]{36}$/,
-    async ({ channels }, { id, query, reply }) => reply(200, await channels.revoke(id, query.get("session")))
+    async ({ channels, github }, { id, query, reply }) => {
+      const session = query.get("session");
+      if (id === "github") await github.revoke(session);
+      else await channels.revoke(id, session);
+      reply(200, [...channels.list(), github.status()]);
+    }
   ],
   ["GET", "/works", ({ conversations }, { reply }) => reply(200, { works: conversations.workList() })],
   // A bounded index for read_work. The model can ask for one full record by id.

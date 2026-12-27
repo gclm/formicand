@@ -1,14 +1,16 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Channels } from "../channels/hub.js";
+import type { GitHub } from "../channels/github.js";
 import type { CommandContext } from "./context.js";
 import { UsageError } from "./usage.js";
 
-type List = ReturnType<Channels["list"]>;
+type List = (ReturnType<Channels["list"]>[number] | ReturnType<GitHub["status"]>)[];
 export async function channelsCommand(ctx: CommandContext, args: string[]) {
   const [action, id] = args;
   const list = await ctx.request<List>("/channels");
   const print = (item: List[number]) => {
     ctx.print(`${item.name} (${item.id}) · ${item.status}`);
+    if (!("fields" in item)) return;
     if (item.conversation)
       ctx.print(
         `  待发 ${String(item.pending)} · 待核对 ${String(item.unknown)} · 失败 ${String(item.failed)}`
@@ -18,6 +20,7 @@ export async function channelsCommand(ctx: CommandContext, args: string[]) {
   if (!args.length) return list.forEach(print);
   const item = list.find((p) => p.id === id);
   if (!item || args.length !== 2) throw new UsageError("channels");
+  if (!("fields" in item)) throw new UsageError("channels", "请在本机 Queen 窗口的「通道」中管理 GitHub");
   const path = "/channels/" + item.id;
   if (action === "revoke" && item.session) {
     await ctx.request(path + "?session=" + item.session, "DELETE");
@@ -35,7 +38,7 @@ export async function channelsCommand(ctx: CommandContext, args: string[]) {
   for (;;) {
     await delay(1000);
     const state = (await ctx.request<List>("/channels")).find((p) => p.id === id);
-    if (!state?.session || state.conversation) return;
+    if (!state?.session || state.conversation || !("fields" in state)) return;
     if (state.qr && state.qr.terminal !== shown) {
       shown = state.qr.terminal;
       ctx.print(shown);

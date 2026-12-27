@@ -21,6 +21,7 @@ import { Proposals } from "./proposals.js";
 import { openSecretStore } from "./secrets.js";
 import { serviceHandler, serviceUnavailable } from "./service-routes.js";
 import { Channels } from "./channels/hub.js";
+import { GitHub } from "./channels/github.js";
 import type { Network } from "./channels/transport.js";
 import { tailscaleName } from "./tailscale.js";
 
@@ -50,6 +51,7 @@ interface ServiceOptions {
   /** The window driver; by default the native one for this platform. */
   computerDriver?: ComputerDriver;
   channelNetwork?: Network;
+  githubNow?: () => number;
   /** Ends the process with this exit status after an update is put in place; by default updates only download. */
   restart?: (code: number) => void;
 }
@@ -138,6 +140,16 @@ async function openService(options: ServiceOptions) {
   const inbox = await Inbox.open(options.home);
   const conversations = new Conversations(options.home, store, nodes, computer, proposals, inbox);
   const channels = new Channels(inbox.channels, store, conversations, options.channelNetwork);
+  const github = new GitHub({
+    records: inbox.github,
+    conversations,
+    channels,
+    store,
+    nodes,
+    network: options.channelNetwork,
+    clientId: process.env.FORMICAND_AGENT_GITHUB_CLIENT_ID,
+    now: options.githubNow
+  });
   let addressTimer: NodeJS.Timeout | undefined;
   async function close() {
     clearInterval(addressTimer);
@@ -145,6 +157,7 @@ async function openService(options: ServiceOptions) {
     remote.closeAllConnections();
     updater.close({ asked: true });
     computer.releaseSessions();
+    await github.close();
     await channels.close();
     await conversations.close();
   }
@@ -166,6 +179,7 @@ async function openService(options: ServiceOptions) {
       computer,
       conversations,
       channels,
+      github,
       ...main,
       proposals,
       updater,
@@ -189,6 +203,7 @@ async function openService(options: ServiceOptions) {
       console.error("[update] 更新模块没能准备好：", error);
     }
     await channels.open();
+    await github.open();
     conversations.start();
     return { status, serve, close };
   } catch (error) {

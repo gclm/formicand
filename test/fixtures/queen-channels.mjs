@@ -57,11 +57,12 @@ export async function platform(t, handle, { autoPong = true } = {}) {
   };
 }
 
-export async function channelQueen(t, channelNetwork, handler) {
+export async function channelQueen(t, channelNetwork, handler, { githubNow, githubClientId = "" } = {}) {
   const home = await mkdtemp(process.platform === "win32" ? join(tmpdir(), "qc-") : "/tmp/qc-");
   const env = {
     FORMICAND_AGENT_HOME: home,
     FORMICAND_AGENT_SECRET_STORE: "file",
+    FORMICAND_AGENT_GITHUB_CLIENT_ID: githubClientId,
     FORMICAND_AGENT_LINK_PORT: "0",
     FORMICAND_AGENT_MODEL_CATALOG_URL: "",
     FORMICAND_AGENT_RELEASES_URL: "http://127.0.0.1:1"
@@ -71,7 +72,7 @@ export async function channelQueen(t, channelNetwork, handler) {
   const model = handler && (await modelProtocolFixture("openai-completions", handler));
   let service;
   const start = async () => {
-    service = await startAgentService({ home, version: "0.0.0-test", channelNetwork });
+    service = await startAgentService({ home, version: "0.0.0-test", channelNetwork, githubNow });
   };
   const stop = async () => {
     await service?.close();

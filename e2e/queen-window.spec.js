@@ -302,3 +302,125 @@ test("Queen Weixin binding moves from scanning to a private PIN and the owner ch
   await expect(qr).toHaveCount(0);
   await expect(pin).toHaveCount(0);
 });
+
+test("Queen GitHub device sign-in opens a fixed native action and preserves project selection across polls", async ({
+  page
+}) => {
+  await page.setViewportSize({ width: 365, height: 625 });
+  await page.addInitScript(() => {
+    window.chrome ??= {};
+    window.chrome.webview = {
+      postMessage(action) {
+        window.lastQueenAction = action;
+      }
+    };
+  });
+  const local = {
+    id: "feishu",
+    name: "飞书",
+    fields: [{ key: "token", label: "口令", secret: true }],
+    hint: "绑定",
+    status: "未绑定"
+  };
+  const guest = {
+    id: "github",
+    name: "GitHub",
+    configured: true,
+    status: "未登录",
+    hint: "登录后接收通知。"
+  };
+  let github = guest,
+    installed = false,
+    lists = 0,
+    checks = 0;
+  const edits = [];
+  const project = { computer: "device-id", project: "project-id" };
+  const entry = {
+    id: 19,
+    name: "sample/" + "long-repository-name-".repeat(4),
+    enabled: false,
+    available: true
+  };
+  await page.route("https://queen.test/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const path = url.pathname;
+    if (!path.startsWith("/api/")) return route.fulfill({ path: join("dist/agent/window", path) });
+    if (path.startsWith("/api/channels")) {
+      if (path === "/api/channels/github/login") {
+        github = {
+          ...guest,
+          code: "ABCD-EFGH",
+          session: "challenge",
+          status: "等待授权",
+          hint: "请核对应用后授权。"
+        };
+      } else if (path === "/api/channels/github/repositories") {
+        if (req.method() === "GET") {
+          expect(url.searchParams.get("session")).toBe("signed-in");
+          lists++;
+          return route.fulfill({
+            json: {
+              session: github.session,
+              repositories: installed ? [entry] : [],
+              targets: [{ ...project, label: "Mac · 项目" }]
+            }
+          });
+        }
+        edits.push(req.postDataJSON());
+      } else if (req.method() === "DELETE") {
+        expect(url.searchParams.get("session")).toBe("signed-in");
+        github = guest;
+      } else checks++;
+      return route.fulfill({ json: [local, github] });
+    }
+    if (path === "/api/status") return route.fulfill({ json: { version: "1.2.0" } });
+    if (path === "/api/devices") return route.fulfill({ json: { devices: [], request: null } });
+    return route.fulfill({ status: 404, json: { error: "没有这个接口" } });
+  });
+  await page.goto("https://queen.test/index.html");
+  await page.getByRole("tab", { name: "通道" }).click();
+  const platform = page.locator("#channel-platform");
+  await platform.selectOption("github");
+  await expect(page.locator("#channel-fields input")).toHaveCount(0);
+  await page.getByRole("button", { name: "登录 GitHub" }).click();
+  await expect(page.getByText("ABCD-EFGH")).toBeVisible();
+  expect(await page.evaluate(() => window.lastQueenAction)).toEqual({ action: "githubLogin" });
+  await page.getByRole("button", { name: "复制登录码" }).click();
+  expect(await page.evaluate(() => window.lastQueenAction)).toEqual({ action: "copy", text: "ABCD-EFGH" });
+  github = {
+    ...guest,
+    session: "signed-in",
+    conversation: "github-chat",
+    account: "owner",
+    connected: true,
+    status: "已登录"
+  };
+  await page.evaluate(() => window.agentShown());
+  await expect(page.locator("#github-info")).toContainText("安装此应用");
+  await expect(page.locator("#channel-code")).toBeHidden();
+  installed = true;
+  await page.getByRole("button", { name: "刷新列表" }).click();
+  await page.locator("#github-target").selectOption("0");
+  const current = checks;
+  await expect.poll(() => checks).toBeGreaterThan(current);
+  await expect(page.locator("#github-target")).toHaveValue("0");
+  expect(lists).toBe(2);
+  expect(await page.locator("#channels").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.getByRole("button", { name: "接收通知", exact: true }).click();
+  await expect(page.getByRole("button", { name: "保存关联" })).toBeVisible();
+  await page.getByRole("button", { name: "停止接收此仓库的通知" }).click();
+  await expect(page.getByRole("button", { name: "接收通知", exact: true })).toBeVisible();
+  expect(edits).toEqual([
+    { session: "signed-in", repository: 19, enabled: true, target: project },
+    { session: "signed-in", repository: 19, enabled: false }
+  ]);
+  await page.getByRole("button", { name: "断开 GitHub" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("本机的 GitHub 凭据");
+  await dialog.getByRole("button", { name: "断开 GitHub" }).click();
+  await expect(page.getByRole("button", { name: "登录 GitHub" })).toBeVisible();
+  await expect(page.locator("#github-settings")).toBeHidden();
+  await platform.selectOption("feishu");
+  await expect(page.locator("#channel-fields input")).toHaveCount(1);
+});

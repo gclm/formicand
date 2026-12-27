@@ -371,6 +371,11 @@ export class Channels {
     this.records.enqueue(b.conversation, notice, body, work);
   }
 
+  /** Program notices may be enqueued directly in the same transaction as their source. */
+  flushNotices() {
+    for (const link of this.links.values()) this.flush(link);
+  }
+
   private flush(link: Link) {
     if (!link.binding || !link.send || link.stop.signal.aborted) return;
     if (link.sending) {

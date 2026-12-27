@@ -306,6 +306,8 @@ final class PageActions: NSObject, WKScriptMessageHandler {
     switch action {
     case "startService":
       keeper?.ensureRunning()
+    case "githubLogin":
+      if let url = URL(string: "https://github.com/login/device") { NSWorkspace.shared.open(url) }
     case "copy":
       guard let text = body["text"] as? String else { return }
       NSPasteboard.general.clearContents()

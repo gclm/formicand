@@ -162,6 +162,16 @@ The channel page shows pending, uncertain and failed deliveries. On token acquis
 
 On the host, use `queen channels` for status, `queen channels bind <platform>` to connect and `queen channels revoke <platform>` to disconnect. Enter secrets at the prompt. Keep them out of commands and chat.
 
+### Receive GitHub notifications
+
+Set `FORMICAND_AGENT_GITHUB_CLIENT_ID` in the Queen service's startup environment to the Client ID of a GitHub App with device flow enabled. Grant the app read access to Metadata, Issues, Pull requests and Checks. You do not need to enter a token or client secret.
+
+1. In the local Queen window, open **Channels**, select **GitHub** and choose **Sign in to GitHub**. Enter the code from the window only at `github.com/login/device`. Check the app and its permissions before authorizing it.
+2. Select a repository, optionally link a Formicand project on an online computer and choose **Receive notifications**. Repeat for other repositories. If the list is empty, confirm the app is installed on the repository and you have access, then refresh the list. [Authorizing an app and installing it are separate steps](https://docs.github.com/en/apps/using-github-apps/authorizing-github-apps).
+3. The **GitHub** conversation and every bound private chat receive the repository name, number, title, author and link. Check those destinations before selecting a private repository. Queen checks every minute for issue and PR changes since you selected the repository and waits when GitHub rate limits requests. Linking a project keeps the same notification behavior. Queen does not dispatch work or write to GitHub.
+
+Queen stores and renews credentials locally. If renewal fails, sign in again with the same account. Select a repository to save a different project or stop its notifications. **Disconnect GitHub** clears the local credentials, repository selections and pending notifications. Conversation history stays available. To revoke authorization, use the application settings on GitHub.
+
 ### Follow background work
 
 In the main conversation, ask Queen to compare three coding assistants in the background and write a report. You can keep chatting or switch to another topic. Questions and results for the report go back to the main conversation. You can answer there, ask Queen to read a specific version of the report, or use it as input for another assignment.

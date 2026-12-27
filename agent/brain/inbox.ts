@@ -2,6 +2,7 @@ import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { GitHubRecords } from "../channels/github-records.js";
 import { ChannelRecords } from "../channels/records.js";
 import { WorkRecords } from "../work-records.js";
 import { choiceSchema, MAX_MESSAGE_CHARS } from "./incoming.js";
@@ -44,9 +45,11 @@ export type OwnerMessage = z.infer<typeof message>;
 export class Inbox {
   readonly work: WorkRecords;
   readonly channels: ChannelRecords;
+  readonly github: GitHubRecords;
   private constructor(private readonly db: DatabaseSync) {
     this.work = new WorkRecords(db);
     this.channels = new ChannelRecords(db);
+    this.github = new GitHubRecords(db, this.channels);
   }
 
   static async open(home: string) {

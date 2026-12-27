@@ -575,6 +575,17 @@ sealed class PopupForm : Form
         if (message == null || !message.TryGetValue("action", out action)) return;
         if ((action as string) == "copy" && message.TryGetValue("text", out text) && text is string)
             Clipboard.SetText((string)text);
+        else if ((action as string) == "githubLogin")
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://github.com/login/device") { UseShellExecute = true });
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show("请用浏览器打开 https://github.com/login/device", "GitHub");
+            }
+        }
         else if ((action as string) == "startService" && Keeper != null)
             Keeper.EnsureRunning();
     }

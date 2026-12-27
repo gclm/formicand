@@ -311,6 +311,10 @@ test(
       for (const [method, path] of [
         ["GET", "/channels"],
         ["POST", "/channels/feishu"],
+        ["POST", "/channels/github/login"],
+        ["GET", "/channels/github/repositories?session=" + randomUUID()],
+        ["POST", "/channels/github/repositories"],
+        ["DELETE", "/channels/github?session=" + randomUUID()],
         ["DELETE", "/channels/feishu?session=" + randomUUID()]
       ])
         assert.equal((await linkRequest(link, { method, path })).status, 404);

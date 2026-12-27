@@ -722,6 +722,9 @@ function stopPolling() {
 
 // Only this machine's native window can reach the channel controls.
 const platform = $("channel-platform");
+const showRepositories = window.queenGitHubRepositories(request, () => void fetchChannels());
+const openGitHub = () => native?.postMessage({ action: "githubLogin" });
+$("github-browser").addEventListener("click", openGitHub);
 const resetChannelCopy = copyButton($("channel-copy"), "复制", () => $("channel-code").textContent);
 function showChannelCode(code = "") {
   $("channel-challenge").hidden = !code;
@@ -741,6 +744,7 @@ function pauseChannels() {
   delete $("channel-fields").dataset.platform;
   $("channel-confirm").close();
   showChannelCode();
+  showRepositories();
   $("channel-qr").replaceChildren();
 }
 function drawChannel() {
@@ -758,6 +762,22 @@ function drawChannel() {
   $("channel-revoke").disabled = channelBusy;
   $("channel-revoke").textContent = item.conversation ? "撤销绑定" : "取消绑定";
   showChannelCode(item.code);
+  const github = item.id === "github";
+  $("channel-copy").setAttribute("aria-label", github ? "复制登录码" : "复制绑定口令");
+  $("github-browser").hidden = !(github && item.code);
+  showRepositories(github && item.connected ? item.session : undefined);
+  if (github) {
+    fields.replaceChildren();
+    fields.hidden = true;
+    delete fields.dataset.platform;
+    $("channel-counts").hidden = true;
+    $("channel-hint").textContent = item.hint;
+    $("channel-connect").hidden = Boolean(item.connected || item.code);
+    $("channel-connect").disabled = channelBusy || !item.configured;
+    $("channel-connect").textContent = item.account ? "重新登录 GitHub" : "登录 GitHub";
+    $("channel-revoke").textContent = item.code ? "取消登录" : "断开 GitHub";
+    return;
+  }
   $("channel-counts").hidden = !item.conversation;
   $("channel-counts").textContent = item.conversation
     ? `待发 ${item.pending} · 待核对 ${item.unknown} · 失败 ${item.failed}`
@@ -810,16 +830,23 @@ async function fetchChannels(path = "/api/channels", method = "GET", body) {
       platform.replaceChildren(...items.map((item) => new Option(item.name, item.id)));
     $("channel-problem").hidden = true;
     drawChannel();
-  } catch {
+    if (path === "/api/channels/github/login" && selectedChannel()?.code) openGitHub();
+  } catch (error) {
     if (seq === channelSequence) {
       $("channel-problem").textContent =
-        method === "GET" ? "无法读取通道状态" : "操作失败，请检查通道信息和绑定状态。";
+        method === "GET"
+          ? "无法读取通道状态"
+          : path.startsWith("/api/channels/github") && error instanceof RequestError
+            ? error.message
+            : "操作失败，请检查通道信息和绑定状态。";
       $("channel-problem").hidden = false;
     }
   } finally {
     if (method !== "GET") {
       channelBusy = false;
-      platform.disabled = $("channel-revoke").disabled = $("channel-connect").disabled = false;
+      platform.disabled = $("channel-revoke").disabled = false;
+      const item = selectedChannel();
+      $("channel-connect").disabled = item?.id === "github" && !item.configured;
       if (seq !== channelSequence && !$("channels").hidden) void fetchChannels();
     }
     if (seq === channelSequence && !$("channels").hidden)
@@ -830,6 +857,11 @@ platform.addEventListener("change", drawChannel);
 $("channel-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const item = selectedChannel();
+  if (item?.id === "github") {
+    if (item.configured && !item.connected && !item.code)
+      void fetchChannels("/api/channels/github/login", "POST", { session: item.session });
+    return;
+  }
   if (!item || (item.session && !item.pin)) return;
   const data = Object.fromEntries(new FormData(event.target));
   if (item.pin) data.session = item.session;
@@ -845,8 +877,12 @@ $("channel-revoke").addEventListener("click", () => {
   const item = selectedChannel();
   if (!item?.session) return;
   $("channel-confirm").dataset.session = item.session;
-  if (!item.conversation) return revokeChannel();
-  $("channel-title").textContent = `撤销${item.name}绑定？`;
+  const github = item.id === "github";
+  if (!item.conversation || (github && item.code)) return revokeChannel();
+  $("channel-consequence").hidden = github;
+  $("github-consequence").hidden = !github;
+  $("channel-remove").textContent = github ? "断开 GitHub" : "撤销绑定";
+  $("channel-title").textContent = github ? "断开 GitHub？" : `撤销${item.name}绑定？`;
   $("channel-confirm").showModal();
 });
 $("channel-cancel").addEventListener("click", () => $("channel-confirm").close());
