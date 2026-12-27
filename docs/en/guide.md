@@ -160,6 +160,15 @@ Click **Queen** in the sidebar. Your existing history stays in **Main conversati
 
 The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
 
+### Manage Queen’s skills and MCP servers
+
+Open **Settings → Queen** on a paired desktop and check the computer name or address at the top. Queen conversations share these settings. The Skills and MCP pages in the workspace sidebar have their own configuration. If prompted, update Queen on the computer shown.
+
+- **Skills**. Select **Add skill**. Enter a Git repository URL or an absolute folder path on Queen’s computer, or upload a ZIP from this desktop (up to 20 MB). Select **Read**, review the source, scripts and any replacements, then choose which skills to install. Disabling a skill keeps its files. Deleting it removes the installed copy on Queen’s computer.
+- **MCP**. Select **New server** and choose **Local command** or **Remote URL**, or use **Paste JSON** to import multiple servers. The command, arguments and working directory apply on Queen’s computer. A connection test runs that command or contacts the URL, so use trusted sources only. Enter credentials in environment variables or request headers. Leave a saved value blank to keep it. Re-enter credentials when changing the server host, port or protocol, or the command, arguments or working directory. Queen does not yet support browser sign-in from this page. After saving, you can inspect tools, change their visibility, or disable or remove a server.
+
+Queen reloads changes automatically after the current turn. You can also ask Queen to add or remove a skill or server in a conversation. Check the approval card there and enter secrets only in its dedicated fields.
+
 ### Connect a private chat
 
 Configure Queen’s model first. On a paired Formicand desktop, open **Settings → Queen → Channels** between **Connection** and **Version**. Check the computer name or address at the top. You can also open **通道** (Channels) from Queen’s menu bar or tray window on the computer running Queen. Both windows manage the same connections.
@@ -499,7 +508,7 @@ Without a model assignment, Maestro uses the first model of the first enabled pr
 
 Maestro starts with all skills and enabled MCP services. The built-in subagents start with the `domain-modeling`, `codebase-design` and `computer-use` skills and no MCP services. In the workspace, only Maestro can operate the browser and desktop.
 
-Ask Maestro or Queen to add or remove skills and MCP services. Check the source and action in the approval card, and enter secrets in the dedicated fields. After changing skills, MCP, memory, web search settings (including keys) or the project's AGENTS.md, send `/reload` on its own in an existing workspace conversation. The changes take effect on the next turn.
+Manage [Queen’s skills and MCP servers](#manage-queens-skills-and-mcp-servers) separately. In a workspace, ask Maestro to add or remove skills and MCP services. Check the source and action in the approval card, and enter secrets in the dedicated fields. After changing skills, MCP, memory, web search settings (including keys) or the project's AGENTS.md, send `/reload` on its own in an existing workspace conversation. The changes take effect on the next turn.
 
 </details>
 

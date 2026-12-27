@@ -9,6 +9,7 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import JSZip from "jszip";
+import { renderSVG } from "uqr";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { fixtureBackend } from "../test/fixtures/backend-credentials.mjs";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
@@ -1733,7 +1734,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
 });
 
 /** A paired desktop, the actual local service and a local model endpoint. */
-async function queenWorkspace(page, model, run, { remoteHost, legacyChannels } = {}) {
+async function queenWorkspace(page, model, run, { remoteHost, legacyChannels, legacyExtensions } = {}) {
   const root = await mkdtemp("/tmp/fpa-work-");
   const home = join(root, "home");
   const dashboard = await startConfiguredDashboard();
@@ -1770,10 +1771,11 @@ async function queenWorkspace(page, model, run, { remoteHost, legacyChannels } =
     await page.context().grantPermissions(["local-network-access"]);
     await page.route("**/personal-agent/**", async (route) => {
       const url = new URL(route.request().url());
-      if (legacyChannels && url.pathname === "/personal-agent/status") {
+      if ((legacyChannels || legacyExtensions) && url.pathname === "/personal-agent/status") {
         const current = await control(home, "/status");
+        const unavailable = legacyChannels ? ["channels"] : ["skills", "mcp"];
         return route.fulfill({
-          json: { ...current, features: current.features.filter((feature) => feature !== "channels") }
+          json: { ...current, features: current.features.filter((feature) => !unavailable.includes(feature)) }
         });
       }
       return route.continue({ url: "http://127.0.0.1:" + bridge.port + url.pathname + url.search });
@@ -2544,6 +2546,220 @@ test("Queen settings manage channels on the paired computer and explain older ho
       await expect(menu.locator('[data-pa-section="version"]')).toHaveAttribute("aria-current", "true");
     },
     { remoteHost: "windows.test" }
+  );
+});
+
+test("Queen settings manage skills and MCP over the paired link without changing the workspace", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(85000);
+  await page.setViewportSize({ width: 1360, height: 900 });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+  const mcp = await exaMcpFixture({
+    tools: ["web_search_exa", "crawling_exa"].map((name) => ({ name, inputSchema: { type: "object" } }))
+  });
+  try {
+    await queenWorkspace(
+      page,
+      () => ({ text: "ready" }),
+      async ({ home }) => {
+        const sidebar = page.locator("#personal-agent-sidebar");
+        await sidebar.locator(".pa-heading").hover();
+        await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+        const panel = page.locator('[data-settings-panel="personal-agent"]');
+        const tab = (id) => panel.locator(`[data-pa-section="${id}"]`);
+        const detail = panel.locator("[data-pa-detail]");
+        const modal = page.getByRole("dialog");
+        const snapshot = async (name) => {
+          await expect(page.locator(".toast-card")).toHaveCount(0);
+          expect(await detail.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+          await page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
+        };
+        const workspaceWrites = [];
+        page.on("request", (request) => {
+          if (request.method() !== "GET" && /^\/api\/(skills|mcp)\b/.test(new URL(request.url()).pathname))
+            workspaceWrites.push(request.url());
+        });
+        await expect(tab("skills")).toBeVisible();
+        await tab("skills").click();
+        await expect(detail).toContainText("还没有技能");
+        await expect(detail.locator("[data-skill-scope]")).toHaveCount(0);
+        await detail.locator("[data-skill-add]").click();
+        await modal.locator('[data-skill-kind-value="archive"]').click();
+        const zip = new JSZip();
+        zip.file(
+          "summarize/SKILL.md",
+          "---\nname: summarize\ndescription: 整理每周的项目进展\n---\nWeekly report"
+        );
+        zip.file("summarize/scripts/report.js", "// fixture");
+        // The encrypted link's stream buffer is 4 MiB. Exercise flow control on a larger archive.
+        zip.file("summarize/fixture.bin", Buffer.alloc(5 * 1024 * 1024));
+        await modal.locator("[data-skill-archive]").setInputFiles({
+          name: "skills.zip",
+          mimeType: "application/zip",
+          buffer: await zip.generateAsync({ type: "nodebuffer" })
+        });
+        await modal.locator("[data-skill-find]").click();
+        await expect(modal.locator("[data-skill-found-name]")).toHaveCount(1);
+        await expect(modal.locator("[data-skill-found-warning]")).toBeVisible();
+        await modal.locator("[data-skill-install]").click();
+        await expect(detail.locator("[data-skill-detail]")).toContainText("整理每周的项目进展");
+        expect(await readFile(join(home, "skills/summarize/SKILL.md"), "utf8")).toContain("Weekly report");
+        await snapshot("queen-skills");
+        await detail.locator("[data-skill-enabled]").click();
+        await expect(detail.locator("[data-skill-enabled]")).toHaveAttribute("aria-checked", "false");
+        await tab("mcp").click();
+        await expect(detail).toContainText("还没有 MCP 服务");
+        await expect(page.locator("#queen-skill-add-title")).toHaveCount(0);
+        await detail.locator("[data-mcp-add]").click();
+        await modal.locator('[data-mcp-kind-value="http"]').click();
+        await modal.locator("[data-mcp-name]").fill("research");
+        await modal.locator("[data-mcp-url]").fill(mcp.endpoint);
+        await modal.locator("[data-mcp-pair-add]").click();
+        await modal.locator("[data-mcp-pair-key]").last().fill("Authorization");
+        await expect(modal.locator("[data-mcp-pair-value]").last()).toHaveAttribute("type", "password");
+        await modal.locator("[data-mcp-pair-value]").last().fill("Bearer fixture-only-token");
+        await modal.locator("[data-mcp-test]").click();
+        await expect(modal.locator("[data-mcp-test-result]")).toContainText("连接成功");
+        await modal.locator("[data-mcp-save]").click();
+        await expect(detail.locator("[data-mcp-state]")).toContainText("已连接");
+        await expect(detail.locator("[data-mcp-tool]")).toHaveCount(2);
+        expect(mcp.calls).toEqual([]);
+        await expect(page.locator('[data-mcp-pair-value][type="password"]')).toHaveCount(0);
+        expect(await readFile(join(home, "mcp.json"), "utf8")).not.toContain("fixture-only-token");
+        await snapshot("queen-mcp");
+        await detail.locator('[data-mcp-action="edit"]').click();
+        await expect(modal.locator("[data-mcp-pair-value]").first()).toHaveValue("");
+        await modal.locator("[data-mcp-name]").fill("papers");
+        await modal.locator("[data-mcp-save]").click();
+        await expect(detail.locator("[data-mcp-detail] h2")).toHaveText("papers");
+        await expect(detail.locator("[data-mcp-state]")).toContainText("已连接");
+        await detail.locator("[data-mcp-enabled]").click();
+        await expect(detail.locator("[data-mcp-enabled]")).toHaveAttribute("aria-checked", "false");
+        await page.setViewportSize({ width: 752, height: 700 });
+        await snapshot("queen-mcp-narrow");
+        await tab("skills").click();
+        await expect(detail.locator("[data-skill-enabled]")).toHaveAttribute("aria-checked", "false");
+        await snapshot("queen-skills-narrow");
+        await detail.locator('[data-skill-action="delete"]').click();
+        await modal.locator("[data-confirm-ok]").click();
+        await expect(detail).toContainText("还没有技能");
+        await tab("mcp").click();
+        await detail.locator('[data-mcp-action="remove"]').click();
+        await expect(modal).toContainText("Queen");
+        await modal.locator("[data-confirm-ok]").click();
+        await expect(detail).toContainText("还没有 MCP 服务");
+        expect(workspaceWrites).toEqual([]);
+      },
+      { remoteHost: "windows.test" }
+    );
+  } finally {
+    await mcp.close();
+  }
+});
+
+test("Queen imports MCP services and discards late checks when leaving the tab", async ({ page }, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  test.setTimeout(55000);
+  await page.addInitScript(() => {
+    localStorage.setItem("formicand.language", "en");
+    localStorage.setItem("formicand.appearance", "dark");
+  });
+  await page.setViewportSize({ width: 1160, height: 800 });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async ({ home }) => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen settings" }).click();
+      const panel = page.locator('[data-settings-panel="personal-agent"]');
+      const tab = (id) => panel.locator(`[data-pa-section="${id}"]`);
+      const detail = panel.locator("[data-pa-detail]");
+      const modal = page.getByRole("dialog");
+      await tab("mcp").click();
+      await detail.locator("[data-mcp-import]").click();
+      await modal.locator("[data-mcp-json]").fill(
+        JSON.stringify({
+          mcpServers: {
+            echo: { command: process.execPath, args: [resolve("test/fixtures/mcp-echo-server.mjs")] },
+            archive: { url: "http://127.0.0.1:1/mcp", enabled: false }
+          }
+        })
+      );
+      await modal.locator("[data-mcp-save]").click();
+      await expect(detail.locator("[data-mcp-select]")).toHaveCount(2);
+      await expect(detail.locator("[data-mcp-tool]")).toHaveCount(2);
+      await detail.locator('[data-mcp-tool="erase"]').selectOption("hidden");
+      await expect
+        .poll(
+          async () => JSON.parse(await readFile(join(home, "mcp.json"), "utf8")).mcpServers.echo.toolExposure
+        )
+        .toEqual({ erase: "hidden" });
+      await expect(page.locator(".toast-card")).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath("queen-mcp-en.png"), animations: "disabled" });
+      await page.setViewportSize({ width: 752, height: 700 });
+      await tab("skills").click();
+      expect(
+        await panel.locator("[data-pa-menu]").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+      ).toBe(true);
+      await expect(page.locator("#queen-mcp-editor-title")).toHaveCount(0);
+      await detail.locator("[data-skill-add]").click();
+      await expect(modal).toContainText("Folder on Queen");
+      await page.screenshot({ path: info.outputPath("queen-add-en.png"), animations: "disabled" });
+      await page.keyboard.press("Escape");
+      await tab("mcp").click();
+      await expect(page.locator("#queen-skill-add-title")).toHaveCount(0);
+      await detail.locator('[data-mcp-select="echo"]').click();
+      await expect(detail.locator('[data-mcp-tool="erase"]')).toHaveValue("hidden");
+      const { promise, resolve: release } = Promise.withResolvers();
+      await page.route("**/personal-agent/mcp/check", async (route) => {
+        await promise;
+        await route.fulfill({ json: { servers: [] } });
+      });
+      try {
+        const checking = page.waitForRequest("**/personal-agent/mcp/check");
+        await detail.locator('[data-mcp-action="check"]').click();
+        await checking;
+        await tab("skills").click();
+      } finally {
+        release();
+      }
+      await expect(detail.locator("[data-skill-add]")).toBeVisible();
+      expect(errors).toEqual([]);
+    },
+    { remoteHost: "windows.test" }
+  );
+});
+
+test("Queen settings keep both extension tabs visible when an older host needs an update", async ({
+  page
+}) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  const requests = [];
+  page.on("request", (req) => {
+    if (/^\/personal-agent\/(skills|mcp)\b/.test(new URL(req.url()).pathname)) requests.push(req.method());
+  });
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async () => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      await sidebar.locator(".pa-heading").hover();
+      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      const panel = page.locator('[data-settings-panel="personal-agent"]');
+      for (const id of ["skills", "mcp"]) {
+        await panel.locator(`[data-pa-section="${id}"]`).click();
+        await expect(panel.locator("[data-pa-detail]")).toContainText("请更新 windows.test 上的 Queen");
+      }
+      await panel.getByRole("button", { name: "查看版本" }).click();
+      await expect(panel.locator('[data-pa-section="version"]')).toHaveAttribute("aria-current", "true");
+      expect(requests).toEqual([]);
+    },
+    { remoteHost: "windows.test", legacyExtensions: true }
   );
 });
 

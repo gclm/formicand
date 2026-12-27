@@ -47,7 +47,7 @@ function stateText(server) {
     case "needs-auth":
       return ui("需要登录");
     case "failed":
-      return ui`连接失败 · ${status.error ?? ""}`;
+      return ui`连接失败 · ${ui(status.error ?? "")}`;
     case "disabled":
       return ui("已停用");
     case "invalid":
@@ -76,7 +76,14 @@ function dotClass(server) {
   return "is-muted";
 }
 
-export function createMcpSettings({ panel, api, identity = () => "", onSection, showToast = () => {} }) {
+export function createMcpSettings({
+  panel,
+  api,
+  identity = () => "",
+  queen = false,
+  onSection,
+  showToast = () => {}
+}) {
   const view = {
     filter: "all",
     query: "",
@@ -88,13 +95,15 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
     data: { path: "", servers: [] }
   };
   let requestSeq = 0;
+  let editorSeq = 0;
+  let disposed = false;
   let backend = identity();
   let loginTimer;
   const confirm = createConfirm();
   const post = (path, json) => api(path, { method: "POST", json });
 
   panel.innerHTML = ui`<div class="skill-head">
-      <h1 class="settings-page-title">MCP</h1>
+      ${queen ? ui`<h2>MCP 服务</h2>` : '<h1 class="settings-page-title">MCP</h1>'}
       <span class="settings-group-spacer"></span>
       <button class="app-button is-secondary" type="button" data-mcp-import>${icon("clipboard-paste")}<span>粘贴 JSON</span></button>
       <button class="app-button is-primary" type="button" data-mcp-add>${icon("plus")}<span>新建服务</span></button>
@@ -133,6 +142,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   }
 
   async function load() {
+    if (disposed) return;
     follow();
     const seq = ++requestSeq;
     view.loading = true;
@@ -157,6 +167,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
 
   /** Check servers again; the ones not yet checked when `names` is omitted. */
   async function check(names) {
+    if (disposed) return;
     const targets =
       names ??
       view.data.servers.filter((server) => server.status.state === "unchecked").map((server) => server.name);
@@ -168,7 +179,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
       const data = await post("/api/mcp/check", { names: targets });
       if (seq === requestSeq) accept(data);
     } catch (error) {
-      showToast(error?.message || ui("检查连接失败"));
+      if (seq === requestSeq) showToast(error?.message || ui("检查连接失败"));
     } finally {
       view.checking = false;
       render();
@@ -291,8 +302,8 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
           .map(
             (tool) => `<li class="mcp-tool">
               <span class="mcp-tool-name">${esc(tool)}</span>
-              <label class="sr-only" for="mcp-tool-${esc(tool)}">${esc(ui`${tool} 的可见方式`)}</label>
-              <select class="mcp-exposure-select" id="mcp-tool-${esc(tool)}" data-mcp-tool="${esc(tool)}" data-exposure="${esc(overrides[tool] ?? "")}">${exposureOptions(overrides[tool] ?? "", true)}</select>
+              <label class="sr-only" for="${prefix}mcp-tool-${esc(tool)}">${esc(ui`${tool} 的可见方式`)}</label>
+              <select class="mcp-exposure-select" id="${prefix}mcp-tool-${esc(tool)}" data-mcp-tool="${esc(tool)}" data-exposure="${esc(overrides[tool] ?? "")}">${exposureOptions(overrides[tool] ?? "", true)}</select>
             </li>`
           )
           .join("")
@@ -337,11 +348,12 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         ? ui`已连接 · ${status.tools.length} 个工具 · ${relativeTime(status.checkedAt)}`
         : stateText(server);
     const login = server.login;
+    const connectionText = (text) => esc(queen ? text.replaceAll("{{saved}}", "••••••") : text);
     const connection =
       server.kind === "http"
-        ? ui`<dt>远程地址</dt><dd>${esc(config.url ?? "")}</dd>
+        ? ui`<dt>远程地址</dt><dd>${connectionText(config.url ?? "")}</dd>
           ${Object.keys(config.headers ?? {}).length ? ui`<dt>请求头</dt><dd>${pairs(config.headers, true)}</dd>` : ""}`
-        : ui`<dt>命令</dt><dd class="is-command">${esc([config.command, ...(config.args ?? [])].filter(Boolean).join(" "))}</dd>
+        : ui`<dt>命令</dt><dd class="is-command">${connectionText([config.command, ...(config.args ?? [])].filter(Boolean).join(" "))}</dd>
           ${Object.keys(config.env ?? {}).length ? ui`<dt>环境变量</dt><dd>${pairs(config.env, true)}</dd>` : ""}
           ${config.cwd ? ui`<dt>工作目录</dt><dd>${esc(config.cwd)}</dd>` : ""}`;
     detail.innerHTML = ui`<div class="skill-detail-head">
@@ -372,6 +384,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   }
 
   function render() {
+    if (disposed) return;
     renderFilters();
     renderList();
     renderDetail();
@@ -385,13 +398,13 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   function saveExposure(server, patch) {
     const owner = identity();
     const save = exposureSave.then(async () => {
-      if (owner !== identity()) return;
+      if (disposed || owner !== identity()) return;
       try {
         accept(await post("/api/mcp/exposure", { name: server.name, ...patch }));
       } catch (error) {
         showToast(error?.message || ui("操作未完成"));
       }
-      if (save !== exposureSave) return;
+      if (disposed || save !== exposureSave) return;
 
       // Reconcile with the persisted values without rebuilding the tool list
       // or taking focus away from the search, even if a save failed.
@@ -417,6 +430,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   async function change(path, json, done) {
     try {
       accept(await post(path, json));
+      requestSeq++;
       if (done) showToast(done);
     } catch (error) {
       showToast(error?.message || ui("操作未完成"));
@@ -436,27 +450,35 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
     if (action === "logout") return change("/api/mcp/logout", { name: server.name }, ui("已退出登录"));
     const agreed = await confirm.ask({
       title: ui`删除 ${server.name}？`,
-      copy: ui`将从 ${view.data.path} 中删除这个服务，Maestro 下一轮起不再连接它；已选用它的 Agent 也将失去它的工具。`,
+      copy: queen
+        ? ui("Queen 的所有对话都将停止使用这个服务，保存的密钥也会删除。")
+        : ui`将从 ${view.data.path} 中删除这个服务，Maestro 下一轮起不再连接它；已选用它的 Agent 也将失去它的工具。`,
       okLabel: ui("删除")
     });
-    if (agreed) await change("/api/mcp/remove", { name: server.name }, ui("已删除"));
+    if (agreed)
+      await change(
+        "/api/mcp/remove",
+        { name: server.name, ...(queen ? { revision: server.revision } : {}) },
+        ui("已删除")
+      );
   }
 
   /* ---------------------------------------------------------------- add / edit dialog */
 
+  const prefix = queen ? "queen-" : "";
   const editorPanel = document.createElement("div");
   editorPanel.className = "modal-backdrop app-dialog-backdrop";
   editorPanel.hidden = true;
-  editorPanel.innerHTML = ui`<section class="modal-card app-dialog mcp-dialog" role="dialog" aria-modal="true" aria-labelledby="mcp-editor-title">
+  editorPanel.innerHTML = ui`<section class="modal-card app-dialog mcp-dialog" role="dialog" aria-modal="true" aria-labelledby="${prefix}mcp-editor-title">
       <div class="mcp-dialog-head"><span class="dialog-mark">${icon("plug")}</span>
-        <h2 id="mcp-editor-title" data-mcp-editor-title>新建 MCP 服务</h2>
+        <h2 id="${prefix}mcp-editor-title" data-mcp-editor-title>新建 MCP 服务</h2>
         <button class="settings-icon-button" type="button" data-mcp-editor-close aria-label="关闭">${icon("close")}</button>
       </div>
       <form class="mcp-form" data-mcp-form>
         <div class="mcp-identity">
           <div class="mcp-field" data-mcp-only="stdio http">
-          <label for="mcp-name">名称</label>
-          <input id="mcp-name" data-mcp-name placeholder="postgres" autocomplete="off" spellcheck="false">
+          <label for="${prefix}mcp-name">名称</label>
+          <input id="${prefix}mcp-name" data-mcp-name placeholder="postgres" autocomplete="off" spellcheck="false">
         </div>
           <div class="mcp-transport"><span class="mcp-field-label">连接方式</span><div class="settings-segmented mcp-kinds" role="radiogroup" aria-label="连接方式" data-mcp-kind>
         <button type="button" role="radio" data-mcp-kind-value="stdio" aria-checked="true">${icon("terminal")}本地命令</button>
@@ -466,17 +488,17 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         </div>
         <div class="mcp-row is-command" data-mcp-only="stdio">
           <div class="mcp-field">
-            <label for="mcp-command">命令</label>
-            <input id="mcp-command" data-mcp-command placeholder="npx" autocomplete="off" spellcheck="false">
+            <label for="${prefix}mcp-command">命令</label>
+            <input id="${prefix}mcp-command" data-mcp-command placeholder="npx" autocomplete="off" spellcheck="false">
           </div>
           <div class="mcp-field">
-            <label for="mcp-args">参数</label><small>每行一个</small>
-            <textarea id="mcp-args" data-mcp-args rows="2" placeholder="-y&#10;@modelcontextprotocol/server-postgres" spellcheck="false"></textarea>
+            <label for="${prefix}mcp-args">参数</label><small>每行一个</small>
+            <textarea id="${prefix}mcp-args" data-mcp-args rows="2" placeholder="-y&#10;@modelcontextprotocol/server-postgres" spellcheck="false"></textarea>
           </div>
         </div>
         <div class="mcp-field" data-mcp-only="http">
-          <label for="mcp-url">地址</label>
-          <input id="mcp-url" data-mcp-url placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false">
+          <label for="${prefix}mcp-url">地址</label>
+          <input id="${prefix}mcp-url" data-mcp-url placeholder="https://example.com/mcp" autocomplete="off" spellcheck="false">
         </div>
         <div class="mcp-field mcp-environment" data-mcp-only="stdio http">
           <span class="mcp-field-label" data-mcp-pairs-label>环境变量</span><small>值可引用运行主机的环境变量</small>
@@ -485,8 +507,8 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         </div>
         <div class="mcp-row">
         <div class="mcp-field" data-mcp-only="stdio">
-          <label for="mcp-cwd">工作目录</label><small>可选，默认是项目目录</small>
-          <input id="mcp-cwd" data-mcp-cwd autocomplete="off" spellcheck="false">
+          <label for="${prefix}mcp-cwd">工作目录</label><small>可选，默认是项目目录</small>
+          <input id="${prefix}mcp-cwd" data-mcp-cwd autocomplete="off" spellcheck="false">
         </div>
         <div class="mcp-field" data-mcp-only="stdio http">
           <span class="mcp-field-label">工具默认可见方式</span><span></span>
@@ -498,8 +520,8 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         </div>
         </div>
         <div class="mcp-field" data-mcp-only="json">
-          <label for="mcp-json">JSON</label><small>与其他客户端的 mcpServers 格式相同</small>
-          <textarea id="mcp-json" data-mcp-json rows="10" spellcheck="false" placeholder='{"mcpServers": {"github": {"url": "https://api.githubcopilot.com/mcp/"}}}'></textarea>
+          <label for="${prefix}mcp-json">JSON</label><small>与其他客户端的 mcpServers 格式相同</small>
+          <textarea id="${prefix}mcp-json" data-mcp-json rows="10" spellcheck="false" placeholder='{"mcpServers": {"github": {"url": "https://api.githubcopilot.com/mcp/"}}}'></textarea>
           <label class="mcp-check"><input type="checkbox" data-mcp-replace><span>替换同名服务</span></label>
         </div>
       </form>
@@ -512,8 +534,20 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         <button class="app-button is-primary" type="button" data-mcp-save>保存</button>
       </div>
     </section>`;
+  if (queen) {
+    editorPanel.querySelector("[data-mcp-cwd]").previousElementSibling.textContent =
+      ui("可选，使用 Queen 上的路径");
+    editorPanel.querySelector(".mcp-environment small").textContent = ui("值保存在 Queen 上，留空保留原值");
+  }
   document.body.append(editorPanel);
-  const editorModal = createModal(editorPanel, editorPanel.querySelector("[data-mcp-editor-cancel]"));
+  const editorModal = createModal(editorPanel, editorPanel.querySelector("[data-mcp-editor-cancel]"), {
+    onClose() {
+      editorSeq++;
+      if (!queen) return;
+      editorPanel.querySelector("[data-mcp-form]").reset();
+      editorPanel.querySelector("[data-mcp-pairs]").replaceChildren();
+    }
+  });
   editorPanel
     .querySelector("[data-mcp-editor-close]")
     .addEventListener("click", () => editorPanel.querySelector("[data-mcp-editor-cancel]").click());
@@ -534,7 +568,7 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   function pairRow(key = "", value = "") {
     return `<div class="mcp-pair-row">
         <input data-mcp-pair-key aria-label="${esc(ui("名称"))}" value="${esc(key)}" autocomplete="off" spellcheck="false">
-        <input data-mcp-pair-value aria-label="${esc(ui("值"))}" value="${esc(value)}" placeholder="\${API_KEY}" autocomplete="off" spellcheck="false">
+        <input data-mcp-pair-value aria-label="${esc(ui("值"))}" type="${queen ? "password" : "text"}" value="${queen ? "" : esc(value)}" placeholder="${queen && value ? esc(ui("已保存，留空保留")) : "${API_KEY}"}" autocomplete="off" spellcheck="false">
         <button class="settings-icon-button" type="button" data-mcp-pair-remove aria-label="${esc(ui("移除"))}">${icon("close")}</button>
       </div>`;
   }
@@ -564,7 +598,9 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   }
 
   function openEditor(server, kind = "stdio") {
+    editorSeq++;
     editor.previous = server?.name;
+    editor.revision = server?.revision;
     editor.kind = server ? server.kind : kind;
     const config = server?.config ?? {};
     editor.base = config;
@@ -597,6 +633,11 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         ])
         .filter(([key]) => key)
     );
+    if (queen && editor.previous) {
+      const saved = editor.base.headers ?? editor.base.env ?? {};
+      for (const key of Object.keys(pairs))
+        if (!pairs[key] && Object.hasOwn(saved, key)) pairs[key] = saved[key];
+    }
     // Fields this form does not show (description, timeout, oauth, per-tool
     // exposure, enabled) are kept from the saved entry.
     const {
@@ -628,10 +669,15 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
       if (cwd) config.cwd = cwd;
     }
     if (editor.exposure !== "deferred") config.exposure = editor.exposure;
-    return { name, config };
+    return {
+      name,
+      config,
+      ...(queen && editor.previous ? { previousName: editor.previous, revision: editor.revision } : {})
+    };
   }
 
   async function testDraft() {
+    const seq = editorSeq;
     editorError("");
     testResult("");
     let input;
@@ -646,21 +692,26 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
     testResult(ui("正在连接…"));
     try {
       const status = await post("/api/mcp/test", input);
+      if (seq !== editorSeq) return;
       const seconds = ((status.durationMs ?? 0) / 1000).toFixed(1);
       if (status.state === "connected")
         testResult(ui`连接成功：${status.tools.length} 个工具，用时 ${seconds} 秒`, true);
       else if (status.state === "needs-auth") testResult(ui("可以连接，保存后需要登录"), true);
-      else testResult(ui`连接失败：${status.error ?? ""}`);
+      else testResult(ui`连接失败：${ui(status.error ?? "")}`);
     } catch (error) {
+      if (seq !== editorSeq) return;
       testResult("");
       editorError(error?.message || ui("检查连接失败"));
     } finally {
-      editor.busy = false;
-      renderEditor();
+      if (seq === editorSeq) {
+        editor.busy = false;
+        renderEditor();
+      }
     }
   }
 
   async function saveEditor() {
+    const seq = editorSeq;
     editorError("");
     editor.busy = true;
     renderEditor();
@@ -669,29 +720,33 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
         const text = ed("[data-mcp-json]").value.trim();
         if (!text) throw new Error(ui("请粘贴 JSON"));
         const result = await post("/api/mcp/import", { text, replace: ed("[data-mcp-replace]").checked });
+        if (seq !== editorSeq) return void load();
         accept(result);
         view.selected = result.imported[0] ?? view.selected;
         showToast(ui`已导入 ${result.imported.length} 个服务`);
       } else {
         const input = draft();
-        accept(
-          await post("/api/mcp/save", {
-            ...input,
-            ...(editor.previous ? { previousName: editor.previous } : {})
-          })
-        );
+        const result = await post("/api/mcp/save", {
+          ...input,
+          ...(editor.previous ? { previousName: editor.previous } : {})
+        });
+        if (seq !== editorSeq) return void load();
+        accept(result);
         view.selected = input.name;
         showToast(ui("已保存"));
       }
+      requestSeq++;
       editorModal.close();
       render();
       $("[data-mcp-list]").querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
       void check();
     } catch (error) {
-      editorError(error?.message || ui("保存未完成"));
+      if (seq === editorSeq) editorError(error?.message || ui("保存未完成"));
     } finally {
-      editor.busy = false;
-      renderEditor();
+      if (seq === editorSeq) {
+        editor.busy = false;
+        renderEditor();
+      }
     }
   }
 
@@ -782,7 +837,19 @@ export function createMcpSettings({ panel, api, identity = () => "", onSection, 
   });
 
   document.addEventListener("visibilitychange", scheduleLoginPoll);
-  onSection("mcp", () => void load());
+  onSection?.("mcp", () => void load());
 
-  return { refresh: load };
+  return {
+    refresh: load,
+    dispose() {
+      disposed = true;
+      editorSeq++;
+      requestSeq++;
+      clearTimeout(loginTimer);
+      document.removeEventListener("visibilitychange", scheduleLoginPoll);
+      confirm.close();
+      editorModal.close({ restoreFocus: false });
+      editorPanel.remove();
+    }
+  };
 }

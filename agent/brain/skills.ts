@@ -1,15 +1,25 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { basename } from "node:path";
 import { Type } from "typebox";
 import {
   createLoadSkillTool,
   discoverSkills,
   type SkillMetadata
 } from "../../src/kit/skills/skill-catalog.js";
-import { skillsDirectory } from "./installed.js";
+import { disabledSkills, skillsDirectory } from "./installed.js";
 
 /** The skills the owner installed, read once per brain process; an install restarts the brain. */
-export function brainSkills(home: string): Promise<SkillMetadata[]> {
-  return discoverSkills([skillsDirectory(home)]);
+export async function brainSkills(home: string): Promise<SkillMetadata[]> {
+  const [installed, disabled] = await Promise.all([
+    discoverSkills([skillsDirectory(home)]),
+    disabledSkills(home)
+  ]);
+  // Frontmatter in an installed skill's reference pages must not create more skills.
+  return installed.filter(
+    (skill) =>
+      !disabled.has(skill.name) &&
+      (basename(skill.path) === "SKILL.md" || skill.directory === skillsDirectory(home))
+  );
 }
 
 /** `load_skill`: the instructions of one installed skill, with its folder and scripts. */

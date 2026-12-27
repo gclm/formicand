@@ -45,18 +45,23 @@ export function serviceUnavailable(response: ServerResponse) {
 
 const BODY_LIMIT = 64 * 1024;
 
-/** The JSON object a request carries. */
-async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBytes(request: IncomingMessage, limit: number) {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size > BODY_LIMIT) throw new RequestInputError("请求内容太大");
+    if (size > limit) throw new RequestInputError("请求内容太大");
     chunks.push(chunk);
   }
+  return Buffer.concat(chunks);
+}
+
+/** The JSON object a request carries. */
+async function readBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const bytes = await readBytes(request, BODY_LIMIT);
   let body: unknown;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    body = JSON.parse(bytes.toString("utf8"));
   } catch (error) {
     if (error instanceof SyntaxError) throw new RequestInputError("请求内容不是 JSON");
     throw error;
@@ -90,6 +95,8 @@ const MEMORY = /^\/memory\/([^/?]+)$/;
 /** The owner's other computers, as the asking one links to them itself; and where that one is reached. */
 const DIRECTORY = /^\/computers$/;
 const REACH = /^\/computers\/self$/;
+const SKILL_CHANGE = /^\/skills\/(preview|preview-archive|install|enabled|delete)$/;
+const MCP_CHANGE = /^\/mcp\/(save|import|test|check|enabled|exposure|remove)$/;
 
 /**
  * What a paired device may ask over its link. Issuing pairing codes,
@@ -112,6 +119,9 @@ const DEVICE_ROUTES: [string, RegExp][] = [
   ["PUT", /^\/search$/],
   ["GET", /^\/profile$/],
   ["PUT", /^\/profile$/],
+  ["GET", /^\/(?:skills|mcp)$/],
+  ["POST", SKILL_CHANGE],
+  ["POST", MCP_CHANGE],
   ["GET", /^\/memory$/],
   ["GET", MEMORY],
   ["PUT", MEMORY],
@@ -388,6 +398,64 @@ const CHANNEL_ROUTES: [string, string | RegExp, Route][] = [
       if (id === "github") await github.revoke(session);
       else await channels.revoke(id, session);
       reply(200, [...channels.list(), github.status()]);
+    }
+  ]
+];
+
+function namesOf(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0))
+    throw new RequestInputError("请提供名称列表");
+  return value;
+}
+
+/** Only a paired desktop can make direct changes. The brain's local API only accepts proposals. */
+const EXTENSION_ROUTES: [string, string | RegExp, Route][] = [
+  ["GET", "/skills", async ({ proposals }, { reply }) => reply(200, await proposals.skills.list())],
+  [
+    "POST",
+    SKILL_CHANGE,
+    async ({ proposals, conversations }, { id, request, body, reply }) => {
+      const { skills } = proposals;
+      if (id === "preview-archive") {
+        const bytes = await readBytes(request, 20 * 1024 * 1024);
+        return reply(200, await skills.preview({ kind: "archive", bytes }));
+      }
+      const data = await body();
+      if (id === "preview") {
+        if (
+          (data.kind !== "folder" && data.kind !== "git") ||
+          typeof data.location !== "string" ||
+          !data.location.trim()
+        )
+          throw new RequestInputError("请填写技能来源");
+        return reply(200, await skills.preview({ kind: data.kind, location: data.location.trim() }));
+      }
+      const result = await proposals.change(async () => {
+        if (id === "install" && typeof data.stagingId === "string" && typeof data.replace === "boolean") {
+          return skills.installPreview(data.stagingId, namesOf(data.names), data.replace);
+        }
+        if ((id === "enabled" || id === "delete") && typeof data.name === "string") {
+          await skills.change(data.name, id, data.enabled, data.revision);
+          return { name: data.name };
+        }
+        throw new RequestInputError("请检查技能名称或安装来源");
+      });
+      conversations.reload();
+      reply(200, result);
+    }
+  ],
+  ["GET", "/mcp", async ({ proposals }, { reply }) => reply(200, await proposals.mcp.list())],
+  [
+    "POST",
+    MCP_CHANGE,
+    async ({ proposals, conversations }, { id, body, reply }) => {
+      const { mcp } = proposals;
+      const data = await body();
+      if (id === "test") return reply(200, await mcp.test(data));
+      if (id === "check") return reply(200, await mcp.check(namesOf(data.names)));
+      const result = await proposals.change(() => mcp.change(id, data));
+      conversations.reload();
+      reply(200, { ...(await mcp.list()), ...result });
     }
   ]
 ];
@@ -686,7 +754,9 @@ async function handle(at: ServiceParts, request: IncomingMessage, response: Serv
     const answer = await settled;
     return reply(answer.status, answer.body);
   }
-  for (const [method, pattern, run] of ROUTES) {
+  const routes =
+    sender && !scope && (path.startsWith("/skills") || path.startsWith("/mcp")) ? EXTENSION_ROUTES : ROUTES;
+  for (const [method, pattern, run] of routes) {
     if (request.method !== method) continue;
     const match = typeof pattern === "string" ? path === pattern && [] : pattern.exec(path);
     if (!match) continue;

@@ -1,11 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { linkRequest } from "../dist/src/kit/link/http.js";
-import { dialLink } from "../dist/src/kit/link/link.js";
 import { fixture } from "./fixtures/queen-feishu.mjs";
 import { github, login, repo, repositories } from "./fixtures/queen-github.mjs";
-import { keyPair, waitFor } from "./fixtures/queen.mjs";
+import { pairedSettings as desktop, waitFor } from "./fixtures/queen.mjs";
 import { createPersonalAgentClient } from "../web/assets/controllers/personal-agent-client.js";
 
 test("channel settings keep the opening Queen's fingerprint, even if the selected chat or pairing changes", async () => {
@@ -26,30 +24,6 @@ test("channel settings keep the opening Queen's fingerprint, even if the selecte
   await assert.rejects(client.request("/channels/slack", form), { status: 409 });
   assert.deepEqual(calls, [["/personal-agent/channels/slack", "first", "window"]]);
 });
-
-// Join using the local fixture only once. All settings traffic then takes the actual paired link.
-async function desktop(t, queen, secrets) {
-  const device = keyPair();
-  const { agent, port } = await queen.post("/devices", {
-    name: "Desktop",
-    publicKey: device.raw.toString("base64url")
-  });
-  const { link, welcome } = await dialLink({
-    host: "127.0.0.1",
-    port,
-    agentKey: Buffer.from(agent.publicKey, "base64url"),
-    deviceKey: device.privateKey,
-    hello: { name: "Desktop" }
-  });
-  t.after(() => link.close());
-  assert.equal(welcome.state, "ready");
-  return async (path, method = "GET", body, expected = 200) => {
-    const { status, text } = await linkRequest(link, { method, path, body });
-    for (const secret of secrets) assert.ok(secret && !text.includes(secret), "no credential in a reply");
-    assert.equal(status, expected, method + " " + path);
-    return JSON.parse(text);
-  };
-}
 
 test("a paired desktop binds through Queen, shares the tray state and can only revoke the chosen session", async (t) => {
   const f = await fixture(t);

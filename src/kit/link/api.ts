@@ -48,7 +48,9 @@ export const AGENT_FEATURES = [
   "device-names",
   "conversations",
   "work",
-  "channels"
+  "channels",
+  "skills",
+  "mcp"
 ] as const;
 
 export type AgentFeature = (typeof AGENT_FEATURES)[number];

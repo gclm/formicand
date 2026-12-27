@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -9,6 +10,23 @@ import { join } from "node:path";
  */
 export function skillsDirectory(home: string): string {
   return join(home, "skills");
+}
+
+export function disabledSkillsFile(home: string): string {
+  return join(home, "disabled-skills.json");
+}
+
+/** A disabled skill stays installed but is absent from both the prompt and load_skill. */
+export async function disabledSkills(home: string): Promise<Set<string>> {
+  try {
+    const names: unknown = JSON.parse(await readFile(disabledSkillsFile(home), "utf8"));
+    if (!Array.isArray(names) || names.some((name) => typeof name !== "string"))
+      throw new Error("Queen 的技能启用设置格式错误");
+    return new Set<string>(names);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set<string>();
+    throw error;
+  }
 }
 
 export function mcpFile(home: string): string {

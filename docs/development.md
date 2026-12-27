@@ -90,6 +90,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **让 Queen 派活**　[派活工具](../agent/brain/node-tools.ts) → [派活记录](../agent/node-jobs.ts) → [目标节点](../src/dashboard/node-jobs.ts) → [节点任务测试](../test/node-jobs.test.js)和 [Queen 侧栏用例](../e2e/queen-side.spec.js)。
 - **分话题聊天**　[对话列表](../web/assets/controllers/queen-conversations.js) → [客户端路由](../web/assets/controllers/personal-agent-client.js) → [会话目录](../agent/conversations.ts) → [消息队列](../agent/brain/inbox.ts) → [Pi 会话恢复](../agent/brain/session-binding.ts) → [并发与恢复回归](../test/agent-conversations.test.js)。
 - **对话和交互回复**　[发送区](../web/assets/controllers/personal-agent-composer.js) → [服务接口](../agent/service-routes.ts) → [大脑](../agent/brain/brain.ts) → [消息视图](../web/assets/controllers/personal-agent-view.js) → [跨端对话用例](../e2e/personal-agent.spec.js)。
+- **Queen 的技能和 MCP**　[配对设置页](../web/assets/controllers/queen-extensions.js)复用[技能](../web/assets/controllers/skill-settings.js)和 [MCP](../web/assets/controllers/mcp-settings.js) 编辑器。配对桌面通过 [Queen 接口](../agent/service-routes.ts)访问 `/skills` 和 `/mcp`，与[对话审批](../agent/proposals.ts)共用写入队列、[技能预览和安装](../agent/skill-settings.ts)、[服务配置](../agent/mcp-settings.ts)。[连接测试](../agent/mcp-probe.ts)在 Queen 主机执行。回归见[配对及运行时测试](../test/queen-extension-settings.test.js)和[桌面页面用例](../e2e/personal-agent.spec.js)。
 - **命令和配对窗口**　[Queen 命令表](../agent/commands/usage.ts)与[配对窗口](../agent/window/)共用[服务设置](../agent/settings.ts)。窗口资源由[构建脚本](../scripts/agent-window-assets.mjs)装配，见[窗口用例](../e2e/queen-window.spec.js)。
 
 ### 桌面、网页与窗口操作
