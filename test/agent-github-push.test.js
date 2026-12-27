@@ -446,6 +446,77 @@ test("uncertain setup or cleanup tells the owner where to look without deleting 
   assert.notEqual(uncertain.id, hook.id);
   await f.push("");
   await f.hint(/未取得 demo\/one.*Settings.*Webhooks/);
-  assert.deepEqual(f.hooks.removed, []);
+  assert.deepEqual(f.hooks.removed, [hook.id]);
+  assert.doesNotMatch((await f.status()).hint, /#700/);
   assert.deepEqual(await f.keys(), []);
+});
+
+test("failed delete retries once per push settings save or start and clears the warning only on 204 or 404", async (t) => {
+  const f = await setup(t);
+  const { hooks } = f;
+  await f.push(address);
+  const { id } = await hooks.wait();
+  await hooks.active();
+  const failure = (code) => (res) => {
+    res.statusCode = code;
+    return {};
+  };
+  hooks.failDelete = failure(503);
+  await f.push("");
+  await f.hint(/#700/);
+  assert.deepEqual(hooks.attempts, [id]);
+  await f.stop();
+  await f.start();
+  await f.list();
+  assert.deepEqual(hooks.attempts, [id, id]);
+  await f.hint(/#700/);
+  f.auth.clock += minute;
+  await f.count(3);
+  assert.deepEqual(hooks.attempts, [id, id]);
+  hooks.failDelete = failure(200);
+  await f.push("");
+  assert.deepEqual(hooks.attempts, [id, id, id]);
+  await f.hint(/#700/);
+  hooks.failDelete = failure(404);
+  await f.push(address);
+  await hooks.active();
+  assert.deepEqual(hooks.attempts, [id, id, id, id]);
+  assert.doesNotMatch((await f.status()).hint, /#700/);
+  hooks.failDelete = failure(403);
+  await f.select(repo.id, undefined, false);
+  await f.hint(/#701/);
+  hooks.failDelete = undefined;
+  await f.stop();
+  await f.start();
+  await f.list();
+  assert.deepEqual(hooks.removed, [701]);
+  assert.equal((await f.status()).push.warning, "");
+  await f.push("");
+  assert.deepEqual(hooks.attempts, [id, id, id, id, 701, 701]);
+});
+
+test("disconnect forgets credentials but retries a retired hook only after the same account returns", async (t) => {
+  const f = await setup(t);
+  await f.push(address);
+  await f.hooks.active();
+  f.hooks.failDelete = (res) => {
+    res.statusCode = 503;
+    return {};
+  };
+  await f.revoke("github");
+  await f.stop();
+  await f.start();
+  const original = f.auth.account;
+  f.auth.account = { id: 222, login: "another-owner" };
+  f.hooks.failDelete = undefined;
+  await f.signIn();
+  await f.push("");
+  assert.deepEqual(f.hooks.attempts, [700]);
+  assert.doesNotMatch((await f.status()).hint, /demo\/one/);
+  await f.revoke("github");
+  f.auth.account = original;
+  await f.signIn();
+  await waitFor(() => f.hooks.removed.length === 1, "cleanup on account return");
+  assert.deepEqual(f.hooks.attempts, [700, 700]);
+  assert.equal((await f.status()).push.warning, "");
 });

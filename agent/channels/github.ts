@@ -71,6 +71,7 @@ export class GitHub {
   private available?: Map<number, Repository>;
   private refreshListAt = 0;
   private pending = false;
+  private cleanupOnOpen = false;
   private timer?: NodeJS.Timeout;
   private stop = new AbortController();
   private closed = false;
@@ -115,6 +116,7 @@ export class GitHub {
   }
 
   private restore() {
+    this.cleanupOnOpen = true;
     this.due.clear();
     for (const repo of this.records.subscriptions()) this.due.set(repo.id, newSchedule());
     this.pending = true;
@@ -410,6 +412,7 @@ export class GitHub {
       this.ensureSession(parsed.data.session);
       const address = publicAddress(parsed.data.address);
       if (address && !this.token) throw new RequestInputError("请重新登录 GitHub");
+      if (this.token) await this.push.retryCleanup();
       await this.push.configure(address);
       for (const schedule of this.due.values()) schedule.retry = 0;
     });
@@ -673,7 +676,9 @@ export class GitHub {
       : this.token &&
         this.account &&
         now >= this.account.pause &&
-        (this.account.pause || [...this.due].some(([id, schedule]) => this.ready(id, schedule)));
+        (this.cleanupOnOpen ||
+          this.account.pause ||
+          [...this.due].some(([id, schedule]) => this.ready(id, schedule)));
     if (!ready && !this.pending && (this.saveAt === undefined || now < this.saveAt)) return;
     this.ticking = true;
     void this.serial(async () => {
@@ -682,7 +687,13 @@ export class GitHub {
         if (this.challenge) {
           if (this.now() >= Math.min(this.challenge.next, this.challenge.expires))
             await this.authorize(this.challenge);
-        } else if (ready) await this.poll();
+        } else if (ready) {
+          if (this.cleanupOnOpen) {
+            this.cleanupOnOpen = false;
+            await this.push.retryCleanup();
+          }
+          await this.poll();
+        }
       } catch (error) {
         if (!this.stop.signal.aborted) this.failure(error);
       }

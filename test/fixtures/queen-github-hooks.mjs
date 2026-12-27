@@ -14,6 +14,7 @@ export function fakeHooks() {
   const current = new Map();
   const hooks = {
     created: [],
+    attempts: [],
     removed: [],
     probes: [],
     automatic: true,
@@ -57,6 +58,7 @@ export function fakeHooks() {
         if (hooks.automatic) assert.equal(await hooks.ping(hook), 204);
       } else {
         assert.equal(req.method, "DELETE");
+        hooks.attempts.push(hook.id);
         if (hooks.failDelete) return hooks.failDelete(res);
         hooks.removed.push(hook.id);
         current.delete(hook.id);

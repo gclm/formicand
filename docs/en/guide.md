@@ -184,7 +184,7 @@ Keep polling if you have no public HTTPS endpoint. GitHub sends events for **all
 
 Queen uses only the item number to fetch fresh details from GitHub. It polls every 15 minutes to catch missed events and still reviews pending PR checks every minute. Queen tests delivery every five minutes, explains any outage, polls every minute until delivery recovers and switches back automatically. If your address changes, enter the new one and choose **Save and test**.
 
-**Disable** keeps subscriptions and switches back to polling. Changing the address, disabling push, unsubscribing or disconnecting GitHub removes the corresponding hooks created by Queen. If removal fails, open the repository's **Settings → Webhooks** and check the ID shown in Queen. If Queen never received an ID, remove a hook only if you can confirm Queen created it.
+**Disable** keeps subscriptions and switches back to polling. Changing the address, disabling push, unsubscribing or disconnecting GitHub removes the corresponding hooks created by Queen. If removal fails, Queen remembers the hook ID for that account and retries once at startup and each time you save push settings. After disconnecting, sign back in with the same account to resume cleanup. The warning disappears when GitHub confirms deletion or reports the hook absent. To remove it manually, open the repository's **Settings → Webhooks** and check the ID shown in Queen. If Queen never received an ID, remove a hook only if you can confirm Queen created it.
 
 #### Assigning GitHub work
 

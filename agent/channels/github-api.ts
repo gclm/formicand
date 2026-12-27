@@ -259,10 +259,16 @@ export class GitHubApi {
   }
 
   async deleteHook(access: string, repo: Repository, id: number, signal: AbortSignal) {
-    const response = await this.rest(access, `/repos/${repo.full_name}/hooks/${id}`, signal, {
-      method: "DELETE"
-    });
-    await response.body?.cancel();
+    try {
+      const response = await this.rest(access, `/repos/${repo.full_name}/hooks/${id}`, signal, {
+        method: "DELETE"
+      });
+      await response.body?.cancel();
+      return response.status === 204;
+    } catch (error) {
+      if (error instanceof GitHubDenied && error.status === 404) return true;
+      throw error;
+    }
   }
 
   async user(access: string, signal: AbortSignal) {

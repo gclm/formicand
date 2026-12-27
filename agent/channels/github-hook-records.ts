@@ -12,6 +12,8 @@ const hook = z.object({
   verified: z.number()
 });
 export type Hook = z.infer<typeof hook>;
+const retired = hook.pick({ repo: true, full_name: true }).extend({ id: z.number().int().positive() });
+export type RetiredHook = z.infer<typeof retired>;
 
 /** Only ids returned for our own registrations can be pinged or removed. Keys live in SecretStore. */
 export class HookRecords {
@@ -26,6 +28,9 @@ export class HookRecords {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS github_push_problem (
         repo INTEGER PRIMARY KEY, reason TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS github_hook_cleanup (
+        id INTEGER PRIMARY KEY, repo INTEGER NOT NULL, full_name TEXT NOT NULL, user INTEGER NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS github_delivery (
         repo INTEGER NOT NULL, delivery TEXT NOT NULL, received INTEGER NOT NULL,
@@ -77,8 +82,38 @@ export class HookRecords {
       .run(h.repo, h.full_name, h.key, h.id, h.address, h.started, h.verified);
   }
 
-  remove(h: Hook) {
-    this.db.prepare("DELETE FROM github_hook WHERE key=?").run(h.key);
+  // Move the id out of the active set before issuing DELETE. No token or signing key survives here.
+  retire(h: Hook) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (h.id !== null)
+        this.db
+          .prepare(
+            `INSERT INTO github_hook_cleanup(id,repo,full_name,user)
+        SELECT ?,?,?,user FROM github_account`
+          )
+          .run(h.id, h.repo, h.full_name);
+      this.db.prepare("DELETE FROM github_hook WHERE key=?").run(h.key);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  retired() {
+    return retired.array().parse(
+      this.db
+        .prepare(
+          `SELECT * FROM github_hook_cleanup
+      WHERE user=coalesce((SELECT user FROM github_account),user) ORDER BY id`
+        )
+        .all()
+    );
+  }
+
+  removed(id: number) {
+    this.db.prepare("DELETE FROM github_hook_cleanup WHERE id=?").run(id);
   }
 
   /** Acknowledgement follows this commit. Never keep a webhook body, URL from a payload or title. */

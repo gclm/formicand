@@ -3,7 +3,7 @@ import { portFrom } from "../../src/kit/link/listener.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import type { SecretStore } from "../secrets.js";
 import { GitHubDenied, GitHubLimit, GitHubSignedOut, type GitHubApi, type Repository } from "./github-api.js";
-import type { Hook, HookRecords } from "./github-hook-records.js";
+import type { Hook, HookRecords, RetiredHook } from "./github-hook-records.js";
 import { channelProblem } from "./transport.js";
 import { GitHubWebhookServer, webhookPath, type Receiver, type WebhookEvent } from "./github-webhook.js";
 
@@ -13,7 +13,6 @@ const heartbeat = 5 * minute;
 const permission =
   "请到 GitHub 的应用安装设置中同意 Webhooks 读写权限，确认有权管理此仓库的 Webhooks 后重新测试。";
 const storeName = (h: Hook) => "github-webhook-" + h.key;
-const location = (h: Hook) => ({ id: h.repo, full_name: h.full_name });
 
 export function publicAddress(input: string) {
   const value = input.trim();
@@ -81,7 +80,15 @@ export class GitHubPush {
       active,
       waiting: live.some((l) => !l.active && !l.problem && l.deadline !== undefined),
       problem: problems.join(" "),
-      warning: Array.from(this.warnings).join(" ")
+      warning: [
+        ...this.warnings,
+        ...this.options.records
+          .retired()
+          .map(
+            (h) =>
+              `未能确认推送已删除，请到 ${h.full_name} → Settings → Webhooks 核对并删除 Queen 的 #${h.id}。`
+          )
+      ].join(" ")
     };
   }
 
@@ -137,8 +144,8 @@ export class GitHubPush {
 
   // Reopening Queen must not send more private events to an address that failed the initial test.
   private async block(repo: Repository, reason: string) {
-    const warning = await this.detach(repo.id);
-    const message = repo.full_name + " " + reason + " 已改为每分钟查询。" + (warning ?? "");
+    await this.detach(repo.id);
+    const message = repo.full_name + " " + reason + " 已改为每分钟查询。";
     this.blocked.set(repo.id, message);
     this.options.records.block(repo.id, message);
     if (!this.live.size) await this.server.close();
@@ -263,12 +270,28 @@ export class GitHubPush {
 
   async remove(repo: number) {
     const hook = this.live.get(repo)?.hook;
-    const warning = await this.detach(repo);
-    if (warning) this.warnings.add(warning);
+    await this.detach(repo);
     if (hook && hook.id === null)
       this.warnings.add(
         `未取得 ${hook.full_name} 的 Webhook 编号，请到该仓库 Settings → Webhooks 核对。仅删除确认由 Queen 创建的条目。`
       );
+  }
+
+  async retryCleanup() {
+    for (const h of this.options.records.retired()) await this.deleteRetired(h);
+  }
+
+  private async deleteRetired(h: RetiredHook) {
+    const { records, api, request, onFailure } = this.options;
+    try {
+      const gone = await request((token, signal) =>
+        api.deleteHook(token, { id: h.repo, full_name: h.full_name }, h.id, signal)
+      );
+      if (gone) records.removed(h.id);
+    } catch (error) {
+      // The persisted id remains visible until GitHub confirms removal or absence.
+      if (error instanceof GitHubLimit || error instanceof GitHubSignedOut) onFailure(error);
+    }
   }
 
   private async detach(repo: number) {
@@ -276,18 +299,10 @@ export class GitHubPush {
     const live = this.live.get(repo);
     if (!live) return;
     const h = live.hook;
+    const { records, store } = this.options;
+    records.retire(h);
     this.live.delete(repo);
-    const { records, api, request, store, onFailure } = this.options;
-    const id = h.id;
-    let warning: string | undefined;
-    if (id !== null) {
-      try {
-        await request((token, signal) => api.deleteHook(token, location(h), id, signal));
-      } catch (error) {
-        warning = `未能确认推送已删除，请到 ${h.full_name} → Settings → Webhooks 核对并删除 Queen 的 #${id}。`;
-        if (error instanceof GitHubLimit || error instanceof GitHubSignedOut) onFailure(error);
-      }
-    }
+    if (h.id !== null) await this.deleteRetired({ ...h, id: h.id });
     try {
       await store.delete(storeName(h));
     } catch (error) {
@@ -295,9 +310,7 @@ export class GitHubPush {
         h.full_name + " " + channelProblem(error, "本机推送密钥未能清除，请检查本机密钥存储。")
       );
     }
-    records.remove(h);
     if (!this.live.size) await this.server.close();
-    return warning;
   }
 
   async close() {
