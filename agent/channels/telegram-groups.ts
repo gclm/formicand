@@ -42,10 +42,15 @@ const forward = z.object({
   forward_from_chat: z.unknown().optional(),
   forward_sender_name: z.unknown().optional()
 });
+const topicFields = z.object({ message_thread_id: id.optional(), is_topic_message: z.boolean().optional() });
+// Ordinary supergroup replies also have a thread id, but sendMessage accepts a forum topic only.
+function topicOf(m: z.infer<typeof topicFields>) {
+  return m.is_topic_message && m.message_thread_id ? String(m.message_thread_id) : "";
+}
 const quoted = forward.extend({
   message_id: id,
   chat: z.object({ id: z.number().int() }).optional(),
-  message_thread_id: id.optional(),
+  ...topicFields.shape,
   text: z.string().optional(),
   from: user.optional(),
   sender_chat: z.unknown().optional(),
@@ -61,7 +66,7 @@ const message = envelope.extend({
   ...forward.shape,
   from: user,
   text: z.string().min(1),
-  message_thread_id: id.optional(),
+  ...topicFields.shape,
   entities: z.array(entity).optional(),
   reply_to_message: quoted.optional()
 });
@@ -137,10 +142,8 @@ export function telegramGroup(
   const m = message.safeParse(update.message).data;
   if (!m || m.from.is_bot || m.from.id === bot.id) return;
   const parent = m.reply_to_message;
-  const same =
-    parent &&
-    (!parent.chat || parent.chat.id === m.chat.id) &&
-    (parent.message_thread_id === undefined || parent.message_thread_id === m.message_thread_id);
+  const topic = topicOf(m);
+  const same = parent && (!parent.chat || parent.chat.id === m.chat.id) && topicOf(parent) === topic;
   const own = Boolean(
     same &&
     parent.from?.id === bot.id &&
@@ -163,7 +166,7 @@ export function telegramGroup(
     id: String(m.message_id),
     peer: String(m.from.id),
     chat: String(m.chat.id),
-    topic: m.message_thread_id ? String(m.message_thread_id) : "",
+    topic,
     text,
     forwarded: forwarded(m),
     reply: same ? String(parent.message_id) : undefined,

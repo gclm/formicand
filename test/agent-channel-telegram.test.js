@@ -367,3 +367,52 @@ test("Telegram migrate_from alone restarts an interrupted turn in the upgraded r
   );
   await q.revoke("telegram");
 });
+
+test("Telegram ordinary supergroup reply chains keep the main history and never send a forum topic id", async (t) => {
+  const q = await telegramRoom(t);
+  const here = { chat: upgraded };
+  await q.emit(userMessage(1, "启用", here), userMessage(2, "普通群第一问", here));
+  const initial = await q.reply(2);
+  const reply = { ...here, message_id: initial.id, from: bot, text: initial.text, message_thread_id: 50 };
+  await q.emit(bare(3, "接着问", { ...here, message_thread_id: 50, reply_to_message: reply }));
+  const next = await q.reply(3);
+  assert.equal(next.message_thread_id, undefined);
+  const context = q.calls.at(-1).context;
+  assert.ok(context.some((x) => x.kind === "history" && x.text === "普通群第一问"));
+  assert.ok(context.some((x) => x.kind === "quote" && x.text === initial.text));
+  await q.emit(
+    bare(4, "换一条回复串", {
+      ...here,
+      is_topic_message: false,
+      message_thread_id: 73,
+      reply_to_message: reply
+    })
+  );
+  assert.equal((await q.reply(4)).message_thread_id, undefined);
+  assert.ok(q.calls.at(-1).context.some((x) => x.kind === "history" && x.text === "接着问"));
+  assert.deepEqual(
+    q.rows("SELECT DISTINCT topic FROM channel_group_turn").map((r) => r.topic),
+    [""]
+  );
+  await q.revoke("telegram");
+});
+
+test("Telegram forum replies preserve actual topics and ignore a mismatched non-topic quote", async (t) => {
+  const q = await telegramRoom(t);
+  const here = { chat: upgraded, message_thread_id: 50, is_topic_message: true };
+  await q.emit(userMessage(1, "启用", here), userMessage(2, "帖子第一问", here));
+  const first = await q.reply(2);
+  assert.equal(first.message_thread_id, 50);
+  const reply = { ...here, from: bot, message_id: first.id, text: first.text };
+  await q.emit(bare(3, "接着问", { ...here, reply_to_message: reply }));
+  assert.equal((await q.reply(3)).message_thread_id, 50);
+  assert.ok(q.calls.at(-1).context.some((x) => x.kind === "history" && x.text === "帖子第一问"));
+  await q.emit(
+    bare(4, "不能把回复串当成话题", { chat: upgraded, message_thread_id: 50, reply_to_message: reply }),
+    userMessage(5, "其他话题", { ...here, message_thread_id: 51, reply_to_message: reply })
+  );
+  assert.equal((await q.reply(5)).message_thread_id, 51);
+  assert.deepEqual(q.calls.at(-1).context, []);
+  assert.equal(q.calls.length, 3);
+  await q.revoke("telegram");
+});
