@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { platform, channelQueen } from "./fixtures/queen-channels.mjs";
+import { groupQueen } from "./fixtures/queen-groups.mjs";
 import { waitFor } from "./fixtures/queen.mjs";
 
 test("Slack Socket Mode commits before ACK, checks app and workspace, and correlates exact threads", async (t) => {
@@ -232,4 +233,257 @@ test("Slack rotates a healthy socket at ten minutes", async (t) => {
   for (let i = 0; i < 119; i++) await f.healthyTick();
   t.mock.timers.tick(5000);
   await f.recovered();
+});
+
+const timestamp = (n) => String(n) + ".000001";
+async function slackRoom(t, options) {
+  const appToken = randomUUID(),
+    botToken = randomUUID();
+  const sent = [],
+    dm = [],
+    acks = new Map(),
+    sockets = [];
+  let q;
+  const server = await platform(t, (url, raw, req) => {
+    if (url.pathname === "/api/apps.connections.open") {
+      assert.ok(req.headers.authorization === "Bearer " + appToken);
+      return { ok: true, url: "wss://wss-primary.slack.com/link/?ticket=" + randomUUID() };
+    }
+    assert.ok(req.headers.authorization === "Bearer " + botToken);
+    if (url.pathname === "/api/auth.test") return { ok: true, team_id: "T1", bot_id: "B1", user_id: "U1" };
+    assert.equal(url.pathname, "/api/chat.postMessage");
+    const body = JSON.parse(raw);
+    assert.equal(body.mrkdwn, false);
+    assert.equal(body.parse, "none");
+    assert.equal(body.unfurl_links, false);
+    assert.equal(body.unfurl_media, false);
+    const ts = timestamp(5000 + sent.length + dm.length);
+    if (body.channel === "D1") {
+      assert.equal(body.thread_ts, undefined);
+      dm.push({ ...body, ts });
+    } else {
+      assert.match(body.channel, /^[CG]/);
+      if (body.thread_ts) assert.equal(body.reply_broadcast, false);
+      sent.push({ ...body, ts });
+    }
+    return { ok: true, channel: body.channel, ts };
+  });
+  server.sockets.on("connection", (ws) => {
+    sockets.push(ws);
+    ws.on("message", (raw) => {
+      const { envelope_id } = JSON.parse(raw);
+      acks.set(envelope_id, {
+        rooms: q.rooms(),
+        turns: q.rows("SELECT message FROM channel_group_turn ORDER BY sequence").map((x) => x.message)
+      });
+    });
+    ws.send(JSON.stringify({ type: "hello", connection_info: { app_id: "A1" } }));
+  });
+  q = await groupQueen(t, server.network, options);
+  const { code } = await q.connect("slack", { appToken, botToken });
+  await waitFor(async () => (await q.status("slack")).status === "等待私聊验证", "hello");
+  const emit = (event, extra = {}) => {
+    const envelope_id = randomUUID();
+    sockets.at(-1).send(
+      JSON.stringify({
+        type: "events_api",
+        envelope_id,
+        payload: {
+          type: "event_callback",
+          team_id: "T1",
+          api_app_id: "A1",
+          event_id: randomUUID(),
+          authorizations: [{ user_id: "U1", team_id: "T1", is_bot: true }],
+          event: { event_ts: timestamp(Date.now()), ...event },
+          ...extra
+        }
+      })
+    );
+    return envelope_id;
+  };
+  const ack = (id) => waitFor(() => acks.get(id), "committed ACK");
+  const group = (n, text, extra = {}, wrapper = {}) =>
+    emit(
+      {
+        type: "app_mention",
+        channel: "C1",
+        ts: timestamp(n),
+        text: "<@U1> " + text,
+        user: "U2",
+        ...extra
+      },
+      wrapper
+    );
+  const direct = (n, text, thread_ts, extra = {}) =>
+    emit({
+      type: "message",
+      channel: "D1",
+      channel_type: "im",
+      ts: timestamp(n),
+      text,
+      user: "U2",
+      thread_ts,
+      ...extra
+    });
+  const enable = async (channel = "C1", n = 10) => {
+    const next = sent.length;
+    const state = await ack(group(n, "启用", { channel }));
+    assert.ok(state.rooms.includes(channel));
+    const response = await waitFor(() => sent[next], "activation reply");
+    assert.equal(response.channel, channel);
+    assert.match(response.text, /已启用/);
+  };
+  await ack(group(1, "启用"));
+  await ack(direct(2, code));
+  await waitFor(() => dm.length, "bound");
+  return { ...q, dm, sent, acks, sockets, emit, ack, group, direct, enable };
+}
+
+test("Slack verifies the workspace, bot and raw mention, then deduplicates both event orders by channel and ts", async (t) => {
+  const q = await slackRoom(t);
+  q.group(3, "启用", { user: "U3" });
+  q.group(4, "启用", { text: "&lt;@U1&gt; 启用" });
+  q.group(5, "启用", { text: "<@U12> 启用" });
+  q.group(6, "启用", { attachments: [{ is_share: true }] });
+  q.group(7, "启用", { channel_type: "mpim", channel: "G9" });
+  q.group(8, "启用", { bot_id: "B9" });
+  q.group(9, "启用", { channel: "D1" });
+  q.group(11, "启用", {}, { team_id: "T2" });
+  q.group(12, "启用", {}, { api_app_id: "A2" });
+  q.group(13, "启用", {}, { authorizations: [{ user_id: "U9", is_bot: true }] });
+  q.group(14, "启用", {}, { authorizations: [{ user_id: "U1", is_bot: true, team_id: "T2" }] });
+  await q.ack(q.group(15, "启用", { subtype: "message_changed" }));
+  assert.deepEqual(q.rooms(), []);
+  assert.deepEqual(q.sent, []);
+  await q.enable();
+  const ordinary = { type: "message", channel_type: "channel" };
+  q.group(16, "路过", { ...ordinary, text: "hello" });
+  q.group(17, "机器人", { user: "U1" });
+  q.group(18, "修改", { edited: {} });
+  const state = await q.ack(q.group(20, "问题 &amp; 原文", { user: "U3" }));
+  assert.deepEqual(state.turns, [timestamp(20)]);
+  await q.ack(q.group(20, "重复", { ...ordinary, user: "U3" }));
+  q.group(21, "问题二", ordinary);
+  await q.ack(q.group(21, "重复"));
+  q.group(22, "问题三", { text: "<@U1|Queen> 问题三", thread_ts: timestamp(22), parent_user_id: "U3" });
+  await q.ack(q.group(22, "问题三", ordinary));
+  await waitFor(() => q.sent.length === 4, "one answer per ts");
+  assert.deepEqual(
+    q.calls.map((x) => x.current.text),
+    ["问题 & 原文", "问题二", "问题三"]
+  );
+  assert.equal(q.calls[0].current.from, "external");
+  assert.equal(q.calls.at(-1).current.from, "owner");
+  assert.ok(q.calls.at(-1).context.some((x) => x.text === "问题二"));
+  assert.ok(q.sent.every((m) => m.channel === "C1" && !m.thread_ts));
+  await q.enable("G1", 30);
+  await q.ack(q.group(20, "同编号不同群", { type: "message", channel_type: "group", channel: "G1" }));
+  await waitFor(() => q.sent.length === 6, "other channel");
+  assert.equal(q.sent.at(-1).channel, "G1");
+  assert.deepEqual(q.calls.at(-1).context, []);
+  assert.equal(q.rows("SELECT * FROM inbox").length, 0);
+  await q.revoke("slack");
+});
+
+test("Slack replies in the actual thread, shares only its parent as external material and requires an exact private approval", async (t) => {
+  const q = await slackRoom(t);
+  await q.enable();
+  await q.ack(q.group(31, "频道里的其他内容"));
+  await q.ack(q.group(32, "线程起点", { user: "U3" }));
+  await waitFor(() => q.sent.length === 3, "roots");
+  const thread = { thread_ts: timestamp(32) };
+  await q.ack(q.group(33, "线程问题", thread));
+  await waitFor(() => q.sent.length === 4, "thread reply");
+  assert.equal(q.sent.at(-1).thread_ts, thread.thread_ts);
+  assert.deepEqual(q.calls.at(-1).context, [
+    { kind: "quote", from: "external", author: "U3", text: "线程起点" }
+  ]);
+  await q.ack(
+    q.group(34, "接着问", {
+      ...thread,
+      type: "message",
+      channel_type: "channel",
+      subtype: "thread_broadcast"
+    })
+  );
+  await waitFor(() => q.sent.length === 5, "thread continuity");
+  assert.ok(q.calls.at(-1).context.some((x) => x.kind === "history" && x.text === "线程问题"));
+  assert.doesNotMatch(JSON.stringify(q.calls.at(-1)), /频道里的其他内容/);
+  await q.ack(q.group(35, "别的线程", { thread_ts: timestamp(999) }));
+  await waitFor(() => q.sent.length === 6, "second thread");
+  assert.deepEqual(q.calls.at(-1).context, []);
+  await q.ack(q.group(36, "请写报告", { ...thread, user: "U3", user_profile: { display_name: "小明" } }));
+  await q.ack(q.group(36, "请写报告", { ...thread, type: "message", channel_type: "channel", user: "U3" }));
+  const ask = await waitFor(() => q.dm.find((x) => x.text.includes("请写报告")), "private ask");
+  assert.match(ask.text, /Slack群.*话题 32\.000001.*\n小明 \(U3\)/);
+  await waitFor(() => q.sent.length === 7, "handed off");
+  assert.equal(q.dm.filter((x) => x.text.includes("请写报告")).length, 1);
+  q.direct(37, "同意", ask.ts, { channel: "D9" });
+  q.direct(38, "同意", ask.ts, { user: "U3" });
+  q.direct(39, "同意", ask.ts, { attachments: [{ is_share: true }] });
+  await q.ack(q.direct(40, "同意", timestamp(123)));
+  assert.deepEqual(q.assignments, []);
+  await q.ack(q.direct(41, "同意", ask.ts));
+  const result = await waitFor(() => q.sent.find((x) => x.text === "已整理报告。"), "public conclusion", 800);
+  assert.equal(result.channel, "C1");
+  assert.equal(result.thread_ts, thread.thread_ts);
+  assert.equal(q.assignments.length, 1);
+  assert.doesNotMatch(JSON.stringify(q.sent), /内部详情|note\.md|private|私人文件/);
+  await q.revoke("slack");
+});
+
+test("Slack replays after a failed group commit and clears only the removed channels and requests", async (t) => {
+  const q = await slackRoom(t);
+  await q.enable();
+  q.database((db) =>
+    db.exec(
+      "CREATE TRIGGER block_group BEFORE INSERT ON channel_group_turn BEGIN SELECT RAISE(ABORT,'write failed'); END"
+    )
+  );
+  const lost = q.group(42, "重新投递");
+  await waitFor(() => q.sockets.length === 2, "reconnect after commit failure");
+  assert.equal(q.acks.has(lost), false);
+  assert.deepEqual(q.calls, []);
+  q.database((db) => db.exec("DROP TRIGGER block_group"));
+  assert.deepEqual((await q.ack(q.group(42, "重新投递"))).turns, [timestamp(42)]);
+  await waitFor(() => q.sent.length === 2, "answer");
+  await q.stop();
+  await q.start();
+  await waitFor(async () => (await q.status("slack")).status === "已连接", "resumed");
+  await q.ack(q.group(42, "恢复后重复", { type: "message", channel_type: "channel" }));
+  assert.equal(q.calls.length, 1);
+  await q.enable("G1", 51);
+  await q.enable("C2", 52);
+  await q.ack(q.group(53, "请写报告", { user: "U3" }));
+  const ask = await waitFor(() => q.dm.find((x) => x.text.includes("请写报告")), "request");
+  const left = (user) =>
+    q.emit({ type: "member_left_channel", channel: "C1", user, channel_type: "C", team: "T1" });
+  assert.equal((await q.ack(left("U3"))).rooms.length, 3);
+  assert.deepEqual((await q.ack(left("U1"))).rooms, ["C2", "G1"]);
+  await q.ack(q.direct(54, "同意", ask.ts));
+  await q.ack(q.emit({ type: "group_deleted", channel: "G1" }));
+  assert.deepEqual(q.rooms(), ["C2"]);
+  await q.ack(q.emit({ type: "channel_deleted", channel: "C2", user: "U3" }));
+  assert.deepEqual(q.rooms(), []);
+  assert.deepEqual(q.rows("SELECT * FROM channel_group_context"), []);
+  assert.deepEqual(q.assignments, []);
+  await q.revoke("slack");
+});
+
+test("Slack user-specific leave events are scoped to the bot, and a repeated removal cannot disable a fresh activation", async (t) => {
+  const q = await slackRoom(t);
+  await q.enable();
+  await q.enable("G1", 60);
+  const left = { type: "channel_left", channel: "C1" };
+  await q.ack(q.emit({ ...left, user: "U3" }));
+  await q.ack(q.emit(left, { api_app_id: "A2" }));
+  assert.deepEqual(q.rooms(), ["C1", "G1"]);
+  const event = { event_id: "removed-once" };
+  await q.ack(q.emit(left, event));
+  assert.deepEqual(q.rooms(), ["G1"]);
+  await q.enable("C1", 61);
+  await q.ack(q.emit(left, event));
+  await q.ack(q.emit({ type: "group_left", channel: "G1" }));
+  assert.deepEqual(q.rooms(), ["C1"]);
+  await q.revoke("slack");
 });

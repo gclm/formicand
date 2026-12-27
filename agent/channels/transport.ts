@@ -83,6 +83,7 @@ export interface GroupDetails {
   author?: string;
   title?: string;
   quotation?: Quotation;
+  threadRoot?: boolean;
   reference?: string;
   replyUntil?: number;
   workNotice?: string;

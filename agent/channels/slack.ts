@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { Outcome } from "./records.js";
+import { slackText, slackGroup } from "./slack-groups.js";
 import { api, listen, post, type Provider } from "./transport.js";
 
 const base = "https://slack.com/api/";
@@ -16,25 +18,27 @@ const callback = z.object({
   type: z.literal("event_callback"),
   team_id: id,
   api_app_id: id,
-  authorizations: z.array(z.object({ user_id: id, is_bot: z.boolean() })).optional(),
-  event: z.object({
-    type: z.literal("message"),
-    channel_type: z.literal("im"),
-    channel: z.string().regex(/^D[A-Z0-9]+$/),
-    ts,
-    user: id,
-    thread_ts: ts.optional(),
-    text: z.string().default(""),
-    bot_id: z.never().optional(),
-    bot_profile: z.never().optional(),
-    app_id: z.never().optional(),
-    subtype: z.literal("file_share").optional(),
-    hidden: z.literal(false).optional(),
-    files: z.array(z.unknown()).optional(),
-    attachments: z.array(z.unknown()).max(0).optional(),
-    edited: z.never().optional(),
-    forwarded: z.never().optional()
-  })
+  authorizations: z.array(z.object({ user_id: id, is_bot: z.boolean(), team_id: id.nullish() })).optional(),
+  event_id: id.optional(),
+  event: z.unknown()
+});
+const direct = z.object({
+  type: z.literal("message"),
+  channel_type: z.literal("im"),
+  channel: z.string().regex(/^D[A-Z0-9]+$/),
+  ts,
+  user: id,
+  thread_ts: ts.optional(),
+  text: z.string().default(""),
+  bot_id: z.never().optional(),
+  bot_profile: z.never().optional(),
+  app_id: z.never().optional(),
+  subtype: z.literal("file_share").optional(),
+  hidden: z.literal(false).optional(),
+  files: z.array(z.unknown()).optional(),
+  attachments: z.array(z.unknown()).max(0).optional(),
+  edited: z.never().optional(),
+  forwarded: z.never().optional()
 });
 const posted = z.object({
   ok: z.boolean(),
@@ -60,6 +64,44 @@ export const slack: Provider = {
     const url = new URL(connection.url);
     if (!url.hostname.endsWith(".slack.com") || url.username || url.password)
       throw new Error("无效的 Slack 网关");
+    const publish = async (
+      address: { chat: string; topic?: string },
+      text: string,
+      signal: AbortSignal
+    ): Promise<Outcome> => {
+      const receipt = posted.parse(
+        await api(
+          // A new Socket Mode URL must not cancel the independent HTTP receipt.
+          // Revoking the binding or stopping Queen still aborts this send.
+          { network: io.network, signal },
+          base + "chat.postMessage",
+          post(
+            {
+              channel: address.chat,
+              ...(address.topic ? { thread_ts: ts.parse(address.topic), reply_broadcast: false } : {}),
+              text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
+              mrkdwn: false,
+              parse: "none",
+              unfurl_links: false,
+              unfurl_media: false
+            },
+            botToken
+          ),
+          15000,
+          undefined,
+          (value) => limited.safeParse(value).success
+        )
+      );
+      if (
+        !receipt.ok &&
+        receipt.error &&
+        !["internal_error", "fatal_error", "request_timeout"].includes(receipt.error)
+      )
+        return { state: "failed" };
+      return receipt.ok && receipt.channel === address.chat && receipt.ts
+        ? { state: "sent", message: receipt.ts }
+        : { state: "unknown" };
+    };
     let app: string | undefined;
     let started = 0,
       previous = 0;
@@ -83,39 +125,7 @@ export const slack: Provider = {
         if (frame.type === "disconnect") throw new Error("Slack 请求重连");
         if (frame.type === "hello") {
           app = id.parse(frame.connection_info?.app_id);
-          io.ready(JSON.stringify([app, bot.team_id, bot.bot_id]), async (address, text, signal) => {
-            const receipt = posted.parse(
-              await api(
-                // A new Socket Mode URL must not cancel the independent HTTP receipt.
-                // Revoking the binding or stopping Queen still aborts this send.
-                { network: io.network, signal },
-                base + "chat.postMessage",
-                post(
-                  {
-                    channel: address.chat,
-                    text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
-                    mrkdwn: false,
-                    parse: "none",
-                    unfurl_links: false,
-                    unfurl_media: false
-                  },
-                  botToken
-                ),
-                15000,
-                undefined,
-                (value) => limited.safeParse(value).success
-              )
-            );
-            if (
-              !receipt.ok &&
-              receipt.error &&
-              !["internal_error", "fatal_error", "request_timeout"].includes(receipt.error)
-            )
-              return { state: "failed" };
-            return receipt.ok && receipt.channel === address.chat && receipt.ts
-              ? { state: "sent", message: receipt.ts }
-              : { state: "unknown" };
-          });
+          io.ready(JSON.stringify([app, bot.team_id, bot.bot_id]), publish, { reply: publish });
           return;
         }
         if (!app) throw new Error("Slack 尚未就绪");
@@ -123,21 +133,29 @@ export const slack: Provider = {
         if (frame.type === "events_api") {
           const payload = callback.safeParse(frame.payload);
           if (payload.success) {
-            const { team_id, api_app_id, event, authorizations } = payload.data;
+            const { team_id, api_app_id, event, event_id, authorizations } = payload.data;
             if (
               team_id === bot.team_id &&
               api_app_id === app &&
-              event.user !== bot.user_id &&
-              (!authorizations || authorizations.some((a) => a.is_bot && a.user_id === bot.user_id))
+              (!authorizations ||
+                authorizations.some(
+                  (a) => a.is_bot && a.user_id === bot.user_id && (!a.team_id || a.team_id === bot.team_id)
+                ))
             ) {
-              await io.accept({
-                id: event.ts,
-                chat: event.channel,
-                peer: event.user,
-                text: event.text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&"),
-                media: Boolean(event.files?.length || event.subtype) || !event.text.trim(),
-                reply: event.thread_ts
-              });
+              const dm = direct.safeParse(event).data;
+              if (dm && dm.user !== bot.user_id) {
+                await io.accept({
+                  id: dm.ts,
+                  chat: dm.channel,
+                  peer: dm.user,
+                  text: slackText(dm.text),
+                  media: Boolean(dm.files?.length || dm.subtype) || !dm.text.trim(),
+                  reply: dm.thread_ts === dm.ts ? undefined : dm.thread_ts
+                });
+              } else {
+                const group = slackGroup(bot.user_id, event, event_id);
+                if (group) io.group(group);
+              }
             }
           }
         }

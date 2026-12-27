@@ -54,7 +54,8 @@ async function quotations(
   signal: AbortSignal
 ) {
   if (!t.parent) return [];
-  const known = records.quoted(t);
+  const known = records.quoted(t, m.details?.threadRoot);
+  if (!known && m.details?.threadRoot) return [];
   let items: Quotation[] = [];
   if (known) {
     if (known.original)

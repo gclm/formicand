@@ -11,6 +11,7 @@ const details = z.object({
   author: z.string().optional(),
   title: z.string().optional(),
   quotation: z.object({ author: z.string(), text: z.string(), forwarded: z.boolean().optional() }).optional(),
+  threadRoot: z.boolean().optional(),
   reference: z.string().optional(),
   replyUntil: z.number().optional(),
   workNotice: z.string().optional()
@@ -296,14 +297,17 @@ export class GroupRecords {
       .reverse();
   }
 
-  quoted(t: GroupTurn) {
+  quoted(t: GroupTurn, threadRoot = false) {
+    // An adapter can explicitly identify the one parent message of a thread.
+    // Its content is a quotation, never the surrounding channel history.
+    if (threadRoot && (!t.topic || t.topic !== t.parent)) return;
     const rows = this.db
       .prepare(
         query +
           `LEFT JOIN channel_group_context c ON c.conversation=g.conversation AND c.chat=g.chat AND c.message=t.message
         WHERE t.room=? AND t.topic=? AND t.sequence<? AND (t.message=? OR t.reply=? OR c.reference=? OR c.reply=?) LIMIT 2`
       )
-      .all(t.room, t.topic, t.sequence, t.parent, t.parent, t.parent, t.parent);
+      .all(t.room, threadRoot ? "" : t.topic, t.sequence, t.parent, t.parent, t.parent, t.parent);
     if (rows.length !== 1) return;
     const item = turn.parse(rows[0]);
     return {

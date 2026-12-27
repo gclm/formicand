@@ -178,6 +178,8 @@ Queen 按[普通群回复额度](https://bot.q.qq.com/wiki/develop/api-v2/server
 
 **Discord。** 给已绑定的 Bot 补齐目标频道的[查看频道、发送消息、读取消息历史](https://docs.discord.com/developers/topics/permissions)权限，引用回复需要读取消息历史。帖子和线程还要「在线程中发送消息」，私有线程要邀请机器人加入。Queen 自动订阅服务器和频道消息事件，处理[直接提及](https://docs.discord.com/developers/events/gateway#message-content-intent)，不需要 Message Content 或 Server Members 特权。每个频道单独启用。论坛可在任一帖子里 @ 机器人启用该论坛。帖子和线程各自保留问答，普通回复沿用频道对话。只点回复时仍请在正文 @ 机器人。
 
+**Slack。** 在原应用保留 Socket Mode、私信事件和 `chat:write`。补 `app_mentions:read` 和 [`app_mention`](https://docs.slack.dev/reference/events/app_mention/)，再补 `channels:read` 和 `groups:read`，订阅 [`member_left_channel`](https://docs.slack.dev/reference/events/member_left_channel/)、`channel_deleted`、`group_deleted`。重新安装到同一工作区，邀请应用加入要使用的频道。无需订阅全部频道消息。每个频道分别启用，频道问答留在频道。在已有[线程](https://docs.slack.dev/messaging/retrieving-messages/)中 @ 机器人时，回复留在该线程。批准请求时，请在对应私信通知的线程里回复「同意」。
+
 **启用和停用。** 把机器人拉进群。用绑定的账号在群里从 @ 列表选中机器人，发送「启用」。只有本人能启停。要停用时同样 @ 它发送「停用」。停用、移出机器人、解散群或撤销绑定都会清除相应群的对话和待批准请求。已交办的工作仍可在桌面查看。
 
 **群里问答。** 在群里直接 @ 机器人并输入文字，飞书也支持富文本。@所有人、其他机器人和未启用群里的消息不会触发。每个群、每个话题单独记住此前发给机器人的问题和回答。群聊模型没有工具，也看不到个人记忆、私聊和其他群或话题。本人提问也遵守这些限制。问答消耗本人的模型额度，每群同时回答一个问题，另可排队五个。
