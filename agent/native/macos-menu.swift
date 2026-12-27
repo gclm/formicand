@@ -306,6 +306,11 @@ final class PageActions: NSObject, WKScriptMessageHandler {
     switch action {
     case "startService":
       keeper?.ensureRunning()
+    case "githubInstall":
+      guard let app = body["app"] as? String,
+        app.range(of: #"\A[A-Za-z0-9][A-Za-z0-9-]{0,99}\z"#, options: .regularExpression) != nil,
+        let url = URL(string: "https://github.com/apps/\(app)/installations/new") else { return }
+      NSWorkspace.shared.open(url)
     case "githubLogin":
       if let url = URL(string: "https://github.com/login/device") { NSWorkspace.shared.open(url) }
     case "copy":

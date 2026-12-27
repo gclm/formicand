@@ -40,13 +40,19 @@ const issue = z.object({
   number: positive,
   updated_at: z.iso.datetime(),
   created_at: z.iso.datetime(),
+  closed_at: z.iso.datetime().nullish(),
   title: z.string(),
   user: user.nullable(),
   state: z.enum(["open", "closed"]),
   comments: z.number().int().nonnegative()
 });
-const pull = issue.extend({ head: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) }) });
-export type GitHubItem = z.infer<typeof issue> & { head?: { sha: string } };
+const pull = issue.extend({
+  merged: z.boolean().optional(),
+  merged_at: z.iso.datetime().nullish(),
+  head: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/i) })
+});
+export type GitHubItem = z.infer<typeof issue> &
+  Partial<Pick<z.infer<typeof pull>, "head" | "merged" | "merged_at">>;
 const change = issue.pick({ number: true, updated_at: true }).extend({
   pull_request: z.object({}).nullish()
 });
@@ -57,6 +63,8 @@ export class GitHubLimit extends Error {
   }
 }
 export class GitHubSignedOut extends Error {}
+export class GitHubUnauthorized extends Error {}
+const refreshRejected = z.object({ error: z.enum(["bad_refresh_token", "invalid_grant"]) });
 export class GitHubDenied extends Error {}
 
 function received(value: unknown, now: number): GitHubCredentials {
@@ -98,9 +106,9 @@ export class GitHubApi {
     }
     const retry = res.headers.get("retry-after");
     const secondary = res.status === 403 && !retry && !exhausted;
-    const body = secondary ? await res.text() : "";
-    if (!secondary) await res.body?.cancel();
-    if (res.status === 401) throw new GitHubSignedOut();
+    const oauthError = url === login + "/oauth/access_token" && res.status >= 400 && res.status < 500;
+    const body = secondary || oauthError ? await res.text() : "";
+    if (!secondary && !oauthError) await res.body?.cancel();
     if (res.status === 429 || retry || exhausted || /secondary rate limit|abuse detection/i.test(body)) {
       const after = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
       const until = Math.max(
@@ -110,6 +118,9 @@ export class GitHubApi {
       this.limitedUntil = until > now ? until : now + 60_000;
       throw new GitHubLimit(this.limitedUntil);
     }
+    if (oauthError && body && refreshRejected.safeParse(JSON.parse(body)).success)
+      throw new GitHubSignedOut();
+    if (res.status === 401) throw new GitHubUnauthorized();
     if (res.status === 403 || res.status === 404) throw new GitHubDenied();
     throw new Error("GitHub 请求失败");
   }
@@ -170,7 +181,7 @@ export class GitHubApi {
       },
       signal
     );
-    if (!grant.safeParse(value).success) throw new GitHubSignedOut();
+    if (refreshRejected.safeParse(value).success) throw new GitHubSignedOut();
     return received(value, this.now());
   }
 

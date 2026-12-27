@@ -148,6 +148,7 @@ async function openService(options: ServiceOptions) {
     nodes,
     network: options.channelNetwork,
     clientId: process.env.FORMICAND_AGENT_GITHUB_CLIENT_ID,
+    appSlug: process.env.FORMICAND_AGENT_GITHUB_APP_SLUG,
     now: options.githubNow
   });
   let addressTimer: NodeJS.Timeout | undefined;

@@ -91,11 +91,11 @@ Queen 是独立于项目的常驻个人助手。在一台电脑上运行 Queen�
 
 ## GitHub 通知
 
-本机 Queen 服务启动时需要 `FORMICAND_AGENT_GITHUB_CLIENT_ID`，值为开启设备登录的 GitHub App 的 Client ID。仓库权限为 Metadata、Issues、Pull requests、Checks 只读。请本人到「通道 → GitHub → 登录 GitHub」，只在 `github.com/login/device` 输入登录码并核对权限。不在对话里索取登录码、令牌或密钥。仓库为空时检查应用是否已安装到目标仓库、本人能否访问，再点「刷新列表」。
+本机 Queen 服务启动时需要 `FORMICAND_AGENT_GITHUB_CLIENT_ID`，值为开启设备登录的 GitHub App 的 Client ID。仓库权限为 Metadata、Issues、Pull requests、Checks 只读。请本人到「通道 → GitHub → 登录 GitHub」，只在 `github.com/login/device` 输入登录码并核对权限。不在对话里索取登录码、令牌或密钥。仓库为空时检查应用是否已安装到目标仓库、本人能否访问，再点「刷新列表」。若服务启动时设置了 `FORMICAND_AGENT_GITHUB_APP_SLUG`（应用 GitHub 网址中 `/apps/` 后的短名），可直接点「在 GitHub 安装」。
 
-逐个选仓库，可关联在线电脑上的项目，点「接收通知」。每分钟查询选中后发生的 Issue 和 PR 变化，遇限流等待。仓库名、编号、标题、作者和链接会发到「GitHub」对话和所有已绑定的私聊。提醒用户在订阅私有仓库前检查接收范围。关联项目也只通知，不自动派活或写回 GitHub。
+逐个选仓库，可关联在线电脑上的项目，点「接收通知」。每分钟查询，遇限流等待。只通知新建、重新打开、新提交、新评论、关闭和合并，改标签或指派不通知。仓库名、编号、标题、作者和链接会发到「GitHub」对话和所有已绑定的私聊。提醒用户在订阅私有仓库前检查接收范围。关联项目也只通知，不自动派活或写回 GitHub。
 
-凭据由 Queen 在本机保管并自动续期。提示失效时用同一账号重新登录。选中仓库可改关联或停止接收。断开 GitHub 清除本机凭据、仓库选择和未发通知，保留本机对话。切换账号先断开。撤销授权需在 GitHub 应用设置里操作。
+凭据由 Queen 在本机保管并自动续期。临时网络或存储故障会重试。续期凭据过期或被拒绝时用同一账号重新登录。选中仓库可改关联或停止接收。断开 GitHub 清除本机凭据、仓库选择和未发通知，保留本机对话。切换账号先断开。撤销授权需在 GitHub 应用设置里操作。
 
 ## 跟进一件工作
 

@@ -1,7 +1,7 @@
 "use strict";
 
 // Load only on a new login or an explicit refresh. Status polling must not reset a project being chosen.
-window.queenGitHubRepositories = function (request, changed) {
+window.queenGitHubRepositories = function (request, changed, install) {
   const $ = (id) => document.getElementById(id);
   const section = $("github-settings");
   const picker = $("github-repository");
@@ -55,6 +55,7 @@ window.queenGitHubRepositories = function (request, changed) {
       )
     );
     picker.hidden = !picker.options.length;
+    $("github-install").hidden = !picker.hidden || !data.appSlug;
     if (id && data.repositories.some((repo) => String(repo.id) === id)) picker.value = id;
     select();
   }
@@ -109,6 +110,9 @@ window.queenGitHubRepositories = function (request, changed) {
     save.disabled = projects.value === "missing";
     info("");
   });
+  $("github-install").addEventListener("click", () => {
+    if (data?.appSlug && !data.repositories.length) install(data.appSlug);
+  });
   refresh.addEventListener("click", load);
   save.addEventListener("click", () => void configure(true));
   stop.addEventListener("click", () => void configure(false));
@@ -119,6 +123,7 @@ window.queenGitHubRepositories = function (request, changed) {
     generation++;
     data = undefined;
     section.hidden = !id;
+    $("github-install").hidden = true;
     picker.replaceChildren();
     projects.replaceChildren();
     $("github-mapping").hidden = picker.hidden = save.hidden = stop.hidden = true;

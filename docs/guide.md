@@ -164,13 +164,13 @@ Queen 是常驻在一台电脑上的个人助手。每个话题可以单独聊�
 
 ### 接收 GitHub 通知
 
-先让 Queen 的服务进程在启动时读到 `FORMICAND_AGENT_GITHUB_CLIENT_ID`。填入启用了设备登录的 GitHub App 的 Client ID。应用需要仓库的 Metadata、Issues、Pull requests 和 Checks 只读权限。登录无需输入令牌或应用密钥。
+先让 Queen 的服务进程在启动时读到 `FORMICAND_AGENT_GITHUB_CLIENT_ID`。填入启用了设备登录的 GitHub App 的 Client ID。应用需要仓库的 Metadata、Issues、Pull requests 和 Checks 只读权限。登录无需输入令牌或应用密钥。可另设 `FORMICAND_AGENT_GITHUB_APP_SLUG`，值为 GitHub 应用网址中 `/apps/` 后的短名。配置后，空仓库列表会显示「在 GitHub 安装」按钮。
 
 1. 在本机 Queen 窗口的「通道」中选 GitHub，点「登录 GitHub」。在浏览器的 `github.com/login/device` 输入窗口里的登录码，核对应用和权限后授权。登录码只在这个页面使用。
 2. 从列表选仓库，按需关联在线电脑上的 Formicand 项目，点「接收通知」。可逐个添加仓库。若列表为空，请确认仓库已安装该应用且你有访问权限，再点「刷新列表」。[授权应用和安装应用是两个步骤](https://docs.github.com/en/apps/using-github-apps/authorizing-github-apps)。
-3. 在「GitHub」对话和已绑定的所有本人私聊中查看仓库名、编号、标题、作者和链接。选择私有仓库前，请确认这些私聊都适合接收通知。Queen 每分钟检查一次，只通知选中后的 Issue 和 PR 变化，限流时按 GitHub 要求等待。关联项目后也只发通知，不自动派活或向 GitHub 写入内容。
+3. 在「GitHub」对话和已绑定的所有本人私聊中查看仓库名、编号、标题、作者和链接。选择私有仓库前，请确认这些私聊都适合接收通知。Queen 每分钟检查一次，通知选中后的新建、重新打开、新提交、新评论、关闭和合并。单独改标签或指派不发通知。限流时按 GitHub 要求等待。关联项目后也只发通知，不自动派活或向 GitHub 写入内容。
 
-Queen 在本机保存并自动续期凭据。续期失败时请用原账号重新登录。选中已有仓库可「保存关联」或「停止接收此仓库的通知」。「断开 GitHub」清除本机凭据、仓库选择和待发通知，保留对话记录。若要撤销应用授权，请到 GitHub 的应用设置中操作。
+Queen 在本机保存并自动续期凭据。断网或存储暂时不可用时会自动重试。续期凭据过期或被拒绝时，请用原账号重新登录。选中已有仓库可「保存关联」或「停止接收此仓库的通知」。「断开 GitHub」清除本机凭据、仓库选择和待发通知，保留对话记录。若要撤销应用授权，请到 GitHub 的应用设置中操作。
 
 ### 跟进后台工作
 

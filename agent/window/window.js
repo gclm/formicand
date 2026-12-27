@@ -722,7 +722,11 @@ function stopPolling() {
 
 // Only this machine's native window can reach the channel controls.
 const platform = $("channel-platform");
-const showRepositories = window.queenGitHubRepositories(request, () => void fetchChannels());
+const showRepositories = window.queenGitHubRepositories(
+  request,
+  () => void fetchChannels(),
+  (app) => native?.postMessage({ action: "githubInstall", app })
+);
 const openGitHub = () => native?.postMessage({ action: "githubLogin" });
 $("github-browser").addEventListener("click", openGitHub);
 const resetChannelCopy = copyButton($("channel-copy"), "复制", () => $("channel-code").textContent);

@@ -11,6 +11,7 @@ import {
   GitHubDenied,
   GitHubLimit,
   GitHubSignedOut,
+  GitHubUnauthorized,
   credentials,
   type GitHubCredentials,
   type Repository
@@ -39,6 +40,7 @@ interface Options {
   nodes: Nodes;
   network?: Network;
   clientId?: string;
+  appSlug?: string;
   now?: () => number;
 }
 
@@ -50,6 +52,7 @@ export class GitHub {
   private readonly records: GitHubRecords;
   private account?: GitHubAccount;
   private token?: GitHubCredentials;
+  private saveAt?: number;
   private challenge?: Challenge;
   private problem?: string;
   private readonly due = new Map<number, number>();
@@ -202,6 +205,7 @@ export class GitHub {
       }
       this.account = undefined;
       this.token = undefined;
+      this.saveAt = undefined;
       this.available = undefined;
       this.issues.clear();
       this.due.clear();
@@ -235,6 +239,7 @@ export class GitHub {
     } else if (error instanceof GitHubSignedOut) {
       if (this.account && !this.challenge) {
         this.records.expire();
+        this.saveAt = undefined;
         this.token = undefined;
       }
       this.challenge = undefined;
@@ -289,25 +294,29 @@ export class GitHub {
     this.restore();
   }
 
+  // GitHub consumes a refresh token once. Keep the new pair in memory until storage catches up.
+  private async saveToken() {
+    if (!this.token) return;
+    this.saveAt = this.now() + interval;
+    await this.options.store.set(secret, JSON.stringify(this.token));
+    this.saveAt = undefined;
+    this.problem = undefined;
+  }
+
   /** Refresh once under the same lock as polling and settings. Rotated tokens must be saved together. */
   private async authenticated<T>(request: (access: string) => Promise<T>) {
     if (!this.token || !this.account) throw new GitHubSignedOut();
     if (this.now() < this.account.pause) throw new GitHubLimit(this.account.pause);
+    if (this.saveAt !== undefined) await this.saveToken();
     if (!this.token.expires || this.token.expires > this.now() + interval) {
       try {
         return await request(this.token.access);
       } catch (error) {
-        if (!(error instanceof GitHubSignedOut)) throw error;
+        if (!(error instanceof GitHubUnauthorized)) throw error;
       }
     }
-    try {
-      const fresh = await this.api.refresh(this.client, this.token, this.stop.signal);
-      await this.options.store.set(secret, JSON.stringify(fresh));
-      this.token = fresh;
-    } catch (error) {
-      if (error instanceof GitHubLimit || this.stop.signal.aborted) throw error;
-      throw new GitHubSignedOut();
-    }
+    this.token = await this.api.refresh(this.client, this.token, this.stop.signal);
+    await this.saveToken();
     return request(this.token.access);
   }
 
@@ -345,7 +354,9 @@ export class GitHub {
           label: node.name + " · " + project.name
         }))
       );
-      return { session: account.session, repositories, targets };
+      const slug = this.options.appSlug?.trim();
+      const appSlug = slug && /^[a-z0-9][a-z0-9-]{0,99}$/i.test(slug) ? slug : undefined;
+      return { session: account.session, repositories, targets, appSlug };
     });
   }
 
@@ -476,10 +487,11 @@ export class GitHub {
         this.account &&
         now >= this.account.pause &&
         (this.account.pause || [...this.due.values()].some((time) => time <= now));
-    if (!ready && !this.pending) return;
+    if (!ready && !this.pending && (this.saveAt === undefined || now < this.saveAt)) return;
     this.ticking = true;
     void this.serial(async () => {
       try {
+        if (this.saveAt !== undefined && this.now() >= this.saveAt) await this.saveToken();
         if (this.challenge) {
           if (this.now() >= Math.min(this.challenge.next, this.challenge.expires))
             await this.authorize(this.challenge);

@@ -363,6 +363,7 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
             json: {
               session: github.session,
               repositories: installed ? [entry] : [],
+              appSlug: "fixture-queen",
               targets: [{ ...project, label: "Mac · 项目" }]
             }
           });
@@ -399,9 +400,16 @@ test("Queen GitHub device sign-in opens a fixed native action and preserves proj
   await page.evaluate(() => window.agentShown());
   await expect(page.locator("#github-info")).toContainText("安装此应用");
   await expect(page.locator("#channel-code")).toBeHidden();
+  const install = page.getByRole("button", { name: "在 GitHub 安装" });
+  await install.click();
+  expect(await page.evaluate(() => window.lastQueenAction)).toEqual({
+    action: "githubInstall",
+    app: "fixture-queen"
+  });
   installed = true;
   await page.getByRole("button", { name: "刷新列表" }).click();
   await page.locator("#github-target").selectOption("0");
+  await expect(install).toBeHidden();
   const current = checks;
   await expect.poll(() => checks).toBeGreaterThan(current);
   await expect(page.locator("#github-target")).toHaveValue("0");

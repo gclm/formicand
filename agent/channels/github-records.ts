@@ -155,6 +155,36 @@ export class GitHubRecords {
       .prepare("SELECT * FROM github_item WHERE repo=? AND number=?")
       .get(repo.id, item.number);
     if (before && Number(before.updated) > updated) return;
+    const state = item.merged ? "merged" : item.state;
+    const update = () =>
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO github_item(repo,number,updated,head,state,comments)
+         VALUES(?,?,?,?,?,?)`
+        )
+        .run(repo.id, item.number, updated, head, state, item.comments);
+    const created = Date.parse(item.created_at) > repo.since;
+    const changedState = before
+      ? before.state !== state
+      : created || Date.parse(item.merged_at ?? item.closed_at ?? "") > repo.since;
+    const change =
+      changedState && state === "merged"
+        ? "已合并"
+        : changedState && state === "closed"
+          ? "已关闭"
+          : before && changedState && state === "open"
+            ? "重新打开"
+            : before && head && before.head !== head
+              ? "有新提交"
+              : before && item.comments > Number(before.comments)
+                ? "有新评论"
+                : !before && created
+                  ? "新建"
+                  : undefined;
+    if (!change) {
+      update();
+      return;
+    }
     const kind = item.head ? "PR" : "Issue";
     const source = parseExternalSource({
       from: "external",
@@ -162,18 +192,6 @@ export class GitHubRecords {
       author: item.user?.login ?? "作者已不可用",
       location: `https://github.com/${repo.full_name}/${item.head ? "pull" : "issues"}/${item.number}`
     });
-    const change =
-      item.state === "closed" && before?.state !== "closed"
-        ? "已关闭"
-        : before?.state === "closed" && item.state === "open"
-          ? "重新打开"
-          : before && head && before.head !== head
-            ? "有新提交"
-            : before && item.comments > Number(before.comments)
-              ? "有新评论"
-              : !before && Date.parse(item.created_at) > repo.since
-                ? "新建"
-                : "已更新";
     const title = Array.from(
       item.title
         .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
@@ -196,23 +214,9 @@ export class GitHubRecords {
           `INSERT INTO github_notice(id,repo,number,updated,head,state,comments,pending)
         VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`
         )
-        .run(
-          notice.id,
-          repo.id,
-          item.number,
-          updated,
-          head,
-          item.state,
-          item.comments,
-          JSON.stringify(notice)
-        );
+        .run(notice.id, repo.id, item.number, updated, head, state, item.comments, JSON.stringify(notice));
       if (!changes) return;
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO github_item(repo,number,updated,head,state,comments)
-         VALUES(?,?,?,?,?,?)`
-        )
-        .run(repo.id, item.number, updated, head, item.state, item.comments);
+      update();
       for (const binding of this.channels.bindings())
         this.channels.enqueue(binding.conversation, notice.id, notice.text);
     });
