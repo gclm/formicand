@@ -1,9 +1,9 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
-import { reducedMotion } from "../ui/motion.js";
 import { icon as legacyIcon } from "../ui/icons.js";
 import { designIcon } from "./icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
+import { createDesignCursor } from "./design-cursor.js";
 
 // Only render the allowed scene properties. All text stays text and prototype
 // controls operate on this private scene, never on the host application.
@@ -136,7 +136,7 @@ function draw(node, layer, board) {
   return el;
 }
 
-export function mountScene(world, scene, focus) {
+export function mountScene(world, scene, focus, signal) {
   const { graph, boards, layers, specs } = scene;
   const previews = new Set();
   function preview(id, active) {
@@ -149,11 +149,13 @@ export function mountScene(world, scene, focus) {
   const checked = new Set();
   const fields = new Map();
   const revealed = new Set();
+  const cursor = createDesignCursor(world, (id) => mounted.get(id)?.root, signal);
   let interacted = false,
     restoreFocus,
     lastView,
     lastScale,
-    designing;
+    designing,
+    opening;
 
   // Controls only refer to siblings on their own board. Their values and
   // graph visibility outlive the DOM, including while a board is off screen.
@@ -227,13 +229,27 @@ export function mountScene(world, scene, focus) {
       caption.style.scale = String(1 / scale);
     }
   }
-  function mark(id) {
+  function mark(id, fresh) {
+    if (fresh) opening = id;
     if (id === designing) return;
     mounted.get(designing)?.root.removeAttribute("data-designing");
     designing = id;
     mounted.get(id)?.root.setAttribute("data-designing", "");
   }
-  function mount(board, index, cursor, scale) {
+  function complete() {
+    // A board that came and went before it was on screen simply appears.
+    if (mounted.has(designing)) cursor.finish(designing);
+    opening = undefined;
+    mark();
+  }
+  // An interrupted design shows its current state at once. A delivered one
+  // lets the cursor finish what it holds before it goes.
+  function halt() {
+    opening = undefined;
+    cursor.clear();
+    mark();
+  }
+  function mount(board, index, next, scale) {
     const entry = build(board);
     const caption = document.createElement("div");
     caption.className = "prototype-caption";
@@ -242,9 +258,13 @@ export function mountScene(world, scene, focus) {
     sizeCaption(caption, board, scale);
     caption.innerHTML = `<span>${String(index + 1).padStart(2, "0")}</span><b>${esc(board.name)}</b>`;
     if (board.id === designing) entry.root.setAttribute("data-designing", "");
-    world.insertBefore(caption, cursor);
-    world.insertBefore(entry.root, cursor);
+    world.insertBefore(caption, next);
+    world.insertBefore(entry.root, next);
     mounted.set(board.id, { ...entry, caption });
+    if (board.id === opening) {
+      opening = undefined;
+      cursor.open(board.id);
+    }
     if (restoreFocus && entry.elements.has(restoreFocus)) {
       const el = entry.elements.get(restoreFocus);
       if (!world.inert && document.activeElement === document.body)
@@ -261,6 +281,7 @@ export function mountScene(world, scene, focus) {
     const virtual = boards.length > 8;
     if (!virtual && scale === lastScale && boards.length === boardCount) return;
     boardCount = boards.length;
+    if (scale !== lastScale) cursor.zoom(scale);
     const margin = 96 / scale;
     // A zoom or a jump to another board is not a pan velocity.
     const lookAhead = (delta, size) => (Math.abs(delta) < size / 2 ? delta * 2 : 0);
@@ -294,19 +315,41 @@ export function mountScene(world, scene, focus) {
 
   // The scene graph owns the geometry. Redrawing one changed board leaves
   // every other board (including its inputs and focus) untouched.
-  function updateBoard(id) {
+  function replaceBoard(id) {
     const entry = mounted.get(id);
     const index = boards.findIndex((board) => board.id === id);
     if (!entry || index < 0) return;
-    const cursor = entry.root.nextSibling;
+    const next = entry.root.nextSibling;
     unmount(id);
-    mount(boards[index], index, cursor, lastScale);
+    mount(boards[index], index, next, lastScale);
+  }
+  // Only the board's own look changed, so its layers keep their elements and
+  // the cursor can still see where each of them was.
+  function updateBoard(id) {
+    const entry = mounted.get(id);
+    const board = boards.find((item) => item.id === id);
+    if (!entry || !board) return;
+    const { root, caption } = entry;
+    const next = draw(board, undefined, specs.get(id));
+    root.style.cssText = next.style.cssText;
+    for (const name of ["data-layout", "data-typeset"]) {
+      const value = next.getAttribute(name);
+      if (value === null) root.removeAttribute(name);
+      else root.setAttribute(name, value);
+    }
+    caption.style.left = board.x + "px";
+    caption.style.top = board.y + "px";
+    caption.lastChild.textContent = board.name;
+    sizeCaption(caption, board, lastScale);
   }
 
   // The graph has already accepted these layers. A frame can collect many
   // tokens; insert just its new elements and refresh controls once per board.
   function updateLayers(board, edits) {
     const entry = mounted.get(board);
+    const motion =
+      entry &&
+      cursor.capture(board, entry.elements, edits, (id) => entry.elements.get(graph.getNode(id)?.parentId));
     for (const [id, kind] of edits) {
       const layer = layers.get(id);
       if (kind === "geometry") {
@@ -338,8 +381,9 @@ export function mountScene(world, scene, focus) {
         for (const child of [...old.children]) if (child.dataset.layer) el.append(child);
         old.replaceWith(el);
       } else parent.append(el);
-      if (kind && !reducedMotion()) el.dataset.arrival = kind;
+      if (kind) motion?.add(id, el, kind === "change" ? old : undefined);
     }
+    motion?.commit();
     if (entry) refresh(entry.controls);
   }
   function dropBoard(id) {
@@ -400,11 +444,6 @@ export function mountScene(world, scene, focus) {
     refresh(controls);
     if (layer.focusBoard) focus(layer.focusBoard);
   }
-  function clearArrival(event) {
-    if (event.target.dataset.arrival) delete event.target.dataset.arrival;
-  }
-  world.addEventListener("animationend", clearArrival);
-  world.addEventListener("animationcancel", clearArrival);
   world.addEventListener("input", () => {
     interacted = true;
   });
@@ -439,7 +478,13 @@ export function mountScene(world, scene, focus) {
       current && !current.querySelector("[data-pending-icon]") ? current.cloneNode(true) : build(board).root;
     replica.inert = true;
     replica.removeAttribute("data-layer");
-    replica.querySelectorAll("[data-layer]").forEach((node) => node.removeAttribute("data-layer"));
+    replica.removeAttribute("data-arrival");
+    for (const node of replica.querySelectorAll("[data-design-effect]")) node.remove();
+    for (const node of replica.querySelectorAll("[data-layer]")) {
+      node.removeAttribute("data-layer");
+      node.removeAttribute("data-arrival");
+      node.style.translate = "";
+    }
     const k = Math.min(50 / board.width, 38 / board.height);
     Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
     return replica;
@@ -448,9 +493,13 @@ export function mountScene(world, scene, focus) {
     paint,
     preview,
     updateBoard,
+    replaceBoard,
     updateLayers,
     dropBoard,
     mark,
+    complete,
+    halt,
+    leave: cursor.leave,
     reset,
     thumbnail,
     reveal,

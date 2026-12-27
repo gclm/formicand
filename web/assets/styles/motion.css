@@ -253,19 +253,24 @@
 .rail-grip.is-out.is-walking .rail-ant::before {
   animation: rail-ant-walk var(--motion-ant-step) steps(12) infinite;
 }
-@keyframes prototype-highlight {
-  from {
+.prototype-cursor u {
+  animation: prototype-cursor-dot 1.1s infinite;
+  &:nth-of-type(2) {
+    animation-delay: 160ms;
+  }
+  &:nth-of-type(3) {
+    animation-delay: 320ms;
+  }
+}
+@keyframes prototype-cursor-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.4;
+  }
+  35% {
     opacity: 1;
   }
-  to {
-    opacity: 0;
-  }
-}
-.prototype-layer[data-arrival="new"] {
-  animation: motion-fade-in var(--motion-fast) var(--ease-standard);
-}
-.prototype-layer[data-arrival="change"]::after {
-  animation: prototype-highlight 650ms var(--ease-standard) both;
 }
 @keyframes motion-fade-in {
   from {

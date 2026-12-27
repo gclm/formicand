@@ -18,7 +18,8 @@ export function liveScene(scene, drawing, layout, card) {
   const owner = new Map();
   for (const b of specs.values()) for (const layer of b.layers) owner.set(layer.id, b.id);
   const edits = new Map(),
-    redraw = new Set(),
+    replaced = new Set(),
+    restyled = new Set(),
     touched = new Set();
   const slots = [],
     waiting = [];
@@ -32,18 +33,24 @@ export function liveScene(scene, drawing, layout, card) {
     touched.add(board);
   }
   function flush(follow, live = true) {
+    // Boards first, so the cursor draws on the elements that stay.
+    for (const id of replaced) {
+      if (live) drawing.preview(id, true);
+      drawing.replaceBoard(id);
+    }
+    for (const id of restyled) {
+      if (live) drawing.preview(id, true);
+      drawing.updateBoard(id);
+    }
     for (const [id, changes] of edits) {
       if (live) drawing.preview(id, true);
       drawing.updateLayers(id, changes);
     }
-    for (const id of redraw) {
-      if (live) drawing.preview(id, true);
-      drawing.updateBoard(id);
-    }
     if (changed) layout(follow);
     changed = false;
     edits.clear();
-    redraw.clear();
+    replaced.clear();
+    restyled.clear();
   }
   function clearBoard(id) {
     const spec = specs.get(id);
@@ -69,7 +76,7 @@ export function liveScene(scene, drawing, layout, card) {
     const exists = specs.has(spec.id);
     if (exists) {
       clearBoard(spec.id);
-      redraw.add(spec.id);
+      replaced.add(spec.id);
     }
     const node = graph.createNode("FRAME", page.id, boardAttributes(spec, spec.x), spec.id);
     if (index < boards.length) graph.insertChildAt(spec.id, page.id, index);
@@ -143,7 +150,7 @@ export function liveScene(scene, drawing, layout, card) {
       return;
     putBoard(spec, original ? boards.findIndex((b) => b.id === id) : boards.length);
     slots[index] = spec;
-    drawing.mark(id);
+    drawing.mark(id, true);
     for (const layer of waiting[index] ?? []) append(index, layer);
     waiting[index] = undefined;
   }
@@ -153,7 +160,7 @@ export function liveScene(scene, drawing, layout, card) {
     const board = writable(spec.id);
     Object.assign(board, { ...next, layers: board.layers });
     graph.updateNode(board.id, boardAttributes(board, board.x));
-    redraw.add(board.id);
+    restyled.add(board.id);
     changed = true;
   }
   function revise(kind, value) {
@@ -197,8 +204,11 @@ export function liveScene(scene, drawing, layout, card) {
       const { kind, index, value } = ops[cursor++];
       if (kind === "board") header(index, value);
       else if (kind === "layers") append(index, value);
-      else if (kind === "endBoard") drawing.mark();
-      else if (card.action === "revise") revise(kind, value);
+      else if (kind === "endBoard") {
+        // The closing bracket often shares a frame with the last layer.
+        flush(card.action === "create");
+        drawing.complete();
+      } else if (card.action === "revise") revise(kind, value);
       if (performance.now() >= until) break;
     }
     flush(card.action === "create");
@@ -209,13 +219,13 @@ export function liveScene(scene, drawing, layout, card) {
   }
   function stop() {
     cancelAnimationFrame(frame);
-    drawing.mark();
+    drawing.halt();
   }
   // The last tokens may be coalesced into a tool result before the SSE tick.
   // Compare with the actual, validated attachment. Reuse a matching prefix,
   // including its DOM and camera, and only fill gaps or replace changed boards.
   function settle(doc, moved) {
-    stop();
+    cancelAnimationFrame(frame);
     const wanted = new Set(doc.boards.map((b) => b.id));
     for (const id of specs.keys()) if (!wanted.has(id)) removeBoard(id);
     const replacements = [];
@@ -242,7 +252,9 @@ export function liveScene(scene, drawing, layout, card) {
             edit(board.id, layer.id, "geometry");
           } else {
             graph.updateNode(layer.id, attributes(layer));
-            edit(board.id, layer.id, doc === scene.doc ? undefined : "change");
+            const fresh = doc !== scene.doc;
+            edit(board.id, layer.id, fresh ? "change" : undefined);
+            if (fresh) drawing.mark(board.id);
           }
         }
         for (let j = current.length; j < next.length; j++) add(spec, next[j]);
@@ -266,10 +278,15 @@ export function liveScene(scene, drawing, layout, card) {
     card,
     schedule,
     stop,
-    rollback: () => settle(scene.doc),
+    rollback() {
+      stop();
+      settle(scene.doc);
+    },
     publish(json, path) {
       const moved = new Set();
       settle(readPrototype(json, path, layers, moved), moved);
+      drawing.complete();
+      drawing.leave();
     }
   };
 }

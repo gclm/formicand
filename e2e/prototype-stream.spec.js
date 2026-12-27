@@ -95,6 +95,273 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
   }
 });
 
+// Record what each layer plays, in order, without depending on when a frame is sampled.
+async function recordMotion(page) {
+  await page.addInitScript(() => {
+    globalThis.drawn = [];
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      if (this.closest(".prototype-world"))
+        globalThis.drawn.push({
+          layer: this.dataset.layer,
+          name: this.className,
+          keys: Object.keys(frames[0] ?? {}),
+          // The previous look of a layer, kept until the cursor paints over it.
+          covers: this.dataset.designEffect === "" ? this.parentElement?.dataset.layer : undefined,
+          color: this.style.backgroundColor
+        });
+      return animate.call(this, frames, options);
+    };
+  });
+  return (match) =>
+    page.evaluate(
+      ({ layer, name }) =>
+        globalThis.drawn
+          .map((entry, index) => ({ ...entry, index }))
+          .filter((entry) => (layer ? entry.layer === layer : entry.name === name)),
+      match
+    );
+}
+const traces = ".prototype-cursor, [data-arrival], [data-design-effect]";
+
+test("光标点出小图层、涂出大图层，画完扫光收尾，停止时立刻收起", async ({ page }) => {
+  test.setTimeout(60000);
+  const middle = Promise.withResolvers(),
+    revision = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      const creating = args.action === "create";
+      const part = JSON.stringify(creating ? args.boards[1].layers[1] : args.changes[1]);
+      const end = text.indexOf(part) + part.length;
+      return pauseAfter(text, id, end, (creating ? middle : revision).promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawn = await recordMotion(page);
+  const world = page.locator(".prototype-world");
+  const layer = (id) => world.locator(`[data-layer="${id}"]`);
+  const cursor = world.locator(".prototype-cursor");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个观测首页的原型。");
+    await expect(cursor).toContainText("Maestro", { timeout: 22000 });
+    await expect(layer("folder")).toBeVisible();
+    // The first board is done. Waiting inside the second, the cursor stays
+    // where it drew last and nothing is left hidden.
+    await expect(world.locator(`[data-arrival], [data-design-effect]`)).toHaveCount(0);
+    await expect
+      .poll(() =>
+        cursor.evaluate((node) => {
+          const at = node.getBoundingClientRect();
+          const board = document.querySelector("[data-designing][data-layer]");
+          if (!board) return;
+          const box = board.getBoundingClientRect();
+          const moving = node.getAnimations().length;
+          const inside = at.x >= box.x && at.x <= box.right && at.y >= box.y && at.y <= box.bottom;
+          return { board: board.dataset.layer, moving, inside };
+        })
+      )
+      .toEqual({ board: "replyBoard", moving: 0, inside: true });
+    middle.resolve();
+    await expect(page.locator('[data-studio="versions"]')).toHaveText("V1", { timeout: 15000 });
+    await expect(world.locator(traces)).toHaveCount(0, { timeout: 12000 });
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    const sweeps = await drawn({ name: "prototype-sheen" });
+    expect(sweeps.length).toBeGreaterThan(0);
+
+    await page.evaluate(() => (globalThis.drawn.length = 0));
+    await send(page, "把待我回复放到电脑状态上面");
+    await expect(cursor).toHaveCount(1, { timeout: 18000 });
+    // The board's border changes in the same frame. The group has no fill of
+    // its own and still slides to its new place.
+    await expect
+      .poll(async () => (await drawn({ layer: "inbox" })).map((entry) => entry.keys.join()))
+      .toContain("translate");
+    await page.locator("#stop-button").click();
+    await expect(page.locator("#conversation .prototype-card").last()).toContainText("已停止");
+    await expect(world.locator(traces)).toHaveCount(0);
+    expect(await drawn({ name: "prototype-sheen" })).toEqual([]);
+    await expect(layer("inbox")).toHaveCSS("translate", "none");
+  } finally {
+    middle.resolve();
+    revision.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("改稿保留旧样子直到光标画上新的，同一批到达的最后一层先画完再收尾", async ({ page }) => {
+  test.setTimeout(60000);
+  const box = (id, x, y, width, height, props) => ({ id, type: "rect", x, y, width, height, ...props });
+  const boards = [
+    {
+      id: "home",
+      name: "首页",
+      width: 390,
+      height: 500,
+      layers: [
+        box("hero", 20, 20, 350, 200, { type: "frame", fill: "#D9683A", radius: 20 }),
+        box("badge", 20, 20, 80, 30, { type: "button", parent: "hero", text: "新", fill: "#1F1310" }),
+        box("last", 20, 260, 90, 40, { type: "button", text: "播放", fill: "#1F1310" })
+      ]
+    }
+  ];
+  const provider = await prototypeProvider({
+    async *stream(args, id) {
+      const revised = {
+        ...args,
+        changes: [
+          { id: "hero", fill: "#2F6B5E" },
+          { id: "last", text: "暂停" }
+        ]
+      };
+      const text = JSON.stringify(args.action === "create" ? { ...args, boards } : revised);
+      yield completionChunk({ role: "assistant" });
+      const fn = { name: "design_prototype", arguments: "" };
+      yield completionChunk({ tool_calls: [{ index: 0, id, type: "function", function: fn }] });
+      const parts = text.split(/(?<=[}[])(?=,?\{)/);
+      for (const part of parts) {
+        yield completionChunk({ tool_calls: [{ index: 0, function: { arguments: part } }] });
+        await new Promise((resolve) => setTimeout(resolve, 900));
+      }
+      yield completionChunk({}, "tool_calls") + "data: [DONE]\n\n";
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawn = await recordMotion(page);
+  const world = page.locator(".prototype-world");
+  const versions = page.locator('[data-studio="versions"]');
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计首页");
+    await expect(versions).toHaveText("V1", { timeout: 22000 });
+    await expect(world.locator(traces)).toHaveCount(0, { timeout: 12000 });
+    const [hero] = await drawn({ layer: "hero" });
+    const [last] = await drawn({ layer: "last" });
+    const [sweep] = await drawn({ name: "prototype-sheen" });
+    expect(hero.keys).toContain("clipPath");
+    expect(last.keys).toContain("transform");
+    expect(sweep.index).toBeGreaterThan(last.index);
+
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    const badge = await world.locator('[data-layer="badge"]').elementHandle();
+    await send(page, "换个颜色");
+    // The card's own children stay in place while its old surface is painted over.
+    const hold = async () =>
+      (await drawn({ name: "prototype-layer" })).find((entry) => entry.covers === "hero");
+    await expect.poll(hold, { timeout: 18000 }).toMatchObject({ color: "rgb(217, 104, 58)" });
+    await expect(world.locator('[data-layer="hero"]')).toHaveCSS("background-color", "rgb(47, 107, 94)");
+    expect(await badge.evaluate((node) => node.isConnected)).toBe(true);
+    await expect(versions).toHaveText("V2", { timeout: 15000 });
+    await expect(world.locator(traces)).toHaveCount(0, { timeout: 12000 });
+    await expect(world.locator('[data-layer="last"]')).toHaveText("暂停");
+  } finally {
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("新版一发布就能操作，点控件时光标和残留的旧样子立刻收起", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      if (args.action === "create") return pauseAfter(text, id, text.length, Promise.resolve());
+      return pauseAfter(text, id, text.indexOf('{"id":"reply"'), gate.promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const versions = page.locator('[data-studio="versions"]');
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个观测首页的原型。");
+    await page.locator("#conversation .prototype-card").first().click({ timeout: 22000 });
+    await expect(versions).toHaveText("V1", { timeout: 15000 });
+    await expect(page.locator(".prototype-world").locator(traces)).toHaveCount(0, { timeout: 12000 });
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    // Act inside the page: a round trip could miss the stroke.
+    const left = page.evaluate(async (selector) => {
+      const world = document.querySelector(".prototype-world");
+      const version = document.querySelector('[data-studio="versions"]');
+      const playing = () =>
+        [...world.querySelectorAll("[data-design-effect]")].some((node) => node.getAnimations().length);
+      while (!version.textContent.includes("V2") || !playing()) await new Promise(requestAnimationFrame);
+      const target = world.querySelector('[role]:not([aria-disabled="true"])');
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      await new Promise((resolve) => setTimeout(resolve));
+      return [...world.querySelectorAll(selector)].map((node) => node.className);
+    }, traces);
+    await send(page, "把待我回复放到电脑状态上面");
+    await expect(page.locator(".prototype-cursor")).toHaveCount(1, { timeout: 18000 });
+    gate.resolve();
+    expect(await left).toEqual([]);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("几块画板同时到达时直接显示，光标只画最新一块，不逐块重演", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      const part = JSON.stringify(args.boards.at(-1).layers[1]);
+      return pauseAfter(text, id, text.indexOf(part) + part.length, gate.promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  await page.addInitScript(() => {
+    globalThis.waited = new Set();
+    new MutationObserver((records) => {
+      for (const { target } of records)
+        if (target.dataset.shape === "board" && target.dataset.arrival)
+          globalThis.waited.add(target.dataset.layer);
+    }).observe(document, { subtree: true, attributeFilter: ["data-arrival"] });
+  });
+  const world = page.locator(".prototype-world");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个观测首页的原型。");
+    await expect(world.locator('[data-layer="deviceName"]')).toBeVisible({ timeout: 22000 });
+    await expect(world.locator("[data-arrival], [data-design-effect]")).toHaveCount(0);
+    await expect(world.locator('[data-shape="board"]')).toHaveCount(4);
+    const waited = await page.evaluate(() => [...globalThis.waited]);
+    expect(waited).toContain("device");
+    expect(waited.length).toBeLessThanOrEqual(2);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("减少动态效果时图层直接出现，用描边标出正在设计的画板", async ({ page }) => {
+  const middle = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      const part = JSON.stringify(args.boards[0].layers[3]);
+      return pauseAfter(text, id, text.indexOf(part) + part.length, middle.promise);
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const world = page.locator(".prototype-world");
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(dashboard.base);
+    await send(page, "帮我做一个观测首页的原型。");
+    await expect(world.locator('[data-layer="folder"]')).toBeVisible({ timeout: 22000 });
+    await expect(world.locator(traces)).toHaveCount(0);
+    await expect(world.locator('[data-layer="home"]')).toHaveCSS("box-shadow", /0px 0px 0px 2px/);
+  } finally {
+    middle.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
 test("原型六种图标样式离线按需绘制，改稿时可以切换图库和字重", async ({ page }, testInfo) => {
   const icons = [
     ["Material Symbols Rounded", "home", 100],
@@ -386,6 +653,8 @@ test("切换会话只关闭画布，回到会话可继续预览和接收交付",
     await expect(page.locator(".prototype-world")).toHaveCount(0);
     await card.click();
     await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible();
+    // What was drawn while away is there at once; the cursor picks up from here.
+    await expect(page.locator(".prototype-world [data-arrival]")).toHaveCount(0);
     gate.resolve();
     await expect(card).toContainText("V1", { timeout: 14000 });
     await expect(card).toHaveCount(1);
@@ -479,8 +748,14 @@ test("混排、换行、填充和绝对定位在生成与发布间保持原位",
   });
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
   const world = page.locator(".prototype-world");
-  const measure = () =>
-    world.evaluate((w) => {
+  const measure = async () => {
+    // A layer still landing is scaled; compare where it comes to rest.
+    await page.waitForFunction(() => {
+      const w = document.querySelector(".prototype-world");
+      const moving = w.getAnimations({ subtree: true }).some((a) => a.effect.getTiming().iterations === 1);
+      return !moving && !w.querySelector("[data-arrival]");
+    });
+    return world.evaluate((w) => {
       const b = w.querySelector('[data-layer="home"]').getBoundingClientRect(),
         scale = b.width / 440;
       return Object.fromEntries(
@@ -493,6 +768,7 @@ test("混排、换行、填充和绝对定位在生成与发布间保持原位",
         })
       );
     });
+  };
   try {
     await page.goto(dashboard.base);
     await send(page, "设计预约表单");

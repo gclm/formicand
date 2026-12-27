@@ -31,6 +31,12 @@
   --motion-ant-work: calc(3 * var(--motion-ant-step));
   --motion-sweep: 2.2s;
   --motion-theme-sweep: 600ms;
+  --motion-design-move: 240ms;
+  --motion-design-press: 200ms;
+  --motion-design-pop: 480ms;
+  --motion-design-stroke: 420ms;
+  --motion-design-open: 620ms;
+  --motion-design-sweep: 620ms;
   --motion-enter: var(--motion-base) var(--ease-standard);
   --ease-default: ease;
   --ease-in-out: ease-in-out;
@@ -40,6 +46,29 @@
   --ease-fold: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-linear: linear;
+  --ease-spring: linear(
+    0,
+    0.159,
+    0.465,
+    0.752,
+    0.95,
+    1.052,
+    1.083,
+    1.074,
+    1.049,
+    1.024,
+    1.006,
+    0.997,
+    0.993,
+    0.994,
+    0.996,
+    0.998,
+    0.999,
+    1,
+    1.001,
+    1.001,
+    1
+  );
   --ease-theme-sweep: cubic-bezier(0.4, 0, 0.2, 1);
   --shell-toolbar-height: 64px;
   --shell-section-height: 72px;

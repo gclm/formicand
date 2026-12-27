@@ -104,7 +104,7 @@ export function mountSpace(root, options) {
   let thumbnails, live, ignored, commentController;
   const title = root.querySelector(".prototype-head strong");
   const version = button("versions");
-  const drawing = mountScene(world, scene, (id) => view.focus(id));
+  const drawing = mountScene(world, scene, (id) => view.focus(id), signal);
   const view = createViewport(root, scene, {
     signal,
     camera: options.camera,
@@ -217,6 +217,8 @@ export function mountSpace(root, options) {
     designMode(false);
   }
   function pauseDesign() {
+    // A delivered version is usable at once. Using it ends the cursor's last strokes.
+    if (!live) drawing.halt();
     if (!ref.version || !live) return;
     ignored = live.card;
     rollback();

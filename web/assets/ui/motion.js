@@ -175,6 +175,39 @@ const effects = {
   selection: { duration: "glide", easing: "glide", fill: "both" },
   scrollShow: { duration: "fast", easing: "out" },
   scrollHide: { duration: "scroll-hide", easing: "out" },
+  // Maestro's cursor on the prototype canvas. Frames carry measured positions.
+  designMove: { duration: "design-move", easing: "linear" },
+  designOpen: { duration: "design-open", easing: "theme-sweep" },
+  designPop: { duration: "design-pop", easing: "spring", fill: "backwards" },
+  designStroke: { duration: "design-stroke", easing: "linear" },
+  designPress: {
+    duration: "design-press",
+    easing: "out",
+    frames: [{ scale: 1 }, { scale: 0.74, offset: 0.4 }, { scale: 1 }]
+  },
+  designRipple: {
+    duration: "design-pop",
+    easing: "out",
+    frames: [
+      { transform: "scale(0.15) translate(-50%, -50%)", opacity: 0.5 },
+      { transform: "translate(-50%, -50%)", opacity: 0 }
+    ]
+  },
+  designDab: {
+    duration: "design-stroke",
+    easing: "linear",
+    frames: [
+      { transform: "translate(-50%, -50%) scale(0.3)", opacity: 0 },
+      { transform: "translate(-50%, -50%)", opacity: 0.95, offset: 0.2 },
+      { transform: "translate(-50%, -50%)", opacity: 0.95, offset: 0.85 },
+      { transform: "translate(-50%, -50%) scale(0.6)", opacity: 0 }
+    ]
+  },
+  designSweep: {
+    duration: "design-sweep",
+    easing: "theme-sweep",
+    frames: [{ transform: "translateX(-100%)" }, { transform: "translateX(100%)" }]
+  },
   // The next background job rises into the line under the composer.
   ticker: { duration: "base", frames: entrance("translateY(100%)") },
   // A command wider than its slot travels at a steady speed; the caller times it by length.
