@@ -77,7 +77,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **试改、审查和合入**　[台账工具](../.pi/runtime/tools/project-ledger.ts)和[开发工具](../.pi/runtime/tools/project-development.ts) → [开发路由](../src/dashboard/project-development-routes.ts) → [Direct 工作树](../src/dashboard/direct-workspace-service.ts)或[正式开发](../src/dashboard/project-development-service.ts) → [交付回归](../test/project-development-streamline.test.js)。
 - **上传、引用与看图**　[附件卡片](../web/assets/ui/attachment-cards.js) → [输入存储](../src/workspace/input-store.ts) → [附件读取器](../src/kit/attachments/reader.ts)或[看图工具](../src/tools/read-image.ts) → [附件回归](../test/builtin-attachments.test.js)。
 - **项目文件和交付物预览**　[文件中心](../web/assets/controllers/artifact-catalog.js) → [只读面板](../web/assets/controllers/artifact-controller.js) → [文件路由](../src/dashboard/task-file-routes.ts) → [预览服务](../src/workspace/file-preview.ts) → [阅读器用例](../e2e/file-reader.spec.js)。
-- **交互原型**　[设计工具](../.pi/runtime/tools/prototype.ts) → [交付与修订](../src/workspace/prototype.ts) → [自动布局与越界检查](../src/workspace/prototype-layout.ts) → [OpenPencil 场景图](../src/kit/prototype/scene.ts) → [画布](../web/assets/prototype/space.js)与[批量评论](../web/assets/prototype/comments.js)。[生成预览](../web/assets/prototype/streams.js)接收工具参数，[流式测试](../e2e/prototype-stream.spec.js)覆盖增量显示、停止和失败。[文件与版本测试](../test/prototype.test.js)覆盖修订冲突和坐标，[Pi 测试](../test/prototype-pi.test.js)与[浏览器测试](../e2e/prototype.spec.js)覆盖工具发现和批量反馈。
+- **交互原型**　[设计方法](../.pi/skills/prototype-design/SKILL.md) → [设计工具](../.pi/runtime/tools/prototype.ts) → [交付与修订](../src/workspace/prototype.ts) → [自动布局与越界检查](../src/workspace/prototype-layout.ts) → [OpenPencil 场景图](../src/kit/prototype/scene.ts) → [画布](../web/assets/prototype/space.js)与[批量评论](../web/assets/prototype/comments.js)。[生成预览](../web/assets/prototype/streams.js)接收工具参数，[流式测试](../e2e/prototype-stream.spec.js)覆盖增量显示、停止和失败。[文件与版本测试](../test/prototype.test.js)覆盖修订冲突和坐标，[Pi 测试](../test/prototype-pi.test.js)与[浏览器测试](../e2e/prototype.spec.js)覆盖工具发现和批量反馈。
 - **存储空间**　[设置页](../web/assets/controllers/storage-settings.js) → [路由](../src/dashboard/storage-space-routes.ts) → [统计与清理服务](../src/dashboard/storage-space.ts) → [清理范围和代码副本检查](../src/workspace/task-scratch.ts) → [清理测试](../test/storage-space.test.js)。扫描和删除在[独立进程](../src/workspace/disk-usage-process.ts)中运行。
 - **更换数据位置**　[设置页](../web/assets/controllers/storage-settings.js) → [位置检查](../desktop/data-place.cjs) → [移动窗口](../desktop/data-move-window.cjs) → [分步移动与续做](../desktop/data-move.cjs) → [复制与核对](../src/workspace/folder-copy.ts) → [移动测试](../test/data-move.test.js)和[桌面用例](../e2e/data-move-desktop.spec.js)。
 
@@ -427,7 +427,9 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 ### Maestro 交互原型
 
-`enable_tools` 选择 `design` 后，`design_prototype` 可创建、列出、查看或修订当前任务的原型。`create` 和 `revise` 通过原有交付物存储发布 `prototypes/<id>/v<版本>-<画板数>/<标题>.prototype.json`。`inspect` 可按 `boardId` 读取。
+Maestro 用 `load_skill` 加载内置的 [prototype-design](../.pi/skills/prototype-design/SKILL.md) 时会一并启用 `design`，也可用 `enable_tools` 直接选择该组。`design_prototype` 的 `style` 先列出可用方向，选定 `style` 名称后返回构图建议和可用于图层的[配色、字阶、间距和投影](../src/workspace/prototype-style.ts)，可用 `palette`、`fonts`、`elevation` 调整。`guide` 和 `style` 都可传一至四个 `topics` 获取[场景规范](../src/workspace/prototype-guides.ts)。图层的 `fontFamily` 只接受随包字体 `sans`、`text` 和 `mono`。省略时保留原有排版。
+
+`list` 列出当前任务的原型版本。`create` 和 `revise` 通过原有交付物存储发布 `prototypes/<id>/v<版本>-<画板数>/<标题>.prototype.json`。`inspect` 可按 `boardId` 读取。
 
 图标图层使用 `library`、`icon`、`fill` 和可选的 `weight`。`icons` 接受 `query`、`library`、`offset` 和 `limit`，默认每页 32 个名称。未指定库时搜索合并同名结果，Material Symbols 的三种样式共用名称。草稿和正式稿共用[名称解析](../src/kit/prototype/icons.ts)，优先匹配指定图库，默认使用 Material Symbols Rounded，找不到时跨库查找，最后使用方形占位。文件保存实际图库和图标名，`iconSubstitutions` 报告前 10 处替换。旧稿没有 `library` 的图标仍取自桌面 SVG 符号表，明确改图标时切换到设计图库。
 
@@ -441,7 +443,11 @@ Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web
 
 [裁剪规则](../src/kit/prototype/layout.ts)同时用于命中、显示和布局检查。带布局的 frame 默认显示溢出内容，可用 `clip: true` 裁剪。普通 frame 默认裁剪，画板始终裁剪。`create` 与 `revise` 在返回值的 `layoutIssues` 中按元素列出父级或画板越界的方向与像素数、文字截断情况，最多 10 条。忽略隐藏图层和投影，未发现问题时省略字段。提示不阻止发布，也不写入原型文件。
 
-[生成预览](../web/assets/prototype/streams.js)按会话、运行、工具调用和消息块接收现有 SSE 事件。[参数解析](../web/assets/prototype/arguments.js)按完整对象分段，只有打开画布才加载[场景更新](../web/assets/prototype/live-scene.js)。新原型的第一块画板出现时，[文件面板](../web/assets/controllers/artifact-controller.js)自动打开画布，每份设计只打开一次。面板正显示文件，或当前原型有评论、试用操作时保持原样。临时图层经过校验后按帧增量显示。停止或失败时撤销临时预览。切换会话关闭画布，返回时按仍在运行的消息恢复进度。正式文件通过身份、结构和引用校验后，内容一致的图层沿用已有节点。
+支持图像输入时，`create` 和 `revise` 在释放发布锁后先用 `tool_execution_update` 送出交付回执，再把全览和必要的首张或受影响画板大图作为工具图片交给模型。`screenshot` 接受当前任务的 `artifactPath`，可指定 `boardId` 或一至四个 `nodeIds`。默认长边上限 400 像素，`detail: true` 时为 1440 像素。[截图服务](../src/workspace/prototype-snapshot.ts)保留全览的真实堆叠顺序。指定画板或图层后，只加载相关画板、检查其布局，逐张隔离目标画板并遵循父级裁剪。
+
+[预览浏览器](../src/workspace/prototype-browser.ts)按工作区串行截图，同轮复用 Chromium 进程，每次请求使用独立的离线上下文。等待和渲染共限时 12 秒。空闲 10 秒、当前轮结束或会话关闭时回收进程。取消截图立即返回，轮次结束和会话关闭会等候正在启动或关闭的浏览器退出。离线预览页为场景提供独立的 `AbortSignal`，页面关闭时结束监听。截图时加载[画布渲染入口](../web/assets/prototype/snapshot.js)，只允许构建出的本地脚本、字体、样式和图库，使用已校验文档的初始状态。[服务器包](../scripts/stage-server.mjs)随附渲染资源。截图不会增加版本或读取用户窗口。图像输入或渲染不可用时，`visualCheck` 说明降级原因，交付和布局检查保留。
+
+[生成预览](../web/assets/prototype/streams.js)按会话、运行、工具调用和消息块接收现有 SSE 事件。[参数解析](../web/assets/prototype/arguments.js)按完整对象分段，只有打开画布才加载[场景更新](../web/assets/prototype/live-scene.js)。新原型的第一块画板出现时，[文件面板](../web/assets/controllers/artifact-controller.js)自动打开画布，每份设计只打开一次。快速生成时，用本轮开始前的交付物索引识别新 V1。回执和文件索引到达顺序不限，两者与主助手的工具调用核对后再打开。同批 V1 全部登记，只对开始事件最新的一份触发自动打开。按运行保留已打开的最新调用序号，较早的交付物补到时不会切回去。回读历史不主动打开已完成的原型。面板正显示文件，或当前原型有评论、试用操作时保持原样。临时图层经过校验后按帧增量显示。停止或失败时撤销临时预览。切换会话关闭画布，返回时按仍在运行的消息恢复进度。正式文件通过身份、结构和引用校验后，内容一致的图层沿用已有节点。
 
 [会话渲染](../web/assets/controllers/conversation-rounds.js)从当前轮次成功发布的工具回执提取产物 ID、相对路径和 SHA-256，与当前任务的交付物索引核对，按版本去重。结果归档或模型省略链接时仍会显示卡片，旧回复中的链接继续可用。交付卡片位于回复正文和操作栏之间。首次打开时按需加载画布，内容就绪后播放入场动效。切换版本沿用视角。分栏复用[预览宽度控制](../web/assets/controllers/artifact-drawer-resize.js)，拖拽范围覆盖两栏间隙，画布和文件分别为会话保留至少 320 和 400 像素。样式加载失败后清除失败的样式表，点击卡片可重试。
 

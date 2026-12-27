@@ -42,6 +42,19 @@ export function prototypeCard(link) {
     <span class="prototype-open">${ui("打开原型")}${icon("chevron-right")}</span><span class="prototype-current">${ui("预览中")}</span></a>`;
 }
 
+// A vision model can still be checking the pixels when the file is ready.
+// The small publication event and final result identify the same artifact.
+export function prototypeReceipt(event) {
+  if (event?.toolName !== "design_prototype" || event.isError) return;
+  const receipt =
+    event.type === "tool_execution_end"
+      ? event.result?.details
+      : event.type === "tool_execution_update" && event.partialResult?.details?.published === true
+        ? event.partialResult.details
+        : undefined;
+  if (receipt?.artifactId && prototypeReference(receipt.artifactPath)) return receipt;
+}
+
 // The model may see only an archive notice. The projected tool event keeps
 // the small publication receipt. Resolve it against this task's current index,
 // never a path in model output, an inspection result or a different round.
@@ -50,10 +63,8 @@ export function publishedPrototypes(events, taskId, artifacts) {
   if (!artifacts?.length) return links;
   for (const record of events ?? []) {
     const event = record?.type === "runtime_event" ? record.payload : record;
-    if (event?.type !== "tool_execution_end" || event.toolName !== "design_prototype" || event.isError)
-      continue;
-    const receipt = event.result?.details;
-    if (!receipt?.artifactId || !prototypeReference(receipt.artifactPath)) continue;
+    const receipt = prototypeReceipt(event);
+    if (!receipt) continue;
     const artifact = artifacts.find(
       (item) =>
         item?.taskId === taskId &&

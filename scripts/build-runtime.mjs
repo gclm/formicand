@@ -14,7 +14,7 @@ await rm(resolve("dist/src/tools/science"), { recursive: true, force: true });
 execFileSync(process.execPath, [resolve("node_modules/typescript/bin/tsc"), "-p", "tsconfig.json"], {
   stdio: "inherit"
 });
-// A remote Maestro needs the same names as the canvas, but no glyph data.
+// The tool uses the name index. Preview glyphs ship with the web renderer.
 await writeFile(
   resolve("dist/src/workspace/prototype-icons.json"),
   JSON.stringify(await prototypeIconNames())

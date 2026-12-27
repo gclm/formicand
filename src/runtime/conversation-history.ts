@@ -701,11 +701,19 @@ export function viewRuntimeEvent(record: Record<string, unknown>): Record<string
     };
   }
   if (payload?.type === "tool_execution_update") {
+    // Pi repeats the tool arguments alongside progress, including every
+    // layer of a design whose small publication receipt is already ready.
+    const args = summarizeToolArgs(payload.args);
     const summarized = summarizeToolPartialResult(payload.partialResult);
-    if (!summarized.omitted) return record;
+    if (!args.omitted && !summarized.omitted) return record;
     return {
       ...record,
-      payload: { ...payload, partialResult: summarized.partialResult, detailOmitted: true }
+      payload: {
+        ...payload,
+        ...(args.omitted ? { args: args.args } : {}),
+        partialResult: summarized.partialResult,
+        detailOmitted: true
+      }
     };
   }
   if (payload?.type === "tool_execution_end") {

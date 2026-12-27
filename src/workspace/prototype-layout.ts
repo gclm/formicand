@@ -3,22 +3,26 @@ import type { MeasureFunction, Style } from "@open-pencil/taffy";
 import { clipsFrame, insets, textStyle } from "../kit/prototype/layout.js";
 import type { Board, Layer } from "../kit/prototype/schema.js";
 
-const advances: Record<"400" | "600" | "han", Record<string, number | undefined>> = JSON.parse(
-  await readFile(new URL("./prototype-advances.json", import.meta.url), "utf8")
-);
+type Font = NonNullable<Layer["fontFamily"]>;
+const advances: Record<
+  `${Font}${400 | 600}` | "han" | "full",
+  Record<string, number | undefined>
+> = JSON.parse(await readFile(new URL("./prototype-advances.json", import.meta.url), "utf8"));
 
 // Match the bundled faces with unkerned advances. Keep English words
 // together, allow breaks between ideographs and split overlong runs.
 function measureText(layer: Layer, checkFit = false): MeasureFunction {
   const { size, weight, leading, tracking } = textStyle(layer);
-  const table = advances[weight];
+  const family = layer.fontFamily ?? "sans";
+  const table = advances[`${family}${weight}`];
+  const ideographs = family === "sans" ? advances.han : advances.full;
   const tick = layer.type === "switch" ? 2.2 : ["radio", "checkbox"].includes(layer.type) ? 1.05 : 0;
   const tickHeight = tick === 2.2 ? size * 1.25 : tick * size;
   const extra = tick ? (tick + (layer.text ? 0.65 : 0)) * size : layer.type === "input" ? 24 : 0;
   const lines = (layer.text ?? "").split(/\r\n?|\n/).map((line) =>
     (line.match(/(?:[¥$€£]?[\p{Script=Latin}\p{Number}\p{Mark}_]+|.)[，。；：、！？）》】”’]*/gu) ?? []).map(
       (word) => {
-        const chars = Array.from(word, (c) => (table[c] ?? advances.han[c] ?? 1) * size + tracking);
+        const chars = Array.from(word, (c) => (table[c] ?? ideographs[c] ?? 1) * size + tracking);
         return { chars, space: word === " ", width: chars.reduce((sum, x) => sum + x, 0) };
       }
     )

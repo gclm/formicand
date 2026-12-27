@@ -1,7 +1,7 @@
 import { runtimeLogIndex } from "../conversation.js";
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { designArguments } from "./arguments.js";
-import { publishedPrototypes } from "./messages.js";
+import { prototypeReceipt, publishedPrototypes } from "./messages.js";
 
 // No file, attachment id or localStorage entry exists for a draft. The call's
 // start event ties its card to the right round even after a history refresh.
@@ -9,12 +9,19 @@ export function createDesignStreams({ progress, finish, open, begin }) {
   const cards = new Map(),
     writing = new Map(),
     calls = new Map(),
-    // Kept across conversations: a design opens by itself only once.
-    begun = new Set();
+    // Keep the newest design start across conversation switches. An older
+    // receipt or index entry can arrive after the user has seen a later draft.
+    lastOffered = new Map();
   let taskId,
     runId,
     highWater = -1,
+    knownArtifacts,
     snapshot;
+  function offer(card) {
+    if (card.startIndex === undefined || card.startIndex <= (lastOffered.get(card.runId) ?? -1)) return;
+    lastOffered.set(card.runId, card.startIndex);
+    begin?.(card);
+  }
   function end(card, status, path) {
     card.status = status;
     card.path = path;
@@ -36,12 +43,13 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     writing.clear();
     calls.clear();
     cards.clear();
-    taskId = runId = snapshot = undefined;
+    taskId = runId = snapshot = knownArtifacts = undefined;
     highWater = -1;
   }
-  function start(record, event) {
+  function start(record, event, startIndex) {
     const card = {
       key: record.eventId,
+      startIndex,
       taskId,
       runId,
       callId: event.id,
@@ -91,7 +99,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     const event = record.payload;
     const update = event?.assistantMessageEvent;
     if (update?.type === "toolcall_start" && update.toolName === "design_prototype" && update.id) {
-      start(record, update);
+      start(record, update, position);
       return;
     }
     if (!calls.size) return;
@@ -105,10 +113,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       card.dirty = false;
       if (changed) cards.set(card.key, card);
       if (changed || card.ops.length !== before) progress(card);
-      if (card.action === "create" && card.current && !begun.has(card.key)) {
-        begun.add(card.key);
-        begin(card);
-      }
+      if (card.action === "create" && card.current) offer(card);
       return changed ? "card" : true;
     }
     if (update?.type === "toolcall_end") {
@@ -128,11 +133,11 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       card.read = undefined;
       if (!card.action) calls.delete(card.callId);
     }
-    if (event?.type === "tool_execution_end" && event.toolName === "design_prototype") {
+    if (event?.toolName === "design_prototype") {
       const card = calls.get(event.toolCallId);
       if (!card) return;
-      if (event.isError || !prototypeReference(event.result?.details?.artifactPath)) end(card, "failed");
-      else card.result = record;
+      if (prototypeReceipt(event)) card.result = record;
+      else if (event.type === "tool_execution_end" && !card.result) end(card, "failed");
     }
     if (event?.type === "message_end" && event.message?.role === "assistant") {
       const reason = event.message.stopReason;
@@ -143,6 +148,49 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     if (event?.type === "turn_end" || event?.type === "agent_end")
       for (const card of calls.values()) if (!card.result) end(card, "failed");
   }
+  // A fast call may settle before the live stream delivers its first board.
+  // A compact history keeps the call start and receipt but drops the deltas.
+  // Only consider new, verified V1s arriving while this run is in view.
+  function offerPublished(detail, records) {
+    if (!detail.artifacts?.length) return;
+    const added = detail.artifacts.filter(
+      (item) => !knownArtifacts.has(item.artifactId) && prototypeReference(item.relativePath)?.version === 1
+    );
+    if (!added.length) return;
+    // Search newest first, but account for every verified file in the batch.
+    const pending = new Map();
+    let remaining = added.length;
+    for (let i = records.length - 1; i >= 0; i--) {
+      const entry = records[i];
+      if (entry.agentId && entry.agentId !== "main") continue;
+      if (entry.runId !== runId) break;
+      const event = entry.payload;
+      const receipt = prototypeReceipt(event);
+      if (receipt && publishedPrototypes([entry], taskId, added).has(receipt.artifactPath))
+        pending.set(event.toolCallId, receipt);
+      const update = event?.assistantMessageEvent;
+      if (
+        update?.type !== "toolcall_start" ||
+        update.toolName !== "design_prototype" ||
+        !pending.has(update.id)
+      )
+        continue;
+      const { artifactId, artifactPath } = pending.get(update.id);
+      pending.delete(update.id);
+      if (knownArtifacts.has(artifactId)) continue;
+      knownArtifacts.add(artifactId);
+      offer({
+        key: entry.eventId,
+        startIndex: runtimeLogIndex(entry),
+        taskId,
+        runId,
+        path: artifactPath,
+        status: "published"
+      });
+      if (--remaining === 0) break;
+    }
+  }
+
   function sync(detail) {
     if (!detail?.task) return;
     const task = detail.task;
@@ -150,6 +198,11 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       reset();
       taskId = task.taskId;
     }
+    // A file can precede its receipt. Keep the run's baseline until both arrive.
+    // On navigation, the initial detail is history. On a new run in the same
+    // conversation, use the previous detail so even an instant V1 is eligible.
+    if (!snapshot || runId !== task.activeRunId)
+      knownArtifacts = new Set((snapshot ?? detail).artifacts?.map((item) => item.artifactId));
     if (runId !== task.activeRunId) {
       resolve(detail.artifacts);
       cancel(task.status === "failed" ? "failed" : "stopped");
@@ -163,13 +216,18 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       let from = records.length;
       while (from) {
         const entry = records[from - 1];
+        if (entry.agentId && entry.agentId !== "main") {
+          from--;
+          continue;
+        }
         if (entry.runId !== runId || runtimeLogIndex(entry) <= highWater) break;
         if (!calls.size && ["message_end", "turn_end", "agent_end"].includes(entry.payload?.type)) break;
         from--;
       }
       if (calls.size || detail.runtime?.active) for (; from < records.length; from++) receive(records[from]);
-      snapshot = detail;
+      offerPublished(detail, records);
     }
+    snapshot = detail;
     resolve(detail.artifacts);
     if (["failed", "cancelled", "paused", "completed"].includes(task.status))
       cancel(task.status === "failed" ? "failed" : "stopped");

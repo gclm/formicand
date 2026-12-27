@@ -45,7 +45,7 @@ const GROUPS = {
   },
   design: {
     description:
-      "Create, inspect and revise multi-board interactive OpenPencil prototypes in this conversation.",
+      "Design interactive prototypes with visual styles, surface guides, screenshots and comment revisions.",
     tools: ["design_prototype"]
   },
   delivery: {
@@ -318,7 +318,7 @@ export function registerCapabilityTools(
     executionMode: "sequential",
     label: "Load Task Tools",
     description:
-      "Omit groups to discover tools. Use jobs for background commands, images for pictures, design for interactive UI prototypes and batches of prototype comments, agents for reusable definitions. For project work load requirement-delivery with a mode, then switch groups here. project_create registers one new feature only after checking ownership. For signed-in tabs and favourites (cua.chrome) use chrome on macOS, attached_browser on Windows. For isolated Chromium (cua.browser) use browser. For native windows use computer. Each includes scripts. cua alone loads scripts with the registered browser extension. setup manages skills and MCP. Desktop grants still apply.",
+      "Omit groups to discover tools. Use jobs for background commands, images for pictures, design for interactive UI prototypes and comment batches (load prototype-design when available), agents for reusable definitions. For project work load requirement-delivery with a mode, then switch groups here. project_create registers one new feature only after checking ownership. For signed-in tabs and favourites (cua.chrome) use chrome on macOS, attached_browser on Windows. For isolated Chromium (cua.browser) use browser. For native windows use computer. Each includes scripts. cua alone loads scripts with the registered browser extension. setup manages skills and MCP. Desktop grants still apply.",
     parameters: Type.Object({
       groups: Type.Optional(Type.Array(Type.Union(Object.keys(groups).map((name) => Type.Literal(name)))))
     }),

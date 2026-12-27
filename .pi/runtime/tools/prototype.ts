@@ -1,27 +1,42 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { PrototypeBrowser } from "../../../dist/src/workspace/prototype-browser.js";
 import { designParameters } from "../../../dist/src/kit/prototype/schema.js";
 import type { FormicandToolContext } from "../extension.ts";
 
 export function registerPrototypeTool(pi: ExtensionAPI, context: FormicandToolContext) {
+  const browser = new PrototypeBrowser(context.workspaceRoot);
+  pi.on("agent_settled", () => browser.close());
+  pi.on("session_shutdown", () => browser.close());
   pi.registerTool({
     name: "design_prototype",
     label: "Design Prototype",
     executionMode: "sequential",
     description:
-      "Create interactive OpenPencil prototypes. create needs title and boards (id, name, pixel width/height, layers). Each design allows up to 5000 elements total, including boards. Prefer layout on boards and frames. Use unique stable ids and parent to nest under an earlier frame. Omit x/y in flow. Otherwise supply both, relative to parent. Set width/height in px or use widthMode/heightMode hug or fill. Use padding for labels and buttons, layout.padding for containers. Colors are #RGB, #RRGGBB or #RRGGBBAA. Use color for text, fill or gradient for backgrounds. Use icon layers instead of emoji. Set library on each icon, keeping one set per design, e.g. library lucide with icon layout-dashboard or box. Use fill for tint. Default Material Symbols Rounded, weight 200. Search via action icons with query, optional library and offset. Check iconSubstitutions for replacements. Controls can toggle a layer or focusBoard. Use group for radios and enabledBy for dependent buttons. list finds versions. inspect takes artifactPath and optional boardId. revise the latest artifactPath with changes by id, remove ids or whole boards to add/replace. One revision per review batch. The card appears automatically. Check layoutIssues on create/revise and correct overflow or clipped text.",
-    promptSnippet: "Build or revise a multi-board prototype in the current conversation",
+      "Design interactive OpenPencil prototypes. Before a new design or redesign, choose a composition for the user's task. Call style to list directions, then style with a name and topics for design guides and values. Use guide for extra topics. Edits follow the original.",
     promptGuidelines: [
-      "For live previews, write action first, then title or artifactPath. Give board geometry and layout before layers. Emit complete layers in paint order. Prefer changes by id for local edits.",
-      'Use layout {"direction":"row","gap":8,"align":"center"} for a toolbar, column for a stack. Use position "absolute" with x/y for overlays. Hug text wraps to fit. Layout frames show overflow unless clip is true. For reviews, inspect the referenced boards and keep their IDs.'
+      "Stream action first. create needs title and boards (id, name, pixel width/height, then layers). Max 5000 elements including boards. Give each a unique stable id. Use parent for an earlier frame. Prefer row/column layout. In flow omit x/y, otherwise give both relative to parent. Use pixels or hug/fill modes. Use layout.padding on containers and padding on labels.",
+      "Use hex color for text, fill for surfaces and icons. Pick one icon library, e.g. lucide. Default Material Symbols Rounded. Search icons by query. Use toggle, focusBoard, radio group and enabledBy for real interactions.",
+      "list finds versions. inspect takes artifactPath and optional boardId. Batch comments in one revise on the latest artifactPath with changes by id, remove ids or replace/add whole boards. Cards appear automatically.",
+      "Check layoutIssues, iconSubstitutions and rendered images before replying. For readable crops call screenshot with artifactPath, nodeIds and detail:true. Trace choices to a visible result, check data labels, fix defects and recheck. Never claim unseen visuals."
     ],
     parameters: designParameters,
-    async execute(_id, params) {
+    async execute(_id, params, signal, update, ctx) {
       const { designPrototype } = await import("../../../dist/src/workspace/prototype.js");
+      const images: { type: "image"; mimeType: "image/png"; data: string }[] = [];
+      const supportsImages = ctx.model?.input.includes("image") ?? context.supportsImages;
       const result = await designPrototype(
         { workspaceRoot: context.workspaceRoot, taskId: context.taskId, runId: context.mainRunId },
-        params
+        params,
+        {
+          signal,
+          browser,
+          onPublished: (receipt) => update?.({ content: [], details: { published: true, ...receipt } }),
+          onImage: supportsImages
+            ? (bytes) => images.push({ type: "image", mimeType: "image/png", data: bytes.toString("base64") })
+            : undefined
+        }
       );
-      return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
+      return { content: [{ type: "text", text: JSON.stringify(result) }, ...images], details: result };
     }
   });
 }

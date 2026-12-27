@@ -23,8 +23,9 @@ import { browseWorkspaceParameters } from "./browse-workspace.ts";
 export function registerLoadSkillTool(
   pi: ExtensionAPI,
   skillCatalogNow: () => Promise<SkillMetadata[]>,
-  project?: Pick<FormicandToolContext, "harnessRoot" | "refreshCapabilities">
+  main?: Pick<FormicandToolContext, "harnessRoot" | "refreshCapabilities">
 ) {
+  const project = process.env.FORMICAND_DASHBOARD_URL ? main : undefined;
   pi.registerTool({
     name: "load_skill",
     executionMode: "sequential",
@@ -52,6 +53,13 @@ export function registerLoadSkillTool(
     async execute(_toolCallId, params): Promise<RuntimeToolResult> {
       const tool = createLoadSkillTool(await skillCatalogNow());
       const result = await tool.execute(params);
+      if (
+        main &&
+        result.name === "prototype-design" &&
+        result.path === join(bundledSkillRoot(main.harnessRoot), result.name, "SKILL.md")
+      ) {
+        await main.refreshCapabilities(["design"]);
+      }
       if (
         project &&
         result.name === "requirement-delivery" &&
@@ -181,11 +189,7 @@ export function registerWorkspaceTools(pi: ExtensionAPI, context: FormicandToolC
       return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
     }
   });
-  registerLoadSkillTool(
-    pi,
-    context.skillCatalogNow,
-    process.env.FORMICAND_DASHBOARD_URL ? context : undefined
-  );
+  registerLoadSkillTool(pi, context.skillCatalogNow, context);
   pi.registerTool({
     name: "browse_workspace",
     label: "Browse Workspace",

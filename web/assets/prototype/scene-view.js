@@ -67,7 +67,15 @@ function styleBox(el, spec) {
   if (spec.position === "absolute") el.dataset.absolute = "";
   if (spec.widthMode && spec.widthMode !== "fixed") el.dataset.widthMode = spec.widthMode;
   if (spec.heightMode && spec.heightMode !== "fixed") el.dataset.heightMode = spec.heightMode;
-  if (spec.widthMode || spec.heightMode || spec.lineHeight || spec.letterSpacing !== undefined) {
+  if (spec.fontFamily === "mono") style.fontFamily = "var(--ui-mono)";
+  if (spec.fontFamily === "text") style.fontFamily = "var(--ui-text-font)";
+  if (
+    spec.fontFamily ||
+    spec.widthMode ||
+    spec.heightMode ||
+    spec.lineHeight ||
+    spec.letterSpacing !== undefined
+  ) {
     const { leading, weight, tracking } = textStyle(spec);
     el.dataset.typeset = "";
     style.fontWeight = weight;

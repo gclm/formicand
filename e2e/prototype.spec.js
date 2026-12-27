@@ -41,10 +41,12 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
       (await fixtureRequest(page, "get", dashboard.base + "/api/tasks/" + taskId)).json();
     await expect.poll(async () => (await detail()).runtime.active).toBe(false);
     await expect(cards).toHaveCount(1);
+    const drawer = page.locator("#artifact-drawer");
+    await expect(drawer.locator(".prototype-space")).toBeVisible();
+    await drawer.locator("[data-close-drawer]").click();
     await expect(page.locator(".prototype-space")).toHaveCount(0);
     await shot("01-delivery");
     await cards.first().click();
-    const drawer = page.locator("#artifact-drawer");
     const tool = (key) => drawer.locator(`[data-studio="${key}"]`).first();
     const layer = (id) => drawer.locator(`.prototype-world [data-layer="${id}"]`);
     const note = (name) => drawer.locator(`[data-note="${name}"]`).first();

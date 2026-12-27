@@ -21,6 +21,7 @@ import {
   validateElementCount,
   validateStructure
 } from "../kit/prototype/scene.js";
+import type { Preview } from "./prototype-snapshot.js";
 import { withFileLock } from "../storage/file-lock.js";
 import { listTaskArtifacts, publishTaskArtifact, resolveTaskArtifact } from "./artifact-store.js";
 
@@ -210,21 +211,38 @@ async function publish(
     producerAgentId: "main"
   });
   return {
-    id: doc.id,
-    version: doc.version,
-    displayName: doc.title,
-    artifactId: artifact.artifactId,
-    artifactPath: relativePath,
-    absolutePath: join(task.workspaceRoot, task.taskId, "artifacts", artifact.relativePath),
-    ...(issues.length ? { layoutIssues: issues } : {}),
-    ...(iconSubstitutions.length ? { iconSubstitutions } : {}),
-    boards,
-    size: artifact.size,
-    sha256: artifact.sha256
+    scene,
+    affected,
+    receipt: {
+      id: doc.id,
+      version: doc.version,
+      displayName: doc.title,
+      artifactId: artifact.artifactId,
+      artifactPath: relativePath,
+      absolutePath: join(task.workspaceRoot, task.taskId, "artifacts", artifact.relativePath),
+      ...(issues.length ? { layoutIssues: issues } : {}),
+      ...(iconSubstitutions.length ? { iconSubstitutions } : {}),
+      boards,
+      size: artifact.size,
+      sha256: artifact.sha256
+    }
   };
 }
 
-export async function designPrototype(task: Task, request: unknown) {
+// Rendering is read-only and runs after releasing the publication lock.
+async function delivered(
+  workspaceRoot: string,
+  { receipt, scene, affected }: Awaited<ReturnType<typeof publish>>,
+  output?: Preview
+) {
+  if (!output) return receipt;
+  const { artifactId, artifactPath, sha256 } = receipt;
+  if (output.onImage) output.onPublished?.({ artifactId, artifactPath, sha256 });
+  const { previewPrototype } = await import("./prototype-snapshot.js");
+  return { ...receipt, ...(await previewPrototype(workspaceRoot, scene, output, undefined, affected)) };
+}
+
+export async function designPrototype(task: Task, request: unknown, output?: Preview) {
   if (!Check(designParameters, request)) {
     const error = Errors(designParameters, request)[0];
     let item = request,
@@ -239,7 +257,16 @@ export async function designPrototype(task: Task, request: unknown) {
       `Invalid prototype parameters${element} at ${error.instancePath}: ${error.message}. Check the field and allowed values in design_prototype.`
     );
   }
+  output?.signal?.throwIfAborted();
   const args = structuredClone(request);
+  if (args.action === "guide") {
+    const { designGuides } = await import("./prototype-guides.js");
+    return { guides: designGuides(args.topics) };
+  }
+  if (args.action === "style") {
+    const { prototypeStyle } = await import("./prototype-style.js");
+    return prototypeStyle(args);
+  }
   if (args.action === "icons") return searchIcons(await readIconCatalog(), args);
   if (args.action === "list") {
     const entries = await versions(task);
@@ -247,18 +274,32 @@ export async function designPrototype(task: Task, request: unknown) {
   }
   if (args.action === "create") {
     if (!args.title?.trim() || !args.boards) throw new Error("create requires a title and boards.");
-    return publish(task, {
-      format: "formicand.open-pencil/1",
-      id: randomBytes(10).toString("hex"),
-      version: 1,
-      title: args.title.trim(),
-      boards: args.boards
-    });
+    return delivered(
+      task.workspaceRoot,
+      await publish(task, {
+        format: "formicand.open-pencil/1",
+        id: randomBytes(10).toString("hex"),
+        version: 1,
+        title: args.title.trim(),
+        boards: args.boards
+      }),
+      output
+    );
   }
   const path = args.artifactPath;
   if (!path || !prototypeReference(path))
     throw new Error("Use the exact task-relative artifactPath from design_prototype.");
-  const { doc } = await readScene(task, path);
+  const scene = await readScene(task, path);
+  const { doc } = scene;
+  if (args.action === "screenshot") {
+    const { previewPrototype } = await import("./prototype-snapshot.js");
+    return {
+      displayName: doc.title,
+      version: doc.version,
+      artifactPath: path,
+      ...(await previewPrototype(task.workspaceRoot, scene, output ?? {}, args))
+    };
+  }
   if (args.action === "inspect") {
     const boards = doc.boards.filter((b) => !args.boardId || b.id === args.boardId);
     if (!boards.length) throw new Error("Unknown board.");
@@ -266,11 +307,15 @@ export async function designPrototype(task: Task, request: unknown) {
   }
   // Task containment (including .runtime) was checked by resolveTaskArtifact above.
   // Serialize the version check and publish across windows/resumed turns.
-  return withFileLock(join(task.workspaceRoot, task.taskId, ".runtime", `prototype-${doc.id}`), async () => {
-    const newer = (await versions(task)).find((v) => v.id === doc.id && v.version > doc.version);
-    if (newer)
-      throw new Error(`A newer version exists. Inspect the latest version before revising: ${newer.path}`);
-    const { draft, affected, changedIcons } = revise(doc, args);
-    return publish(task, draft, affected, changedIcons);
-  });
+  const result = await withFileLock(
+    join(task.workspaceRoot, task.taskId, ".runtime", `prototype-${doc.id}`),
+    async () => {
+      const newer = (await versions(task)).find((v) => v.id === doc.id && v.version > doc.version);
+      if (newer)
+        throw new Error(`A newer version exists. Inspect the latest version before revising: ${newer.path}`);
+      const { draft, affected, changedIcons } = revise(doc, args);
+      return publish(task, draft, affected, changedIcons);
+    }
+  );
+  return delivered(task.workspaceRoot, result, output);
 }

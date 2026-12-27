@@ -64,12 +64,28 @@ const prototypeNotices = await Promise.all(
   })
 );
 await writeFile(resolve(destination, "prototype-LICENSE.txt"), prototypeNotices.join("\n\n"));
+// Keep the legacy symbol IDs used by original prototypes. The preview page
+// imports the renderer on demand, never the app or its desktop bridges.
+const index = await readFile(resolve(web, "index.html"), "utf8");
+const symbols = index.match(/<svg [^>]*class="icon-defs"[^>]*>[\s\S]*?<\/svg>/)?.[0];
+if (!symbols) throw new Error("Missing prototype legacy icons.");
+await writeFile(
+  resolve(destination, "prototype-snapshot.html"),
+  `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self'">
+<link rel="stylesheet" href="/assets/fonts.css">
+<link rel="stylesheet" href="./prototype-canvas.css">
+<link rel="stylesheet" href="./prototype-snapshot.css">
+</head><body>${symbols}<div id="artifact-drawer"><div class="prototype-world"></div></div></body></html>`
+);
 const options = {
   absWorkingDir: web,
   entryPoints: [
     "app.js",
     "shell.css",
     { in: "assets/genui/jsx-worker.js", out: "queen-jsx-worker" },
+    { in: "assets/prototype/snapshot.js", out: "prototype-snapshot" },
     { in: "assets/styles/work/prototype-canvas.css", out: "prototype-canvas" }
   ],
   // Existing desktop source updaters publish this generated tree on upgrade and rollback.

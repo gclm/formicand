@@ -1,0 +1,21 @@
+body {
+  margin: 0;
+  overflow: hidden;
+  background: #edf0ef;
+  font-family: var(--ui-font);
+}
+* {
+  box-sizing: border-box;
+}
+[hidden],
+.prototype-caption,
+.icon-defs {
+  display: none !important;
+}
+.ui-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

@@ -1,4 +1,6 @@
 import test from "node:test";
+import { PNG } from "pngjs";
+import { browserTestOptions } from "./browser-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, symlink, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
@@ -27,7 +29,7 @@ async function fixture(t) {
   const inspect = (ref, boardId) => run({ action: "inspect", artifactPath: ref.artifactPath, boardId });
   const revise = (ref, edit) =>
     run({ action: "revise", artifactPath: ref.artifactPath, ...edit }, { runId: "design-2" });
-  return { run, inspect, revise };
+  return { task, run, inspect, revise };
 }
 const box = (id, type = "rect", props = {}) => ({ id, type, x: 10, y: 12, width: 150, height: 46, ...props });
 const board = (id, layers = []) => ({ id, name: id, width: 350, height: 260, layers });
@@ -424,11 +426,16 @@ test("layout issues are bounded, use parent and board coordinates, and never blo
 });
 
 test("prototype progress distinguishes an incomplete call, creation, a revision and inspection", () => {
-  const label = (action) =>
-    recordContent({ name: "design_prototype", args: { action }, result: { data: {} } }).title;
+  const label = (action) => {
+    const view = recordContent({ name: "design_prototype", args: { action }, result: { data: {} } });
+    return view.title ?? view.subject;
+  };
   assert.equal(label(), "设计原型");
   assert.equal(label("create"), "设计原型");
   assert.equal(label("revise"), "更新原型");
+  assert.equal(label("guide"), "查阅设计规范");
+  assert.equal(label("style"), "参考设计风格");
+  assert.equal(label("screenshot"), "检查原型截图");
   assert.equal(label("inspect"), "查看原型");
   assert.equal(label("list"), "查看原型");
 });
@@ -601,4 +608,211 @@ test("a multi-board review preserves text, version, target and region across a s
     prototypeCard({ artifactPath: path, taskId: "task-id", href: "/files/test" }),
     /2 个画板 · V12/
   );
+});
+
+test("style discovery provides usable roles and relevant guides without publishing an artifact", async (t) => {
+  const { run, inspect } = await fixture(t);
+  const index = await run({ action: "style" });
+  assert.equal(index.styles.length, 63);
+  assert.equal(index.palettes.length, 26);
+  assert.equal(new Set(index.styles.map((s) => s.name)).size, index.styles.length);
+  const found = await run({ action: "style", query: "technical console" });
+  assert.ok(found.styles.some((s) => s.name === "Technical Console 1"));
+  for (const { name } of index.styles) {
+    const chosen = await run({ action: "style", style: name });
+    assert.ok(index.palettes.includes(chosen.colors.name));
+    assert.match(chosen.colors.ink, /^#[0-9a-f]{6}$/i);
+    assert.ok(
+      chosen.composition &&
+        chosen.execution &&
+        chosen.treatment &&
+        chosen.typography.heading.fontSize > chosen.typography.body.fontSize
+    );
+  }
+  const darkPanel = await run({ action: "style", style: "Product Demo", palette: "Parchment Gold" });
+  assert.equal(darkPanel.colors.ink, "#1A1A1A");
+  assert.equal(darkPanel.colors.onSubtle, "#FFFFFF");
+  const guide = await run({ action: "guide", topics: ["table", "mobile-app"] });
+  assert.deepEqual(Object.keys(guide.guides), ["table", "mobile-app"]);
+  const withTopics = await run({ action: "style", topics: ["table", "mobile-app"] });
+  assert.deepEqual(withTopics.guides, guide.guides);
+  assert.deepEqual(withTopics.styles, index.styles);
+  const ref = await run({
+    action: "style",
+    style: "PRODUCT DEMO",
+    palette: "Terminal Green",
+    fonts: { data: "mono" },
+    elevation: "Flat",
+    topics: ["mobile-app"]
+  });
+  assert.equal(ref.colors.onAccent, "#000000");
+  assert.equal(ref.shadow, false);
+  assert.deepEqual(ref.guides["mobile-app"], guide.guides["mobile-app"]);
+  await assert.rejects(run({ action: "style", style: "constructor" }), /Unknown style/);
+  await assert.rejects(
+    run({ action: "style", style: "Product Demo", palette: "missing" }),
+    /Unknown palette/
+  );
+  await assert.rejects(run({ action: "guide", topics: [".."] }), /Invalid prototype/);
+  await assert.rejects(
+    run({ action: "style", style: "Product Demo", fonts: { data: "url(https://example.org)" } }),
+    /Invalid prototype/
+  );
+  assert.deepEqual(await run({ action: "list" }), { prototypes: [] });
+  const v = await run(
+    create({
+      ...board("catalog"),
+      layout: { direction: "column" },
+      layers: ["sans", "text", "mono"].map((family) => ({
+        id: family,
+        type: "text",
+        text: "000.11 iii 编号",
+        widthMode: "hug",
+        heightMode: "hug",
+        ...ref.typography.data,
+        fontFamily: family
+      }))
+    })
+  );
+  const [a, b, c] = (await inspect(v)).boards[0].layers;
+  assert.equal(c.fontFamily, "mono");
+  assert.notEqual(c.width, a.width);
+  assert.notEqual(b.width, a.width);
+  assert.equal(v.layoutIssues, undefined);
+});
+
+test("screenshot requests are read-only, bounded, task-scoped and honest for text models", async (t) => {
+  const { run, task } = await fixture(t);
+  const input = create(
+    board("page", [
+      box("gone", "frame", { hidden: true }),
+      box("nested", "rect", { parent: "gone" }),
+      box("outside", "rect", { x: 1000 })
+    ])
+  );
+  const first = await designPrototype(task, input, {});
+  const shot = (args) => run({ action: "screenshot", artifactPath: first.artifactPath, ...args });
+  assert.match(first.visualCheck, /Image input unavailable/);
+  const noImage = await shot({ boardId: "page" });
+  assert.equal(noImage.screenshots, undefined);
+  assert.deepEqual(noImage.layoutIssues, first.layoutIssues);
+  assert.match(noImage.visualCheck, /Image input unavailable/);
+  await assert.rejects(shot({ artifactPath: "../other/preview.html" }), /exact task-relative/);
+  await assert.rejects(shot({ boardId: "absent" }), /Unknown board/);
+  await assert.rejects(shot({ nodeIds: ["absent"] }), /Unknown screenshot target/);
+  await assert.rejects(shot({ nodeIds: ["page"], boardId: "page" }), /either/);
+  await assert.rejects(shot({ nodeIds: ["nested"] }), /hidden/);
+  await assert.rejects(shot({ nodeIds: ["outside"] }), /fully clipped/);
+  await assert.rejects(shot({ nodeIds: ["a", "b", "c", "d", "e"] }), /Invalid prototype/);
+  await assert.rejects(shot({ url: "https://example.org/" }), /Invalid prototype/);
+  await assert.rejects(
+    run({ action: "screenshot", artifactPath: first.artifactPath }, { taskId: "not-mine" })
+  );
+  assert.equal((await run({ action: "list" })).prototypes.length, 1);
+});
+
+test(
+  "targeted shots keep the requested boards even when covered by another board",
+  browserTestOptions,
+  async (t) => {
+    const { task, run } = await fixture(t);
+    const red = {
+      ...board("red", [box("nested", "frame", { fill: "#eebb44", focusBoard: "blue" })]),
+      x: -200,
+      y: 32,
+      fill: "#ff0000"
+    };
+    const blue = { ...board("blue"), x: red.x, y: red.y, fill: "#0000ff" };
+    const images = [];
+    const options = { onImage: (b) => images.push(PNG.sync.read(b)) };
+    const at = (index, x, y) => {
+      const { width, data } = images[index];
+      const offset = (y * width + x) * 4;
+      return data.subarray(offset, offset + 3).toString("hex");
+    };
+    const published = await designPrototype(task, create(red, blue), options);
+    assert.equal(images.length, 2, published.visualCheck);
+    assert.equal(at(0, 170, 125), "0000ff", "the overview keeps the real stacking order");
+    assert.equal(at(1, 170, 125), "ff0000", "automatic detail belongs to the first board");
+    const shot = await designPrototype(
+      task,
+      {
+        action: "screenshot",
+        artifactPath: published.artifactPath,
+        nodeIds: ["blue", "nested", "red"],
+        detail: true
+      },
+      options
+    );
+    assert.deepEqual(
+      shot.screenshots.map((s) => s.nodeId),
+      ["blue", "nested", "red"]
+    );
+    assert.deepEqual([at(2, 170, 125), at(3, 71, 23), at(4, 170, 125)], ["0000ff", "eebb44", "ff0000"]);
+    const crop = await designPrototype(
+      task,
+      { action: "screenshot", artifactPath: published.artifactPath, nodeIds: ["nested"], detail: true },
+      options
+    );
+    assert.equal(images.length, 6, crop.visualCheck);
+    assert.equal(at(5, 71, 23), "eebb44", "a jump to an omitted board still renders its source");
+    assert.equal((await run({ action: "list" })).prototypes.length, 1);
+  }
+);
+
+test("screenshot diagnostics cover only the owning boards of the requested layers", async (t) => {
+  const { run } = await fixture(t);
+  const draft = await run(
+    create(
+      board(
+        "before",
+        Array.from({ length: 10 }, (_, i) => box("overflow" + i, "rect", { x: 330 }))
+      ),
+      board("wanted", [box("holder", "frame"), box("field", "rect", { parent: "holder", x: 40 })]),
+      board("clean", [box("item")])
+    )
+  );
+  const shot = (nodeIds) => run({ action: "screenshot", artifactPath: draft.artifactPath, nodeIds });
+  assert.equal((await shot(["item"])).layoutIssues, undefined);
+  const { layoutIssues } = await shot(["field", "wanted", "item"]);
+  assert.equal(layoutIssues.length, 1);
+  assert.match(layoutIssues[0], /field.*holder/);
+});
+
+test("an unavailable preview browser leaves the published prototype readable", async (t) => {
+  const { task, inspect } = await fixture(t);
+  const previous = process.env.FORMICAND_BROWSER_EXECUTABLE;
+  process.env.FORMICAND_BROWSER_EXECUTABLE = join(task.workspaceRoot, "missing-browser");
+  t.after(() => {
+    if (previous === undefined) delete process.env.FORMICAND_BROWSER_EXECUTABLE;
+    else process.env.FORMICAND_BROWSER_EXECUTABLE = previous;
+  });
+  t.mock.method(console, "warn", () => {});
+  const receipt = await designPrototype(task, create(board("work")), {
+    onImage() {
+      assert.fail("no pixels when the browser is unavailable");
+    }
+  });
+  assert.match(receipt.visualCheck, /Screenshot unavailable/);
+  assert.equal(receipt.screenshots, undefined);
+  assert.equal((await inspect(receipt)).version, 1);
+});
+
+test("after the artifact is committed, cancelling the optional preview preserves its receipt", async (t) => {
+  const { task, inspect } = await fixture(t);
+  const abort = new AbortController();
+  let receipt;
+  const ref = await designPrototype(task, create(board("work")), {
+    signal: abort.signal,
+    onPublished(value) {
+      receipt = value;
+      abort.abort();
+    },
+    onImage() {
+      assert.fail("no screenshot after cancellation");
+    }
+  });
+  assert.equal(receipt.artifactPath, ref.artifactPath);
+  assert.match(ref.visualCheck, /cancelled/);
+  assert.equal((await inspect(ref)).version, 1);
 });

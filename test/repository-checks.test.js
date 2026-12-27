@@ -216,6 +216,9 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       ].map((name) => [name, noop])
     );
     await put("web/app.js", 'import("./english.js");');
+    await put("web/index.html", '<svg class="icon-defs"><symbol id="i-arrow"></symbol></svg>');
+    await put("web/assets/prototype/snapshot.js", 'import "./snapshot.css"; export function render() {}');
+    await put("web/assets/prototype/snapshot.css", "body {margin:0}");
     await put("web/english.js", 'export default "English";');
     await put("web/shell.css", '@import "./assets/math.css";');
     await put("web/assets/math.css", '@import "./math/generated/katex.min.css";');
@@ -249,6 +252,9 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       "web/assets/markdown/generated/shell/queen-jsx-worker.js",
       "web/assets/markdown/generated/shell/queen-jsx-LICENSE.txt",
       "web/assets/markdown/generated/shell/prototype-canvas.css",
+      "web/assets/markdown/generated/shell/prototype-snapshot.html",
+      "web/assets/markdown/generated/shell/prototype-snapshot.css",
+      "web/assets/markdown/generated/shell/prototype-snapshot.js",
       "web/assets/markdown/generated/shell/prototype-LICENSE.txt",
       "web/assets/markdown/generated/shell/shell.css"
     ])

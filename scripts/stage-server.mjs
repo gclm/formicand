@@ -40,6 +40,20 @@ export const SERVER_FILES = [
   "docs/**/*.md"
 ];
 
+// The server renders prototype checks in its own headless browser. Ship only
+// the offline entry, shared chunks and assets used by the canvas.
+export const PROTOTYPE_RENDERER_FILES = [
+  "web/assets/fonts.css",
+  "web/assets/fonts",
+  "web/assets/markdown/generated/shell/prototype-snapshot.html",
+  "web/assets/markdown/generated/shell/prototype-snapshot.js",
+  "web/assets/markdown/generated/shell/prototype-snapshot.css",
+  "web/assets/markdown/generated/shell/prototype-canvas.css",
+  "web/assets/markdown/generated/shell/prototype-icons",
+  "web/assets/markdown/generated/shell/prototype-LICENSE.txt",
+  "web/assets/markdown/generated/shell/chunk-*.js"
+];
+
 /** Built for the desktop app, or for work a server is not given. */
 const DESKTOP_ONLY =
   /^dist\/src\/(?:gui\/formicand-|tools\/science(?:\/|-tools\.)|runtime\/science-|dashboard\/science-settings)|^docs\/site\//;
@@ -51,7 +65,7 @@ const DESKTOP_PACKAGES = new Set(["electron-updater"]);
 export function stageServer({ output, root = process.cwd() }) {
   return stageApp({
     name: "formicand",
-    files: SERVER_FILES,
+    files: [...SERVER_FILES, ...PROTOTYPE_RENDERER_FILES],
     skip: (path) => DESKTOP_ONLY.test(path),
     packages: ({ dependencies }) => Object.keys(dependencies).filter((name) => !DESKTOP_PACKAGES.has(name)),
     output: resolve(output),

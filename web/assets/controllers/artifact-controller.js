@@ -223,7 +223,10 @@ export function createArtifactController({
         // In a narrow window the canvas covers the message being typed.
         if (window.matchMedia("(max-width: 900px)").matches && $("#composer-input").value.trim()) return;
         // Leave a file being read, or a design being tried or reviewed, in place.
-        if (!drawerOpen || (!browsing && prototype.canFollow())) designs.open(card.key);
+        if (!drawerOpen || (!browsing && prototype.canFollow())) {
+          if (card.status === "published") openArtifact(card.path);
+          else designs.open(card.key);
+        }
       });
     },
     open(card) {

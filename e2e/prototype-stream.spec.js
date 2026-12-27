@@ -1,6 +1,7 @@
 import { test, expect } from "./renderer-test.js";
 import { startDashboard } from "../test/dashboard-fixture.mjs";
 import { startLocalProvider } from "../test/fixtures/pi-process-fixture.mjs";
+import { withoutMainState } from "../test/fixtures/main-state.mjs";
 import { completionChunk } from "../test/model-protocol-fixture.mjs";
 import { prototypeProvider } from "./prototype-fixture.js";
 
@@ -856,6 +857,122 @@ test("未闭合和无效图层不显示，发布失败移除草稿", async ({ pa
     await expect(page.locator("[data-message-artifact]")).toHaveCount(0);
   } finally {
     gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("风格查询与截图不会生成卡片，自检和会话重载沿用已发布的原型", async ({ page }) => {
+  test.setTimeout(70000);
+  const release = Promise.withResolvers();
+  let stage = 0;
+  const renders = [];
+  const provider = await startLocalProvider({
+    model: "browser-fixture",
+    async handle(body, requests) {
+      const has = (name) => body.tools?.some((t) => t.function.name === name);
+      if (has("formicand_connection_check"))
+        return {
+          name: "formicand_connection_check",
+          arguments: { status: "connected", color: "none", code: "none" }
+        };
+      if (!has("design_prototype")) return { name: "load_skill", arguments: { name: "prototype-design" } };
+      const call = (args) => ({
+        name: "design_prototype",
+        arguments: args,
+        callId: "review_" + requests.length
+      });
+      if (stage++ === 0) return call({ action: "style", style: "Technical Console 1", topics: ["web-app"] });
+      const last = body.messages.findLastIndex((m) => m.role === "tool");
+      const result = JSON.parse(withoutMainState(body.messages[last].content));
+      if (stage === 2) {
+        return call({
+          action: "create",
+          title: "状态",
+          boards: [
+            {
+              id: "host",
+              name: "列表",
+              width: 640,
+              height: 240,
+              layout: { direction: "column", gap: 12, padding: 24 },
+              layers: [
+                {
+                  id: "name",
+                  type: "text",
+                  text: "节点详情",
+                  ...result.typography.heading,
+                  widthMode: "hug",
+                  heightMode: "hug"
+                },
+                {
+                  id: "address",
+                  type: "text",
+                  text: "edge-hz-02  10.0.0.16",
+                  ...result.typography.data,
+                  widthMode: "hug",
+                  heightMode: "hug"
+                }
+              ]
+            }
+          ]
+        });
+      }
+      renders.push(
+        body.messages
+          .slice(last)
+          .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+          .filter((p) => p.type === "image_url").length
+      );
+      if (stage === 3)
+        return call({
+          action: "screenshot",
+          artifactPath: result.artifactPath,
+          nodeIds: ["address"],
+          detail: true
+        });
+      await release.promise;
+      return { text: "已检查节点和地址。" };
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl, supportsImages: true });
+  const cards = page.locator("#conversation .prototype-card");
+  try {
+    await page.addInitScript(() => localStorage.setItem("formicand.appearance", "system"));
+    await page.goto(dashboard.base);
+    await send(page, "为一个节点设计原型，检查截图");
+    await expect(cards).toHaveText([/V1/], { timeout: 30000 });
+    await expect(page.locator('.prototype-world [data-layer="address"]')).toHaveCSS(
+      "font-family",
+      /Formicand Mono/
+    );
+    await expect.poll(() => renders.length, { timeout: 25000 }).toBe(2);
+    expect(renders).toEqual([2, 1]);
+    const active = page.locator('.prototype-dock [aria-pressed="true"]');
+    const checkHighlight = async () => {
+      await expect(active).toHaveCSS("background-color", "rgb(54, 95, 224)");
+      await expect(active).toHaveCSS("color", "rgb(255, 255, 255)");
+    };
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+      for (const mode of ["play", "comment", "pan", "play"]) {
+        await page.locator(`.prototype-dock [data-studio="${mode}"]`).click();
+        await expect(active).toHaveAttribute("data-studio", mode);
+        await checkHighlight();
+        await page.mouse.move(0, 0);
+        await checkHighlight();
+      }
+    }
+    await expect(cards).toHaveText([/V1/]);
+    await expect(page.locator("[data-prototype-draft]")).toHaveCount(0);
+    release.resolve();
+    await expect(page.locator('[data-answer-kind="final"]')).toContainText("已检查节点和地址。");
+    await expect(cards).toHaveText([/V1/]);
+    await page.reload();
+    await expect(cards).toHaveText([/V1/]);
+  } finally {
+    release.resolve();
     await dashboard.stop();
     await provider.close();
   }

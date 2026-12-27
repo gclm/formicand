@@ -69,6 +69,8 @@
 }
 
 #artifact-drawer .prototype-layer {
+  /* A frame's own label can use a different face from its child layers. */
+  font-family: var(--ui-font);
   position: absolute;
   box-sizing: border-box;
   display: flex;
@@ -199,7 +201,6 @@
 /* The stream uses native flex. Once Taffy boxes arrive, one attribute
    switches the same elements to absolute, inspectable coordinates. */
 #artifact-drawer .prototype-layer[data-typeset] {
-  font-family: var(--ui-font);
   font-kerning: none;
   font-variant-ligatures: none;
   text-rendering: geometricPrecision;
@@ -373,12 +374,7 @@
     width: 15px;
     height: 15px;
   }
-  & [aria-pressed="true"] {
-    background: var(--paper);
-    box-shadow: 0 1px 3px rgb(19 22 33 / 10%);
-    color: var(--ink);
-  }
-  & :is([data-studio="pan"], [data-studio="comment"])[aria-pressed="true"] {
+  & [data-studio][aria-pressed="true"]:enabled {
     background: #365fe0;
     color: white;
   }

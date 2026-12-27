@@ -315,6 +315,15 @@ function records({ name, args, result, hint }) {
   }
   if (name === "design_prototype") {
     if (args.action === "icons") return flat(ui("查看原型图标"));
+    if (args.action === "guide") return flat(ui("查阅设计规范"));
+    if (args.action === "style")
+      return { title: ui("参考设计风格"), subject: firstString(data.name, args.style), sections: [] };
+    if (args.action === "screenshot")
+      return {
+        title: ui("检查原型截图"),
+        subject: firstString(data.displayName, args.boardId),
+        sections: []
+      };
     const viewing = args.action === "inspect" || args.action === "list";
     const title = firstString(data.displayName, data.title, args.title);
     return {

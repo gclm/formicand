@@ -8,8 +8,14 @@ import { Blob, Face, Font } from "harfbuzzjs";
 export async function prototypeAdvances() {
   const tables = {};
   for (const [key, family] of [
-    ["400", "Sans-Regular"],
-    ["600", "Sans-SemiBold"],
+    ["sans400", "Sans-Regular"],
+    ["sans600", "Sans-SemiBold"],
+    ["text400", "Text-Regular"],
+    ["text600", "Text-SemiBold"],
+    ["mono400", "Mono-Regular"],
+    ["mono600", "Mono-SemiBold"],
+    ["full", "HanSC-Regular"],
+    ["full", "HanTC-Regular"],
     ["han", "UISC-Regular"],
     ["han", "UITC-Regular"]
   ]) {

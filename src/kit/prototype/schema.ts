@@ -121,7 +121,9 @@ const box = {
   fill: optional(paint),
   radius: optional(Type.Number({ minimum: 0, maximum: 8192 }))
 };
+const fontFamily = Type.Enum(["sans", "text", "mono"], { type: "string" });
 const style = {
+  fontFamily: optional(fontFamily),
   name: optional(name),
   text: optional(Type.String({ maxLength: 8000 })),
   color: optional(paint),
@@ -246,15 +248,84 @@ export type Board = PrototypeDocument["boards"][number];
 export type Layer = Board["layers"][number];
 export const designParameters = Type.Object(
   {
-    action: Type.Union(["create", "inspect", "revise", "list", "icons"].map((k) => Type.Literal(k))),
+    action: Type.Union(
+      ["guide", "style", "create", "inspect", "screenshot", "revise", "list", "icons"].map((k) =>
+        Type.Literal(k)
+      )
+    ),
+    topics: optional(
+      Type.Array(
+        Type.Enum(
+          [
+            "new-design",
+            "web-app",
+            "mobile-app",
+            "design-system",
+            "components",
+            "table",
+            "charts",
+            "landing-page",
+            "composition",
+            "logo",
+            "slides",
+            "responsive"
+          ],
+          { type: "string" }
+        ),
+        {
+          minItems: 1,
+          maxItems: 4,
+          uniqueItems: true,
+          description: "Load focused design guides alone or with a named style."
+        }
+      )
+    ),
+    style: optional(
+      Type.String({
+        minLength: 1,
+        maxLength: 80,
+        description:
+          "Action style lists directions. Call again with a style name for composition and reusable values."
+      })
+    ),
+    palette: optional(
+      Type.String({ minLength: 1, maxLength: 64, description: "Optional palette name from style." })
+    ),
+    fonts: optional(
+      Type.Object(
+        {
+          headings: optional(fontFamily),
+          body: optional(fontFamily),
+          data: optional(fontFamily),
+          captions: optional(fontFamily)
+        },
+        strict
+      )
+    ),
+    elevation: optional(
+      Type.Enum(["Gentle Lift", "Sharp Depth", "Soft Cloud", "Soft Lift", "Flat"], { type: "string" })
+    ),
+    nodeIds: optional(
+      Type.Array(id, {
+        minItems: 1,
+        maxItems: 4,
+        uniqueItems: true,
+        description:
+          "For screenshot, one image per board or layer id, in order. Omit to see the whole design."
+      })
+    ),
+    detail: optional(
+      Type.Boolean({ description: "For screenshot: longest edge up to 1440 px instead of 400 px." })
+    ),
     title: optional(title),
     artifactPath: optional(
       Type.String({
         maxLength: 512,
-        description: "Task-relative path from the previous result or review. Required for inspect and revise."
+        description:
+          "Task-relative path from the previous result or review. Required for inspect, screenshot and revise."
       })
     ),
-    boardId: optional(Type.String({ ...id, description: "Inspect just this board." })),
+    boardId: optional(Type.String({ ...id, description: "Inspect or screenshot a single board." })),
     library: optional(
       Type.Enum(iconLibraries, {
         type: "string",
@@ -264,7 +335,7 @@ export const designParameters = Type.Object(
     query: optional(
       Type.String({
         maxLength: 80,
-        description: "For icons: English keywords or icon name. Omit library to search all sets."
+        description: "English keywords for icons or the style index. Omit library to search all icon sets."
       })
     ),
     limit: optional(Type.Integer({ minimum: 1, maximum: 100 })),

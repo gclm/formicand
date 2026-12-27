@@ -1,4 +1,5 @@
 import { applyMainParkEvent, runtimeLogMarks, streamRecordKey } from "../conversation.js";
+import { prototypeReceipt } from "../prototype/messages.js";
 
 /** Owns the selected conversation's SSE. */
 export function createConnectionController({
@@ -152,9 +153,8 @@ export function createConnectionController({
       if (
         parkChanged ||
         record.type !== "runtime_event" ||
-        (record.payload?.type === "tool_execution_end" &&
-          (record.payload?.toolName === "askhuman" ||
-            (record.payload?.toolName === "design_prototype" && record.payload?.result?.details?.artifactId)))
+        (record.payload?.type === "tool_execution_end" && record.payload.toolName === "askhuman") ||
+        prototypeReceipt(record.payload)
       )
         refreshDetail();
     };

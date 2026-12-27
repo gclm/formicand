@@ -120,6 +120,11 @@ export function liveScene(scene, drawing, layout, card) {
       Object.assign(boxed, designIcons.resolve(boxed.icon, boxed.library));
     return boxed;
   }
+  // A single model chunk can span several frame budgets. Paint earlier
+  // boards immediately, reserving the cursor for the newest known board.
+  function currentBoard(index) {
+    return card.action !== "create" || index >= (card.current?.index ?? index);
+  }
   function append(index, input) {
     const spec = slots[index];
     if (!spec) {
@@ -129,7 +134,7 @@ export function liveScene(scene, drawing, layout, card) {
     if (spec.layers.length >= 1500 || layers.size + boards.length >= 5000) return;
     const layer = prepare(input, spec.id);
     if (!layer || graph.getNode(layer.id)) return;
-    add(spec, layer, "new");
+    add(spec, layer, currentBoard(index) ? "new" : undefined);
   }
   function header(index, value) {
     const previous = slots[index];
@@ -150,7 +155,7 @@ export function liveScene(scene, drawing, layout, card) {
       return;
     putBoard(spec, original ? boards.findIndex((b) => b.id === id) : boards.length);
     slots[index] = spec;
-    drawing.mark(id, true);
+    if (currentBoard(index)) drawing.mark(id, true);
     for (const layer of waiting[index] ?? []) append(index, layer);
     waiting[index] = undefined;
   }
