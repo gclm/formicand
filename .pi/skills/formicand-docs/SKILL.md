@@ -1,6 +1,6 @@
 ---
 name: formicand-docs
-description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、交互原型、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、切换电脑、服务器版、更新和数据管理。
+description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、交互原型、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、多电脑协作、切换电脑、服务器版、更新和数据管理。
 metadata:
   summary-zh: 查询 Formicand 与 Queen 的使用说明、子助手执行详情、配置与排查指引
   summary-en: Help users work with Formicand and Queen, inspect subagent activity and troubleshoot settings
@@ -21,8 +21,8 @@ metadata:
 | 先试改再交付、看差异、找 Direct 草稿、按文件查需求、读懂五阶段进度、独立审查、合入、暂停或撤回开发                                                                                                                                                            | [项目工作流与需求交付](references/workflow.md)                  |
 | API 供应商排查、默认模型、搜索与全选模型、最近用过、推理强度、辅助模型、图片生成模型、自定义 Agent、确认卡换模型、Claude、Codex 和 Antigravity 子助手                                                                                                         | [模型与 Agent](references/models-and-agents.md)                 |
 | 项目信任、安装 ZIP 技能、技能找不到、MCP 登录或工具不可用、记忆、联网搜索、以文搜图、以图搜图、`/reload`                                                                                                                                                      | [技能、MCP 与记忆](references/skills-mcp-memory.md)             |
-| 接入 Queen、跨设备配对、远端模型列表、Queen 的技能和 MCP、多对话、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作、答复与产出版本、归档与附件、设备管理、`queen` 命令、升级或断线                                                       | [Queen](references/queen.md)                                    |
-| 让 Queen 往某台电脑派活、看派出去的活、调整名额、在侧栏切换并操作另一台电脑                                                                                                                                                                                   | [派活与操作其他电脑](references/other-computers.md)             |
+| 接入 Queen、跨设备配对、远端模型列表、Queen 的个人记忆、技能和 MCP、多对话、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作、答复与产出版本、归档与附件、设备管理、`queen` 命令、升级或断线                                             | [Queen](references/queen.md)                                    |
+| 让 Queen 给一台或多台电脑派活、看派出去的活、调整名额、在侧栏切换并操作另一台电脑                                                                                                                                                                             | [派活与操作其他电脑](references/other-computers.md)             |
 | 在没有桌面的服务器上安装 Formicand、`formicand` 命令、服务器接入 Queen                                                                                                                                                                                        | [服务器版](references/server-edition.md)                        |
 | 用已登录的网页、浏览器侧栏对话、读取长网页、核对引用、展开进度、扩展一直在等待、隔离浏览器、窗口权限与操作范围                                                                                                                                                | [浏览器与窗口](references/computer-and-browser.md)              |
 | 切换主题或字号、开关消息提示音、找设置、清理磁盘空间、归档或删除项目、后端连接、配置文件、环境变量、代理、备份与恢复                                                                                                                                          | [设置、数据与排障](references/settings-data-troubleshooting.md) |

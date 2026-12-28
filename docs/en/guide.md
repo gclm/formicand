@@ -197,6 +197,7 @@ When you unlink a channel, the channel and its conversations disappear from the 
 - **Resume after a restart**. Queen picks up each conversation’s queued messages in order. If a turn was interrupted while running, check which steps completed before retrying it.
 - **What stays separate**. Each conversation has its own history, working folder, attachments, approval requests and files. Drafts stay on the current computer. You can switch conversations without changing what another computer displays.
 - **What’s shared**. All conversations use the same personal memory, custom instructions, model settings, skills and MCP servers. If you change the reasoning effort in one conversation, each other topic uses the new setting from its next turn.
+- **Manage personal memory**. Say “Always lead with the conclusion in reports” or ask Queen to forget one detail and keep the rest of an entry. Deleting a memory leaves chat history intact. One-time instructions apply to the current task. Project rules stay with the project on its computer.
 - **Organize conversations**. Hover over a topic and click the pencil to rename it or the archive icon to hide it. Archiving keeps the history and leaves ongoing work running. Expand **Archived conversations** and click the restore icon to return a topic to the list.
 
 The `queen chat` command and older clients use the main conversation. When Queen starts after an upgrade, it automatically deletes empty, untitled conversations created manually in older versions, including archived ones. Queen keeps the main conversation and any conversations with a channel binding, messages, files or work.
@@ -374,6 +375,8 @@ Open Formicand on the target computer, connect a model and add the project there
 Name the computer, the project and the result you want. For example, you might be reading a report on your workstation while the repository is on your laptop.
 
 > Add offline search to Atlas on my MacBook Pro. Check that P95 stays below 100 ms for 10,000 saved places. Get an independent review and wait before merging.
+
+For several computers, specify what each should do and which steps depend on others. For example, “Test offline search on the same Atlas version on Mac and Windows, then summarize the differences.” Queen can send independent jobs in parallel. If a later step needs an earlier result, Queen checks the version and whether the next computer can access it.
 
 Maestro uses the target computer’s models, skills and project rules. By default, work stops when the change is ready to merge. Tell Queen if you want to revise, stop or merge it. She’ll let you know in the conversation where you assigned the job when it finishes or needs input. In **Settings → Queen → Devices**, rename a computer or set its separate limits for new jobs and follow-ups.
 

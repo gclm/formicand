@@ -69,7 +69,34 @@ test("one topic switches reply capabilities and keeps desktop work off its bound
   assert.ok(tools(requests[1]).includes("ui_reference"));
   assert.match(system(requests[2]), /plain text terminal/i);
   assert.doesNotMatch(system(requests[2]), /Feishu|queen-jsx/);
-  assert.doesNotMatch(system(worker), /dispatch_job|queen-jsx|start_work/);
+  // Switching destinations must preserve the personal assistant's tools and their guidance.
+  const personal = [
+    "memory",
+    "list_nodes",
+    "dispatch_job",
+    "read_jobs",
+    "message_job",
+    "answer_job",
+    "stop_job"
+  ];
+  for (const request of requests) {
+    const prompt = system(request);
+    const coordination = prompt.split("## Multi-node coordination\n")[1]?.split("\n## ")[0];
+    assert.ok(coordination, "missing coordination guidance");
+    assert.match(prompt, /## Personal memory\n/);
+    for (const name of personal) {
+      assert.ok(tools(request).includes(name), name);
+      if (name !== "memory") assert.ok(coordination.includes(name), name);
+    }
+  }
+  assert.deepEqual(
+    tools(worker).filter((name) => personal.includes(name)),
+    []
+  );
+  assert.doesNotMatch(
+    system(worker),
+    /## Personal memory|## Multi-node coordination|dispatch_job|queen-jsx|start_work/
+  );
   assert.ok(!tools(worker).includes("ui_reference"));
 });
 

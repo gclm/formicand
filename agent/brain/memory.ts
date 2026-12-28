@@ -13,11 +13,9 @@ import {
 } from "../../src/kit/memory/memory-store.js";
 
 const DESCRIPTION =
-  "Your memory, kept across context windows and restarts. Save, without asking, what will still help later: " +
-  "the owner's preferences, habits and circumstances (type user); a durable correction or standing preference in the owner's own words, with the reason (feedback); " +
-  "lasting plans and commitments (project); where outside information lives (reference). " +
-  "Do not save what only matters to this exchange. Update an existing memory instead of adding a near-duplicate, and delete one that proved wrong. " +
-  "The index is in your system prompt and in each handoff; read a memory before relying on it.";
+  "Personal memory shared across Queen conversations. List to refresh the index and read by name before using or changing an entry. " +
+  "Write requires name, type, description and body. Use user for habits and circumstances, feedback for durable corrections or preferences, project for the owner's lasting plans and commitments, reference for where to find information. All four types share one store. " +
+  "Write replaces the whole entry of that name. To forget part, rewrite only what should remain, including the index description. To forget the whole entry, delete it and check deleted. Deleting a memory leaves chat history intact.";
 
 /** The brain's memories: one scope, in the data home's `memory/` folder. */
 export function memoryDirectory(home: string): string {
