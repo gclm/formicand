@@ -97,7 +97,7 @@ async function reviewOnDesktop(testInfo, createProvider) {
     page.on("pageerror", (error) => errors.push(error.message));
     await expect(page.locator("#composer-input")).toBeAttached();
   }
-  const tool = (name) => page.locator(`#artifact-drawer [data-studio="${name}"]`).first();
+  const tool = (name) => page.locator(`#design-pane [data-studio="${name}"]`).first();
   const cards = () => page.locator("#conversation .prototype-card");
   try {
     await launch();
@@ -142,7 +142,7 @@ async function reviewOnDesktop(testInfo, createProvider) {
     await launch();
     await page.locator(`.conversation-item[data-task="${task}"]`).click({ timeout: 30000 });
     await page.locator("#designs-pane-toggle").click();
-    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "design");
     await expect(tool("pending")).toContainText("1");
     await tool("expand").click();
     await tool("pending").click();
@@ -151,6 +151,8 @@ async function reviewOnDesktop(testInfo, createProvider) {
     await page.locator('[data-note="send"]').click();
     await expect(cards()).toHaveCount(2, { timeout: 40000 });
     await expect(cards().last()).toContainText("4 个画板", { timeout: 30000 });
+    await tool("expand").click();
+    await expect(page.locator("#conversation")).toBeVisible();
     await expect(page.locator("#stop-button")).toBeHidden({ timeout: 30000 });
     await cards().last().click();
     await expect(tool("versions")).toHaveCount(0);

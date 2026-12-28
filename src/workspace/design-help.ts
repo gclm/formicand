@@ -31,15 +31,15 @@ const examples: Record<string, [string, string]> = {
   ],
   paints: [
     "Insert(home,{type:'rectangle',width:180,height:120,cornerRadius:[24,4,24,4],fill:[{type:'gradient',gradientType:'linear',rotation:90,colors:[{color:'#EE752C',position:0},{color:'#822D46',position:1}]},'#F6EACF22'],stroke:'#873F2433',strokeWidth:3,effect:{type:'shadow',offset:{x:0,y:4},blur:12,color:'#16020235'}})",
-    "Layer hex, color, gradient and image fills in order. Gradients: linear (0 up, 90 left), radial or angular. Use opacity 0–1. Effects: shadow (inner or outer), blur, background_blur and glass tint. Mask with mask:'ellipse' or mask:{geometry,viewBox}. Use strokeDash, strokeAlignment and per-side strokeWidth."
+    "Layer hex, color, gradient and image fills in order. For images use fill:{type:'image',url:'./hero.png'} with the path from Assets(). Gradients: linear (0 up, 90 left), radial or angular. Use opacity 0–1. Effects: shadow (inner or outer), blur, background_blur and glass tint. Mask with mask:'ellipse' or mask:{geometry,viewBox}. Use strokeDash, strokeAlignment and per-side strokeWidth."
   ],
   path: [
     "Insert(home,{type:'path',width:160,height:60,geometry:'M0 0 C40 50 45 0 80 25',viewBox:[0,0,80,30],stroke:'#A33915',strokeWidth:4,strokeLinecap:'round',strokeLinejoin:'round'})",
     "A path without geometry reserves empty space. SVG geometry scales to its frame. viewBox is [x,y,width,height]. Use fillRule:'evenodd' for holes. Get(id,{includePathGeometry:true}) includes paths. For a ring use ellipse with innerRadius:0.7 and sweepAngle:270. Angles start at right and run counterclockwise. A polygon needs polygonCount."
   ],
   image: [
-    "photo=Insert(page,{name:'Cover',width:640,height:400,layout:'none'}); Generate('stock',photo,'mountain lake at dawn')",
-    "Assets() lists task images and attachment:<uploadId>. Assets('info').services.stock lists available providers. Add a fourth argument {provider:'pixabay'} to Generate('stock',id,query) to use only pexels, unsplash, pixabay or wikimedia. Omit it for automatic fallback. Configure in Settings > Tools > Stock photos. Use fill:{type:'image',url:'https://…',mode:'cover'} for a public photo. Generate('stock',id,query) or Generate('ai',id,prompt) fills an existing shape or frame. AI requires configuration and may incur charges. Unsplash requires a connection. Other libraries embed images for offline use. Use short, concrete stock queries. Check mediaPending. failedReplacements retains the prior photo on lookup failure."
+    "const photos=Assets(); if(photos.length){const cover=Insert(page,{width:640,height:400}); Insert(cover,{width:640,height:400,fill:{type:'image',url:photos[0],mode:'cover'}})}else Print(photos)",
+    "Pass an Assets() entry directly to fill.url, e.g. fill:{type:'image',url:'./hero.png',mode:'cover'}. Paths are relative to this task's artifacts/ directory. Attachments use attachment:<uploadId>. Assets('info').services.stock lists available providers. Add a fourth argument {provider:'pixabay'} to Generate('stock',id,query) to use only pexels, unsplash, pixabay or wikimedia. Omit it for automatic fallback. Configure in Settings > Tools > Stock photos. Use fill:{type:'image',url:'https://…',mode:'cover'} for a public photo. Generate('stock',id,query) or Generate('ai',id,prompt) fills an existing shape or frame. AI requires configuration and may incur charges. Unsplash requires a connection. Other libraries embed images for offline use. Use short, concrete stock queries. Check mediaPending. failedReplacements retains the prior photo on lookup failure."
   ],
   viewport: [
     "CheckLayout(home,[390,768,1440]); TakeScreenshot([home],{widths:[390,768],detail:true}); Play(home,[{click:open,expect:{visible:pop}}],{viewportWidth:390,viewportHeight:800})",
@@ -51,11 +51,11 @@ const examples: Record<string, [string, string]> = {
   ],
   start: [
     "Title('Portfolio'); home=Insert(page,{type:'frame',name:'Home',width:1440,layout:'vertical',padding:72,gap:20}); Insert(home,{type:'text',content:'Selected work'}); TakeScreenshot([home])",
-    "page is ready. Global IDs, small data and named drawing helpers survive successful batches. Use parameters and globals in helpers. Top-level variables persist. Successful changes save to the same file. Undo the last edit with {undo:true}. Resolve @names and clear placeholders before the final answer."
+    "page is ready. Insert defaults to a frame, including inside a board. Specify type for text, shapes and other nodes. Global IDs, small data and named drawing helpers survive successful batches. Use parameters and globals in helpers. Top-level variables persist. Successful changes save to the same file. Undo the last edit with {undo:true}. Resolve @names and clear placeholders before the final answer."
   ],
   layout: [
     "row=Insert(home,{type:'frame',layout:'horizontal',width:'fill_container',padding:[8,16],gap:12,alignItems:'center',justifyContent:'space_between'})",
-    "Frames default horizontal and fit_content. Use vertical, horizontal, grid with columns, or none with x/y and fixed sizes. Wrap rows with wrap:true. Align start/center/end/stretch/baseline (alignItems or align). Justify start/center/end/space_between/space_around/space_evenly. Padding and flow margin accept 1–4 values in CSS order. Layers rotate clockwise in degrees. Fill needs a sized parent. Use position:'absolute' for overlays."
+    "Omit type for frames even inside a board with only size and fill. Frames default to horizontal and fit_content. Use vertical, horizontal, grid with columns, or none with x/y and fixed sizes. Wrap rows with wrap:true. Align start/center/end/stretch/baseline (alignItems or align). Justify start/center/end/space_between/space_around/space_evenly. Padding and flow margin accept 1–4 values in CSS order. Layers rotate clockwise in degrees. Fill needs a sized parent. Use position:'absolute' for overlays."
   ],
   grid: [
     "axis=Insert(chart,{type:'frame',layout:'grid',columns:8,width:'fill_container'}); for(const m of months)Insert(axis,{type:'text',content:m,width:'fill_container',textAlign:'center'})",
@@ -171,6 +171,7 @@ const aliases: Record<string, string> = {
   effects: "paints",
   polygon: "path",
   ellipse: "path",
+  "fill.url": "image",
   assets: "image",
   images: "image",
   checklayout: "viewport",
@@ -255,11 +256,11 @@ async function topicHelp(topic: string, query?: string, compact = false) {
   }
   const name = Object.hasOwn(aliases, key) ? aliases[key] : key;
   const kind =
-    key === "layout"
-      ? "frame"
-      : key === "shape"
-        ? "rect"
-        : key === "fill" || name === "paints"
+    name === "image"
+      ? "image"
+      : key === "layout"
+        ? "frame"
+        : key === "shape" || name === "paints"
           ? "rect"
           : key;
   const fields = designFields(kind);

@@ -1,3 +1,4 @@
+import { designFileName } from "../../../src/kit/prototype/reference.js";
 import { artifactVersion, artifactRequestUrls, projectFileUrls, formatArtifactSize } from "../artifacts.js";
 import { fileIcon, fileKind } from "../ui/file-icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
@@ -12,11 +13,12 @@ const kinds = new Map([
   ["text", "文档"],
   ["table", "表格"],
   ["image", "图片"],
+  ["design", "设计稿"],
   ["code", "代码"],
   ["other", "其他"]
 ]);
 const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const nameOf = (file) => file.displayName || file.relativePath.split("/").at(-1);
+const nameOf = (file) => designFileName(file) || file.displayName || file.relativePath.split("/").at(-1);
 function category(file) {
   const type = fileKind(file.relativePath);
   if (["language", "shell", "json"].includes(type)) return "code";
@@ -36,7 +38,7 @@ export function artifactListing(files, { folder = "", query = "", kind = "all", 
     const path = file.relativePath;
     if (
       term
-        ? ![path, file.displayName].some((value) => value?.toLowerCase().includes(term))
+        ? ![path, nameOf(file)].some((value) => value?.toLowerCase().includes(term))
         : !path.startsWith(prefix)
     )
       continue;
@@ -349,7 +351,7 @@ export function createArtifactCatalog({
     active = tab?.id;
     signature = snapshot();
     drawer.innerHTML = `<section class="artifact-catalog" aria-label="${ui("文件")}">
-      <header>${tab ? `<button class="catalog-icon" type="button" data-catalog-back aria-label="${ui("返回预览")}">${icon("chevron-left")}</button>` : icon("folder-open")}<strong>${ui("文件")}</strong>
+      <header>${tab ? `<button class="catalog-icon" type="button" data-catalog-back aria-label="${ui("返回预览")}">${icon("chevron-left")}</button>` : icon("folder")}<strong>${ui("文件")}</strong>
         <button class="catalog-icon" aria-label="${ui("关闭")}" type="button" data-close>${icon("close")}</button>
       </header>
       <label class="catalog-search">${icon("search")}<input type="search" maxlength="512" placeholder="${ui("搜索文件名或路径")}" aria-label="${ui("搜索文件")}" /></label>

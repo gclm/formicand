@@ -78,6 +78,14 @@ function createMap(root, boards, all, center, signal) {
   return {
     update,
     show(rect) {
+      // On a small canvas a locator for boards already in view would cover the design.
+      map.toggleAttribute(
+        "data-overview",
+        rect.x <= all.x &&
+          rect.y <= all.y &&
+          rect.x + rect.width >= all.x + all.width &&
+          rect.y + rect.height >= all.y + all.height
+      );
       const left = clamp(px(rect.x), 2, 106),
         top = clamp(py(rect.y), 2, 94);
       const right = clamp(px(rect.x + rect.width), 2, 106),

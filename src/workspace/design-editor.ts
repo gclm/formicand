@@ -390,8 +390,7 @@ export class DesignEditor {
       return id;
     }
     const top = this.isPage(parent);
-    if (props.type === undefined && (top || props.layout !== undefined || Array.isArray(children)))
-      props.type = "frame";
+    if (props.type === undefined) props.type = "frame";
     normalizeProperties(props, this.notices);
     if (!props.type) throw new Error("Insert needs a node type, e.g. type:'frame' or type:'text'.");
     const node: NodeEntry = { id, ...(top ? { parent: pageRoot, pageId: parent } : { parent }), props };

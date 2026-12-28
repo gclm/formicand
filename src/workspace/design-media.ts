@@ -85,7 +85,9 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
         return;
       }
       if (!url.trim() || url.length > 8192 || url.startsWith("$"))
-        throw new Error("Use a direct image URL, an asset ID or an attachment.");
+        throw new Error(
+          "Use an image from Assets() such as ./hero.png or attachment:<uploadId>, an asset ID or a public HTTPS URL."
+        );
       const generation = generations.get(url);
       const kind =
         generation?.kind ??

@@ -16,6 +16,8 @@ export interface ServedFile {
   stat: Stats;
   /** The path the request named, echoed in the preview. */
   path: string;
+  /** Optional filename for a downloaded copy. Never used for filesystem access. */
+  downloadName?: string;
   mimeType?: string;
   /** Changes whenever the bytes do; the ETag and the client's cache key. */
   version: string;
@@ -96,10 +98,9 @@ export async function serveFile(
   const handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const rawMime = mimeType === "text/html" ? "text/plain; charset=utf-8" : mimeType;
-    const filename = encodeURIComponent(basename(file.path)).replace(
-      /['()*]/g,
-      (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-    );
+    const filename = encodeURIComponent(
+      basename(download && file.downloadName ? file.downloadName : file.path)
+    ).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
     const headers: Record<string, string | number> = {
       "content-type": rawMime,
       "content-disposition": `${download || disposition === "download" ? "attachment" : "inline"}; filename*=UTF-8''${filename}`,

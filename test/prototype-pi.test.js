@@ -68,6 +68,6 @@ test(
     assert.equal(button.text, "查看详情");
     assert.equal(button.focusBoard, doc.boards[1].id);
     assert.equal(button.library, "lucide");
-    assert.equal(files[0].relativePath, `prototypes/${doc.id}.prototype.json`);
+    assert.equal(files[0].relativePath, `prototypes/${doc.id}.formicand`);
   }
 );

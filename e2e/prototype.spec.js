@@ -1,7 +1,7 @@
 import { test, expect, fixtureRequest } from "./renderer-test.js";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { seedAssistantMessage } from "./p45-requirement-fixture.js";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { drawBoards, overviewBoards, publishDesign, prototypeProvider } from "./prototype-fixture.js";
 
@@ -39,7 +39,7 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
       (await fixtureRequest(page, "get", dashboard.base + "/api/tasks/" + taskId)).json();
     await expect.poll(async () => (await detail()).runtime.active).toBe(false);
     await expect(cards).toHaveCount(1);
-    const drawer = page.locator("#artifact-drawer");
+    const drawer = page.locator("#design-pane");
     await expect(drawer.locator(".prototype-space")).toBeVisible();
     await page.locator("#designs-pane-toggle").click();
     await expect(page.locator(".prototype-space")).toHaveCount(0);
@@ -218,7 +218,7 @@ test("聊天框改稿跟随未操作的体验画布，切换评论目标只暂�
     });
     await expect(page.locator("#stop-button")).toBeHidden();
     await page.locator("#conversation .prototype-card").first().click();
-    const drawer = page.locator("#artifact-drawer");
+    const drawer = page.locator("#design-pane");
     const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
     await tool("boards").click();
     await drawer.locator('[data-board="home"]').click();
@@ -265,7 +265,7 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       await expect(cards.first()).toContainText("4 个画板", { timeout: 25000 });
       await expect(page.locator("#stop-button")).toBeHidden();
       await cards.first().click();
-      const drawer = page.locator("#artifact-drawer");
+      const drawer = page.locator("#design-pane");
       const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
       const note = (id) => drawer.locator(`[data-note="${id}"]`).first();
       const layer = (id) => drawer.locator(`.prototype-world [data-layer="${id}"]`);
@@ -285,8 +285,7 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       await expect(tool("pending")).toBeHidden();
       if (scenario === "loading") {
         await page.route(
-          (url) =>
-            url.pathname.endsWith("/artifact") && url.searchParams.get("path")?.includes(".prototype.json"),
+          (url) => url.pathname.endsWith("/artifact") && url.searchParams.get("path")?.includes(".formicand"),
           async (route) => {
             requested.resolve();
             await loaded.promise;
@@ -305,7 +304,7 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       }
       const ready =
         scenario === "loading"
-          ? page.waitForResponse((res) => decodeURIComponent(res.url()).includes(".prototype.json"))
+          ? page.waitForResponse((res) => decodeURIComponent(res.url()).includes(".formicand"))
           : undefined;
       publish.resolve();
       loaded.resolve();
@@ -372,7 +371,7 @@ test("comments stay with their task and document, survive a rejected batch, and 
     });
     await page.goto(dashboard.base + "/?task=" + taskId);
     const cards = page.locator(".prototype-card");
-    const drawer = page.locator("#artifact-drawer");
+    const drawer = page.locator("#design-pane");
     const tool = (name) => drawer.locator(`[data-studio="${name}"]`).first();
     await expect(cards).toHaveCount(2);
     await page.route("**/prototype-canvas.css", (route) => route.abort(), { times: 1 });
@@ -480,7 +479,19 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
             name: "详情 " + i,
             width: 300,
             height: 290,
-            layers: []
+            layers: [
+              {
+                id: "detail" + i,
+                type: "text",
+                text: "详情 " + i,
+                x: 12,
+                y: 12,
+                width: 100,
+                height: 24,
+                fontSize: 16,
+                fill: "#202020"
+              }
+            ]
           }))
         ],
         "通知"
@@ -501,7 +512,7 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
     await page.goto(dashboard.base + "/?task=" + taskId);
     const designs = page.locator("#designs-pane-toggle");
     await expect(page.locator(".prototype-card")).toHaveCount(0);
-    const drawer = page.locator("#artifact-drawer");
+    const drawer = page.locator("#design-pane");
     const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
     const layer = (id) => drawer.locator(`.prototype-world [data-layer="${id}"]`);
     await designs.click();
@@ -569,6 +580,7 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
     expect(posts).toHaveLength(1);
     expect(posts[0]).toMatchObject({ delivery: "steer", attachmentIds: [] });
     expect(posts[0].message).not.toContain("test@example.invalid");
+    await tool("expand").click();
     await page.locator("#conversation .prototype-review button").click();
     await expect(layer("icon")).toBeVisible();
     await tool("history").click();
@@ -579,6 +591,38 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
     ]);
   } finally {
     gate.resolve();
+    await dashboard.stop();
+  }
+});
+
+test("文件列表按设计稿筛选，下载使用标题和 .formicand 后缀，打开仍进入画布", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-file";
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "设计稿收发" }
+    });
+    const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "save-design" };
+    const saved = await publishDesign(task, drawBoards(overviewBoards(), "知遥 首页"));
+    expect(saved.artifactPath).toBe(`prototypes/${saved.doc}.formicand`);
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    await page.locator("#files-pane-toggle").click();
+    const catalog = page.locator(".artifact-catalog");
+    await catalog.locator("details summary").click();
+    await catalog.locator('[data-category="design"]').click();
+    await catalog.locator('[data-enter="prototypes"]').click();
+    const row = catalog.locator(`[data-artifact="${saved.artifactPath}"]`);
+    await expect(row).toContainText("知遥 首页.formicand");
+    await expect(row.locator('use[href="#i-type-formicand-small"]')).toBeVisible();
+    const pending = page.waitForEvent("download");
+    await catalog.locator('a[download="知遥 首页.formicand"]').click();
+    const download = await pending;
+    expect(download.suggestedFilename()).toBe("知遥 首页.formicand");
+    expect(await readFile(await download.path())).toEqual(await readFile(saved.absolutePath));
+    await row.click();
+    await expect(page.locator(".prototype-canvas")).toBeVisible();
+    await expect(page.locator(".prototype-head strong")).toHaveText("知遥 首页");
+  } finally {
     await dashboard.stop();
   }
 });
@@ -613,26 +657,23 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     const entries = page.locator(".design-list [data-design-path]");
     const show = page.locator('[data-studio="designs"]');
     await expect(toggle).toHaveAccessibleName("设计稿");
-    await expect(toggle).toHaveText("");
+    await expect(toggle.locator(".work-panel-name")).toBeVisible();
+    const titlebarTarget = await toggle.boundingBox();
     await expect(toggle).toBeEnabled();
     await expect(toggle).toHaveAttribute("title", "打开设计稿");
     await expect(toggle).not.toHaveAttribute("data-unread");
     const bounds = await sidebar.boundingBox();
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    const reveal = await toggle.evaluate((node) => {
-      node.click();
-      return document
-        .querySelector("#artifact-drawer")
-        .getAnimations()
-        .flatMap((animation) => animation.effect.getKeyframes().map((frame) => frame.clipPath));
-    });
-    expect(reveal[0]).toContain("100%");
-    expect(reveal.at(-1)).not.toContain("100%");
-    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+    await toggle.click();
+    await expect(layout).toHaveAttribute("data-reader", "design");
+    await expect(page.locator("#composer-input")).toBeVisible();
+    await page.locator('[data-studio="expand"]').click();
+    await expect(layout).toHaveAttribute("data-reader", "full");
+    expect(await toggle.boundingBox()).toEqual(titlebarTarget);
     await expect(title).toHaveText("独立方案");
     await expect(sidebar).toBeVisible();
     expect(await sidebar.boundingBox()).toEqual(bounds);
-    await expect(page.locator("#artifact-drawer [data-close-drawer]")).toHaveCount(0);
+    await expect(page.locator('#design-pane [data-studio="close"]')).toBeVisible();
     await expect(page.getByRole("button", { name: "缩小画布" })).toBeVisible();
     await expect(entries).toHaveCount(0);
     const before = await canvas.boundingBox();
@@ -683,18 +724,20 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     await expect(toggle).toHaveAttribute("title", "关闭设计稿");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await toggle.click();
-    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(page.locator("#design-pane")).toBeHidden();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
-    await expect(layout).toHaveAttribute("data-reader", "full");
+    await expect(layout).toHaveAttribute("data-reader", "design");
     await expect(title).toHaveText("观测首页");
     await page.locator("#files-pane-toggle").click();
     await expect(page.locator(".catalog-search")).toBeVisible();
-    await toggle.click();
+    await expect(title).toBeVisible();
     await expect(title).toHaveText("观测首页");
     await expect(entries).toHaveCount(0);
     await toggle.click();
-    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    await expect(page.locator(".catalog-search")).toBeVisible();
+    await page.locator("#files-pane-toggle").click();
     await page.setViewportSize({ width: 752, height: 700 });
     await toggle.click();
     await expect(show).toBeVisible();
@@ -707,14 +750,14 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     await expect(entries).toHaveCount(0);
     await expect(show).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(page.locator("#design-pane")).toBeHidden();
     await page.goto(dashboard.base + "/?task=empty-designs");
     await toggle.click();
     await expect(page.locator(".design-empty")).toContainText("当前会话还没有设计稿");
-    await expect(page.locator('[data-studio="expand"]')).toBeHidden();
+    await expect(page.locator('[data-studio="expand"]')).toBeVisible();
     await expect(entries).toHaveCount(0);
     await toggle.click();
-    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(page.locator("#design-pane")).toBeHidden();
     expect(errors).toEqual([]);
   } finally {
     await dashboard.stop();

@@ -6,9 +6,8 @@ import { studioMark, sessionDesigns } from "./messages.js";
 // The normal attachment index, caps, backend binding and cancellation still
 // apply. The design engine is only fetched after opening a prototype.
 export function createPrototypePreview({
-  reader,
-  bindDrawer,
-  attachResize,
+  expanded,
+  toggleFull,
   openArtifact,
   readDesign,
   viewed,
@@ -27,7 +26,7 @@ export function createPrototypePreview({
     active?.styles?.remove();
     active = undefined;
   }
-  function render({ drawer, tab, file, cached, taskId, backend, artifacts, intent, drawing }) {
+  function render({ drawer, tab, cached, taskId, backend, artifacts, intent, drawing }) {
     const identity = tab.kind === "attachment" && prototypeReference(tab.path);
     const items = identity ? sessionDesigns(artifacts, taskId) : [];
     const ref = identity && items.find((item) => item.id === identity.id);
@@ -48,7 +47,6 @@ export function createPrototypePreview({
           showToast(ui("无法打开原型"));
           return true;
         }
-        bindDrawer(drawer, { tab, file, cached });
         active.ref = ref;
         active.view.replace(cached.content, ref);
         viewed(ref);
@@ -75,7 +73,6 @@ export function createPrototypePreview({
       active.backend === backend && { styles: active.styles, mountSpace: active.mountSpace };
     if (reuse && cached.status === "ready") active.styles = undefined;
     leave();
-    reader.leave(true);
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
     const root = document.createElement("section");
@@ -85,8 +82,6 @@ export function createPrototypePreview({
       `<header class="prototype-head">${studioMark}<strong>${esc(ref.title)}</strong><span class="prototype-spacer"></span></header><div class="drawer-state" role="status">${message}</div>`;
     root.innerHTML = placeholder(ui("正在加载原型…"));
     drawer.replaceChildren(root);
-    bindDrawer(drawer, { tab, file, cached });
-    attachResize(drawer);
     const session = { drawing, items, taskId, backend, ref, cached, intent: pending, tab };
     active = session;
     if (cached.status === "ready") {
@@ -110,8 +105,8 @@ export function createPrototypePreview({
           intent: session.intent,
           send: (text) => sendPrototypeComments(taskId, text),
           showToast,
-          expanded: reader.isExpanded,
-          toggleFull: () => reader.togglePrototype(session.tab)
+          expanded,
+          toggleFull
         });
         viewed(ref);
         session.intent = undefined;

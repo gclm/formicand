@@ -170,12 +170,14 @@
       --reader-trailing: calc(var(--progress-column) + 10px);
     }
   }
-  html[data-theme] .app-layout[data-reader] #work-entry:has(> #artifact-drawer:not([inert])) {
+  html[data-theme]
+    .app-layout[data-reader]:not([data-work-panels])
+    #work-entry:has(> #artifact-drawer:not([inert])) {
     grid-template-columns: 0px minmax(0, 1fr) calc(var(--reader-width) + var(--panel-gap));
   }
   html[data-theme]
     body[data-layout-animating="reader"]:not(.workspace-resizing)
-    .app-layout[data-entry="work"][data-reader]:not([data-reader="full"])
+    .app-layout[data-entry="work"][data-reader]:not([data-work-panels]):not([data-reader="full"])
     #work-entry {
     display: grid;
     grid-template-rows: minmax(0, 1fr);

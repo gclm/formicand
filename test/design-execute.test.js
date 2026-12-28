@@ -393,6 +393,11 @@ test("small style index and topical help supply runnable examples for symbols, c
   assert.ok(grouped.answers[2].icons.includes("mail"));
   const multiple = await designHelp({ topic: "rect,frame,button,path,image" });
   assert.ok(multiple.answers.every((x) => x.example && x.fields && x.types && x.defaults));
+  const media = await designHelp({ topic: "image,Assets(),fill.url" });
+  for (const answer of media.answers) {
+    assert.match(answer.types.url, /Assets\(\).*\.\/hero\.png/);
+    assert.match(answer.usage, /artifacts\//);
+  }
   assert.ok(grouped.answers.every((a) => a.example));
   for (const answer of grouped.answers.slice(0, 5)) {
     const made = await run(answer.example);
@@ -664,7 +669,7 @@ test("flow margin, CSS padding and inherited text color work in both layouts and
   assert.ok(Math.abs(board.height - h.height - 46) < 0.01);
 });
 
-test("unambiguous frame shorthand and a misspelled layout key can be fixed in place", async (t) => {
+test("omitted node types default to frames and misspelled fields can be fixed in place", async (t) => {
   const { run } = await fixture(t);
   const made = await run(
     "home=Insert(page,{layout:'vertical',width:640,padding:20}); row=Insert(home,{layout:'horizontal',gap:20}); Insert(row,{children:[{type:'text',content:'A'}]})"
@@ -677,7 +682,15 @@ test("unambiguous frame shorthand and a misspelled layout key can be fixed in pl
   const next = await run({ editId: error.editId, edits: [error.errors[0].edit] });
   assert.deepEqual(next.errors[0].edit, { find: "fonSize", replace: "fontSize" });
   assert.equal((await run({ editId: error.editId, edits: [next.errors[0].edit] })).status, "saved");
-  assert.equal((await run("Insert(row,{width:30,height:30})")).status, "rolled_back");
+  const box = await run("const box=Insert(row,{width:30,height:30}); Print(Get(box).type)");
+  assert.equal(box.status, "saved", JSON.stringify(box));
+  assert.deepEqual(box.output, [["frame"]]);
+  for (const invalid of [
+    "Insert(row,{type:'fram'})",
+    "Insert(row,{type:null})",
+    "Insert(document,{name:'Kit'})"
+  ])
+    assert.equal((await run(invalid)).status, "rolled_back", invalid);
 });
 
 test("manual frames infer omitted dimensions from fully specified descendants and remeasure a later edit", async (t) => {

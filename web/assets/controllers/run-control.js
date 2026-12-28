@@ -222,7 +222,7 @@ export function createRunControl({
     if (
       [
         ...document.querySelectorAll(
-          'dialog[open], [role="dialog"], [role="menu"], #settings-entry, #artifact-drawer, .rp-usage-card'
+          'dialog[open], [role="dialog"], [role="menu"], #settings-entry, #artifact-drawer, #design-pane, .rp-usage-card'
         )
       ].some((node) => node.getClientRects().length)
     )

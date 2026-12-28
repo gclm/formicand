@@ -76,6 +76,6 @@ test(
     });
     const files = await listTaskArtifacts({ workspaceRoot: runner.workspace, taskId: runner.taskId });
     assert.equal(files.length, 1);
-    assert.ok(files[0].relativePath.endsWith(".prototype.json"));
+    assert.ok(files[0].relativePath.endsWith(".formicand"));
   }
 );

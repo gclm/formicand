@@ -154,8 +154,17 @@ const effects = {
   directory: { duration: "layout", frames: entrance("translateY(-7px)") },
   entry: { duration: "base", easing: "out", fill: "backwards" },
   move: { duration: "layout" },
-  designIn: { duration: "arrival" },
-  designOut: { duration: "arrival", easing: "exit", fill: "forwards" },
+  cardSwitch: { duration: "card", easing: "card" },
+  cardReveal: {
+    duration: "card",
+    easing: "linear",
+    frames: [{ opacity: 0 }, { offset: 0.4, opacity: 0 }, { opacity: 1 }]
+  },
+  cardLeave: {
+    duration: "fast",
+    easing: "in-out",
+    frames: [{ opacity: 1 }, { opacity: 0 }]
+  },
   panelIn: { duration: "layout" },
   panelOut: { duration: "layout", easing: "exit", fill: "forwards" },
   selection: { duration: "glide", easing: "glide", fill: "both" },

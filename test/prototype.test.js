@@ -10,7 +10,7 @@ import { designHelp, designStyle } from "../dist/src/workspace/design-help.js";
 import { readScene, designFiles } from "../dist/src/workspace/prototype.js";
 import { resolveTaskArtifact } from "../dist/src/workspace/artifact-store.js";
 import { parsePrototype, maxPrototypeBytes } from "../dist/src/kit/prototype/scene.js";
-import { prototypeReference } from "../dist/src/kit/prototype/reference.js";
+import { designFileName, prototypeReference } from "../dist/src/kit/prototype/reference.js";
 import { TEXT_PREVIEW_BYTES, readFilePreview } from "../dist/src/workspace/file-preview.js";
 import {
   reviewPrompt,
@@ -29,6 +29,28 @@ async function fixture(t) {
   const run = (input, opts) => executeDesign(task, { input }, opts);
   return { task, run };
 }
+test("design downloads keep a single suffix and use the ID if an indexed title cannot be a filename", () => {
+  const id = "0123456789abcdef0123";
+  const file = { relativePath: `prototypes/${id}.formicand`, boardCount: 1 };
+  const name = (displayName) => designFileName({ ...file, displayName });
+  assert.equal(name("知遥 首页"), "知遥 首页.formicand");
+  assert.equal(name("知遥.formicand"), "知遥.formicand");
+  assert.equal(name("旅程🌄"), "旅程🌄.formicand");
+  for (const title of [
+    "CON",
+    "nul.png",
+    "  ",
+    ".formicand",
+    "🌄".repeat(64),
+    "\ud800",
+    "x\u202e.pdf",
+    "../other"
+  ])
+    assert.equal(name(title), id + ".formicand", title);
+  assert.equal(designFileName({ ...file, displayName: "Notes", boardCount: undefined }), undefined);
+  assert.equal(designFileName({ ...file, displayName: "Notes", relativePath: "notes.json" }), undefined);
+});
+
 test("OpenPencil hit testing, negative world offsets and clipped selections use board-local coordinates", async (t) => {
   const { task, run } = await fixture(t);
   const input = `Title('订单 详情')
@@ -61,11 +83,21 @@ test("OpenPencil hit testing, negative world offsets and clipped selections use 
   const [meta] = await designFiles(task);
   assert.equal(meta.id, prototypeReference(ref.artifactPath).id);
   assert.equal(meta.title, "订单 详情");
+  assert.equal(meta.path, `prototypes/${meta.id}.formicand`);
+  for (const path of [
+    "订单 详情.formicand",
+    meta.path + ".json",
+    "../" + meta.path,
+    "prototypes/bad.formicand"
+  ])
+    assert.equal(prototypeReference(path), undefined, path);
   assert.equal(meta.count, 2);
   const bytes = Buffer.alloc(TEXT_PREVIEW_BYTES + 128, 65);
   const read = (name) => readFilePreview({ absolutePath: "unused", name, bytes, size: bytes.length });
-  assert.equal((await read(ref.artifactPath)).content.length, bytes.length);
-  assert.equal((await read("notes.prototype.json")).truncated, true);
+  const preview = await read(ref.artifactPath);
+  assert.equal(preview.mimeType, "application/json");
+  assert.equal(preview.content.length, bytes.length);
+  assert.equal((await read("notes.formicand")).truncated, true);
   assert.equal((await read("notes.json")).content.length, TEXT_PREVIEW_BYTES);
   assert.ok(maxPrototypeBytes > bytes.length);
 });
@@ -112,7 +144,7 @@ test("an archived save appears once, bound to the matching task and indexed arti
 });
 
 test("a multi-board review preserves text, document, target and region across a saved user turn", () => {
-  const path = "prototypes/aaaa0000aaaa0000aaaa.prototype.json";
+  const path = "prototypes/aaaa0000aaaa0000aaaa.formicand";
   const ref = { ...prototypeReference(path), title: "Inbox" };
   const comment = {
     boardId: "one",
@@ -137,7 +169,7 @@ test("a multi-board review preserves text, document, target and region across a 
   assert.equal(readReview(prompt.replace('"docId":"aaaa', '"docId":"bbbb')), undefined);
   assert.equal(readReview(prompt + " extra"), undefined);
   assert.equal(readReview("一般消息"), undefined);
-  assert.equal(prototypeCard({ artifactPath: "file.prototype.json" }), undefined);
+  assert.equal(prototypeCard({ artifactPath: "file.formicand" }), undefined);
   assert.match(
     prototypeCard({
       artifactPath: path,
@@ -158,7 +190,7 @@ test("task boundaries, oversized documents, changing identity and symlinks fail 
   const { absolutePath } = await resolveTaskArtifact({ ...task, relativePath });
   const content = await readFile(absolutePath, "utf8");
   assert.throws(() => parsePrototype(content, relativePath.replace(first.doc, "12340123401234012340")));
-  assert.throws(() => parsePrototype(content, relativePath.replace(".prototype", "/unrelated.prototype")));
+  assert.throws(() => parsePrototype(content, `prototypes/unrelated/${first.doc}.formicand`));
   await assert.rejects(readScene({ ...task, taskId: "another" }, relativePath));
   const attacker = join(task.workspaceRoot, "outside.json");
   await writeFile(attacker, content);

@@ -39,6 +39,7 @@ function tool(data, glyph, label) {
 }
 
 export function createReaderTools({
+  panels,
   $,
   state,
   getBackend,
@@ -102,29 +103,21 @@ export function createReaderTools({
     flight?.animation.cancel();
     flight?.observer?.disconnect();
     flight = undefined;
-    layout.removeAttribute("data-design-reveal");
     drawer.inert = false;
   }
   function moveDrawer(opening, change, restore, onFinish) {
     const overlay = full || window.matchMedia("(max-width: 900px)").matches;
     const start = flight && getComputedStyle(drawer);
     const opacity = start ? Number(start.opacity) : opening ? 0 : 1;
-    const design = layout.hasAttribute("data-design-page");
     const outside = "translateX(100%)";
     const transform = start ? start.transform : opening ? outside : "none";
-    const clip = start?.clipPath;
     stopMotion();
     const frames = [{ opacity }, { opacity: opening ? 1 : 0 }];
-    if (design) {
-      const closed = "inset(0 0 100% 0 round var(--radius-panel))";
-      const open = "inset(0 0 0% 0 round var(--radius-panel))";
-      frames[0].clipPath = clip && clip !== "none" ? clip : opening ? closed : open;
-      frames[1].clipPath = opening ? open : closed;
-    } else if (overlay) {
+    if (overlay) {
       frames[0].transform = transform;
       frames[1].transform = opening ? "none" : outside;
     }
-    const effect = design ? (opening ? "designIn" : "designOut") : opening ? "panelIn" : "panelOut";
+    const effect = opening ? "panelIn" : "panelOut";
     const animation = playMotion(drawer, effect, { frames });
     let observer;
     if (!overlay && restore) {
@@ -141,11 +134,7 @@ export function createReaderTools({
     flight = { animation, observer };
     // Read the timings and scroll position before changing the grid. The first
     // resize notification restores the anchor once the contents are mounted.
-    if (design) {
-      // The design page reveals vertically, without animating the sidebar columns.
-      if (overlay) layout.setAttribute("data-design-reveal", "");
-      change();
-    } else animateLayout(change, { part: "reader" });
+    animateLayout(change, { part: "reader" });
     const done = () => {
       if (flight?.animation !== animation) return;
       stopMotion();
@@ -155,31 +144,37 @@ export function createReaderTools({
   }
   function hide(afterClose) {
     // Leave the outgoing contents visible but inert through any intervening refresh.
-    if (drawer.inert) return;
+    if (flight && drawer.inert) return;
     const finish = () => {
       layoutMode();
       drawer.replaceChildren();
       afterClose?.();
     };
-    if (!afterClose || drawer.hidden || reducedMotion() || document.hidden) return finish();
+    if (!afterClose || drawer.hidden || panels.managed() || reducedMotion() || document.hidden)
+      return finish();
+    // A click during the exit starts a new opening, even while the old view is still visible.
+    panels.setFiles();
     paintToggles();
     moveDrawer(false, () => (drawer.inert = true), anchorConversation(), finish);
   }
   function layoutMode(mode, tab) {
     markActive(tab);
     if (!mode) full = false;
-    const enteringDesign = mode === "design" && !layout.hasAttribute("data-design-page");
-    layout.toggleAttribute("data-design-page", mode === "design");
     const next = full ? "full" : mode;
-    if (next !== layout.dataset.reader || drawer.inert || enteringDesign) {
+    if (panels.setFiles(next)) {
+      if (flight) stopMotion();
+      resumeConversation = undefined;
+      paintToggles(mode);
+      return;
+    }
+    if (next !== layout.dataset.reader || drawer.inert) {
       const restore = resumeConversation ?? anchorConversation();
       const change = () => {
         drawer.hidden = !mode;
         if (next) layout.dataset.reader = next;
         else layout.removeAttribute("data-reader");
       };
-      const opening =
-        mode && (drawer.hidden || drawer.inert || enteringDesign) && !reducedMotion() && !document.hidden;
+      const opening = mode && (drawer.hidden || drawer.inert) && !reducedMotion() && !document.hidden;
       if (opening) moveDrawer(true, change, restore);
       else {
         if (!mode || full || drawer.inert) stopMotion();
@@ -193,16 +188,6 @@ export function createReaderTools({
     }
     paintToggles(mode);
   }
-  function paintDesignTitle(button) {
-    const action = button.getAttribute("aria-expanded") === "true" ? ui("关闭设计稿") : ui("打开设计稿");
-    const status = button.hasAttribute("data-designing")
-      ? ui("正在设计")
-      : button.hasAttribute("data-unread")
-        ? ui("有新的设计稿")
-        : "";
-    const title = status ? action + " · " + status : action;
-    if (button.title !== title) button.title = title;
-  }
   function paintToggles(mode) {
     const files = $("#files-pane-toggle");
     const hasUploads = state.attachments?.some((file) => file.uploadId);
@@ -215,20 +200,15 @@ export function createReaderTools({
     if (designs) {
       designs.hidden = !state.selected || Boolean(state.subagent);
       designs.disabled =
-        mode !== "design" &&
+        !panels.designOpen() &&
         (state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading));
-      designs.setAttribute("aria-expanded", String(mode === "design"));
-      paintDesignTitle(designs);
     }
-    files.setAttribute("aria-expanded", String(Boolean(mode) && mode !== "design"));
-    $("#output-pane-toggle").setAttribute(
-      "aria-expanded",
-      String(!mode && !document.body.classList.contains("output-collapsed"))
-    );
+    panels.markButtons();
   }
   function toggleFull() {
     full = !full;
-    layoutMode("file", current?.tab);
+    layoutMode(current ? "file" : "catalog", current?.tab);
+    if (!current) return;
     const button = drawer.querySelector("[data-reader-full]");
     const label = full ? ui("退出放大阅读") : ui("放大阅读");
     button.title = label;
@@ -427,25 +407,17 @@ export function createReaderTools({
   });
   return {
     layoutMode,
-    designStatus(drawing, unread) {
-      const button = $("#designs-pane-toggle");
-      if (!button) return;
-      button.toggleAttribute("data-designing", drawing);
-      button.toggleAttribute("data-unread", unread);
-      paintDesignTitle(button);
+    prepareCanvas() {
+      if (flight) {
+        const closing = drawer.inert;
+        stopMotion();
+        if (closing) hide();
+      }
+      if (full) toggleFull();
     },
-    resetSession(keepDesign) {
+    resetSession() {
       resumeConversation = undefined;
-      if (!keepDesign) layoutMode();
-    },
-    isExpanded: () => full,
-    isDesign: () => layout.hasAttribute("data-design-page"),
-    setExpanded(value) {
-      full = value;
-    },
-    togglePrototype(tab) {
-      full = !full;
-      layoutMode("design", tab);
+      layoutMode();
     },
     hide,
     describe,

@@ -1,7 +1,5 @@
-import { prototypeReference } from "../../../src/kit/prototype/reference.js";
-import { paintDesignSize, sessionDesigns, studioMark } from "../prototype/messages.js";
-import { createDesignStreams } from "../prototype/streams.js";
-import { createPrototypePreview } from "../prototype/preview.js";
+import { createDesignPanel } from "./design-panel.js";
+import { createWorkPanels } from "./work-panels.js";
 import { mountInspector } from "./attachment-inspector.js";
 import { createDrawerInteractions } from "./artifact-drawer-interactions.js";
 import {
@@ -14,7 +12,6 @@ import {
 import { copyFromButton, showCopyError } from "../ui/copy.js";
 import { createPreviewRequests } from "./preview-requests.js";
 import {
-  normalizeArtifactPreview,
   artifactRequestUrls,
   artifactVersion,
   invalidateArtifactCache,
@@ -46,6 +43,7 @@ export function createArtifactController({
   api,
   showToast,
   renderRightPanel,
+  renderTask,
   mediaUrl,
   hasMedia,
   previews,
@@ -103,7 +101,16 @@ export function createArtifactController({
   });
   const projectKey = (path) => `${state.selected}\0${path}`;
 
+  const panels = createWorkPanels({
+    $,
+    state,
+    renderTask,
+    closeDesign: () => canvas.close(),
+    restoreReader: () => reader.prepareCanvas(),
+    closeFiles: (restoreFocus) => closeArtifactDrawer({ restoreFocus })
+  });
   const reader = createReaderTools({
+    panels,
     $,
     state,
     getBackend,
@@ -112,6 +119,17 @@ export function createArtifactController({
     previewImage,
     shortcut,
     fileTarget
+  });
+  const canvas = createDesignPanel({
+    $,
+    state,
+    panels,
+    getBackend,
+    fileEntry,
+    readPreview,
+    sendPrototypeComments,
+    showToast,
+    reader
   });
   const catalog = createArtifactCatalog({
     state,
@@ -139,6 +157,20 @@ export function createArtifactController({
   function shortcut(event) {
     if (event.key === "Escape") {
       event.preventDefault();
+      if (panels.managed()) {
+        const top = panels.top();
+        if (top === "design") {
+          if (canvas.escape()) return;
+          if (panels.designExpanded()) panels.toggleDesignSize();
+          else canvas.close();
+          return;
+        }
+        if (top === "task") {
+          if (!panels.dismissTray("task")) panels.toggleTask();
+          return;
+        }
+        if (top === "chat") return panels.lowerChat();
+      }
       if (catalog.dismissFilter()) return;
       if (browsing && currentTab(drawerTabs())) {
         browsing = false;
@@ -146,9 +178,10 @@ export function createArtifactController({
         $("#artifact-drawer [data-reader-files]")?.focus({ preventScroll: true });
         return;
       }
-      if (prototype.escape() || reader.escape()) return;
+      if (reader.escape() || panels.dismissTray("files")) return;
       closeArtifactDrawer({ restoreFocus: true });
     } else if (isPrimaryModifier(event) && event.key.toLowerCase() === "f") {
+      if (panels.managed() && !panels.fileVisible()) return;
       const field = $("#artifact-drawer .catalog-search input");
       const button = $("#artifact-drawer [data-find-file]");
       if (!field && !button) return;
@@ -160,62 +193,14 @@ export function createArtifactController({
     }
   }
 
-  const designSessions = new Map();
-  let designSession;
-
-  function paintDesignStatus() {
-    reader.designStatus(designs.drawing(), Boolean(designSession?.unread.size));
-  }
-
-  function syncDesigns(artifacts) {
-    if (!state.selected || state.detail?.task?.taskId !== state.selected || state.detail.loading) return;
-    const key = JSON.stringify([getBackend?.(), state.selected]);
-    const previous = designSessions.get(key);
-    // Show a dot only for new or changed documents after the first complete index.
-    const items = sessionDesigns(artifacts, state.selected);
-    const unread = new Set();
-    for (const item of items) {
-      if (previous && (previous.latest.get(item.path) !== item.digest || previous.unread.has(item.path)))
-        unread.add(item.path);
-    }
-    designSession = {
-      lastId: previous?.lastId,
-      latest: new Map(items.map((item) => [item.path, item.digest])),
-      unread
-    };
-    designSessions.set(key, designSession);
-    paintDesignStatus();
-  }
-
-  const designTab = () => drawerOpen && !browsing && reader.isDesign();
-
-  function openDesigns() {
-    if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
-    if (designTab()) return closeArtifactDrawer({ restoreFocus: true });
-    reader.setExpanded(true);
-    const [unread] = designSession?.unread ?? [];
-    if (unread) return openArtifact(unread);
-    releaseLinkedFile();
-    navigation++;
-    rememberDrawerTrigger();
-    drawerOpen = true;
-    browsing = false;
-    drawerTab = "designs";
-    renderArtifactDrawer();
-  }
-
   function showFiles(folder) {
-    if (designTab()) {
-      designs.dismiss();
-      reader.setExpanded(false);
-    }
+    panels.revealFile();
     releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
     catalog.enter(folder);
     drawerOpen = true;
     browsing = true;
-    // Opening the catalog does not change the progress panel it covers.
     renderArtifactDrawer();
   }
 
@@ -281,55 +266,14 @@ export function createArtifactController({
     }
   });
 
-  const prototype = createPrototypePreview({
-    reader,
-    bindDrawer,
-    attachResize,
-    openArtifact,
-    viewed(ref) {
-      if (!designSession || designSession.latest.get(ref.path) !== ref.digest) return;
-      designSession.lastId = ref.id;
-      if (designSession.unread.delete(ref.path)) paintDesignStatus();
-    },
-    async readDesign(path, signal) {
-      const { cached, urls, reusable } = fileEntry({ kind: "attachment", path });
-      const preview =
-        cached?.status === "ready"
-          ? cached
-          : normalizeArtifactPreview(await readPreview(urls.previewUrl, { signal, reusable }));
-      if (!preview.truncated && preview.previewKind === "text") return preview.content;
-    },
-    sendPrototypeComments,
-    showToast
-  });
-  const designs = createDesignStreams({
-    change: paintDesignStatus,
-    begin(card) {
-      queueMicrotask(() => {
-        if (
-          state.selected !== card.taskId ||
-          state.subagent ||
-          state.detail?.task?.activeRunId !== card.runId
-        )
-          return;
-        if (window.matchMedia("(max-width: 900px)").matches && $("#composer-input").value.trim()) return;
-        if (drawerOpen && (browsing || drawerTab !== "designs")) return;
-        if (!drawerOpen) reader.setExpanded(false);
-        openArtifact(card.path);
-      });
-    }
-  });
-  let prototypeIntent;
-
   /** `inApp` (a ⌘/Ctrl click) hands the file to the system's default application where the desktop can. */
-  function openArtifact(path, { inApp = false, line, review, split } = {}) {
+  function openArtifact(path, { inApp = false, line, review } = {}) {
     if (!path) return;
     const artifact = state.detail?.artifacts?.find((entry) => entry.relativePath === path);
     if (!artifact) return;
     if (inApp && openWith.openDefault(state.selected, { source: "artifact", path })) return;
+    if (canvas.openArtifact(path, review)) return;
     drawerLine = line ? { path, line } : null;
-    if ((split || review) && !designTab()) reader.setExpanded(false);
-    prototypeIntent = { path, review };
     showTab(`attachment:${path}`);
   }
 
@@ -349,6 +293,7 @@ export function createArtifactController({
    * position.
    */
   function showTab(id) {
+    panels.revealFile();
     releaseLinkedFile();
     navigation++;
     browsing = false;
@@ -494,7 +439,7 @@ export function createArtifactController({
   }
 
   function closeArtifactDrawer({ restoreFocus, afterClose } = {}) {
-    if (designTab()) designs.dismiss();
+    if (restoreFocus && panels.dismissTray("files")) return;
     navigation++;
     releaseLinkedFile();
     drawerOpen = browsing = false;
@@ -984,49 +929,10 @@ export function createArtifactController({
   function renderArtifactDrawer({ afterClose } = {}) {
     const drawer = $("#artifact-drawer");
     if (!drawer) return;
-    if (!drawerOpen || browsing || drawerTab === "designs") releaseMediaUnless();
-    if (drawerOpen && !browsing && !linked && drawerTab === "designs") {
-      const loading = state.detail?.task?.taskId !== state.selected || state.detail.loading;
-      if (!loading) {
-        const items = sessionDesigns(state.detail.artifacts, state.selected);
-        const selected = items.find((entry) => entry.id === designSession?.lastId) ?? items[0];
-        if (selected) return openArtifact(selected.path);
-      }
-      reader.layoutMode("design");
-      const tab = loading ? "designs-loading" : "designs";
-      if (drawer.dataset.tab === tab) return;
-      prototype.leave();
-      unmountInspector?.();
-      unmountInspector = undefined;
-      catalog.leave();
-      requests.cancel();
-      reader.leave();
-      delete drawer.dataset.signature;
-      drawer.dataset.tab = tab;
-      drawer.innerHTML = `<section class="prototype-space">
-        <header class="prototype-head"><strong>${ui("设计稿")}</strong><span class="prototype-spacer"></span>
-        <button type="button" data-studio="expand"></button></header>
-        <div class="design-empty" role="status">${
-          loading
-            ? ui("正在加载原型…")
-            : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong>
-          <span>${ui("首次保存后，设计稿会出现在这里。")}</span>`
-        }</div></section>`;
-      const expand = drawer.querySelector('[data-studio="expand"]');
-      paintDesignSize(expand, reader.isExpanded());
-      expand.onclick = () => {
-        reader.togglePrototype();
-        paintDesignSize(expand, reader.isExpanded());
-      };
-      attachResize(drawer);
-      bindDrawer(drawer, {});
-      return;
-    }
+    if (!drawerOpen || browsing) releaseMediaUnless();
     const tabs = drawerTabs();
     const tab = currentTab(tabs);
     if (!drawerOpen || browsing || !tab) {
-      prototype.leave();
-      prototypeIntent = undefined;
       unmountInspector?.();
       unmountInspector = undefined;
     }
@@ -1052,8 +958,7 @@ export function createArtifactController({
       reader.hide(afterClose);
       return;
     }
-    const ref = tab.kind === "attachment" && prototypeReference(tab.path);
-    reader.layoutMode(ref ? "design" : "file", tab);
+    reader.layoutMode("file", tab);
     const isChange = tab.kind === "diff" || tab.kind === "change";
     const isFile = ["attachment", "project", "upload", "linked"].includes(tab.kind);
     const path = tab.kind === "upload" ? tab.label : tab.path;
@@ -1062,25 +967,6 @@ export function createArtifactController({
     const file = isFile ? fileEntry(tab) : undefined;
     releaseMediaUnless(file?.urls.rawUrl);
     const cached = requests.preview(file);
-    const intent = prototypeIntent?.path === path ? prototypeIntent : undefined;
-    prototypeIntent = undefined;
-    if (
-      prototype.render({
-        drawer,
-        tab,
-        file,
-        cached,
-        intent,
-        taskId: state.selected,
-        backend: getBackend?.(),
-        drawing: ref && designs.active(path, state.detail),
-        artifacts: state.detail?.artifacts ?? []
-      })
-    ) {
-      unmountInspector?.();
-      unmountInspector = undefined;
-      return;
-    }
     if (file) loadMedia(file);
     const changePath = tab.kind === "diff" ? selectedFile() : tab.path;
     const change = isChange && changePath ? loadChangeFile(changePath) : undefined;
@@ -1204,21 +1090,18 @@ export function createArtifactController({
     releaseMediaUnless();
     releaseLinkedFile();
     viewerTaskId = taskId;
-    prototype.leave();
-    designs.reset();
-    designSession = undefined;
-    paintDesignStatus();
-    prototypeIntent = undefined;
+    panels.reset();
+    canvas.reset(keepDesign);
     navigation++;
-    drawerOpen = keepDesign;
+    drawerOpen = false;
     browsing = false;
     reader.leave();
-    reader.resetSession(keepDesign);
+    reader.resetSession();
     catalog.reset();
     uploads.clear();
     uploadCache.clear();
     drawerFile = undefined;
-    drawerTab = keepDesign ? "designs" : null;
+    drawerTab = null;
     drawerLine = drawerTrigger = null;
     openFiles = [];
     artifactCache.clear();
@@ -1231,7 +1114,7 @@ export function createArtifactController({
     openWith.clear();
   }
   function reconcileAttachments(artifacts) {
-    syncDesigns(artifacts);
+    canvas.sync(artifacts);
     const artifactPaths = new Set(artifacts.map((artifact) => artifact.relativePath));
     invalidateArtifactCache(artifactCache, artifacts);
     // A tab of an attachment the session no longer has closes with it.
@@ -1240,16 +1123,17 @@ export function createArtifactController({
     );
   }
   return {
-    designs,
+    designs: canvas.streams,
+    panels,
     resetTask,
     adoptTask(taskId) {
       if (viewerTaskId === taskId) return false;
-      resetTask(taskId, designTab());
+      resetTask(taskId, panels.designOpen());
       return true;
     },
-    isOpen: () => drawerOpen,
-    openDesigns,
-    designOpen: designTab,
+    isOpen: () => drawerOpen || panels.designOpen(),
+    openDesigns: canvas.toggle,
+    closeFile: () => closeArtifactDrawer({ restoreFocus: true }),
     openFiles: showFiles,
     shortcut,
     openUpload,
@@ -1262,8 +1146,14 @@ export function createArtifactController({
     openProjectFile,
     fileBaseName,
     openArtifact,
-    closeArtifactDrawer,
-    renderArtifactDrawer,
+    closeArtifactDrawer() {
+      canvas.close(false);
+      closeArtifactDrawer();
+    },
+    renderArtifactDrawer() {
+      canvas.render();
+      renderArtifactDrawer();
+    },
     openPreview
   };
 }

@@ -69,7 +69,7 @@ html[data-theme="dark"] .prototype-mark {
   }
 }
 #conversation .markdown-body .prototype-mark,
-#artifact-drawer .prototype-mark {
+:is(#design-pane, #artifact-drawer) .prototype-mark {
   flex: none;
   height: 32px;
   width: 32px;
@@ -80,7 +80,7 @@ html[data-theme="dark"] .prototype-mark {
   object-fit: contain;
 }
 #conversation .prototype-review,
-#artifact-drawer .prototype-space {
+:is(#design-pane, #artifact-drawer) .prototype-space {
   --blue: light-dark(#365fe0, #9db5ff);
   --blue-soft: light-dark(#e4ebff, #243964);
   --blue-ink: light-dark(#214cca, #acc0ff);
@@ -155,35 +155,7 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
   padding: 10px 15px;
 }
 
-/* A prototype can give more room to the canvas while keeping the composer
-   usable. The grab area spans the gap and both panel edges. */
-html[data-theme] #work-entry:has(> #artifact-drawer > .prototype-space) {
-  --reader-chat-min: 320px;
-}
-html[data-theme] #artifact-drawer:has(> .prototype-space) {
-  overflow: visible;
-}
-#artifact-drawer .prototype-space + .artifact-drawer-resizer {
-  left: calc(-1 * var(--panel-gap) - 7px);
-  width: calc(var(--panel-gap) + 12px);
-  &::after {
-    content: "";
-    position: absolute;
-    inset: 50% auto auto 50%;
-    width: 2px;
-    height: 36px;
-    border-radius: 2px;
-    background: var(--color-text-2);
-    opacity: 0.35;
-    transform: translate(-50%, -50%);
-    transition: opacity var(--motion-fast) var(--ease-standard);
-  }
-  &:is(:hover, :focus-visible, .is-dragging)::after {
-    background: var(--ui-accent);
-    opacity: 1;
-  }
-}
-#artifact-drawer .prototype-space {
+:is(#design-pane, #artifact-drawer) .prototype-space {
   position: relative;
   border-radius: inherit;
   overflow: clip;
@@ -269,7 +241,7 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
     }
   }
 }
-#artifact-drawer .prototype-head {
+:is(#design-pane, #artifact-drawer) .prototype-head {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -336,13 +308,7 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
   }
 }
 
-@media (max-width: 900px) {
-  #artifact-drawer .prototype-head [data-studio="expand"] {
-    display: none;
-  }
-}
-
-#artifact-drawer .design-empty {
+:is(#design-pane, #artifact-drawer) .design-empty {
   display: grid;
   flex: 1;
   place-content: center;

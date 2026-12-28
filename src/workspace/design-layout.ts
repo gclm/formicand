@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { designFormat } from "../kit/prototype/reference.js";
+import { designFormat, designTitleFileName } from "../kit/prototype/reference.js";
 import * as engine from "@open-pencil/taffy";
 import { Check, Errors } from "typebox/value";
 import { Compile } from "typebox/compile";
@@ -180,7 +180,7 @@ const propertyTypes: Record<string, string> = {
   icon: "icon name",
   geometry: "SVG path",
   viewBox: "[x,y,w,h]",
-  url: "HTTPS | asset ID | attachment:<uploadId>",
+  url: "task artifact path from Assets() (e.g. ./hero.png) | attachment:<uploadId> | asset ID | public HTTPS",
   mode: "cover | contain | stretch"
 };
 export function fieldHelp(kind: string, compact: boolean) {
@@ -1131,12 +1131,7 @@ export function compileDesign(
   };
   if (boards.length) {
     if (!validDocument.Check(doc)) throw new Error(invalid(documentSchema, doc));
-    if (
-      !title.trim() ||
-      Buffer.byteLength(title + ".prototype.json") > 255 ||
-      /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(title)
-    )
-      throw new Error("Use Title('...') with a short filename-safe title.");
+    if (!designTitleFileName(title)) throw new Error("Use Title('...') with a short filename-safe title.");
     if (Buffer.byteLength(JSON.stringify(doc)) > maxPrototypeBytes)
       throw new Error("Prototype exceeds 40 MiB.");
     validateStructure(doc, (links) => {

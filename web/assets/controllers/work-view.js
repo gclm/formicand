@@ -18,6 +18,7 @@ export function createWorkView({
   newSession,
   firstUse,
   requirementPanel,
+  panels,
   renderConversation,
   reconcileAttachments,
   renderArtifactDrawer,
@@ -167,14 +168,13 @@ export function createWorkView({
   }
   let paneOpener;
   async function toggleOutputPane() {
+    if (panels.dismissTray("task")) return;
+    if (panels.managed() || panels.filesOpen()) return panels.toggleTask();
     const opening = document.body.classList.contains("output-collapsed");
     const returnFocus = $("#agent-pane").contains(document.activeElement);
     if (opening) paneOpener = document.activeElement;
     const toggle = () => document.body.classList.toggle("output-collapsed");
-    // When switching from files, the reader eases directly to the progress column.
-    if ($(".app-layout").hasAttribute("data-reader")) toggle();
-    // On a narrower window it is a drawer over the conversation, with its own motion.
-    else if (window.matchMedia("(max-width: 1279px)").matches) animateLayout(toggle, { part: "pane" });
+    if (window.matchMedia("(max-width: 1279px)").matches) animateLayout(toggle, { part: "pane" });
     else slidePane(toggle, "pane", $("#agent-pane"));
     requirementPanel.paintToggle();
     if (!document.body.classList.contains("output-collapsed")) {
@@ -204,12 +204,13 @@ export function bindWorkShortcuts({
   toggleOutputPane,
   artifactDrawerOpen,
   openDesigns,
-  designOpen,
+  panels,
   openFiles,
   readerShortcut,
-  closeArtifactDrawer
+  closeFile
 }) {
   const floatingPanelOpen = () =>
+    !panels.managed() &&
     window.matchMedia("(max-width: 1279px)").matches &&
     !document.body.classList.contains("output-collapsed") &&
     $("#agent-pane").getClientRects().length > 0;
@@ -225,24 +226,18 @@ export function bindWorkShortcuts({
   });
   $("#new-conversation").addEventListener("click", beginNewConversation);
   $("#titlebar-new-session").addEventListener("click", () => beginNewConversation());
-  function showProgress() {
-    const opening = document.body.classList.contains("output-collapsed");
-    if (opening) void toggleOutputPane();
-    const focus = () => {
-      if (!opening || floatingPanelOpen())
-        $("#agent-pane").querySelector("button:not(:disabled), [tabindex]")?.focus({ preventScroll: true });
-    };
-    if (artifactDrawerOpen()) closeArtifactDrawer({ afterClose: focus });
-    else if (!opening) focus();
-  }
-  $("#topbar-requirement").addEventListener("click", showProgress);
+  $("#topbar-requirement").addEventListener("click", () => {
+    if (!panels.raise("task") && document.body.classList.contains("output-collapsed"))
+      void toggleOutputPane();
+    $("#panel-heading")?.focus({ preventScroll: true });
+  });
   $("#output-pane-toggle").addEventListener("click", () => {
-    if (artifactDrawerOpen()) showProgress();
-    else void toggleOutputPane();
+    if (!panels.raise("task")) void toggleOutputPane();
   });
   $("#designs-pane-toggle")?.addEventListener("click", openDesigns);
   $("#files-pane-toggle").addEventListener("click", () => {
-    if (artifactDrawerOpen() && !designOpen?.()) closeArtifactDrawer({ restoreFocus: true });
+    if (panels.raise("files")) return;
+    if (panels.filesOpen()) closeFile();
     else openFiles();
   });
   $("[data-panel-collapse]")?.addEventListener("click", () => void toggleOutputPane());

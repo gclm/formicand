@@ -1,3 +1,4 @@
+import { designFileName } from "../../../src/kit/prototype/reference.js";
 import { waitingForReply } from "../run-phase.js";
 import { createRequirementHandoff, hasHandoff } from "./requirement-handoff.js";
 import { agentAvatar, agentDisplayName } from "../agent-names.js";
@@ -108,13 +109,8 @@ export function createRequirementPanel({
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
     toggle.setAttribute("aria-controls", "agent-pane");
-    toggle.setAttribute(
-      "aria-expanded",
-      String(
-        !document.body.classList.contains("output-collapsed") &&
-          !$(".app-layout")?.hasAttribute("data-reader")
-      )
-    );
+    if (!$(".app-layout")?.hasAttribute("data-work-panels"))
+      toggle.setAttribute("aria-expanded", String(!document.body.classList.contains("output-collapsed")));
   }
   narrowWindow.addEventListener?.("change", paintToggle);
 
@@ -256,7 +252,7 @@ export function createRequirementPanel({
 
   function attachmentRow(artifact, label, size) {
     const path = artifact.relativePath;
-    const name = artifact.displayName || baseName(path);
+    const name = designFileName(artifact) || artifact.displayName || baseName(path);
     const href = artifactRequestUrls(state.selected, path, artifactVersion(artifact)).downloadUrl;
     const downloadLabel = esc(ui`下载 ${name}`);
     return `<span class="rp-attachment"><button type="button" class="rp-attachment-open" data-artifact="${esc(

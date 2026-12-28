@@ -19,7 +19,7 @@
   cursor: grab;
   outline: none;
 }
-#artifact-drawer .prototype-world {
+:is(#design-pane, #artifact-drawer) .prototype-world {
   position: absolute;
   top: 0;
   left: 0;
@@ -58,7 +58,7 @@
 .prototype-space:is([data-mode="comment"], [data-mode="inspect"]) .prototype-canvas {
   cursor: crosshair;
 }
-#artifact-drawer .prototype-inspected {
+:is(#design-pane, #artifact-drawer) .prototype-inspected {
   position: absolute;
   left: 0;
   top: 0;
@@ -67,7 +67,7 @@
   outline-offset: 1px;
   background: #4566fc0a;
 }
-#artifact-drawer .prototype-inspector {
+:is(#design-pane, #artifact-drawer) .prototype-inspector {
   position: absolute;
   z-index: 1;
   top: 14px;
@@ -150,7 +150,7 @@
   pointer-events: none;
 }
 
-#artifact-drawer .prototype-layer {
+:is(#design-pane, #artifact-drawer) .prototype-layer {
   /* A frame's own label can use a different face from its child layers. */
   font-family: var(--ui-font);
   position: absolute;
@@ -298,14 +298,14 @@
 
 /* The stream uses native flex. Once Taffy boxes arrive, one attribute
    switches the same elements to absolute, inspectable coordinates. */
-#artifact-drawer .prototype-layer[data-typeset] {
+:is(#design-pane, #artifact-drawer) .prototype-layer[data-typeset] {
   font-kerning: none;
   font-variant-ligatures: none;
   text-rendering: geometricPrecision;
   text-spacing-trim: space-all;
   text-autospace: no-autospace;
 }
-#artifact-drawer .prototype-layer[data-reflow] {
+:is(#design-pane, #artifact-drawer) .prototype-layer[data-reflow] {
   & [data-shape="text"][data-width-mode="hug"] {
     max-width: 100%;
   }
@@ -360,7 +360,7 @@
   }
 }
 /* The cursor shows where work happens. Without motion the board is outlined. */
-#artifact-drawer .prototype-world[data-still] [data-designing] {
+:is(#design-pane, #artifact-drawer) .prototype-world[data-still] [data-designing] {
   box-shadow:
     0 0 0 2px var(--color-hot),
     0 3px 12px rgb(190 84 40 / 13%) !important;
@@ -443,7 +443,7 @@
   pointer-events: none;
 }
 
-#artifact-drawer .prototype-dock {
+:is(#design-pane, #artifact-drawer) .prototype-dock {
   position: absolute;
   left: 50%;
   bottom: 19px;
@@ -532,6 +532,9 @@
 }
 
 @container reader (max-width:750px) {
+  .prototype-map[data-overview]:not(:active) {
+    display: none;
+  }
   .prototype-map {
     bottom: 88px;
     width: 90px;
@@ -540,7 +543,7 @@
   }
 }
 @container reader (max-width:610px) {
-  #artifact-drawer .prototype-head {
+  :is(#design-pane, #artifact-drawer) .prototype-head {
     gap: 5px;
     padding-inline: 10px;
     & [data-studio="boards"] span,
@@ -548,7 +551,7 @@
       display: none;
     }
   }
-  #artifact-drawer .prototype-dock {
+  :is(#design-pane, #artifact-drawer) .prototype-dock {
     padding: 5px;
     gap: 1px;
     & i {
@@ -560,11 +563,11 @@
   }
 }
 @container reader (max-width:455px) {
-  #artifact-drawer .prototype-head .prototype-mark {
+  :is(#design-pane, #artifact-drawer) .prototype-head .prototype-mark {
     width: 24px;
     height: 24px;
   }
-  #artifact-drawer .prototype-dock {
+  :is(#design-pane, #artifact-drawer) .prototype-dock {
     & button {
       padding-inline: 5px;
     }
@@ -579,7 +582,7 @@
   }
 }
 
-#artifact-drawer .prototype-menu[data-menu="designs"] {
+:is(#design-pane, #artifact-drawer) .prototype-menu[data-menu="designs"] {
   padding: 7px;
   width: 302px;
   gap: 4px;

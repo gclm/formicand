@@ -76,6 +76,7 @@ export const fileTypes = [
   ],
   ["binary", "file", "二进制", "bin exe dylib dll so o obj dat"],
   // 媒体与通用
+  ["formicand", "design", "Formicand 设计稿", "formicand"],
   ["image", "image", "图片", "png jpg jpeg gif bmp ico webp tif tiff heic heif avif raw psd"],
   ["svg", "image", "矢量图", "svg svgz eps ai pen fig"],
   ["audio", "file", "音频", "mp3 m4a ogg opus wav flac aac aiff wma"],
@@ -108,11 +109,13 @@ function fileType(path, directory = false) {
     .split(/[\\/]/)
     .pop()
     .toLowerCase();
-  // package-lock.json, .env.local and similar names take priority over suffixes.
+  const dot = name.lastIndexOf(".");
+  const suffix = dot >= 0 ? byExtension.get(name.slice(dot + 1)) : undefined;
+  // A design title may itself be a special filename such as Dockerfile or .env.
+  if (suffix?.kind === "design") return suffix;
   if (byName.has(name)) return byName.get(name);
   for (const [prefix, type] of prefixes) if (name.startsWith(prefix)) return type;
-  const dot = name.lastIndexOf(".");
-  return (dot >= 0 && byExtension.get(name.slice(dot + 1))) || byId.get("file");
+  return suffix ?? byId.get("file");
 }
 
 export function fileKind(name) {

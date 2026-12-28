@@ -1124,6 +1124,19 @@
             </button>
             <button
               class="session-header-button"
+              id="designs-pane-toggle"
+              type="button"
+              title="设计稿"
+              aria-label="设计稿"
+              aria-controls="design-pane"
+              aria-expanded="false"
+              hidden
+            >
+              <img class="prototype-mark" src="/assets/prototype/studio-mark.svg" alt="" draggable="false" />
+              <span class="session-header-label work-panel-name">设计稿</span>
+            </button>
+            <button
+              class="session-header-button"
               id="output-pane-toggle"
               type="button"
               title="切换任务面板"
@@ -1133,6 +1146,7 @@
             >
               <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
               <span class="session-header-label" data-panel-toggle-label></span>
+              <span class="session-header-label work-panel-name">任务面板</span>
             </button>
             <button
               class="session-header-button"
@@ -1143,18 +1157,6 @@
               hidden
             >
               <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
-            </button>
-            <button
-              class="session-header-button"
-              id="designs-pane-toggle"
-              type="button"
-              title="设计稿"
-              aria-label="设计稿"
-              aria-controls="artifact-drawer"
-              aria-expanded="false"
-              hidden
-            >
-              <img class="prototype-mark" src="/assets/prototype/studio-mark.svg" alt="" draggable="false" />
             </button>
             <button
               class="session-header-button"
@@ -1335,6 +1337,7 @@
             <svg class="ui-icon" aria-hidden="true"><use href="#i-more" /></svg>
           </button>
           <div class="ui-menu rail-menu" id="rail-menu" role="menu" aria-label="收起栏入口" hidden></div>
+          <div class="work-field" aria-hidden="true"></div>
           <div class="sidebar-bottom">
             <button class="account-row" id="recover-drafts" type="button" hidden>恢复草稿</button>
             <div class="sidebar-settings-actions">
@@ -1605,6 +1608,7 @@
               <div class="pa-shortcuts" data-pa-shortcuts></div>
             </div>
           </div>
+          <aside id="design-pane" aria-label="设计稿" hidden></aside>
           <aside id="artifact-drawer" class="artifact-drawer" aria-label="预览" hidden></aside>
         </main>
         <section
@@ -1664,7 +1668,10 @@
         <aside class="agent-pane" id="agent-pane" aria-label="需求进度">
           <div class="requirement-panel" data-requirement-panel>
             <header class="requirement-panel-head">
-              <h2 id="panel-heading" tabindex="-1"><span data-panel-title>需求进度</span></h2>
+              <h2 id="panel-heading" tabindex="-1">
+                <svg class="ui-icon work-task-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
+                <span data-panel-title>需求进度</span><span class="work-task-label">任务面板</span>
+              </h2>
               <button
                 class="requirement-panel-close"
                 data-panel-collapse

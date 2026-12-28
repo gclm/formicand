@@ -252,7 +252,7 @@ test("画布打开有过渡，分隔线可拖动，图标在保存前后保持�
   );
   const provider = await prototypeProvider({ batches: pauseAtLayer(3, gate, boards) });
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
-  const drawer = page.locator("#artifact-drawer");
+  const drawer = page.locator("#design-pane");
   const stage = drawer.locator(".prototype-stage");
   const width = async () => Math.round((await drawer.boundingBox()).width);
   const card = page.locator("#conversation .prototype-card");
@@ -275,7 +275,7 @@ test("画布打开有过渡，分隔线可拖动，图标在保存前后保持�
     await page.goto(dashboard.base);
     // Sample as soon as the lazy stage mounts, before the test driver sees the card.
     await page.evaluate(() => {
-      const drawer = document.querySelector("#artifact-drawer");
+      const drawer = document.querySelector("#design-pane");
       const observer = new MutationObserver(() => {
         const stage = drawer.querySelector(".prototype-stage");
         if (!stage) return;
@@ -343,7 +343,7 @@ for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "�
           }
     );
     const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
-    const drawer = page.locator("#artifact-drawer");
+    const drawer = page.locator("#design-pane");
     const world = drawer.locator(".prototype-world");
     const card = page.locator("#conversation .prototype-card");
     try {
@@ -369,14 +369,15 @@ for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "�
         await expect(toggle).toHaveAttribute("title", "打开设计稿 · 正在设计");
       } else {
         await page.locator("#files-pane-toggle").click();
-        await expect(drawer.locator(".catalog-search")).toBeVisible();
+        await expect(page.locator("#artifact-drawer .catalog-search")).toBeVisible();
       }
       await expect(world).toHaveCount(0);
       await expect(card).toHaveCount(scenario === "关闭画布" ? 1 : 0);
       gate.resolve();
       await expect(card).toContainText("个画板", { timeout: 14000 });
       await expect(world).toHaveCount(0);
-      if (scenario === "浏览文件") await expect(drawer.locator(".catalog-search")).toBeVisible();
+      if (scenario === "浏览文件")
+        await expect(page.locator("#artifact-drawer .catalog-search")).toBeVisible();
       if (scenario === "在窄窗口打字") {
         await expect(page.locator("#composer-input")).toBeFocused();
         await expect(page.locator("#composer-input")).toHaveValue("再加一页设置");
@@ -386,7 +387,7 @@ for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "�
       await expect(toggle).toHaveAttribute("data-unread", "");
       if (scenario === "浏览文件") {
         await toggle.click();
-        await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+        await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "design");
         await expect(page.locator(".prototype-canvas")).toBeVisible();
         await expect(toggle).not.toHaveAttribute("data-unread");
         await toggle.click();
@@ -429,10 +430,10 @@ test("新稿不替换正在查看的设计，从带橙点的入口打开新稿�
     await expect(title).toHaveText("观测首页");
     await expect(toggle).toHaveAttribute("data-unread", "");
     await toggle.click();
-    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(page.locator("#design-pane")).toBeHidden();
     await toggle.click();
     await expect(title).toHaveText("第二方案");
-    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "design");
     await expect(toggle).not.toHaveAttribute("data-unread");
   } finally {
     gate.resolve();

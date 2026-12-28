@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -34,7 +34,7 @@ test("30 batches, multiple stops, a failed write and rebuilding the index keep o
     "Title('First');const home=Insert(page,{width:440,height:350}); const caption=label(home,'Title 1')"
   );
   assert.ok(start.saved, JSON.stringify(start));
-  assert.equal(start.artifactPath, `prototypes/${start.doc}.prototype.json`);
+  assert.equal(start.artifactPath, `prototypes/${start.doc}.formicand`);
   let last = start;
   for (let i = 1; i <= 30; i++) {
     if (i > 1) {
@@ -61,7 +61,7 @@ test("30 batches, multiple stops, a failed write and rebuilding the index keep o
   }
   const path = join(root, "artifacts", start.artifactPath);
   const before = await readFile(path);
-  assert.deepEqual(await readdir(join(root, "artifacts", "prototypes")), [start.doc + ".prototype.json"]);
+  assert.deepEqual(await readdir(join(root, "artifacts", "prototypes")), [start.doc + ".formicand"]);
   assert.equal((await run("Update(caption,{content:'Poison'});Delete('invalid')")).status, "rolled_back");
   await assert.rejects(
     publishTaskArtifact({
@@ -103,7 +103,7 @@ for (const moment of ["before", "after"]) {
       import {syncBuiltinESMExports} from "node:module";
       const rename=fs.rename;
       fs.rename=async (src,dst)=>{
-        if(!dst.endsWith(${JSON.stringify(first.doc + ".prototype.json")}))return rename(src,dst);
+        if(!dst.endsWith(${JSON.stringify(first.doc + ".formicand")}))return rename(src,dst);
         if("${moment}"==="after")await rename(src,dst);
         process.exit(72);
       };
@@ -254,6 +254,38 @@ function png() {
 }
 const panel =
   "const home=Insert(page,{layout:'vertical',width:600,height:540});const tile=Insert(home,{type:'rectangle',width:180,height:130})";
+
+test("a nested frame accepts an Assets path as its only paint and stays editable offline", async (t) => {
+  const { run, root, doc } = await fixture(t);
+  const folder = join(root, "artifacts", "generated");
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, "本地 头图.png");
+  await writeFile(file, png());
+  const offline = { services: { online: false } };
+  const saved = await run(
+    `const board=Insert(page,{width:600,height:400})
+     const url=Assets().find(path=>path.startsWith('./'))
+     const cover=Insert(board,{width:420,height:300,fill:{type:'image',url,mode:'cover'}})
+     Print(url,Get(cover).type)`,
+    offline
+  );
+  assert.equal(saved.status, "saved", JSON.stringify(saved));
+  assert.deepEqual(saved.output, [["./generated/本地 头图.png", "frame"]]);
+  assert.equal(saved.mediaPending, 0);
+  const original = await doc(saved);
+  assert.equal(Object.keys(original.media).length, 1);
+  assert.equal(Object.values(restoreSource(original).images)[0].kind, "artifact");
+  await unlink(file);
+  const edited = await run(
+    `const card=Insert(cover,{width:200,height:100,fill:{type:'color',color:'#FAFAFA'}})
+     const label=Insert(card,{type:'text',content:'Caption'})
+     Print(Get(card).type,Get(label).type)`,
+    offline
+  );
+  assert.equal(edited.status, "saved", JSON.stringify(edited));
+  assert.deepEqual(edited.output, [["frame", "text"]]);
+  assert.deepEqual((await doc(edited)).media, original.media);
+});
 
 test("Import before the first board, attachment, stock and a long URL are embedded once and reopen offline", async (t) => {
   const { run, task, root, doc } = await fixture(t);

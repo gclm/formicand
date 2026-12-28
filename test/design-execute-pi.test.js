@@ -96,7 +96,7 @@ test(
     });
     const artifacts = await files(runner);
     assert.equal(artifacts.length, 1, JSON.stringify(artifacts));
-    assert.match(artifacts[0].relativePath, /^prototypes\/[a-f0-9]{20}\.prototype\.json$/);
+    assert.match(artifacts[0].relativePath, /^prototypes\/[a-f0-9]{20}\.formicand$/);
     assert.equal(artifacts[0].displayName, "知遥");
     assert.equal(artifacts[0].boardCount, 4);
     const doc = JSON.parse(
@@ -323,7 +323,7 @@ test("history keeps the last saved receipt on interruption and coalesces it with
       doc,
       saved: true,
       sha256,
-      artifactPath: "prototypes/" + doc + ".prototype.json",
+      artifactPath: "prototypes/" + doc + ".formicand",
       artifactId: doc
     }
   });

@@ -80,7 +80,7 @@ test("a context divider keeps its chronological position and shows nothing of th
 test("a saved prototype survives compaction without a final message and stays in its original round", () => {
   const taskId = "design-archive";
   const { document, state, render } = fixture(taskId);
-  const path = "prototypes/0123456789abcdef0123.prototype.json";
+  const path = "prototypes/0123456789abcdef0123.formicand";
   const item = {
     taskId,
     producerAgentId: "main",
@@ -143,7 +143,7 @@ test("saved designs appear immediately and follow receipt order", () => {
     boardCount: 2,
     displayName: "Home",
     doc: "0123456789abcdef012" + version,
-    relativePath: `prototypes/0123456789abcdef012${version}.prototype.json`
+    relativePath: `prototypes/0123456789abcdef012${version}.formicand`
   }));
   const reply = { role: "assistant", timestamp: 2, content: "新版已完成", stopReason: "stop" };
   const { document, state, render } = fixture(taskId);
@@ -181,7 +181,7 @@ test("saved designs appear immediately and follow receipt order", () => {
 test("a pasted path followed by a labelled link keeps the single prototype card", () => {
   const taskId = "design-links";
   const { document, state, render } = fixture(taskId);
-  const path = "prototypes/0123456789abcdef0123.prototype.json";
+  const path = "prototypes/0123456789abcdef0123.formicand";
   const absolute = `/workspace/${taskId}/artifacts/${path}`;
   const receipt = { artifactId: "artifact-1", sha256: "published", artifactPath: path };
   const reply = {

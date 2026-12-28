@@ -127,11 +127,13 @@ test("the work surface keeps three columns at 1440 and turns the requirement pan
     expect(await documentWidth(page)).toBe(1440);
     expect(visible(wide.panel)).toBe(false);
 
-    // The pair of controls keeps a 10 px margin, with Files nearest the window edge.
+    // Designs, progress and Files stay in order with a 10 px right margin.
     const toggleEdge = async () => {
       await expect(page.locator("#files-pane-toggle")).toBeVisible();
       const box = await page.locator("#files-pane-toggle").boundingBox();
       const progress = await page.locator("#output-pane-toggle").boundingBox();
+      const designs = await page.locator("#designs-pane-toggle").boundingBox();
+      expect(designs.x + designs.width).toBeLessThanOrEqual(progress.x);
       expect(progress.x + progress.width).toBeLessThanOrEqual(box.x);
       return Math.round(1440 - box.x - box.width);
     };

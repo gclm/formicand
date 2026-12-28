@@ -1,0 +1,507 @@
+/* The canvas and the file reader have separate, stable hosts. All the cards
+   in one stack use the same grid cell. Only the exposed titles change order. */
+@property --design-column {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --side-column {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --card-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+html[data-theme] .session-header-button .work-panel-name,
+.work-task-icon,
+.work-task-label,
+.work-chat-head[hidden],
+.work-card-tab[hidden],
+.work-divider[hidden],
+#design-pane[hidden] {
+  display: none;
+}
+/* Keep each title-bar target in the same place from first click to restore. */
+html[data-theme] .app-layout[data-entry="work"] .titlebar-actions:has(#designs-pane-toggle:not([hidden])) {
+  & :is(#output-pane-toggle, #designs-pane-toggle) {
+    width: 28px;
+    padding: 0;
+    & .session-header-label {
+      display: none;
+    }
+    @media (min-width: 901px) {
+      width: auto;
+      padding: 0 10px;
+      gap: 6px;
+      & .work-panel-name {
+        display: inline;
+        font-size: var(--type-caption);
+        white-space: nowrap;
+      }
+    }
+  }
+  @media (min-width: 901px) and (max-width: 1279px) {
+    & #output-pane-toggle .work-panel-name {
+      display: none;
+    }
+    & #output-pane-toggle [data-panel-toggle-label] {
+      display: inline;
+    }
+  }
+}
+html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
+  --canvas-field: light-dark(#edf0ef, #24282c);
+  & #work-entry:not([hidden]) {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--design-column) var(--side-column);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+    padding: 0;
+    min-width: 0;
+    overflow: visible;
+    transition: none;
+  }
+  & #work-entry > .chat-body,
+  & #work-entry > #design-pane,
+  & #work-entry > #agent-pane,
+  & #work-entry > #artifact-drawer,
+  & #work-entry > .work-card-tab {
+    --rail-inset: inherit;
+    position: relative;
+    inset: auto;
+    grid-row: 1;
+    min-width: 0;
+    min-height: 0;
+    width: auto;
+    height: auto;
+    margin: var(--card-top) 0 0 var(--panel-gap);
+    visibility: visible;
+    opacity: 1;
+    transform: none;
+    transition: none;
+    pointer-events: auto;
+    z-index: 2;
+  }
+  & #work-entry > .chat-body {
+    grid-column: 1;
+    margin-left: 0;
+    padding-left: var(--rail-inset);
+  }
+  & #design-pane:not([hidden]) {
+    grid-column: 2;
+    display: flex;
+    flex-direction: column;
+    container: reader / inline-size;
+    border: 1px solid var(--panel-edge);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--panel-shadow);
+    background: var(--panel-fill) var(--panel-sheen);
+    -webkit-app-region: no-drag;
+  }
+  & #work-entry > #agent-pane,
+  & #work-entry > #artifact-drawer,
+  & #work-entry > .work-card-tab {
+    grid-column: 3;
+    padding: 0;
+  }
+  & #work-entry > #agent-pane {
+    display: flex;
+    background-color: var(--panel-fill);
+  }
+  & #work-entry > .work-card-tab {
+    z-index: 1;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    height: calc(44px + var(--radius-panel));
+    padding: 0 11px var(--radius-panel) 15px;
+    border: 1px solid var(--panel-edge);
+    border-bottom: none;
+    border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+    background: color-mix(in srgb, var(--panel-fill) 95%, var(--color-text));
+    color: var(--color-text-2);
+    &:hover {
+      background: color-mix(in srgb, var(--panel-fill) 90%, var(--color-text));
+      color: var(--color-text);
+    }
+  }
+  & #work-entry > :is(#design-pane, #agent-pane, #artifact-drawer, .chat-body)[data-covered-panel] {
+    visibility: hidden;
+    pointer-events: none;
+    z-index: 0;
+  }
+  & #work-entry:has(> [data-raising-panel]) > .work-card-tab {
+    box-shadow: 0 44px 0 var(--panel-fill);
+  }
+  & #work-entry > :is(#design-pane, #agent-pane, #artifact-drawer, .chat-body)[data-raising-panel] {
+    overflow: visible;
+    border-top-color: transparent;
+    background: linear-gradient(transparent 46px, var(--panel-fill) 46px);
+    box-shadow: none;
+    & .prototype-space {
+      overflow: visible;
+    }
+    &
+      :is(
+        .work-chat-head,
+        .prototype-head,
+        .requirement-panel-head,
+        .artifact-catalog header,
+        .artifact-drawer-head
+      ) {
+      position: relative;
+      z-index: 1;
+      background: var(--panel-fill);
+      border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+      box-shadow: 0 -3px 9px rgb(0 0 0 / 7%);
+    }
+  }
+  & #work-entry > :is(#design-pane, #agent-pane, #artifact-drawer, .chat-body)[data-leaving-panel] {
+    visibility: visible;
+    pointer-events: none;
+    z-index: 4;
+    opacity: 0;
+    clip-path: inset(47px 0 0);
+    &:has(> .artifact-drawer-head) {
+      clip-path: inset(61px 0 0);
+    }
+  }
+  & #work-entry > #artifact-drawer .artifact-drawer-resizer,
+  & #work-entry::after,
+  & #work-entry .requirement-panel-head [data-panel-title] {
+    display: none;
+  }
+  & .work-card-tab:not([hidden]),
+  & .work-chat-head:not([hidden]),
+  & .work-task-icon,
+  & .work-task-label,
+  & .requirement-panel-head h2,
+  & .work-card-tab button,
+  & .work-chat-head button {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    color: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  & .work-card-tab button,
+  & .work-chat-head button {
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+  }
+  & .work-card-tab [data-raise-panel] {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    & span {
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+  }
+  & .work-card-tab :is(.prototype-mark, .ui-icon),
+  & .work-chat-head .ui-icon,
+  & .requirement-panel-head .ui-icon,
+  & .artifact-catalog header .ui-icon {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  & .work-card-tab [data-dismiss-panel],
+  & .work-chat-head button,
+  & .requirement-panel-close,
+  & .artifact-catalog [data-close] {
+    display: grid;
+    flex: none;
+    place-items: center;
+    margin-left: auto;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 7px;
+    color: var(--color-text-2);
+    &:hover {
+      color: var(--color-text);
+      background: var(--hover-fill);
+    }
+  }
+  & #work-entry:not([data-stacked]) .work-chat-head button {
+    display: none;
+  }
+  & .work-chat-head,
+  & #design-pane .prototype-head,
+  & .requirement-panel-head,
+  & .artifact-catalog header {
+    height: 46px;
+    min-height: 46px;
+    flex: 0 0 46px;
+    padding: 0 11px 0 15px;
+    gap: 8px;
+    border-bottom: 1px solid var(--color-line);
+    font-size: 13px;
+    color: var(--color-text);
+  }
+  & #design-pane .prototype-head strong,
+  & .artifact-catalog header strong {
+    font-size: 13px;
+    font-weight: 600;
+  }
+  & .artifact-catalog header {
+    margin: 0 -14px 13px;
+  }
+  & .artifact-catalog {
+    padding: 0 14px;
+  }
+  & .artifact-catalog .catalog-search {
+    height: 34px;
+  }
+  & .artifact-catalog .rp-attachment {
+    gap: 8px;
+  }
+  & .requirement-panel {
+    min-width: 0;
+  }
+  & .requirement-panel-body {
+    padding-top: 16px;
+  }
+  & .prototype-head [data-studio="close"] {
+    padding: 4px 5px;
+  }
+  & #design-pane .prototype-head [data-studio="designs"] strong {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & #design-pane .prototype-head .prototype-mark {
+    width: 18px;
+    height: 18px;
+  }
+  &
+    #work-entry[data-pair]
+    > :is(#agent-pane, #artifact-drawer):not([data-covered-panel], [data-raising-panel]) {
+    box-shadow:
+      0 -4px 10px rgb(0 0 0 / 7%),
+      var(--panel-shadow);
+  }
+  & :is(#files-pane-toggle, #output-pane-toggle, #designs-pane-toggle)[aria-expanded="true"] {
+    background: var(--color-surface-3);
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    &[data-tucked] {
+      background: transparent;
+      box-shadow: inset 0 0 0 1px var(--color-line-strong);
+    }
+  }
+  & .work-divider {
+    z-index: 6;
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: start;
+    width: calc(var(--panel-gap) + 10px);
+    margin-left: -5px;
+    display: grid;
+    place-items: center;
+    cursor: col-resize;
+    touch-action: none;
+    -webkit-app-region: no-drag;
+    &[data-divider="side"] {
+      grid-column: 3;
+    }
+    &::before {
+      width: 2px;
+      height: 36px;
+      border-radius: 2px;
+      content: "";
+      background: var(--color-text-2);
+      opacity: 0.32;
+      transition: opacity var(--motion-fast) var(--ease-standard);
+    }
+    &:is(:hover, :focus-visible, :active)::before {
+      opacity: 1;
+      background: var(--ui-accent);
+    }
+  }
+  /* Crossfade the solid field only. Text, controls and the user's art are never stretched. */
+  & #work-entry::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    background: var(--canvas-field);
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--motion-base) var(--ease-standard);
+  }
+  & #work-entry[data-panel-focus="design"]::before {
+    opacity: 1;
+  }
+  & #work-entry[data-panel-focus="design"] #design-pane {
+    background: linear-gradient(var(--panel-fill) 45px, var(--color-line) 45px 46px, var(--canvas-field) 46px)
+      no-repeat var(--canvas-field);
+    overflow: clip;
+    & .prototype-space {
+      border-radius: 0;
+    }
+  }
+  & #work-entry[data-panel-focus] {
+    & > #design-pane:not([data-covered-panel]),
+    & > #artifact-drawer:not([data-on-canvas], [data-covered-panel]) {
+      grid-column: 1/-1;
+      margin: 0;
+      z-index: 5;
+      padding-left: var(--rail-inset);
+    }
+    & > :is(#agent-pane[data-on-canvas], #artifact-drawer[data-on-canvas], .work-card-tab) {
+      grid-column: 1/-1;
+      width: min(330px, calc(100% - var(--rail-inset) - 20px));
+      margin: calc(56px + var(--card-top)) 10px 10px auto;
+      z-index: 8;
+      background-color: var(--side-fill-solid);
+      box-shadow:
+        var(--panel-shadow),
+        0 6px 22px rgb(0 0 0 / 12%);
+    }
+    & > .work-card-tab {
+      z-index: 7;
+      padding-left: 15px;
+    }
+    & > :is(#agent-pane, #artifact-drawer)[data-leaving-panel] {
+      z-index: 9;
+    }
+    & > [data-on-canvas] [data-reader-full] {
+      display: none;
+    }
+  }
+  & #work-entry[data-stacked]:not([data-panel-focus]) {
+    grid-template-columns: minmax(0, 1fr);
+    & > :is(#design-pane, #artifact-drawer, #agent-pane, .chat-body),
+    & > .work-card-tab {
+      grid-column: 1;
+      margin-left: 0;
+      padding-left: var(--rail-inset);
+    }
+    & > .work-card-tab {
+      padding-left: calc(var(--rail-inset) + 15px);
+    }
+  }
+  & #work-entry[data-stacked][data-panel-focus] {
+    grid-template-columns: minmax(0, 1fr);
+    & > :is(#agent-pane, #artifact-drawer, #design-pane, .chat-body)[data-covered-panel] {
+      grid-column: 1;
+    }
+  }
+}
+html[data-theme] body.output-collapsed .app-layout[data-work-panels] #work-entry > #agent-pane {
+  display: none;
+}
+@media (max-width: 639px) {
+  html[data-theme] .app-layout[data-work-panels] #work-entry {
+    grid-column: 1/-1;
+  }
+}
+@container reader (max-width:360px) {
+  #design-pane .prototype-dock {
+    gap: 0;
+    padding: 4px;
+  }
+  #design-pane .prototype-dock button:not([data-studio-zoom]) {
+    padding-inline: 4px;
+  }
+}
+
+/* The anchor stays still while its surface fades. Animating the anchor itself
+   would make Chromium resolve the directory edge on every frame. */
+.work-field {
+  display: none;
+}
+@media (min-width: 1024px) {
+  html[data-theme] body:not(.sidebar-collapsed) .app-layout[data-entry="work"][data-design-page] {
+    & .conversation-sidebar {
+      position: relative;
+      isolation: isolate;
+      z-index: 1;
+      overflow: visible;
+    }
+    & .sidebar-scroll {
+      anchor-name: --session-list;
+    }
+    & .work-field {
+      display: block;
+      position: absolute;
+      z-index: -1;
+      pointer-events: none;
+      inset: anchor(--session-list top) -12px 0 10px;
+      border-radius: 10px 0 0 var(--radius-panel);
+      &::before,
+      &::after {
+        position: absolute;
+        opacity: 0;
+        transition: opacity var(--motion-layout) var(--ease-standard);
+      }
+      &::before {
+        content: "";
+        inset: 0;
+        border-radius: inherit;
+        background: var(--canvas-field);
+      }
+    }
+    & .conversation-sidebar:has(.computer-tabs[data-first]) .work-field {
+      border-top-left-radius: 0;
+    }
+    &[data-design-page="full"] {
+      & .work-field::before,
+      & .work-field::after {
+        opacity: 1;
+      }
+      & #work-entry,
+      & #work-entry > #design-pane {
+        border-bottom-left-radius: 0;
+        box-shadow: none;
+      }
+      & #work-entry > #design-pane {
+        border-left-color: transparent;
+        border-bottom-color: transparent;
+      }
+      & .computer-sheet {
+        --panel-fill: var(--canvas-field);
+      }
+      & .sidebar-scroll {
+        background: transparent;
+        box-shadow: none;
+        border-bottom-color: transparent;
+      }
+    }
+  }
+  /* Without a computer tab the list starts directly below the shortcuts. */
+  html[data-theme]
+    body:not([data-computers], .sidebar-collapsed)
+    .app-layout[data-entry="work"][data-design-page] {
+    & .work-field {
+      top: calc(anchor(--session-list top) - 9px);
+      left: 7px;
+      &::after {
+        content: "";
+        bottom: 100%;
+        right: 1px;
+        width: 15px;
+        height: 14px;
+        background: radial-gradient(circle at 0 0, transparent 13px, var(--canvas-field) 14px);
+      }
+    }
+    &[data-design-page="full"] .sidebar-divider {
+      bottom: calc(anchor(--session-list top) + 23px);
+    }
+  }
+}

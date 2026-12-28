@@ -1,4 +1,5 @@
 import { basename, extname } from "node:path";
+import { designExtension } from "../kit/prototype/reference.js";
 
 const TYPES: Record<string, string> = {
   ".md": "text/markdown",
@@ -6,6 +7,7 @@ const TYPES: Record<string, string> = {
   ".txt": "text/plain",
   ".log": "text/plain",
   ".json": "application/json",
+  [designExtension]: "application/json",
   ".jsonl": "application/x-ndjson",
   ".csv": "text/csv",
   ".tsv": "text/tab-separated-values",

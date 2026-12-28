@@ -122,6 +122,7 @@ test("every file in the gallery has two self-contained sprite sizes with valid v
   const { document } = parseHTML(await readFile(gallery, "utf8"));
   const tiles = document.querySelectorAll("#files .tile");
   assert.ok(tiles.length);
+  assert.ok(document.querySelector('#files .tile[data-name="type-formicand"][data-keys~="formicand"]'));
   for (const tile of tiles) {
     for (const suffix of ["", "-small"]) {
       const id = "i-" + tile.dataset.name + suffix;
@@ -135,6 +136,9 @@ test("every file in the gallery has two self-contained sprite sizes with valid v
 test("cards use the large version of the same file icon and keep thumbnail and download actions", () => {
   for (const file of [
     { name: "演示.pptx" },
+    { name: "知遥首页.formicand" },
+    { name: "Dockerfile.formicand" },
+    { name: ".env.formicand" },
     { name: "budget.xlsx" },
     { name: "src/router.ts" },
     { name: ".env.production" },
@@ -147,6 +151,7 @@ test("cards use the large version of the same file icon and keep thumbnail and d
     const target = (selector) => document.querySelector(selector + " use").getAttribute("href");
     assert.equal(target(".file-icon"), target(".att-mark") + "-small", file.name);
     if (file.kind === "directory") assert.match(target(".att-mark"), /#i-type-folder$/);
+    if (file.name.endsWith(".formicand")) assert.equal(target(".att-mark"), "#i-type-formicand");
   }
   const { document } = parseHTML(
     sentAttachments([

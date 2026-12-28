@@ -4,7 +4,7 @@ import { createDesignStreams } from "../web/assets/prototype/streams.js";
 import { readPrototype } from "../dist/src/kit/prototype/scene.js";
 
 const doc = "0123456789abcdef0123";
-const path = `prototypes/${doc}.prototype.json`;
+const path = `prototypes/${doc}.formicand`;
 const file = {
   taskId: "task",
   artifactId: "id",
@@ -92,7 +92,7 @@ test("foreign or incomplete receipts, failed batches and unrelated artifacts nev
 test("a coalesced refresh offers the last new document once", () => {
   const { opened, sync } = fixture();
   const second = "a".repeat(20),
-    other = { ...file, artifactId: "other", relativePath: `prototypes/${second}.prototype.json` };
+    other = { ...file, artifactId: "other", relativePath: `prototypes/${second}.formicand` };
   const events = [
     save(),
     save({ artifactId: other.artifactId, artifactPath: other.relativePath, doc: second })
@@ -142,7 +142,7 @@ test("closing before the first save suppresses the whole request but permits the
   const other = {
     ...file,
     artifactId: "other",
-    relativePath: "prototypes/" + "c".repeat(20) + ".prototype.json"
+    relativePath: "prototypes/" + "c".repeat(20) + ".formicand"
   };
   sync([], [user(1)]);
   streams.dismiss();
@@ -160,4 +160,35 @@ test("closing before the first save suppresses the whole request but permits the
   sync([file, other], [initial, user(4), third]);
   assert.deepEqual(opened, [other.relativePath]);
   assert.equal(streams.active(path, { task }), false);
+});
+
+test("closing an empty canvas before the user event arrives keeps that same request closed", () => {
+  for (const delivery of ["detail", "stream"]) {
+    const { streams, opened } = fixture();
+    const task = { taskId: "task", activeRunId: "r1" };
+    const user = { role: "user", id: "first", content: "设计首页" };
+    const sync = (messages, runtimeEvents, artifacts) =>
+      streams.sync({ task, runtime: { active: true }, messages, runtimeEvents, artifacts });
+    const start = (index, id) => ({
+      ...save(),
+      eventId: "runtime-r1-" + index,
+      payload: { type: "message_end", message: { ...user, id, timestamp: index + 100 } }
+    });
+    sync([user], [], []);
+    streams.dismiss();
+    const events = [start(4, user.id), { ...save(), eventId: "runtime-r1-5" }];
+    if (delivery === "stream") events.forEach(streams.receive);
+    sync([user], events, [file]);
+    assert.deepEqual(opened, [], delivery);
+    // A repeat of the same text is a new request on this resident run.
+    const doc = "b".repeat(20);
+    const next = { ...file, artifactId: "new", relativePath: `prototypes/${doc}.formicand` };
+    const saved = save({ doc, artifactId: next.artifactId, artifactPath: next.relativePath });
+    sync(
+      [user, { ...user, id: "next" }],
+      [start(6, "next"), { ...saved, eventId: "runtime-r1-7" }],
+      [file, next]
+    );
+    assert.deepEqual(opened, [next.relativePath]);
+  }
 });

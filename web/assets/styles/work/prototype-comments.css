@@ -1,12 +1,12 @@
-#artifact-drawer .prototype-pins,
-#artifact-drawer .prototype-hover,
-#artifact-drawer .prototype-pin {
+:is(#design-pane, #artifact-drawer) .prototype-pins,
+:is(#design-pane, #artifact-drawer) .prototype-hover,
+:is(#design-pane, #artifact-drawer) .prototype-pin {
   position: absolute;
   top: 0;
   left: 0;
   pointer-events: none;
 }
-#artifact-drawer :is(.prototype-pin, .prototype-hover) {
+:is(#design-pane, #artifact-drawer) :is(.prototype-pin, .prototype-hover) {
   border: 1.5px solid #8dabff;
   border-radius: 5px;
   background: #5579f904;
@@ -16,10 +16,10 @@
     background: #5579f911;
   }
 }
-#artifact-drawer .prototype-hover {
+:is(#design-pane, #artifact-drawer) .prototype-hover {
   border-color: #365fe0;
 }
-#artifact-drawer .prototype-pin {
+:is(#design-pane, #artifact-drawer) .prototype-pin {
   &.is-active {
     border-color: #365fe0;
     background: #5579f90c;
@@ -47,7 +47,7 @@
     }
   }
 }
-#artifact-drawer :is(.prototype-menu, .prototype-editor) {
+:is(#design-pane, #artifact-drawer) :is(.prototype-menu, .prototype-editor) {
   display: flex;
   flex-direction: column;
   position: absolute;
@@ -87,7 +87,7 @@
     margin: 0;
   }
 }
-#artifact-drawer .prototype-editor {
+:is(#design-pane, #artifact-drawer) .prototype-editor {
   width: 342px;
   z-index: 2;
   gap: 10px;
@@ -149,7 +149,7 @@
     gap: 12px;
   }
 }
-#artifact-drawer .prototype-menu {
+:is(#design-pane, #artifact-drawer) .prototype-menu {
   overscroll-behavior: contain;
   &[data-menu="boards"],
   &[data-menu="versions"] {

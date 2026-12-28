@@ -9,6 +9,7 @@
   --motion-fast: 120ms;
   --motion-base: 200ms;
   --motion-layout: 240ms;
+  --motion-card: 250ms;
   --motion-glide: 300ms;
   --motion-fold: 500ms;
   --motion-spin: 800ms;
@@ -44,6 +45,7 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
   --ease-exit: cubic-bezier(0.4, 0, 1, 1);
   --ease-fold: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-card: cubic-bezier(0.25, 0.68, 0.14, 1);
   --ease-glide: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-linear: linear;
   --ease-spring: linear(

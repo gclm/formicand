@@ -20,8 +20,11 @@ export function createDesignStreams({ begin, change }) {
     pending.clear();
     paths.clear();
   }
-  function remember() {
-    offered.set(runId, Math.max(request, highWater, offered.get(runId) ?? -1));
+  function remember(messageId) {
+    offered.set(runId, {
+      through: Math.max(request, highWater, offered.get(runId)?.through ?? -1),
+      messageId
+    });
     if (offered.size > 128) offered.delete(offered.keys().next().value);
   }
   function receive(record) {
@@ -39,6 +42,11 @@ export function createDesignStreams({ begin, change }) {
       (event.type === "message_start" || event.type === "message_end")
     ) {
       request = highWater;
+      // A user can close the empty canvas after sending, before the runtime
+      // echoes the saved message. Its start and end still belong to that turn.
+      const prior = offered.get(runId);
+      if (prior?.messageId && prior.messageId === event.message.id)
+        prior.through = Math.max(prior.through, request);
       paths.clear();
       pending.clear();
       return;
@@ -97,7 +105,7 @@ export function createDesignStreams({ begin, change }) {
       path = current;
     }
     change?.();
-    if (path && (!offered.has(runId) || request > offered.get(runId))) {
+    if (path && (!offered.has(runId) || request > offered.get(runId).through)) {
       remember();
       begin({ path, taskId, runId });
     }
@@ -111,7 +119,11 @@ export function createDesignStreams({ begin, change }) {
     );
   }
   function dismiss() {
-    if (runId && snapshot?.runtime?.active) remember();
+    if (!runId || !snapshot?.runtime?.active) return;
+    const user = snapshot.messages?.findLast(
+      (message) => message.role === "user" && !message.pending && !isMachineTurn(message)
+    );
+    remember(user?.id);
   }
   return { reset, receive, sync, active, dismiss, drawing };
 }

@@ -439,6 +439,7 @@ const artifacts = createArtifactController({
   api,
   showToast,
   renderRightPanel: () => workView.renderRightPanel(),
+  renderTask: () => requirementPanel.render(),
   mediaUrl: backendFiles.mediaUrl,
   previewImage: (image) => composerAttachments.previewImage(image),
   readFile: async (path) => (await management.blob(path)).blob,
@@ -738,21 +739,6 @@ createConversationLayout($("#conversation"));
 // Interrupting a run discards the step in flight, so the stop key asks first.
 $("#stop-button").addEventListener("click", () => void runControl.interrupt());
 
-bindWorkShortcuts({
-  openDesigns: artifacts.openDesigns,
-  designOpen: artifacts.designOpen,
-  $,
-  beginNewConversation: (projectId) => {
-    if (entryController.state().mode !== "work") entryController.setMode("work");
-    return beginNewConversation(projectId);
-  },
-  openTaskSearch,
-  toggleOutputPane: () => workView.toggleOutputPane(),
-  artifactDrawerOpen: artifacts.isOpen,
-  openFiles: artifacts.openFiles,
-  readerShortcut: artifacts.shortcut,
-  closeArtifactDrawer
-});
 const sessionAction = createConversationOperations({
   readState: conversationReadState,
   onReadChange: (taskId) => {
@@ -913,6 +899,7 @@ const workView = createWorkView({
   newSession,
   firstUse,
   requirementPanel,
+  panels: artifacts.panels,
   renderConversation,
   renderArtifactDrawer,
   updateSendButton,
@@ -1132,6 +1119,22 @@ railDock = createRailDock({
   isWork: () => entryController.state().mode === "work",
   isUnread: (taskId) => conversationReadState.isUnread(taskId),
   openSession: (id, taskId) => void openOnComputer(id, taskId)
+});
+// Let the directory handle Escape before the workspace underneath it.
+bindWorkShortcuts({
+  openDesigns: artifacts.openDesigns,
+  panels: artifacts.panels,
+  $,
+  beginNewConversation: (projectId) => {
+    if (entryController.state().mode !== "work") entryController.setMode("work");
+    return beginNewConversation(projectId);
+  },
+  openTaskSearch,
+  toggleOutputPane: () => workView.toggleOutputPane(),
+  artifactDrawerOpen: artifacts.isOpen,
+  openFiles: artifacts.openFiles,
+  readerShortcut: artifacts.shortcut,
+  closeFile: artifacts.closeFile
 });
 createComputerTabs({
   root: $("#computer-tabs"),

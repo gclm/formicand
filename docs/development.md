@@ -467,7 +467,7 @@ Formicand 的界面标志在所有主题和使用位置都保留右上角的品�
 先从[交互式图库](../design/exports/formicand-icons/index.html)选用现有图形。缺图时按[界面设计](../AGENTS.md#界面设计)登记「待补图标」。维护图库时区分两类来源。
 
 - **通用图标。** [SVG 符号表](../web/index.html)使用 24 × 24 画布和 `currentColor` 分层，动态引用走 [icon](../web/assets/ui/icons.js)。新增图形在图库对应分组登记同名 `data-name` 和中文名。[电脑系统图标](../web/assets/ui/computer-usage.js)按系统标识选择。
-- **文件图标。** [文件符号表](../web/assets/file-icons.svg)复用折角纸张和内部图形。标准版命名为 `i-type-名称`，小于 20 px 使用 `i-type-名称-small`。在 [fileTypes](../web/assets/ui/file-icons.js) 登记类别、显示名、扩展名和特殊文件名。链接、引用菜单和附件卡片共用 `fileIcon`，首次使用时加载符号表。预览和下载能力独立判断。
+- **文件图标。** [文件符号表](../web/assets/file-icons.svg)复用折角纸张和内部图形。标准版命名为 `i-type-名称`，小于 20 px 使用 `i-type-名称-small`。在 [fileTypes](../web/assets/ui/file-icons.js) 登记类别、显示名、扩展名和特殊文件名。`.formicand` 使用设计稿双环图形和独立的「设计稿」类型筛选。链接、引用菜单和附件卡片共用 `fileIcon`，首次使用时加载符号表。预览和下载能力独立判断。
 
 [本机程序标志](../web/assets/controllers/model-sources.js)在模型设置和模型选择浮窗中共用[品牌配色](../web/assets/styles/model-popover.css)。Antigravity 按明暗使用两档蓝色，独立于审查状态色。回归见[模型设置](../e2e/model-settings.spec.js)。
 
@@ -502,11 +502,13 @@ TakeScreenshot([next], "detail");
 
 失败批次回滚并返回 `rolled_back`。按 `next.tool` 调用 `next.arguments`。可验证的修改返回 `design_execute({editId,edits:[{find,replace}]})`，逐项唯一匹配，显式指定 `all:true` 可修改所有匹配。需要核对源代码时用 `design_context({editId,line,offset})`，行号从 1 起，行内偏移从 0 起，每次最多 1,200 个字符。补丁受任务、运行、文档内容和批注范围约束。Pi 在模型后续请求中折叠已执行的长脚本，保留诊断和本机会话原文。`helpers` 在结果和上下文中列出可复用函数及参数顺序，省略默认表达式和函数体。输出截断的调用不执行，下一次请求会提醒模型拆分脚本，先绘制一个独立区块。
 
-[设计文件](../src/workspace/design-store.ts)按[固定路径](../src/kit/prototype/reference.js)写入 `artifacts/prototypes/<docId>.prototype.json`。默认沿用当前设计。`doc:'new'` 另起一份，`duplicate:true` 复制为独立设计。`design_context` 可查询可用文档。每批在任务锁内校验、排版并调用[产物存储](../src/workspace/artifact-store.ts)原子替换文件。用内容摘要检查并发写入和失效补丁。冲突后重新读取。同一调用重发时按运行和调用 ID 去重。任务 `.runtime/design-session.json` 保存有界的会话绑定、待试路径、错误脚本和写入摘要。中断后核对文件修复索引并确认已写入的调用。[撤销](../src/workspace/design-undo.ts)只在当前进程持有最近一次编辑的逆操作，`design_execute({undo:true})` 检查文档、会话、摘要和批注范围。
+[设计文件](../src/workspace/design-store.ts)按[固定路径](../src/kit/prototype/reference.js)写入 `artifacts/prototypes/<docId>.formicand`。文件内容沿用 `formicand.design/2` JSON 格式。文件列表和[下载响应](../src/dashboard/task-file-routes.ts)使用稿名加 `.formicand`，改名不会改变文档 ID。[设计稿识别](../src/workspace/artifact-store.ts)校验路径、内容和 ID，单改扩展名不会让普通文件进入设计列表。默认沿用当前设计。`doc:'new'` 另起一份，`duplicate:true` 复制为独立设计。`design_context` 可查询可用文档。每批在任务锁内校验、排版并调用[产物存储](../src/workspace/artifact-store.ts)原子替换文件。用内容摘要检查并发写入和失效补丁。冲突后重新读取。同一调用重发时按运行和调用 ID 去重。任务 `.runtime/design-session.json` 保存有界的会话绑定、待试路径、错误脚本和写入摘要。中断后核对文件修复索引并确认已写入的调用。[撤销](../src/workspace/design-undo.ts)只在当前进程持有最近一次编辑的逆操作，`design_execute({undo:true})` 检查文档、会话、摘要和批注范围。
+
+恢复未发布的旧测试稿时，先备份原文件，在同一任务的 `artifacts/prototypes/` 下把旧文件复制为 `<docId>.formicand`，保留原有的 20 位文档 ID，再刷新会话。已有同名文件时不要覆盖。需要撤回时移走新副本，原文件可供旧构建继续读取。
 
 [文件格式](../src/kit/prototype/schema.ts)为 `formicand.design/2`，包含可直接预览的画板、内嵌素材和 [authoring](../src/workspace/design-document.ts)。可编辑数据使用 gzip 和 Base64，解压上限 2 MiB。文件上限 40 MiB。[文件预览](../src/workspace/file-preview.ts)按固定路径完整读取设计稿，普通文本仍按原限制截取。只有设计文件也能重开和修改。未上线的旧版目录与草稿不加载、不迁移，现存实验文件留在原处。
 
-在 `design_execute` 中用 `layout:'horizontal'|'vertical'|'grid'|'none'` 选择布局，网格指定 `columns`。网格内随布局排列的自动布局容器省略宽度时占满所在列，长段落在列内换行。用 `width:'fit_content'` 让徽标等容器按内容收窄。带 `layout` 或 `children` 的节点可省略 `type:'frame'`。尺寸可用像素、`fit_content` 或 `fill_container`。手动布局直接使用子项坐标。流式布局会合并提示非零的冗余坐标，用 `position:'absolute'` 自由定位或用 `{x:null,y:null}` 清除。`textGrowth` 采用 `auto`、`fixed-width` 或 `fixed-width-height`。手动布局中，子节点的坐标和尺寸全部确定时，省略的父级尺寸按子节点外沿计算。`padding` 和流内子节点的 `margin` 接受一至四个按 CSS 顺序排列的像素值。`rotation` 以图层中心为原点，顺时针为正。`fontFamily` 支持 `sans`、`text`、`mono`、`serif` 和字体家族名。本机字库和回退字体会影响文字宽度，需在目标环境检查换行。`lineHeight` 为倍率，`lineHeightPx` 为像素。`alternate` 与 `toggle` 配对切换两个内容区。单个开关每次点击都会切换，同一父级下指向相反目标的两个按钮各自选中对应视图，再点已选中的按钮保持当前视图。自动高度画板会为较高的内容区预留空间，页脚跟随可见内容移动。`anchorTo` 和 `placement` 将浮层贴在触发器旁。新按钮图标默认使用 Lucide，`iconPosition` 可选 `left` 或 `right`。开关、单选和复选控件可用 `activeFill` 设置选中颜色，默认继承 `accent` 颜色变量。
+在 `design_execute` 中用 `layout:'horizontal'|'vertical'|'grid'|'none'` 选择布局，网格指定 `columns`。网格内随布局排列的自动布局容器省略宽度时占满所在列，长段落在列内换行。用 `width:'fit_content'` 让徽标等容器按内容收窄。在页面上或画板内用 `Insert` 插入容器时，省略 `type` 默认创建 `frame`，只写尺寸和填充也可以。文本、图形和组件等节点需指定类型。尺寸可用像素、`fit_content` 或 `fill_container`。手动布局直接使用子项坐标。流式布局会合并提示非零的冗余坐标，用 `position:'absolute'` 自由定位或用 `{x:null,y:null}` 清除。`textGrowth` 采用 `auto`、`fixed-width` 或 `fixed-width-height`。手动布局中，子节点的坐标和尺寸全部确定时，省略的父级尺寸按子节点外沿计算。`padding` 和流内子节点的 `margin` 接受一至四个按 CSS 顺序排列的像素值。`rotation` 以图层中心为原点，顺时针为正。`fontFamily` 支持 `sans`、`text`、`mono`、`serif` 和字体家族名。本机字库和回退字体会影响文字宽度，需在目标环境检查换行。`lineHeight` 为倍率，`lineHeightPx` 为像素。`alternate` 与 `toggle` 配对切换两个内容区。单个开关每次点击都会切换，同一父级下指向相反目标的两个按钮各自选中对应视图，再点已选中的按钮保持当前视图。自动高度画板会为较高的内容区预留空间，页脚跟随可见内容移动。`anchorTo` 和 `placement` 将浮层贴在触发器旁。新按钮图标默认使用 Lucide，`iconPosition` 可选 `left` 或 `right`。开关、单选和复选控件可用 `activeFill` 设置选中颜色，默认继承 `accent` 颜色变量。
 
 `Print(Problems(id))` 查询局部裁剪和越界，摘要显示前十项。`TakeScreenshot` 从本批最终状态生成全览或局部图，指定 `show/hide/check/uncheck` 时在副本上检查，标为 `forced`。[Play](../src/workspace/design-play.ts) 在离线 Chromium 里用指针和键盘试用。例如 `Play(home,[{click:next,expect:{board:atlas},shot:true}])` 检查跳转。长页面可用 `Play(home,[{scroll:1200,expect:{visible:footer}}],{viewportHeight:600})` 滚动到页脚并检查。带 `scroll` 的路径默认视口高 900 像素，回执给出实际移动量和滚动位置。每次从初态开始，实际操作标为 `played`，遇到遮挡会报告命中图层。每批自动试用最多八个直接跳转或显隐操作，优先检查刚改过的控件和目标。隐藏和禁用项单列，超出数量时会给出未测数量及部分节点 ID。
 
@@ -520,7 +522,7 @@ TakeScreenshot([next], "detail");
 
 [主题变量](../src/workspace/design-variables.ts)先按父级主题选值，再参与[布局](../src/workspace/design-layout.ts)。`SetVariables({ink:{type:'color',value:[{theme:{mode:'light'},value:'#172322'},{theme:{mode:'dark'},value:'#FAFAFA'}]}})` 声明两个模式。设置 `theme:{mode:'dark'}` 后，容器和子层的 `fill:'$ink'` 随之切换。`GetVariables()` 返回变量和主题。`Get(home,{viewportWidth:390})`、`CheckLayout(home,[390,768])`、`TakeScreenshot([home],{widths:[390,768]})` 和 `Play(home,steps,{viewportWidth:390})` 在指定宽度重排，保留原稿尺寸。
 
-[图形绘制](../web/assets/prototype/paints.js)支持多层填充、渐变、图片、描边、投影、模糊和遮罩。[几何](../web/assets/prototype/geometry.js)处理矢量路径、圆弧和多边形。`Assets()` 列出当前任务的图片附件和产物。`Assets('info')` 查看服务。`fill:{type:'image',url:'./hero.png',mode:'cover'}` 可传产物、`attachment:<uploadId>` 或公开 HTTPS 图片。`Generate('stock',id,query,{provider:'pixabay'})` 在现有图层填图。`Generate('ai',id,prompt)` 使用已配置的生成服务。
+[图形绘制](../web/assets/prototype/paints.js)支持多层填充、渐变、图片、描边、投影、模糊和遮罩。[几何](../web/assets/prototype/geometry.js)处理矢量路径、圆弧和多边形。`Assets()` 列出当前任务的图片附件和产物。图片产物路径相对于任务的 `artifacts/` 目录，可直接传给 `fill.url`，如 `Insert(home,{width:640,height:400,fill:{type:'image',url:'./hero.png',mode:'cover'}})`。也支持 `attachment:<uploadId>`、已导入的图片 ID 和公开 HTTPS 图片。`Assets('info')` 查看服务。`Generate('stock',id,query,{provider:'pixabay'})` 在现有图层填图。`Generate('ai',id,prompt)` 使用已配置的生成服务。
 
 [图库设置](../src/dashboard/stock-settings.ts)使用 `GET /api/stock-settings` 读取状态，`POST /api/stock-settings` 每次修改一家，例 `{services:{unsplash:{apiKey:"…",enabled:true}}}`。`{enabled:false}` 保留密钥，`{clearApiKey:true}` 单独清除。图库凭据保存在宿主凭据库，接口只返回状态。设置入口在「工具 → 图库」，和「联网搜索」独立。窗口访问在「通用」中管理。
 
@@ -540,9 +542,11 @@ TakeScreenshot([next], "detail");
 
 [预览浏览器](../src/workspace/prototype-browser.ts)按工作区串行截图，同轮复用 Chromium 进程，每次请求使用独立的离线上下文。等待和渲染共限时 12 秒。空闲 10 秒、当前轮结束或会话关闭时回收进程。取消截图立即返回，轮次结束和会话关闭会等候正在启动或关闭的浏览器退出。离线预览页为场景提供独立的 `AbortSignal`，页面关闭时结束监听。截图时加载[画布渲染入口](../web/assets/prototype/snapshot.js)，只允许构建出的本地脚本、字体、样式和图标。宿主在截图或导出时按目标范围提供经校验解码的 Unsplash 图片，离线浏览器不会直接联网。[服务器包](../scripts/stage-server.mjs)随附渲染资源。截图仅读取设计画面。图像输入或渲染不可用时，`visualCheck` 说明降级原因，文件和布局检查结果仍可用。
 
-[生成预览](../web/assets/prototype/streams.js)通过 SSE 接收 `design_execute` 的小型保存回执，文件内容按产物索引读取。保存和文件索引可先后到达。[会话历史](../src/runtime/conversation-history.ts)在工具中断时保留最后一次成功写入的回执。[已挂载的画布](../web/assets/prototype/live-scene.js)按文件内容更新图层，复用未变化的节点。内容摘要只用于缓存失效和写入检查。
+[生成预览](../web/assets/prototype/streams.js)通过 SSE 接收 `design_execute` 的小型保存回执，文件内容按产物索引读取。保存和文件索引可先后到达。每轮最多自动打开一次画布。用户在首批保存前关掉画布时，用已发送的消息 ID 关联稍后到达的运行事件，避免同一轮再次弹出。[会话历史](../src/runtime/conversation-history.ts)在工具中断时保留最后一次成功写入的回执。[已挂载的画布](../web/assets/prototype/live-scene.js)按文件内容更新图层，复用未变化的节点。内容摘要只用于缓存失效和写入检查。
 
-[顶部设计稿按钮](../web/assets/controllers/reader-tools.js)从主面板展开画布，在分栏和展开布局下均直接关闭。设计稿卡片默认分栏打开，画布已打开时保留布局。以首次加载的会话交付物索引为基线，后续新建或更新的文件显示橙点。从顶部打开优先选择最新未读稿，[画布预览](../web/assets/prototype/preview.js)成功挂载或原位更新后清除对应文件的提示。
+会话顶部从左到右依次为设计稿、任务面板、文件。[面板控制器](../web/assets/controllers/work-panels.js)管理前后顺序、露出的标题和放大画布时的临时浮层。[分栏尺寸](../web/assets/controllers/panel-widths.js)按目录和收起栏占用后的可用宽度决定是否叠放。宽窗口下只有任务面板和文件共用右栏。窄窗口下会话和画布也按标题切换。切换时保留内容节点，后层不接收输入。还原画布时恢复原来的面板顺序和栏宽。
+
+[设计稿面板](../web/assets/controllers/design-panel.js)和[文件阅读器](../web/assets/controllers/reader-tools.js)各自管理预览请求、阅读位置和焦点。以首次加载的会话交付物索引为基线，后续新建或更新的文件显示橙点。从顶部打开优先选择最新未读稿，[画布预览](../web/assets/prototype/preview.js)成功挂载或原位更新后清除对应文件的提示。
 
 [会话渲染](../web/assets/controllers/conversation-rounds.js)根据回执里的文档 ID、产物 ID、相对路径核对当前任务和所有者。同一轮相同文档只显示一张卡片，已有文件立即可打开。回复结束后卡片位于正文与操作栏之间。重开旧消息的链接时读取当前文件。首次打开时按需加载画布。分栏复用[预览宽度控制](../web/assets/controllers/artifact-drawer-resize.js)，拖拽范围覆盖两栏间隙，画布和文件分别为会话保留至少 320 和 400 像素。样式加载失败后清除失败的样式表，点击卡片可重试。
 

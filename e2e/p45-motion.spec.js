@@ -461,13 +461,15 @@ test("文件面板与对话区一起展开和收起，快速重开保留最新�
     await expect(drawer).toHaveCSS("opacity", "1");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
 
-    // Hand over the same space directly, without first expanding the chat to full width.
-    const switching = await sample(page.locator("#output-pane-toggle"));
+    // Both open panels own the same column. Changing the exposed card must not reflow chat.
+    await page.locator("#output-pane-toggle").click();
     await expect(drawer).toBeHidden();
     await expect(page.locator("#agent-pane")).toBeVisible();
     const progress = (await box(chat)).width;
-    expect(switching.some((frame) => between(frame.width, open, progress))).toBe(true);
-    expect(switching.every((frame) => frame.width <= progress + 2)).toBe(true);
+    const switching = await sample(page.locator("[data-raise-panel=files]"));
+    await expect(drawer).toBeVisible();
+    await expect(page.locator("#agent-pane")).toBeHidden();
+    expect(switching.every((frame) => frame.width === progress)).toBe(true);
   } finally {
     await dashboard.stop();
   }

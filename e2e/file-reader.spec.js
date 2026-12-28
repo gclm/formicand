@@ -587,8 +587,11 @@ test("不同窗口宽度保持可操作，阅读、进度面板和对话互切�
     await expect(drawer).toBeHidden();
     await expect(page.locator("#agent-pane")).toBeVisible();
     await expect
-      .poll(() => placement("#work-entry", page.locator("#agent-pane")))
+      .poll(() => placement("#work-entry .chat-body", page.locator("#agent-pane")))
       .toEqual({ gap: 6, edge: 1430 });
+    await page.locator('[data-raise-panel="files"]').click();
+    await expect(drawer).toBeVisible();
+    await expect(page.locator("[data-raise-panel=task]")).toBeVisible();
     await expect(input).toHaveValue("保留输入");
   });
 });

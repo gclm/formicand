@@ -26,6 +26,7 @@ function shell({ title, boards }) {
     <span class="prototype-spacer"></span>
     <button type="button" data-studio="pending" aria-expanded="false" aria-haspopup="true" hidden><span>${ui("待发送")}</span><b class="prototype-number"></b>${icon("chevron-down")}</button>
     <button type="button" data-studio="expand"></button>
+    ${tool("close", "close", ui("关闭设计稿"))}
     </header>
     <div class="prototype-stage">
       <div class="prototype-canvas" tabindex="0" aria-label="${ui("无限画布")}">
@@ -307,11 +308,6 @@ export function mountSpace(root, options) {
     });
   }
   signal.addEventListener("abort", () => arrival?.cancel(), { once: true });
-  function expand() {
-    toggleFull();
-    paintFull();
-    revealStage(0.65);
-  }
   root.addEventListener(
     "click",
     (event) => {
@@ -336,7 +332,7 @@ export function mountSpace(root, options) {
       }
       switch (studio) {
         case "expand":
-          expand();
+          toggleFull();
           break;
         case "fit":
           view.fit();

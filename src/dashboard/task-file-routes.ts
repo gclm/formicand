@@ -1,5 +1,6 @@
 import { confirmPreview } from "../kit/attachments/preview-version.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { designFileName } from "../kit/prototype/reference.js";
 import { resolveTaskArtifact } from "../workspace/artifact-store.js";
 import { pathParts, UnsafePath } from "../workspace/contained-path.js";
 import type { ProjectFileIndex } from "../workspace/project-file-index.js";
@@ -84,6 +85,7 @@ export async function handleTaskFileRequest(
       absolutePath,
       stat,
       path: relativePath,
+      downloadName: designFileName(artifact),
       ...(artifact.mimeType ? { mimeType: artifact.mimeType } : {}),
       version: artifact.sha256,
       endpoint: `/api/tasks/${encodeURIComponent(taskId)}/artifact?path=${encodeURIComponent(relativePath)}`

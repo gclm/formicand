@@ -170,7 +170,8 @@ html:is([data-appearance="ecosia"], [data-appearance="yuna"]) {
     &
       body[data-computers]:not(.sidebar-collapsed)
       .app-layout[data-entry="work"]
-      :where(.computer-sheet, #recover-drafts) {
+      :where(.computer-sheet, #recover-drafts),
+    & body:not(.sidebar-collapsed) .app-layout[data-entry="work"][data-design-page="full"] .sidebar-scroll {
       --color-bg: var(--sheet-fill);
       --panel-fill: var(--sheet-fill);
       --panel-edge: var(--sheet-edge);
