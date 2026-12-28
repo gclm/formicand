@@ -48,6 +48,7 @@ const receipt = z.object({
   text: message,
   state: z.enum(["pending", "delivered", "blocked", "superseded"]),
   question: z.string().optional(),
+  options: z.array(z.string().min(1).max(300)).max(12).optional(),
   version: z.number().int().positive().optional()
 });
 export type WorkNotice = {
@@ -62,6 +63,7 @@ export type WorkNotice = {
   files?: WorkFile[];
   localOnly?: true;
   question?: string;
+  options?: string[];
   request?: string;
   choices?: { id: string; runId: string; question: string; title: string; text: string }[];
 };
@@ -133,7 +135,11 @@ export function workStep(work: Work, what: z.infer<typeof step>["what"], text: s
   });
 }
 
-export function outbox(work: Work, text: string, extra: { version?: number; question?: string } = {}) {
+export function outbox(
+  work: Work,
+  text: string,
+  extra: { version?: number; question?: string; options?: string[] } = {}
+) {
   work.deliveries.push({
     id: randomUUID(),
     runId: work.runId,

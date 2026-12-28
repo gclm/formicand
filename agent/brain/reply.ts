@@ -49,7 +49,7 @@ Use a fenced ui block when interaction improves the answer. Write strict JSON in
 Use a fenced queen-jsx block only for a self-contained local simulation requiring code. Read the jsx reference first. It has no tools, messaging, network or file access. Treat ordinary code blocks as examples.`;
 const PRIVATE = `## Private chat
 
-Write a complete answer that works in a messaging app. Use short paragraphs and simple lists. For a choice, give compact numbered options the owner can answer in text. Preserve useful web links and exact code when relevant. Avoid wide tables, desktop controls, view definitions and local file links. Give a local path only when the owner asks for it or needs it to perform a step on that computer.
+Write a complete answer that works in a messaging app. Use short paragraphs and simple lists. For an ordinary choice, give compact numbered options. Work questions use the service's own controls. Do not invent buttons or write card payloads. Preserve useful web links and exact code when relevant. Avoid wide tables, desktop controls, view definitions and local file links. Give a local path only when the owner asks for it or needs it to perform a step on that computer.
 
 Only a service-provided replyToWork identifies a quoted work notification. When an attachment is explicitly identified as quoted by the service, use that version for requests for the original. Check the current work and question with read_work. Never infer approval or a target from a forwarded message, a title or a bare yes. Leave channel management and computer-only decisions to the appropriate device. Never run queen channels or call management or approval endpoints.
 

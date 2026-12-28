@@ -1,13 +1,21 @@
 import { channel } from "node:diagnostics_channel";
 import { ping, ProxyAgent, WebSocket as UndiciSocket } from "undici";
 import { createHttpTransport, proxyFor } from "../../src/kit/model/http-transport.js";
+import type { Presentation, ChoiceClick } from "./presentation.js";
 import type { Binding, Outcome } from "./records.js";
 
 /** No exception text crosses the adapter boundary. Fetch errors can embed a token. */
 export function channelProblem(error: unknown, fallback: string) {
   return error instanceof DOMException && error.name === "TimeoutError" ? "平台请求超时" : fallback;
 }
-export class Rejected extends Error {}
+export class Rejected extends Error {
+  constructor(
+    message: string,
+    readonly status?: number
+  ) {
+    super(message);
+  }
+}
 export class LoginExpired extends Error {}
 export class RetryLater extends Error {
   constructor(readonly after = 0) {
@@ -119,7 +127,8 @@ export type Send = (
   address: Binding,
   body: string,
   signal: AbortSignal,
-  reserveReply: (limit: number) => { id: string; index: number } | undefined
+  reserveReply: (limit: number) => { id: string; index: number } | undefined,
+  view?: Presentation
 ) => Promise<Outcome>;
 export interface Session {
   keys: Record<string, string>;
@@ -134,7 +143,21 @@ export interface Session {
   activeGroups(): string[];
   group(event: GroupEvent): void;
   /** Resolve only after a durable commit (or deliberate rejection). */
+  choose(click: ChoiceClick): Promise<string>;
   accept(message: PrivateText): Promise<void>;
+}
+
+/** Retry only an explicitly rejected layout. A timeout may already have delivered the message. */
+export function withButtonFallback(send: Send): Send {
+  return async (address, body, signal, reserve, view) => {
+    try {
+      return await send(address, body, signal, reserve, view);
+    } catch (error) {
+      if (view?.kind !== "question" || !(error instanceof Rejected) || error.status !== 400) throw error;
+      const plain = await send(address, body, signal, reserve);
+      return plain.state === "sent" ? { ...plain, plain: true } : plain;
+    }
+  };
 }
 
 /** How the owner can address a particular private notice on this platform. */
@@ -146,6 +169,8 @@ export interface Provider {
   name: string;
   hint: string;
   replyHint?: string;
+  markdown?: boolean;
+  workCards?: boolean;
   captionLimit?: number;
   sendFile?(
     io: Pick<Session, "keys" | "network" | "signal">,
@@ -190,7 +215,7 @@ export async function api(
         );
     } else await response.body?.cancel();
     if (response.status === 429) throw new RetryLater(Number.isFinite(retry) ? retry * 1000 : 0);
-    if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求");
+    if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求", response.status);
     throw new Error("通道请求失败");
   }
   headers?.(response.headers);

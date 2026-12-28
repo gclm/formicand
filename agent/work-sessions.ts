@@ -64,6 +64,10 @@ export class WorkSessions {
   has(id: string) {
     return Boolean(this.host.records.get(id));
   }
+  channelWork(origin: string, id: string) {
+    const w = this.host.records.get(id);
+    return w?.origin === origin && w.replyVia === "channel" ? workCard(w) : undefined;
+  }
   resultSummary(id: string) {
     const work = this.host.records.get(id);
     return work?.versions.find((v) => v.runId === work.runId)?.summary;
@@ -463,7 +467,7 @@ export class WorkSessions {
       work.questions = [q];
       work.state = "asking";
       workStep(work, "asking", q.parts[0].question);
-      outbox(work, q.parts[0].question, { question: q.id });
+      outbox(work, q.parts[0].question, { question: q.id, options: q.parts[0].options });
     } else if ((!settled || failure) && !work.draftResult) {
       return this.failed(work, failure?.message ?? "上次执行中断，请核对进度后继续");
     } else if (work.queue.length && !work.draftResult) {
@@ -517,6 +521,7 @@ export class WorkSessions {
               at: notice.at,
               text: notice.text,
               question: notice.question,
+              options: notice.options,
               version: notice.version,
               files: version?.files,
               localOnly: version?.localOnly

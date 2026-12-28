@@ -19,6 +19,7 @@ export const AGENT_PACKAGES = [
   "defuddle",
   "ignore",
   "image-size",
+  "marked",
   "minimatch",
   "office-oxide-wasm",
   "rtf-to-text",

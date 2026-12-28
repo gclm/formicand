@@ -74,7 +74,8 @@ function checkReply(value: unknown) {
 
 export const qqbot: Provider = {
   id: "qqbot",
-  replyHint: "QQBot direct message. Keep the answer together and lead with the key result.",
+  replyHint:
+    "QQBot direct message. Keep the answer together and lead with the key result. Use plain text and numbered lists. The owner can quote a work question and reply with its option number.",
   name: "QQBot",
   limit: 1800,
   hint: "QQ 开放平台机器人开启单聊和 WebSocket 事件，使用已获授权的本人 QQ。",

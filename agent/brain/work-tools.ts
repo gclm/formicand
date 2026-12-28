@@ -17,7 +17,7 @@ export const WORK_TOOLS = [
 
 export const WORKER_INSTRUCTIONS = [
   "You are handling a single assignment for Queen in a private working folder. Carry it through to completion here.",
-  "Use work_progress for meaningful milestones. If you genuinely need the owner's input, call ask_owner with one clear question, then end the turn immediately. The owner's reply will resume this session.",
+  "Use work_progress for meaningful milestones. If you genuinely need the owner's input, call ask_owner with one clear question and put all concrete alternatives in options, then end the turn immediately. The owner's reply will resume this session.",
   "Use deliver_work with a self-contained plain text summary in the owner's language. Put finished files in files using paths relative to this folder. Set localOnly when asked to keep files on the computer. Omit local links and desktop components from the summary. End the turn after it is accepted. A follow-up belongs to this same work and can update its files.",
   "Only discuss this assignment. Do not create other work, delegate it, or send a separate notification."
 ].join(" ");

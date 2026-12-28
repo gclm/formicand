@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { choices, type Presentation } from "./presentation.js";
+import { plainMarkdown, slackBlocks } from "./markdown.js";
 import type { Outcome } from "./records.js";
 import { slackText, slackGroup, slackGroups } from "./slack-groups.js";
 import { api, listen, post, Rejected, unsent, type Provider } from "./transport.js";
@@ -40,6 +42,49 @@ const direct = z.object({
   edited: z.never().optional(),
   forwarded: z.never().optional()
 });
+const action = z.object({
+  type: z.literal("block_actions"),
+  api_app_id: id,
+  team: z.object({ id }),
+  user: z.object({ id }),
+  container: z.object({
+    type: z.literal("message"),
+    channel_id: z.string().regex(/^D[A-Z0-9]+$/),
+    message_ts: ts
+  }),
+  actions: z
+    .array(
+      z.object({
+        type: z.literal("button"),
+        action_id: z.string().regex(/^queen_choice_\d+$/),
+        value: z.string().max(64)
+      })
+    )
+    .length(1)
+});
+function blocks(text: string, view?: Presentation) {
+  if (!view) return;
+  if (view.kind === "markdown") return slackBlocks(text);
+  const result: unknown[] = [];
+  for (let start = 0; start < text.length;) {
+    let end = Math.min(start + 2950, text.length);
+    if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+    result.push({ type: "section", text: { type: "plain_text", text: text.slice(start, end) } });
+    start = end;
+  }
+  if (view.kind === "question")
+    result.push({
+      type: "actions",
+      elements: choices(view).map(({ text, value }, i) => ({
+        type: "button",
+        action_id: "queen_choice_" + String(i + 1),
+        value,
+        text: { type: "plain_text", text }
+      }))
+    });
+  return result;
+}
+
 const posted = z.object({
   ok: z.boolean(),
   channel: id.optional(),
@@ -50,7 +95,10 @@ const limited = z.object({ ok: z.literal(false), error: z.enum(["ratelimited", "
 
 export const slack: Provider = {
   id: "slack",
-  replyHint: "Use plain text. Ask the owner to reply in the notification thread when a quote is needed.",
+  markdown: true,
+  workCards: true,
+  replyHint:
+    "Slack direct message. Use concise Markdown and compact tables. Work questions include buttons. Ask the owner to reply in the notification thread when a quote is needed.",
   name: "Slack",
   limit: 3900,
   replyTo: (target) => `请在${target}的线程里单独回复`,
@@ -131,23 +179,27 @@ export const slack: Provider = {
     const publish = async (
       address: { chat: string; topic?: string },
       text: string,
-      signal: AbortSignal
+      signal: AbortSignal,
+      view?: Presentation
     ): Promise<Outcome> => {
+      const edit = view?.kind === "update" ? view.message : undefined;
+      const layout = blocks(text, view);
       const receipt = posted.parse(
         await api(
           // A new Socket Mode URL must not cancel the independent HTTP receipt.
           // Revoking the binding or stopping Queen still aborts this send.
           { network: io.network, signal },
-          base + "chat.postMessage",
+          base + (edit ? "chat.update" : "chat.postMessage"),
           post(
             {
               channel: address.chat,
+              ...(edit ? { ts: edit } : {}),
+              ...(layout ? { blocks: layout } : {}),
               ...(address.topic ? { thread_ts: ts.parse(address.topic), reply_broadcast: false } : {}),
               text: text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"),
               mrkdwn: false,
               parse: "none",
-              unfurl_links: false,
-              unfurl_media: false
+              ...(!edit ? { unfurl_links: false, unfurl_media: false } : {})
             },
             botToken
           ),
@@ -156,6 +208,21 @@ export const slack: Provider = {
           (value) => limited.safeParse(value).success
         )
       );
+      if (
+        !receipt.ok &&
+        !edit &&
+        layout &&
+        receipt.error &&
+        ["invalid_blocks", "invalid_blocks_format", "msg_too_long"].includes(receipt.error)
+      ) {
+        const fallback = await publish(
+          address,
+          view?.kind === "markdown" ? plainMarkdown(text, slack.limit) : text,
+          signal
+        );
+        return fallback.state === "sent" ? { ...fallback, plain: true } : fallback;
+      }
+      if (edit && receipt.ok) return { state: "sent" };
       if (
         !receipt.ok &&
         receipt.error &&
@@ -191,7 +258,7 @@ export const slack: Provider = {
           app = id.parse(frame.connection_info?.app_id);
           io.ready(
             JSON.stringify([app, bot.team_id, bot.bot_id]),
-            publish,
+            (address, text, signal, _reserve, view) => publish(address, text, signal, view),
             slackGroups(io, botToken, publish),
             scopes.has("files:write")
           );
@@ -199,7 +266,20 @@ export const slack: Provider = {
         }
         if (!app) throw new Error("Slack 尚未就绪");
         if (!frame.envelope_id) return;
-        if (frame.type === "events_api") {
+        if (frame.type === "interactive") {
+          const press = action.safeParse(frame.payload).data;
+          if (press && press.api_app_id === app && press.team.id === bot.team_id) {
+            const button = press.actions[0];
+            if (button.action_id === "queen_choice_" + button.value.split("/")[1]) {
+              await io.choose({
+                chat: press.container.channel_id,
+                peer: press.user.id,
+                message: press.container.message_ts,
+                value: button.value
+              });
+            }
+          }
+        } else if (frame.type === "events_api") {
           const payload = callback.safeParse(frame.payload);
           if (payload.success) {
             const { team_id, api_app_id, event, event_id, authorizations } = payload.data;

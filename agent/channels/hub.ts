@@ -8,7 +8,8 @@ import { MAX_MESSAGE_CHARS } from "../brain/incoming.js";
 import type { Conversations } from "../conversations.js";
 import type { Nodes } from "../nodes.js";
 import { deliveryFile } from "../work-files.js";
-import { privateParts } from "./private-reply.js";
+import { questionParts, type QuestionView } from "./presentation.js";
+import { chatText, privateParts } from "./private-reply.js";
 import type { Attachment } from "./reply-files.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
@@ -39,6 +40,10 @@ import {
 
 const providers: Provider[] = [feishu, weixin, qqbot, telegram, discord, slack];
 const fingerprint = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+function progressText(title: string, step: { text: string; completed?: number; total?: number }) {
+  const count = step.total ? " (" + String(step.completed) + "/" + String(step.total) + ")" : "";
+  return chatText(title) + " · 进行中" + count + "\n" + chatText(step.text);
+}
 function reconnectDelay(previous: number, connectedMs: number) {
   return connectedMs >= 60000 ? 1000 : Math.min(Math.max(previous * 2, 1000), 60000);
 }
@@ -250,6 +255,23 @@ export class Channels {
             const receipt = fingerprint(link.account, "group", event.chat, event.id ?? randomUUID());
             link.groups?.receive(event, receipt);
           },
+          choose: async (click) => {
+            signal.throwIfAborted();
+            const b = link.binding;
+            const [token, index, ...extra] = click.value.split("/");
+            if (
+              !b ||
+              b.account !== link.account ||
+              b.chat !== click.chat ||
+              b.peer !== click.peer ||
+              extra.length ||
+              !/^[1-9]\d?$/.test(index)
+            )
+              return "此操作不可用";
+            const view = this.records.question(b.conversation, click.message);
+            if (!view || token !== view.token) return "此操作不可用";
+            return this.answer(b.conversation, view, Number(index));
+          },
           accept: async (message) => {
             signal.throwIfAborted();
             if (!link.account || !link.send) throw new Error("通道尚未连接");
@@ -367,6 +389,18 @@ export class Channels {
       return;
     }
     const quoted = m.reply ? this.records.reference(binding.conversation, m.reply) : undefined;
+    if (m.reply && quoted && /^[1-9]\d?$/.test(text)) {
+      const view = this.records.question(binding.conversation, m.reply);
+      if (view) {
+        const result = await this.answer(binding.conversation, view, Number(text));
+        this.records.receive(receipt, randomUUID(), () => {
+          this.records.offerReply(binding.conversation, m.id, m.replyUntil);
+          this.records.enqueue(binding.conversation, "answer/" + receipt, result, view.work);
+        });
+        this.flush(link);
+        return;
+      }
+    }
     if (link.groups?.approval(receipt, text, quoted?.notice, Boolean(m.reply))) {
       this.records.offerReply(binding.conversation, m.id, m.replyUntil);
       return;
@@ -400,6 +434,115 @@ export class Channels {
     this.flush(link);
   }
 
+  private currentQuestion(conversation: string, view: QuestionView) {
+    const work = this.conversations.work.channelWork(conversation, view.work);
+    const current = work?.questions[0];
+    return (
+      work?.runId === view.run &&
+      !work.stopping &&
+      work.state === "asking" &&
+      current?.id === view.question &&
+      JSON.stringify(current.parts[0].options) === JSON.stringify(view.options)
+    );
+  }
+
+  private liveProgress(conversation: string, id: string, run: string) {
+    const work = this.conversations.work.channelWork(conversation, id);
+    return work?.runId === run && work.state === "working" && !work.stopping;
+  }
+
+  private async answer(conversation: string, view: QuestionView, index: number) {
+    const answer = view.options[index - 1];
+    if (!answer) return "请回复列表中的选项编号";
+    if (!this.currentQuestion(conversation, view)) return "此问题已处理或已过期";
+    try {
+      await this.conversations.work.act(
+        view.work,
+        "answer",
+        {
+          runId: view.run,
+          question: view.question,
+          answers: [answer],
+          operationId: "choice/" + view.token
+        },
+        conversation
+      );
+      return "已选择第 " + String(index) + " 项";
+    } catch (error) {
+      if (error instanceof RequestInputError) return "此问题已处理或已过期";
+      throw error;
+    }
+  }
+
+  private refresh(link: Link, id?: string) {
+    const origin = link.binding?.conversation;
+    if (!origin || !link.provider.workCards || link.stop.signal.aborted) return;
+    if (id) {
+      const work = this.conversations.work.channelWork(origin, id);
+      const last = work?.steps.at(-1);
+      if (work?.state === "working" && last?.what === "progress" && last.runId === work.runId) {
+        this.records.enqueueParts(
+          origin,
+          "progress/" + work.id + "/" + work.runId,
+          [
+            {
+              text: progressText(work.title, last),
+              view: { kind: "progress", work: id, run: work.runId, initial: work.stepCount }
+            }
+          ],
+          id
+        );
+      }
+    }
+    for (const { sequence, message, view } of this.records.activeViews(origin, id)) {
+      const work = this.conversations.work.channelWork(origin, view.work);
+      if (view.kind === "question") {
+        if (!this.currentQuestion(origin, view)) {
+          const answered =
+            work?.runId === view.run && !work.stopping && !["stopped", "failed"].includes(work.state);
+          this.records.edit(
+            origin,
+            sequence,
+            message,
+            "closed",
+            view.title + "\n" + (answered ? "已答复" : "问题已结束"),
+            true
+          );
+        }
+        continue;
+      }
+      const last = work?.steps.at(-1);
+      if (!work || work.runId !== view.run || ["done", "stopped", "failed"].includes(work.state)) {
+        const label =
+          work?.runId !== view.run
+            ? "本次执行已结束"
+            : work.state === "done"
+              ? "已完成"
+              : work.state === "stopped"
+                ? "已停止"
+                : "未完成";
+        this.records.edit(
+          origin,
+          sequence,
+          message,
+          "closed",
+          chatText(work?.title ?? "后台工作") + " · " + label,
+          true
+        );
+      } else if (
+        work.stepCount > view.initial &&
+        last &&
+        ["progress", "asking", "answered"].includes(last.what)
+      ) {
+        const body =
+          last.what === "progress"
+            ? progressText(work.title, last)
+            : chatText(work.title) + " · " + (last.what === "asking" ? "等待答复" : "继续处理");
+        this.records.edit(origin, sequence, message, String(work.stepCount), body, false);
+      }
+    }
+  }
+
   private watch(link: Link, brain: Brain) {
     link.brain = brain;
     const record = (event: BrainEvent) => {
@@ -416,8 +559,9 @@ export class Channels {
     brain.on("event", record);
     const completed = (id?: string) => {
       try {
-        if (!link.pending?.size) return;
-        for (const [key, check] of link.pending) if (!id || key.startsWith(id + "/")) check();
+        if (id) this.refresh(link, id);
+        if (link.pending)
+          for (const [key, check] of link.pending) if (!id || key.startsWith(id + "/")) check();
         this.flush(link);
       } catch (error) {
         link.problem = channelProblem(error, "回报未能入队，请检查本机存储");
@@ -432,6 +576,7 @@ export class Channels {
     for (const e of history)
       if (e.type === "work-notice" || e.type === "external-notice" || e.type === "settled")
         this.collect(link, history, e);
+    this.refresh(link);
     completed();
   }
 
@@ -447,6 +592,21 @@ export class Channels {
       if (event.replyVia && event.replyVia !== "channel") return;
       work = event.workId;
       body = event.text;
+      if (event.question && event.replyVia === "channel") {
+        const active = this.conversations.work.channelWork(b.conversation, work);
+        const current = active?.questions.find((q) => q.id === event.question);
+        if (!current || active?.runId !== event.runId || active.stopping) return;
+        const options = event.options ?? current.parts[0].options;
+        if (options?.length) {
+          this.records.enqueueParts(
+            b.conversation,
+            notice,
+            questionParts(link.provider, body, { work, run: event.runId, question: event.question, options }),
+            work
+          );
+          return;
+        }
+      }
       if (event.replyVia === "channel" && !event.localOnly)
         files = (event.files ?? []).map((file) => ({ archive: event.workId, file, original: false }));
       else if (event.files?.length) body += "\n文件请在桌面「产出」查看。";
@@ -547,7 +707,14 @@ export class Channels {
         }
         let outcome: Outcome;
         try {
-          if (row.attachment) {
+          if (row.view?.kind === "question" && !this.currentQuestion(address.conversation, row.view)) {
+            outcome = { state: "expired" };
+          } else if (
+            row.view?.kind === "progress" &&
+            !this.liveProgress(address.conversation, row.view.work, row.view.run)
+          ) {
+            outcome = { state: "expired" };
+          } else if (row.attachment) {
             const send = link.provider.sendFile;
             const keys = link.keys;
             if (!send || !keys || link.canUpload === false) throw new Rejected("无法发送文件");
@@ -565,8 +732,12 @@ export class Channels {
             if (!link.groups) throw new Rejected("此通道不支持群回复");
             outcome = await link.groups.reply(row.group, String(row.body), link.stop.signal);
           } else
-            outcome = await link.send(address, String(row.body), link.stop.signal, (limit) =>
-              this.records.reserveReply(address.conversation, row.sequence, limit)
+            outcome = await link.send(
+              address,
+              String(row.body),
+              link.stop.signal,
+              (limit) => this.records.reserveReply(address.conversation, row.sequence, limit),
+              row.view?.kind === "question" && row.view.continuation ? undefined : row.view
             );
         } catch (error) {
           outcome =
@@ -578,6 +749,8 @@ export class Channels {
                 };
         }
         this.records.finish(row.sequence, row.attempt, outcome);
+        if (outcome.state === "sent" && (row.view?.kind === "question" || row.view?.kind === "progress"))
+          this.refresh(link, row.view.work);
       }
     })()
       .catch((error: unknown) => {

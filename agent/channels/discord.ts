@@ -1,14 +1,38 @@
 import { z } from "zod";
 import { discordGroups, snowflake as id } from "./discord-groups.js";
+import { choices, type Presentation } from "./presentation.js";
 import type { Outcome } from "./records.js";
 import { gateway } from "./gateway.js";
-import { api, post, Rejected, type Provider } from "./transport.js";
+import { api, post, Rejected, withButtonFallback, type Provider } from "./transport.js";
 
 const base = "https://discord.com/api/v10";
 const intents = (1 << 0) | (1 << 9) | (1 << 12);
 const throttle = z.object({ retry_after: z.number().positive() });
 const ready = z.object({ user: z.object({ id, bot: z.literal(true) }), resume_gateway_url: z.string() });
 const dm = z.object({ id, type: z.literal(1), recipients: z.array(z.object({ id })).optional() });
+const press = z.object({
+  type: z.literal(3),
+  id,
+  application_id: id,
+  guild_id: z.never().optional(),
+  channel_id: id,
+  user: z.object({ id }),
+  message: z.object({ id, author: z.object({ id }) }),
+  token: z.string().regex(/^[a-zA-Z0-9._-]{1,512}$/),
+  data: z.object({ component_type: z.literal(2), custom_id: z.string().max(64) })
+});
+function components(view: Presentation) {
+  if (view.kind !== "question") return [];
+  const buttons = choices(view).map((item) => ({
+    type: 2,
+    style: 2,
+    custom_id: item.value,
+    label: item.text
+  }));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 3) rows.push({ type: 1, components: buttons.slice(i, i + 3) });
+  return rows;
+}
 const message = z.object({
   id,
   channel_id: id,
@@ -46,7 +70,9 @@ const botHeaders = (token: string) => ({
 });
 export const discord: Provider = {
   id: "discord",
-  replyHint: "Discord direct message. Use short lists and fenced code where helpful. Avoid mentions.",
+  workCards: true,
+  replyHint:
+    "Discord direct message. Work questions have buttons. Use short lists and fenced code where helpful. Avoid mentions.",
   name: "Discord",
   limit: 2000,
   hint: "创建 Bot 并邀请到共同服务器，允许私信，在机器人一对一私信中发送口令。",
@@ -95,11 +121,14 @@ export const discord: Provider = {
       channel: string,
       text: string,
       signal: AbortSignal,
-      reply?: string
+      reply?: string,
+      view?: Presentation
     ): Promise<Outcome> => {
+      const edit = view?.kind === "update" ? id.parse(view.message) : undefined;
       const body = {
-        content: text,
-        flags: 4,
+        ...(view
+          ? { embeds: [{ description: text, color: 0xff6418 }], components: components(view) }
+          : { content: text, flags: 4 }),
         allowed_mentions: reply ? { parse: [], replied_user: false } : { parse: [] },
         ...(reply
           ? { message_reference: { message_id: reply, channel_id: channel, fail_if_not_exists: true } }
@@ -107,9 +136,10 @@ export const discord: Provider = {
       };
       const result = await api(
         io,
-        base + "/channels/" + id.parse(channel) + "/messages",
+        base + "/channels/" + id.parse(channel) + "/messages" + (edit ? "/" + edit : ""),
         {
           ...post(body, undefined, signal),
+          method: edit ? "PATCH" : "POST",
           headers
         },
         15000,
@@ -117,6 +147,7 @@ export const discord: Provider = {
         (value) => throttle.safeParse(value).data?.retry_after ?? false
       );
       const ack = z.object({ id }).safeParse(result);
+      if (edit) return ack.data?.id === edit ? { state: "sent" } : { state: "unknown" };
       return ack.success ? { state: "sent", message: ack.data.id } : { state: "unknown" };
     };
     const groups = discordGroups(io, getChannel, send);
@@ -132,11 +163,38 @@ export const discord: Provider = {
         }
         io.ready(
           id.parse(io.keys.bot),
-          (address, text, signal) => send(address.chat, text, signal),
+          withButtonFallback((address, text, signal, _reserve, view) =>
+            send(address.chat, text, signal, undefined, view)
+          ),
           groups.adapter
         );
       },
       async event(name, data, sequence) {
+        if (name === "INTERACTION_CREATE") {
+          const click = press.safeParse(data).data;
+          if (!click || click.application_id !== io.keys.bot || click.message.author.id !== io.keys.bot)
+            return;
+          const content = await io.choose({
+            chat: click.channel_id,
+            peer: click.user.id,
+            message: click.message.id,
+            value: click.data.custom_id
+          });
+          // Respond on the interaction endpoint, without sending the bot credential.
+          try {
+            await api(
+              io,
+              base + "/interactions/" + click.id + "/" + encodeURIComponent(click.token) + "/callback",
+              post({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } }),
+              2500,
+              () => undefined
+            );
+          } catch (error) {
+            io.signal.throwIfAborted();
+            if (!(error instanceof Rejected)) console.error("[discord] 按钮回执未确认");
+          }
+          return;
+        }
         if (name !== "MESSAGE_CREATE" || (typeof data === "object" && data && "guild_id" in data))
           return groups.receive(name, data, sequence);
         const parsed = message.safeParse(data);

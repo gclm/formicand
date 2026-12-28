@@ -1,5 +1,7 @@
 import protobuf from "protobufjs";
 import { z } from "zod";
+import { choices, type Presentation } from "./presentation.js";
+import { plainMarkdown } from "./markdown.js";
 import { feishuGroups } from "./feishu-groups.js";
 import type { Outcome } from "./records.js";
 import { api, listen, post, Rejected, unsent, type Provider, type Session } from "./transport.js";
@@ -45,6 +47,42 @@ const event = z.object({
     })
   })
 });
+const action = z.object({
+  header: z.object({ event_type: z.literal("card.action.trigger"), app_id: id, event_id: id }),
+  event: z.object({
+    operator: z.object({ open_id: id }),
+    action: z.object({ tag: z.literal("button"), value: z.object({ choice: z.string().max(64) }) }),
+    context: z.object({ open_chat_id: id, open_message_id: id })
+  })
+});
+
+function feishuBody(text: string, view?: Presentation) {
+  if (!view) return { msg_type: "text", content: JSON.stringify({ text }) };
+  if (view.kind === "markdown") {
+    const md = text
+      .replace(/<(?=\/?at\b)/gi, "&lt;")
+      .replace(/!\[([^\]]*)\]\((https?:\/\/[^)]+)\)/gi, "[$1]($2)");
+    return { msg_type: "post", content: JSON.stringify({ zh_cn: { content: [[{ tag: "md", text: md }]] } }) };
+  }
+  const buttons =
+    view.kind === "question"
+      ? choices(view).map(({ text: label, value }) => ({
+          tag: "button",
+          text: { tag: "plain_text", content: label },
+          type: "default",
+          behaviors: [{ type: "callback", value: { choice: value } }]
+        }))
+      : [];
+  return {
+    msg_type: "interactive",
+    content: JSON.stringify({
+      schema: "2.0",
+      config: { update_multi: true, enable_forward: false },
+      body: { elements: [{ tag: "div", text: { tag: "plain_text", content: text } }, ...buttons] }
+    })
+  };
+}
+
 const payload = z.object({ text: z.string() });
 
 async function receive(io: Session, raw: unknown, groups: ReturnType<typeof feishuGroups>) {
@@ -80,7 +118,10 @@ async function accessToken(io: Pick<Session, "keys" | "network" | "signal">, sig
 }
 export const feishu: Provider = {
   id: "feishu",
-  replyHint: "Feishu direct message. Use short plain text paragraphs and numbered choices.",
+  markdown: true,
+  workCards: true,
+  replyHint:
+    "Feishu direct message. Use short replies, Markdown links, fenced code and compact tables. Queen renders background questions as cards with a numbered text alternative.",
   name: "飞书",
   limit: 3800,
   hint: "企业自建机器人用长连接接收消息，授权读取单聊和发送消息。群聊另开群 @ 权限，订阅移出和解散事件。绑定后在群里 @ 机器人说「启用」。",
@@ -160,23 +201,57 @@ export const feishu: Provider = {
       signal.throwIfAborted();
       return token;
     }
-    async function send(path: string, fields: object, body: string, signal: AbortSignal): Promise<Outcome> {
+    async function send(
+      path: string,
+      fields: object,
+      body: string,
+      signal: AbortSignal,
+      view?: Presentation
+    ): Promise<Outcome> {
       let access: string;
       try {
         access = await authenticate(signal);
       } catch (error) {
         return unsent(error);
       }
-      const result = sent.parse(
-        await api(
-          io,
-          host + "/open-apis/im/v1/messages" + path,
-          post({ ...fields, msg_type: "text", content: JSON.stringify({ text: body }) }, access, signal),
-          15000,
-          undefined,
-          limited
-        )
-      );
+      const root = host + "/open-apis/im/v1/messages";
+      const rendered = feishuBody(body, view);
+      if (view?.kind === "update") {
+        const data = z
+          .object({ code: z.number() })
+          .parse(
+            await api(
+              io,
+              root + "/" + encodeURIComponent(view.message),
+              { ...post({ content: rendered.content }, access, signal), method: "PATCH" },
+              15000,
+              undefined,
+              limited
+            )
+          );
+        return data.code === 0 ? { state: "sent" } : { state: "failed" };
+      }
+      const payload = { ...fields, ...rendered };
+      const plain = async (): Promise<Outcome> => {
+        const outcome = await send(
+          path,
+          fields,
+          view?.kind === "markdown" ? plainMarkdown(body, feishu.limit) : body,
+          signal
+        );
+        return outcome.state === "sent" ? { ...outcome, plain: true } : outcome;
+      };
+      if (view && Buffer.byteLength(JSON.stringify(payload)) > 30000) return plain();
+      let result: z.infer<typeof sent>;
+      try {
+        result = sent.parse(
+          await api(io, root + path, post(payload, access, signal), 15000, undefined, limited)
+        );
+      } catch (error) {
+        if (view && error instanceof Rejected && error.status === 400) return plain();
+        throw error;
+      }
+      if (view && [230001, 230025, 230099, 200621, 200861].includes(result.code)) return plain();
       if (result.code !== 0) {
         expires = 0;
         return { state: "failed" };
@@ -209,8 +284,8 @@ export const feishu: Provider = {
       open() {
         io.ready(
           appId,
-          (address, body, signal) =>
-            send("?receive_id_type=chat_id", { receive_id: address.chat }, body, signal),
+          (address, body, signal, _reserve, view) =>
+            send("?receive_id_type=chat_id", { receive_id: address.chat }, body, signal, view),
           groups.adapter
         );
       },
@@ -256,9 +331,21 @@ export const feishu: Provider = {
           bytes = Buffer.concat(Array.from({ length: sum }, (_, i) => chunks.get(i) ?? Buffer.alloc(0)));
         }
         const start = Date.now();
-        await receive(io, JSON.parse(bytes.toString("utf8")), groups);
+        const event: unknown = JSON.parse(bytes.toString("utf8"));
+        const click = action.safeParse(event).data;
+        let data: string | undefined;
+        if (click && click.header.app_id === appId) {
+          const { operator, context, action } = click.event;
+          const content = await io.choose({
+            chat: context.open_chat_id,
+            peer: operator.open_id,
+            message: context.open_message_id,
+            value: action.value.choice
+          });
+          data = Buffer.from(JSON.stringify({ toast: { type: "info", content } })).toString("base64");
+        } else await receive(io, event, groups);
         item.headers.push({ key: "biz_rt", value: String(Date.now() - start) });
-        item.payload = Buffer.from(JSON.stringify({ code: 200 }));
+        item.payload = Buffer.from(JSON.stringify({ code: 200, data }));
         send(frame.encode(item).finish());
       }
     });

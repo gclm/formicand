@@ -1,7 +1,9 @@
 import { imageSize } from "image-size";
 import { z } from "zod";
 import type { Outcome } from "./records.js";
-import { api, post, type Provider } from "./transport.js";
+import { choices, type Presentation } from "./presentation.js";
+import { plainMarkdown, telegramHtml } from "./markdown.js";
+import { api, post, Rejected, withButtonFallback, type Provider } from "./transport.js";
 import { telegramGroup } from "./telegram-groups.js";
 
 const id = z.number().int().positive();
@@ -15,9 +17,20 @@ const batch = z.object({
     z.object({
       update_id: z.number().int().nonnegative(),
       message: z.unknown().optional(),
+      callback_query: z.unknown().optional(),
       my_chat_member: z.unknown().optional()
     })
   )
+});
+const callback = z.object({
+  id: z.string().min(1),
+  from: z.object({ id, is_bot: z.literal(false) }),
+  message: z.object({
+    message_id: id,
+    chat: z.object({ id, type: z.literal("private") }),
+    from: z.object({ id })
+  }),
+  data: z.string().min(1).max(64)
 });
 const direct = z.object({
   message_id: id,
@@ -68,8 +81,10 @@ function photo(bytes: Buffer, mime: string) {
 
 export const telegram: Provider = {
   id: "telegram",
+  markdown: true,
+  workCards: true,
   replyHint:
-    "Telegram direct message. Send viewable images as photos by default and use original mode for uncompressed files. Keep captions brief. Use numbered choices the owner can answer by text.",
+    "Telegram direct message. Use Markdown for emphasis, code, links and compact comparison tables. Background choices use inline buttons. Send viewable images as photos by default and use original mode for uncompressed files. Keep captions brief. Use numbered choices the owner can answer by text.",
   name: "Telegram",
   limit: 4000,
   captionLimit: 1024,
@@ -97,10 +112,68 @@ export const telegram: Provider = {
     const send = async (
       address: { chat: string; topic?: string; parent?: string },
       text: string,
-      signal: AbortSignal
+      signal: AbortSignal,
+      view?: Presentation
     ): Promise<Outcome> => {
       // Service migrations preserve a room but do not map its old message numbers.
       const parent = Number(address.parent);
+      if (view?.kind === "markdown") {
+        const { rich, html } = telegramHtml(text);
+        if (html) {
+          try {
+            const formatted = receipt.parse(
+              await api(
+                io,
+                base + (rich ? "sendRichMessage" : "sendMessage"),
+                post(
+                  {
+                    chat_id: Number(address.chat),
+                    ...(rich
+                      ? { rich_message: { html } }
+                      : { text: html, parse_mode: "HTML", link_preview_options: { is_disabled: true } })
+                  },
+                  undefined,
+                  signal
+                ),
+                15000,
+                undefined,
+                rateLimit
+              )
+            );
+            if (formatted.ok)
+              return formatted.result
+                ? { state: "sent", message: String(formatted.result.message_id) }
+                : { state: "unknown" };
+            if (formatted.error_code !== 400 && formatted.error_code !== 404) return { state: "failed" };
+          } catch (error) {
+            if (!(error instanceof Rejected && (error.status === 400 || error.status === 404))) throw error;
+          }
+        }
+        return send(address, plainMarkdown(text, telegram.limit), signal);
+      }
+      if (view?.kind === "update") {
+        const updated = receipt.parse(
+          await api(
+            io,
+            base + "editMessageText",
+            post(
+              {
+                chat_id: Number(address.chat),
+                message_id: Number(view.message),
+                text,
+                reply_markup: { inline_keyboard: [] },
+                link_preview_options: { is_disabled: true }
+              },
+              undefined,
+              signal
+            ),
+            15000,
+            undefined,
+            rateLimit
+          )
+        );
+        return updated.ok ? { state: "sent" } : { state: "failed" };
+      }
       const data = receipt.parse(
         await api(
           io,
@@ -113,6 +186,13 @@ export const telegram: Provider = {
                 ? { reply_parameters: { message_id: parent } }
                 : {}),
               text,
+              ...(view?.kind === "question"
+                ? {
+                    reply_markup: {
+                      inline_keyboard: choices(view).map((c) => [{ text: c.text, callback_data: c.value }])
+                    }
+                  }
+                : {}),
               link_preview_options: { is_disabled: true }
             },
             undefined,
@@ -123,17 +203,25 @@ export const telegram: Provider = {
           rateLimit
         )
       );
+      if (!data.ok && data.error_code === 400 && view?.kind === "question")
+        throw new Rejected("平台拒绝按钮", 400);
       if (!data.ok) return { state: "failed" };
       return data.result ? { state: "sent", message: String(data.result.message_id) } : { state: "unknown" };
     };
-    io.ready(String(bot.id), send, { reply: send });
+    io.ready(
+      String(bot.id),
+      withButtonFallback((address, text, signal, _reserve, view) => send(address, text, signal, view)),
+      {
+        reply: send
+      }
+    );
     let offset = Number(io.keys.offset) || 0;
     while (!io.signal.aborted) {
       const { result } = batch.parse(
         await api(
           io,
           base + "getUpdates",
-          post({ offset, timeout: 25, allowed_updates: ["message", "my_chat_member"] }),
+          post({ offset, timeout: 25, allowed_updates: ["message", "my_chat_member", "callback_query"] }),
           35000
         )
       );
@@ -141,6 +229,27 @@ export const telegram: Provider = {
       let next = offset;
       for (const update of result) {
         next = Math.max(next, update.update_id + 1);
+        const click = callback.safeParse(update.callback_query).data;
+        if (click) {
+          const m = click.message;
+          const text =
+            m.from.id === bot.id && m.chat.id === click.from.id
+              ? await io.choose({
+                  peer: String(click.from.id),
+                  chat: String(m.chat.id),
+                  message: String(m.message_id),
+                  value: click.data
+                })
+              : "此操作不可用";
+          try {
+            await api(io, base + "answerCallbackQuery", post({ callback_query_id: click.id, text }), 2500);
+          } catch (error) {
+            // An expired callback must not hold up a durable answer or later updates.
+            io.signal.throwIfAborted();
+            if (!(error instanceof Rejected)) console.error("[telegram] 按钮回执未确认");
+          }
+          continue;
+        }
         const parsed = direct.safeParse(update.message);
         if (!parsed.success) {
           const event = telegramGroup(bot, update);

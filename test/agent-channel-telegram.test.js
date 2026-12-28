@@ -32,7 +32,7 @@ test("Telegram confirms durable private updates, restores offset and routes only
       return { ok: true, result: { message_id: 200 + sent.length } };
     }
     assert.equal(method, "getUpdates");
-    assert.deepEqual(body.allowed_updates, ["message", "my_chat_member"]);
+    assert.deepEqual(body.allowed_updates, ["message", "my_chat_member", "callback_query"]);
     assert.ok(body.timeout > 0);
     polls.push({ offset: body.offset, durable: rows().length });
     return new Promise((resolve) => {
@@ -164,7 +164,7 @@ async function telegramRoom(t, options = {}) {
     }
     const body = JSON.parse(raw);
     if (method === "getUpdates") {
-      assert.deepEqual(body.allowed_updates, ["message", "my_chat_member"]);
+      assert.deepEqual(body.allowed_updates, ["message", "my_chat_member", "callback_query"]);
       polls.push({
         offset: body.offset,
         rooms: q.rooms(),

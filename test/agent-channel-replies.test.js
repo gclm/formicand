@@ -273,6 +273,7 @@ test("a late node version queues only its own files once, including after a part
   });
   const conversations = Object.assign(new EventEmitter(), {
     setChannel() {},
+    work: { channelWork: () => undefined },
     get: async () => ({ brain }),
     workCard: (key) => (key === workId ? { origin: conversation, versions: [version] } : undefined)
   });

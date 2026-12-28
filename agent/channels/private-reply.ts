@@ -1,9 +1,10 @@
 import { attachmentFormat } from "../../src/kit/attachments/formats.js";
 import type { Attachment } from "./reply-files.js";
+import type { Part } from "./presentation.js";
 import type { Provider } from "./transport.js";
 
 /** Keep code samples and web links intact. Only local delivery markup is presentation. */
-function chatText(body: string, files: Attachment[]) {
+export function chatText(body: string, files: Attachment[] = []) {
   let view: string | undefined;
   let code: string | undefined;
   const missing = new Set<string>();
@@ -58,13 +59,21 @@ function chatText(body: string, files: Attachment[]) {
 }
 
 export function privateParts(provider: Provider, body: string, files: Attachment[], canUpload = true) {
-  const parts: { text: string; attachment?: Attachment }[] = [];
+  const parts: Part[] = [];
   let text = chatText(body, files);
   if (files.length && (!provider.sendFile || !canUpload)) {
     text = [text, "文件请在桌面 Queen 查看。"].filter(Boolean).join("\n");
     files = [];
   }
-  if (files.length && text.length <= (provider.captionLimit ?? 0)) {
+  // Keep rich text separate from plain photo captions. Never parse a partial fence.
+  const formatted =
+    provider.markdown &&
+    text.length <= provider.limit &&
+    /(?:^|\n)(?:#{1,6} |\s*[-*+] |\s*\d+\. |\s*> |\s*\|.*\|)|\*\*[^*]+\*\*|`|~~|\[[^\]]+\]\(https?:/i.test(
+      text
+    );
+  if (formatted) parts.push({ text, view: { kind: "markdown" } });
+  else if (files.length && text.length <= (provider.captionLimit ?? 0)) {
     parts.push({ text, attachment: files[0] });
     files = files.slice(1);
   } else {

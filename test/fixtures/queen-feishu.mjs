@@ -20,7 +20,8 @@ export async function fixture(t, handler, groupApi) {
     token = randomUUID();
   const sent = [],
     acks = [],
-    limits = [];
+    limits = [],
+    edits = [];
   let offlineToken = false;
   let lose = false,
     client,
@@ -52,19 +53,39 @@ export async function fixture(t, handler, groupApi) {
       assert.ok(Buffer.isBuffer(body));
       return { code: 0, data: { file_key: "fixture-file", image_key: "fixture-image" } };
     }
+    if (req.method === "PATCH" && url.pathname.startsWith("/open-apis/im/v1/messages/")) {
+      const card = JSON.parse(JSON.parse(body).content);
+      assert.equal(card.config.update_multi, true);
+      edits.push({ id: url.pathname.split("/").at(-1), card });
+      return { code: 0 };
+    }
     if (groupApi && url.pathname !== "/open-apis/im/v1/messages") return groupApi(url, body, req, res);
     assert.equal(url.pathname, "/open-apis/im/v1/messages");
     assert.equal(url.searchParams.get("receive_id_type"), "chat_id");
     const data = JSON.parse(body);
     assert.equal(data.receive_id, "owner-chat");
-    const limit = limits.shift();
+    const limit = limits[0] === "reject-card" ? undefined : limits.shift();
     if (limit) {
       res.statusCode = limit;
       return { code: limit === 403 ? 99991663 : 99991400 };
     }
     const id = "out-" + sent.length;
+    if (data.msg_type === "interactive" && limits[0] === "reject-card") {
+      limits.shift();
+      res.statusCode = 400;
+      return { code: 200621 };
+    }
     if (data.msg_type === "text") sent.push({ id, text: JSON.parse(data.content).text });
-    else {
+    else if (data.msg_type === "interactive") {
+      const card = JSON.parse(data.content);
+      assert.equal(card.schema, "2.0");
+      assert.equal(card.config.update_multi, true);
+      sent.push({ id, type: data.msg_type, text: card.body.elements[0].text.content, card });
+    } else if (data.msg_type === "post") {
+      const [md] = JSON.parse(data.content).zh_cn.content[0];
+      assert.equal(md.tag, "md");
+      sent.push({ id, type: data.msg_type, text: md.text });
+    } else {
       const key = JSON.parse(data.content)[data.msg_type + "_key"];
       assert.equal(key, "fixture-" + data.msg_type);
       sent.push({ id, text: "", resource: key });
@@ -83,7 +104,7 @@ export async function fixture(t, handler, groupApi) {
     socket.on("message", (bytes) => {
       const packet = wire.decode(bytes);
       if (packet.method === 1)
-        acks.push({ seq: packet.seq.toNumber(), code: JSON.parse(packet.body).code, received: received() });
+        acks.push({ seq: packet.seq.toNumber(), ...JSON.parse(packet.body), received: received() });
     });
   });
   const push = (text, extra = {}, user = "owner", id = randomUUID(), override) => {
@@ -145,6 +166,7 @@ export async function fixture(t, handler, groupApi) {
       offlineToken = down;
     },
     limits,
+    edits,
     received,
     begin,
     bind,

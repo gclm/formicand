@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { attachmentRecord, type Attachment } from "./reply-files.js";
+import { attachmentRecord } from "./reply-files.js";
+import { presentation, type Part } from "./presentation.js";
 import { GroupRecords } from "./group-records.js";
 
 const binding = z.object({
@@ -12,7 +13,7 @@ const binding = z.object({
 });
 export type Binding = z.infer<typeof binding>;
 export type Outcome =
-  | { state: "sent"; message?: string; reference?: string }
+  | { state: "sent"; plain?: true; message?: string; reference?: string }
   | { state: "unknown" | "failed" | "expired" }
   | { state: "retry"; after?: number };
 
@@ -36,6 +37,10 @@ export class ChannelRecords {
         state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sending','sent','unknown','failed','revoked')),
         UNIQUE(conversation,notice)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_presentation (
+        sequence INTEGER PRIMARY KEY, data TEXT NOT NULL, closed INTEGER NOT NULL DEFAULT 0
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS channel_work ON channel_delivery(conversation,work);
       CREATE TABLE IF NOT EXISTS channel_attachment (
         sequence INTEGER PRIMARY KEY, data TEXT NOT NULL
       ) STRICT;
@@ -124,12 +129,7 @@ export class ChannelRecords {
   }
 
   /** An existing text-only receipt also seals the notice against later file replay. */
-  enqueueParts(
-    conversation: string,
-    notice: string,
-    parts: { text: string; attachment?: Attachment }[],
-    work?: string
-  ) {
+  enqueueParts(conversation: string, notice: string, parts: Part[], work?: string) {
     if (!parts.length) return;
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -144,6 +144,23 @@ export class ChannelRecords {
           )
           .get(key, part.text, archive && archive !== conversation ? archive : (work ?? null), conversation);
         if (!row) break;
+        if (part.view)
+          this.db
+            .prepare("INSERT INTO channel_presentation(sequence,data,closed) VALUES (?,?,?)")
+            .run(
+              row.sequence,
+              JSON.stringify(part.view),
+              part.view.kind === "progress" || (part.view.kind === "question" && !part.view.continuation)
+                ? 0
+                : 1
+            );
+        // Coalesce only after a new revision was inserted, in the same transaction.
+        if (part.view?.kind === "update")
+          this.db
+            .prepare(
+              "UPDATE channel_delivery SET state='revoked',body='' WHERE conversation=? AND state='pending' AND notice GLOB ? AND sequence<?"
+            )
+            .run(conversation, "edit/" + String(part.view.parent) + "/*", row.sequence);
         if (part.attachment)
           this.db
             .prepare("INSERT INTO channel_attachment(sequence,data) VALUES (?,?)")
@@ -154,6 +171,52 @@ export class ChannelRecords {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  question(conversation: string, message: string) {
+    const rows = this.db
+      .prepare(
+        `SELECT p.data FROM channel_delivery d JOIN channel_presentation p USING(sequence)
+          LEFT JOIN channel_quote USING(sequence)
+          WHERE d.conversation=? AND (d.message=? OR reference=?) AND d.state='sent' LIMIT 2`
+      )
+      .all(conversation, message, message);
+    if (rows.length !== 1) return;
+    const view = presentation.parse(JSON.parse(String(rows[0].data)));
+    return view.kind === "question" ? view : undefined;
+  }
+
+  // Reconcile sent cards after any work transition, including a change during a POST.
+  activeViews(conversation: string, work?: string) {
+    return this.db
+      .prepare(
+        `SELECT d.sequence,d.message,p.data FROM channel_delivery d
+          JOIN channel_presentation p USING(sequence)
+          WHERE d.conversation=? AND d.state='sent' AND d.message IS NOT NULL
+          AND d.work IS NOT NULL AND p.closed=0 ${work ? "AND d.work=?" : ""}`
+      )
+      .all(...(work ? [conversation, work] : [conversation]))
+      .flatMap((row) => {
+        const view = presentation.parse(JSON.parse(String(row.data)));
+        return view.kind === "progress" || view.kind === "question"
+          ? [{ sequence: Number(row.sequence), message: String(row.message), view }]
+          : [];
+      });
+  }
+
+  edit(
+    conversation: string,
+    sequence: number,
+    message: string,
+    revision: string,
+    body: string,
+    closed: boolean
+  ) {
+    const prefix = "edit/" + String(sequence) + "/";
+    const notice = prefix + revision;
+    this.enqueueParts(conversation, notice, [
+      { text: body, view: { kind: "update", message, parent: sequence, closed } }
+    ]);
   }
 
   attachment(conversation: string, notice: string) {
@@ -191,7 +254,8 @@ export class ChannelRecords {
     // Don't let a later answer overtake a delayed head of the queue.
     const row = this.db
       .prepare(
-        `SELECT d.sequence,d.body,d.notice,r.attempts,r.due,h.notice AS held,a.data FROM channel_delivery d
+        `SELECT d.sequence,d.body,d.notice,r.attempts,r.due,h.notice AS held,a.data,p.data AS view FROM channel_delivery d
+        LEFT JOIN channel_presentation p ON p.sequence=d.sequence
         LEFT JOIN channel_attachment a ON a.sequence=d.sequence
         LEFT JOIN channel_hold h ON h.notice=d.notice
         JOIN channel_binding USING(conversation) LEFT JOIN channel_retry r ON r.sequence=d.sequence
@@ -211,6 +275,7 @@ export class ChannelRecords {
       sequence: Number(row.sequence),
       body,
       attempt: Number(row.attempts) + 1,
+      ...(row.view ? { view: presentation.parse(JSON.parse(String(row.view))) } : {}),
       ...(row.data ? { attachment: attachmentRecord.parse(JSON.parse(String(row.data))) } : {}),
       ...(group ? { group } : {})
     };
@@ -241,6 +306,18 @@ export class ChannelRecords {
         WHERE sequence=? AND state='sending'`
         )
         .run(state, result.state === "sent" ? (result.message ?? null) : null, state, sequence);
+      if (changes && !retry) {
+        if (result.state === "sent" && result.plain)
+          this.db.prepare("UPDATE channel_presentation SET closed=1 WHERE sequence=?").run(sequence);
+        const stored = this.db
+          .prepare("SELECT data FROM channel_presentation WHERE sequence=?")
+          .get(sequence);
+        if (stored) {
+          const view = presentation.parse(JSON.parse(String(stored.data)));
+          if (view.kind === "update" && (view.closed || state === "failed"))
+            this.db.prepare("UPDATE channel_presentation SET closed=1 WHERE sequence=?").run(view.parent);
+        }
+      }
       if (changes && (result.state === "failed" || result.state === "retry"))
         this.db
           .prepare("UPDATE channel_passive SET used=used-1,reserved=NULL WHERE reserved=?")
