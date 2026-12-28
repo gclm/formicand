@@ -220,6 +220,20 @@ test("a new design opens once with its first board, never again on return or for
   assert.equal(revising.find(start.eventId).status, "drawing");
   assert.equal(begun.length, 2);
 });
+test("a later design cannot reopen the drawer until the next user request, even on a resident run", () => {
+  const opened = [];
+  const streams = createDesignStreams({ progress() {}, finish() {}, begin: (card) => opened.push(card.key) });
+  streams.sync({ task, runtime: { active: true }, runtimeEvents: [start, delta] });
+  streams.receive(update(3, { type: "toolcall_start", id: "two", toolName: "design_prototype" }));
+  streams.receive(record(4, delta.payload));
+  assert.deepEqual(opened, [start.eventId]);
+  streams.receive(record(5, { type: "message_end", message: { role: "user", content: "再做一份" } }));
+  const third = update(6, { type: "toolcall_start", id: "three", toolName: "design_prototype" });
+  streams.receive(third);
+  streams.receive(record(7, delta.payload));
+  assert.deepEqual(opened, [start.eventId, third.eventId]);
+});
+
 test("a fast V1 with settled deltas opens once, but history and previously offered drafts do not reopen", () => {
   const opened = [];
   const make = () =>
@@ -342,7 +356,10 @@ test("a single refresh offers only the newest V1, even if an older index entry a
   }
   assert.deepEqual(deliveries([both, [a, b]]), [newer]);
   assert.deepEqual(deliveries([both, [b]]), [newer]);
-  assert.deepEqual(deliveries([first, [a]]), [path, newer]);
+  assert.deepEqual(deliveries([first, [a]]), [path]);
+  const user = record(5, { type: "message_end", message: { role: "user", content: "另开一张" } });
+  const later = [...first, user, record(6, nextStart.payload), ended(7), nextEnd];
+  assert.deepEqual(deliveries([first, [a]], [later, [a, b]]), [path, newer]);
   assert.deepEqual(deliveries([[...first, nextStart, record(6, delta.payload)], [a]]), [nextStart.eventId]);
 });
 

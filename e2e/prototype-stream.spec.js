@@ -354,6 +354,7 @@ test("减少动态效果时图层直接出现，用描边标出正在设计的�
     await send(page, "帮我做一个观测首页的原型。");
     await expect(world.locator('[data-layer="folder"]')).toBeVisible({ timeout: 22000 });
     await expect(world.locator(traces)).toHaveCount(0);
+    await expect(page.locator("#designs-pane-toggle .prototype-mark")).toHaveCSS("animation-name", "none");
     await expect(world.locator('[data-layer="home"]')).toHaveCSS("box-shadow", /0px 0px 0px 2px/);
   } finally {
     middle.resolve();
@@ -513,6 +514,10 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
     await expect(stage).toBeVisible({ timeout: 22000 });
     await expect(card).toHaveCount(0);
     expect(await page.evaluate(() => window.canvasEntrance)).toBe(true);
+    await expect(page.locator("#designs-pane-toggle .prototype-mark")).not.toHaveCSS(
+      "animation-name",
+      "none"
+    );
     await expect(stage).toHaveCSS("transform", "none");
     await expect.poll(symbols).toEqual(expected);
     const chat = page.locator("#work-entry > .chat-body");
@@ -532,6 +537,7 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
     expect(await width()).toBe(initial + 56);
     await page.locator("#designs-pane-toggle").click();
     await expect(drawer).toBeHidden();
+    await expect(page.locator("#designs-pane-toggle")).toHaveAttribute("title", "打开设计稿");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await card.click();
     await expect(stage).toBeVisible();
@@ -546,7 +552,7 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
   }
 });
 
-for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
+for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "浏览文件", "在窄窗口打字"]) {
   test(`设计期间${scenario}后不再自动打开，仍可从卡片查看`, async ({ page }) => {
     const gate = Promise.withResolvers();
     const waiting = Promise.withResolvers();
@@ -554,7 +560,10 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
       stream(args, id) {
         waiting.resolve();
         const text = JSON.stringify(args);
-        const at = scenario === "关闭画布" ? text.indexOf('{"id":"date"') : text.indexOf('"boards"');
+        const at =
+          scenario === "关闭画布"
+            ? text.indexOf('{"id":"date"')
+            : text.indexOf(scenario === "首块画板出现前关闭画布" ? '"action"' : '"boards"');
         return pauseAfter(text, id, at, gate.promise);
       }
     });
@@ -569,9 +578,19 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
       await waiting.promise;
       await expect(page.locator("#composer-input")).toHaveValue("");
       if (scenario === "在窄窗口打字") await page.keyboard.type("再加一页设置");
-      else if (scenario === "关闭画布") {
+      else if (scenario === "首块画板出现前关闭画布") {
+        const toggle = page.locator("#designs-pane-toggle");
+        await toggle.click();
+        await expect(drawer.locator(".design-empty")).toBeVisible();
+        await toggle.click();
+        await expect(drawer).toBeHidden();
+      } else if (scenario === "关闭画布") {
         await expect(world.locator('[data-layer="heading"]')).toBeVisible();
-        await page.locator("#designs-pane-toggle").click();
+        const toggle = page.locator("#designs-pane-toggle");
+        await expect(toggle).toHaveAttribute("title", "关闭设计稿 · 正在设计");
+        await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "design");
+        await toggle.click();
+        await expect(toggle).toHaveAttribute("title", "打开设计稿 · 正在设计");
       } else {
         await page.locator("#files-pane-toggle").click();
         await expect(drawer.locator(".catalog-search")).toBeVisible();
@@ -586,8 +605,22 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
         await expect(page.locator("#composer-input")).toBeFocused();
         await expect(page.locator("#composer-input")).toHaveValue("再加一页设置");
       }
+      const toggle = page.locator("#designs-pane-toggle");
+      await expect(toggle).toHaveAttribute("title", "打开设计稿 · 有新的设计稿");
+      await expect(toggle).toHaveAttribute("data-unread", "");
+      if (scenario === "浏览文件") {
+        await toggle.click();
+        await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+        await expect(page.locator('[data-studio="versions"]')).toHaveText("V1");
+        await expect(toggle).not.toHaveAttribute("data-unread");
+        await toggle.click();
+        await expect(drawer).toBeHidden();
+      }
       await card.click();
       await expect(page.locator('[data-studio="versions"]')).toHaveText("V1");
+      await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "design");
+      await expect(toggle).toHaveAttribute("title", "关闭设计稿");
+      await expect(toggle).not.toHaveAttribute("data-unread");
     } finally {
       gate.resolve();
       await dashboard.stop();
@@ -626,6 +659,49 @@ test("回复逐段写出原型链接时不显示卡片，结束后只显示一�
   } finally {
     link.resolve();
     rest.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("新稿不替换正在查看的设计，从带橙点的入口打开新稿后清除提示", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    newDesign: true,
+    stream(args, id) {
+      const text = JSON.stringify(args);
+      return pauseAfter(
+        text,
+        id,
+        text.indexOf('{"id":"date"'),
+        args.title === "第二方案" ? gate.promise : Promise.resolve()
+      );
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const toggle = page.locator("#designs-pane-toggle");
+  const title = page.locator(".prototype-head strong");
+  const cards = page.locator("#conversation .prototype-card");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计首页原型");
+    await expect(cards).toHaveCount(1, { timeout: 22000 });
+    await expect(title).toHaveText("观测首页");
+    await send(page, "另做一个新方案");
+    await expect(toggle).toHaveAttribute("data-designing", "", { timeout: 18000 });
+    await expect(title).toHaveText("观测首页");
+    gate.resolve();
+    await expect(cards).toHaveCount(2, { timeout: 18000 });
+    await expect(title).toHaveText("观测首页");
+    await expect(toggle).toHaveAttribute("data-unread", "");
+    await toggle.click();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await toggle.click();
+    await expect(title).toHaveText("第二方案");
+    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+    await expect(toggle).not.toHaveAttribute("data-unread");
+  } finally {
+    gate.resolve();
     await dashboard.stop();
     await provider.close();
   }

@@ -142,14 +142,37 @@ export function createArtifactController({
     }
   }
 
-  const lastDesign = new Map();
-  const designKey = () => JSON.stringify([getBackend?.(), state.selected]);
+  const designSessions = new Map();
+  let designSession;
+
+  function paintDesignStatus() {
+    reader.designStatus(Boolean(designs.current()), Boolean(designSession?.unread.size));
+  }
+
+  function syncDesigns(artifacts) {
+    if (!state.selected || state.detail?.task?.taskId !== state.selected || state.detail.loading) return;
+    const key = JSON.stringify([getBackend?.(), state.selected]);
+    const previous = designSessions.get(key);
+    // The first complete index is history. Only a new latest version gets a dot.
+    const items = sessionDesigns(artifacts, state.selected);
+    const unread = new Set();
+    for (const item of items) {
+      if (previous && (!previous.latest.has(item.path) || previous.unread.has(item.path)))
+        unread.add(item.path);
+    }
+    designSession = { lastId: previous?.lastId, latest: new Set(items.map((item) => item.path)), unread };
+    designSessions.set(key, designSession);
+    paintDesignStatus();
+  }
+
   const designTab = () => drawerOpen && !browsing && reader.isDesign();
 
   function openDesigns() {
     if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
     if (designTab()) return closeArtifactDrawer({ restoreFocus: true });
     reader.setExpanded(true);
+    const [unread] = designSession?.unread ?? [];
+    if (unread) return openArtifact(unread, { live: true });
     releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
@@ -160,7 +183,10 @@ export function createArtifactController({
   }
 
   function showFiles(folder) {
-    if (designTab()) reader.setExpanded(false);
+    if (designTab()) {
+      designs.dismiss();
+      reader.setExpanded(false);
+    }
     releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
@@ -238,6 +264,11 @@ export function createArtifactController({
     bindDrawer,
     attachResize,
     openArtifact,
+    viewed(ref) {
+      if (!designSession) return;
+      designSession.lastId = ref.id;
+      if (designSession.unread.delete(ref.path)) paintDesignStatus();
+    },
     async readDesign(path, signal) {
       const { cached, urls } = fileEntry({ kind: "attachment", path });
       const preview =
@@ -250,18 +281,22 @@ export function createArtifactController({
     showToast
   });
   const designs = createDesignStreams({
-    progress: prototype.progress,
+    progress(card) {
+      prototype.progress(card);
+      paintDesignStatus();
+    },
     begin(card) {
       // The stream can be read while the conversation renders.
       queueMicrotask(() => {
         if (state.selected !== card.taskId || state.subagent) return;
         // In a narrow window the canvas covers the message being typed.
         if (window.matchMedia("(max-width: 900px)").matches && $("#composer-input").value.trim()) return;
-        // Leave a file being read, or a design being tried or reviewed, in place.
-        if (!drawerOpen || (!browsing && prototype.canFollow())) {
-          if (card.status === "published") openArtifact(card.path);
-          else designs.open(card.key);
-        }
+        // Same-design revisions update in place through progress(). A new
+        // design never replaces an open file or another design.
+        if (drawerOpen && (browsing || drawerTab !== "designs")) return;
+        if (!drawerOpen) reader.setExpanded(false);
+        if (card.status === "published") openArtifact(card.path);
+        else designs.open(card.key);
       });
     },
     open(card) {
@@ -272,6 +307,7 @@ export function createArtifactController({
       }
     },
     finish(card) {
+      paintDesignStatus();
       const id = "draft:" + card.key;
       const attached = card.path && "attachment:" + card.path;
       openFiles = openFiles.flatMap((item) => (item !== id ? [item] : attached ? [attached] : []));
@@ -291,6 +327,7 @@ export function createArtifactController({
     if (!artifact) return;
     if (inApp && openWith.openDefault(state.selected, { source: "artifact", path })) return;
     drawerLine = line ? { path, line } : null;
+    if ((published || review) && !designTab()) reader.setExpanded(false);
     prototypeIntent = { path, review, live, pin: published ? designs.pinVersion() : undefined };
     showTab(`attachment:${path}`);
   }
@@ -456,6 +493,7 @@ export function createArtifactController({
   }
 
   function closeArtifactDrawer({ restoreFocus, afterClose } = {}) {
+    if (designTab()) designs.dismiss();
     navigation++;
     releaseLinkedFile();
     drawerOpen = browsing = false;
@@ -931,7 +969,7 @@ export function createArtifactController({
       const loading = state.detail?.task?.taskId !== state.selected || state.detail.loading;
       if (!loading) {
         const items = sessionDesigns(state.detail.artifacts, state.selected);
-        const selected = items.find((entry) => entry.id === lastDesign.get(designKey())) ?? items[0];
+        const selected = items.find((entry) => entry.id === designSession?.lastId) ?? items[0];
         if (selected) return openArtifact(selected.path, { live: true });
         const current = designs.current();
         if (current?.taskId === state.selected) return designs.open(current.key);
@@ -1006,7 +1044,6 @@ export function createArtifactController({
     const file = isFile ? fileEntry(tab) : undefined;
     const draft = tab.kind === "draft" ? designs.find(tab.path) : undefined;
     const cached = requests.preview(file) ?? draft;
-    if (ref && cached.status === "ready") lastDesign.set(designKey(), ref.id);
     const intent = prototypeIntent?.path === path ? prototypeIntent : undefined;
     prototypeIntent = undefined;
     if (
@@ -1151,6 +1188,8 @@ export function createArtifactController({
     viewerTaskId = taskId;
     prototype.leave();
     designs.reset();
+    designSession = undefined;
+    paintDesignStatus();
     prototypeIntent = undefined;
     navigation++;
     drawerOpen = keepDesign;
@@ -1174,6 +1213,7 @@ export function createArtifactController({
     openWith.clear();
   }
   function reconcileAttachments(artifacts) {
+    syncDesigns(artifacts);
     const artifactPaths = new Set(artifacts.map((artifact) => artifact.relativePath));
     invalidateArtifactCache(artifactCache, artifacts);
     // A tab of an attachment the session no longer has closes with it.

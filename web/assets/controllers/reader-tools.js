@@ -195,6 +195,16 @@ export function createReaderTools({
     }
     paintToggles(mode);
   }
+  function paintDesignTitle(button) {
+    const action = button.getAttribute("aria-expanded") === "true" ? ui("关闭设计稿") : ui("打开设计稿");
+    const status = button.hasAttribute("data-designing")
+      ? ui("正在设计")
+      : button.hasAttribute("data-unread")
+        ? ui("有新的设计稿")
+        : "";
+    const title = status ? action + " · " + status : action;
+    if (button.title !== title) button.title = title;
+  }
   function paintToggles(mode) {
     const files = $("#files-pane-toggle");
     const hasUploads = state.attachments?.some((file) => file.uploadId);
@@ -210,6 +220,7 @@ export function createReaderTools({
         mode !== "design" &&
         (state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading));
       designs.setAttribute("aria-expanded", String(mode === "design"));
+      paintDesignTitle(designs);
     }
     files.setAttribute("aria-expanded", String(Boolean(mode) && mode !== "design"));
     $("#output-pane-toggle").setAttribute(
@@ -419,6 +430,13 @@ export function createReaderTools({
   });
   return {
     layoutMode,
+    designStatus(drawing, unread) {
+      const button = $("#designs-pane-toggle");
+      if (!button) return;
+      button.toggleAttribute("data-designing", drawing);
+      button.toggleAttribute("data-unread", unread);
+      paintDesignTitle(button);
+    },
     resetSession(keepDesign) {
       resumeConversation = undefined;
       if (!keepDesign) layoutMode();

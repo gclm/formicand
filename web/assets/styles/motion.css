@@ -542,6 +542,15 @@ formicand-thinking.thinking-spinner {
   }
 }
 
+#designs-pane-toggle[data-designing] .prototype-mark {
+  animation: design-breathe var(--motion-sweep) var(--ease-in-out) infinite;
+}
+@keyframes design-breathe {
+  50% {
+    opacity: 0.6;
+  }
+}
+
 /* A quick load never flashes the placeholder; a slow one breathes until it lands. */
 .conversation-skeleton {
   animation: motion-fade-in var(--motion-base) var(--ease-standard) 180ms both;

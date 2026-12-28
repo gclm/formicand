@@ -11,6 +11,7 @@ export function createPrototypePreview({
   attachResize,
   openArtifact,
   readDesign,
+  viewed,
   sendPrototypeComments,
   showToast
 }) {
@@ -109,6 +110,7 @@ export function createPrototypePreview({
             intent: undefined
           });
           active.view.library(items);
+          viewed(ref);
           drawer.dataset.tab = tab.id;
           bindDrawer(drawer, { tab, file, cached });
           return true;
@@ -196,6 +198,7 @@ export function createPrototypePreview({
           expanded: reader.isExpanded,
           toggleFull: () => reader.togglePrototype(session.tab)
         });
+        if (!draft) viewed(ref);
       };
       const fail = (error) => {
         if (active !== session) return;
@@ -233,7 +236,6 @@ export function createPrototypePreview({
     leave,
     progress,
     finish,
-    escape: () => active?.view?.escape(),
-    canFollow: () => Boolean(active?.view?.canFollow())
+    escape: () => active?.view?.escape()
   };
 }

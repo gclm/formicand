@@ -10,8 +10,8 @@ export function createDesignStreams({ progress, finish, open, begin }) {
   const cards = new Map(),
     writing = new Map(),
     calls = new Map(),
-    // Keep the newest design start across conversation switches. An older
-    // receipt or index entry can arrive after the user has seen a later draft.
+    // A resident run may span several user requests. Remember the first
+    // offer even if it was declined or the user switches conversations.
     lastOffered = new Map();
   let taskId,
     runId,
@@ -20,7 +20,10 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     knownArtifacts,
     snapshot;
   function offer(card) {
-    if (card.startIndex === undefined || card.startIndex <= (lastOffered.get(card.runId) ?? -1)) return;
+    const previous = lastOffered.get(card.runId);
+    const position = card.requestPosition ?? request?.position ?? -1;
+    if (card.startIndex === undefined || position > card.startIndex) return;
+    if (previous !== undefined && position <= previous) return;
     lastOffered.set(card.runId, card.startIndex);
     begin?.(card);
   }
@@ -61,6 +64,7 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       startIndex,
       taskId,
       runId,
+      requestPosition: request?.position ?? -1,
       review: request?.review,
       callId: event.id,
       index: event.contentIndex,
@@ -243,14 +247,16 @@ export function createDesignStreams({ progress, finish, open, begin }) {
         if (!calls.size && ["message_end", "turn_end", "agent_end"].includes(entry.payload?.type)) break;
         from--;
       }
-      // A reload may resume an edit after several tool results. Recover the
-      // last user request without replaying any of those completed calls.
-      if (!calls.size && detail.runtime?.active) {
+      // Recover the request on re-entry. A fast delivery may also be the
+      // first snapshot of a new request on the same resident run.
+      const previous = lastOffered.get(runId);
+      if (!calls.size && (detail.runtime?.active || previous !== undefined)) {
+        const floor = Math.max(highWater, request.position, detail.runtime?.active ? -1 : previous);
         for (let i = from - 1; i >= 0; i--) {
           const entry = records[i];
           if (entry.agentId && entry.agentId !== "main") continue;
           const position = runtimeLogIndex(entry);
-          if (entry.runId !== runId || position <= highWater || position <= request.position) break;
+          if (entry.runId !== runId || position <= floor) break;
           if (rememberRequest(entry.payload?.message, position)) break;
         }
       }
@@ -274,6 +280,12 @@ export function createDesignStreams({ progress, finish, open, begin }) {
     reset,
     receive,
     cancel,
+    dismiss() {
+      // Closing even an empty canvas before the first frame is a choice
+      // for this request. A later user message may open a preview again.
+      if (runId && (snapshot?.runtime?.active || calls.size))
+        lastOffered.set(runId, Math.max(lastOffered.get(runId) ?? -1, highWater, request?.position ?? -1));
+    },
     find: (key) => cards.get(key),
     // The reader can select a published card before any tool arguments
     // arrive. Hold it for this request only, including follow-up repairs.

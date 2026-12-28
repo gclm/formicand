@@ -644,6 +644,9 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     const show = page.locator('[data-studio="designs"]');
     await expect(toggle).toHaveAccessibleName("设计稿");
     await expect(toggle).toHaveText("");
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).toHaveAttribute("title", "打开设计稿");
+    await expect(toggle).not.toHaveAttribute("data-unread");
     const bounds = await sidebar.boundingBox();
     await page.emulateMedia({ reducedMotion: "no-preference" });
     const reveal = await toggle.evaluate((node) => {
@@ -706,6 +709,14 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     await expect(title).toHaveText("观测首页");
     await expect(layout).toHaveAttribute("data-reader", "design");
     await page.screenshot({ path: testInfo.outputPath("split.png"), animations: "disabled" });
+    await expect(toggle).toHaveAttribute("title", "关闭设计稿");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await toggle.click();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.click();
+    await expect(layout).toHaveAttribute("data-reader", "full");
+    await expect(title).toHaveText("观测首页");
     await page.locator("#files-pane-toggle").click();
     await expect(page.locator(".catalog-search")).toBeVisible();
     await toggle.click();

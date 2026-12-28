@@ -172,7 +172,13 @@ export function overviewBoards() {
   ];
 }
 
-export async function prototypeProvider({ beforeRevision, links = () => 1, stream, reply } = {}) {
+export async function prototypeProvider({
+  newDesign = false,
+  beforeRevision,
+  links = () => 1,
+  stream,
+  reply
+} = {}) {
   let first,
     stage = "create";
   return startLocalProvider({
@@ -214,6 +220,8 @@ export async function prototypeProvider({ beforeRevision, links = () => 1, strea
       if (stage === "revise") {
         stage = "done";
         await beforeRevision?.();
+        if (newDesign)
+          return call("design_prototype", { action: "create", title: "第二方案", boards: overviewBoards() });
         return call("design_prototype", {
           action: "revise",
           artifactPath: first.artifactPath,
