@@ -231,7 +231,9 @@ export function createConversationActivityView({
     const renderAnswerSegment = (item) => {
       const streaming = Boolean(active && item === activity.at(-1) && !item.done);
       if (streaming) renderedStreamingKey = item.key;
-      const body = streaming ? renderStreamingAnswerBody(item.text) : markdown(item.text);
+      const body = streaming
+        ? renderStreamingAnswerBody(item.text)
+        : markdown(item.text, { hideDesigns: active });
       const attributes = answerAttributes?.(item.messageKey, body) ?? "";
       return `<div class="live-answer" data-activity-key="${esc(item.key)}"${streaming ? " data-streaming-answer" : ""}${attributes}><div class="markdown-body">${body}</div></div>`;
     };

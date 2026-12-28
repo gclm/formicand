@@ -59,10 +59,8 @@ export function createReaderTools({
   const search = createReaderSearch();
   let marked, revision;
   function markActive(tab) {
-    // A revision shares the attachment tab with its base. Mark only the
-    // card whose contents are on screen, even when the chat is repainted.
-    if (revision && tab?.kind === "attachment" && tab.path === revision.base.path)
-      tab = { kind: "draft", id: "draft:" + revision.key, path: revision.key };
+    if (tab?.kind === "draft" || (tab?.kind === "attachment" && tab.path === revision?.base.path))
+      tab = undefined;
     if (!tab && !marked) return;
     if (
       tab?.id === marked?.id &&
@@ -71,22 +69,17 @@ export function createReaderTools({
     )
       return;
     const body = $("#work-entry .chat-body");
-    // A canvas that opens by itself is on screen before its card is painted.
-    const drafts = body.querySelectorAll("[data-prototype-draft][aria-current]");
-    for (const node of [...(marked?.nodes ?? []), ...drafts]) node.removeAttribute("aria-current");
+    for (const node of marked?.nodes ?? []) node.removeAttribute("aria-current");
     marked = undefined;
     if (!tab?.path) return;
     const path = CSS.escape(tab.path);
     const nodes = [
       ...body.querySelectorAll(
-        tab.kind === "draft"
-          ? `[data-prototype-draft="${path}"]`
-          : tab.kind === "upload"
-            ? `[data-upload-preview="${path}"]`
-            : `[data-file-ref="${path}"],[data-message-artifact="${path}"]`
+        tab.kind === "upload"
+          ? `[data-upload-preview="${path}"]`
+          : `[data-file-ref="${path}"],[data-message-artifact="${path}"]`
       )
     ].filter((node) => {
-      if (node.hasAttribute("data-prototype-draft")) return tab.kind === "draft";
       if (node.hasAttribute("data-message-artifact"))
         return tab.kind === "attachment" && !node.hasAttribute("data-review-index");
       if (tab.kind === "upload") return true;
@@ -157,6 +150,7 @@ export function createReaderTools({
   function layoutMode(mode, tab) {
     markActive(tab);
     if (!mode) full = false;
+    layout.toggleAttribute("data-design-page", mode === "design");
     const next = full ? "full" : mode;
     if (next !== layout.dataset.reader || drawer.inert) {
       const restore = resumeConversation ?? anchorConversation();
@@ -187,7 +181,13 @@ export function createReaderTools({
       !mode &&
       !hasUploads &&
       (state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading));
-    files.setAttribute("aria-expanded", String(Boolean(mode)));
+    const designs = $("#designs-pane-toggle");
+    if (designs) {
+      designs.hidden = !state.selected || Boolean(state.subagent);
+      designs.disabled = state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading);
+      designs.setAttribute("aria-expanded", String(mode === "design"));
+    }
+    files.setAttribute("aria-expanded", String(Boolean(mode) && mode !== "design"));
     $("#output-pane-toggle").setAttribute(
       "aria-expanded",
       String(!mode && !document.body.classList.contains("output-collapsed"))
@@ -400,9 +400,13 @@ export function createReaderTools({
       markActive({ kind: "attachment", id: "attachment:" + path, path });
     },
     isExpanded: () => full,
+    isDesign: () => layout.hasAttribute("data-design-page"),
+    setExpanded(value) {
+      full = value;
+    },
     togglePrototype(tab) {
       full = !full;
-      layoutMode("file", tab);
+      layoutMode("design", tab);
     },
     hide,
     describe,

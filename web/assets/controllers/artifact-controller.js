@@ -1,3 +1,5 @@
+import { prototypeReference } from "../../../src/kit/prototype/reference.js";
+import { sessionDesigns, studioMark } from "../prototype/messages.js";
 import { createDesignStreams } from "../prototype/streams.js";
 import { createPrototypePreview } from "../prototype/preview.js";
 import { mountInspector } from "./attachment-inspector.js";
@@ -12,6 +14,7 @@ import {
 import { copyFromButton, showCopyError } from "../ui/copy.js";
 import { createPreviewRequests } from "./preview-requests.js";
 import {
+  normalizeArtifactPreview,
   artifactRequestUrls,
   artifactVersion,
   invalidateArtifactCache,
@@ -134,7 +137,30 @@ export function createArtifactController({
     }
   }
 
+  const lastDesign = new Map();
+  const designKey = () => JSON.stringify([getBackend?.(), state.selected]);
+  const designTab = () => drawerOpen && !browsing && reader.isDesign();
+
+  function openDesigns() {
+    if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
+    if (designTab() && reader.isExpanded()) return closeArtifactDrawer({ restoreFocus: true });
+    reader.setExpanded(true);
+    if (designTab()) return renderArtifactDrawer();
+    const items = sessionDesigns(state.detail.artifacts, state.selected);
+    const selected = items.find((entry) => entry.id === lastDesign.get(designKey())) ?? items[0];
+    if (selected) return openArtifact(selected.path, { live: true });
+    const current = designs.current();
+    if (current?.taskId === state.selected) return designs.open(current.key);
+    navigation++;
+    rememberDrawerTrigger();
+    drawerOpen = true;
+    browsing = false;
+    drawerTab = "designs";
+    renderArtifactDrawer();
+  }
+
   function showFiles(folder) {
+    if (designTab()) reader.setExpanded(false);
     navigation++;
     rememberDrawerTrigger();
     catalog.enter(folder);
@@ -211,6 +237,14 @@ export function createArtifactController({
     bindDrawer,
     attachResize,
     openArtifact,
+    async readDesign(path, signal) {
+      const { cached, urls } = fileEntry({ kind: "attachment", path });
+      const preview =
+        cached?.status === "ready"
+          ? cached
+          : normalizeArtifactPreview(await api(urls.previewUrl, { signal, cache: "no-store" }));
+      if (!preview.truncated && preview.previewKind === "text") return preview.content;
+    },
     sendPrototypeComments,
     showToast
   });
@@ -825,6 +859,28 @@ export function createArtifactController({
   function renderArtifactDrawer({ afterClose } = {}) {
     const drawer = $("#artifact-drawer");
     if (!drawer) return;
+    if (drawerOpen && !browsing && drawerTab === "designs") {
+      const [first] = sessionDesigns(state.detail?.artifacts, state.selected);
+      if (first) return openArtifact(first.path);
+      if (drawer.dataset.tab === "designs") return;
+      prototype.leave();
+      unmountInspector?.();
+      unmountInspector = undefined;
+      catalog.leave();
+      requests.cancel();
+      reader.leave();
+      reader.setExpanded(true);
+      reader.layoutMode("design");
+      delete drawer.dataset.signature;
+      drawer.dataset.tab = "designs";
+      drawer.innerHTML = `<section class="prototype-space">
+        <header class="prototype-head"><strong>${ui("设计稿")}</strong><span class="prototype-spacer"></span>
+          <button type="button" data-close-drawer aria-label="${ui("关闭预览")}">${icon("close")}</button></header>
+        <div class="design-empty">${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong>
+          <span>${ui("回复完成后，已交付的设计稿会出现在这里。")}</span></div></section>`;
+      bindDrawer(drawer, {});
+      return;
+    }
     const tabs = drawerTabs();
     const tab = currentTab(tabs);
     if (!drawerOpen || browsing || !tab) {
@@ -855,7 +911,8 @@ export function createArtifactController({
       reader.hide(afterClose);
       return;
     }
-    reader.layoutMode("file", tab);
+    const ref = tab.kind === "attachment" && prototypeReference(tab.path);
+    reader.layoutMode(ref || tab.kind === "draft" ? "design" : "file", tab);
     const isChange = tab.kind === "diff" || tab.kind === "change";
     const isFile = ["attachment", "project", "upload"].includes(tab.kind);
     const path = tab.kind === "upload" ? tab.label : tab.path;
@@ -864,6 +921,7 @@ export function createArtifactController({
     const file = isFile ? fileEntry(tab) : undefined;
     const draft = tab.kind === "draft" ? designs.find(tab.path) : undefined;
     const cached = requests.preview(file) ?? draft;
+    if (ref && cached.status === "ready") lastDesign.set(designKey(), ref.id);
     const intent = prototypeIntent?.path === path ? prototypeIntent : undefined;
     prototypeIntent = undefined;
     if (
@@ -1040,6 +1098,8 @@ export function createArtifactController({
       return true;
     },
     isOpen: () => drawerOpen,
+    openDesigns,
+    designOpen: designTab,
     openFiles: showFiles,
     shortcut,
     openUpload,

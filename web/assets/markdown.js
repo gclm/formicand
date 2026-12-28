@@ -87,6 +87,8 @@ function renderLine(value, options, describe = false) {
 }
 
 function referenceMarkup(rows, options) {
+  // Nonbreaking and full-width spaces form extra lines around a block link.
+  for (const row of rows) row.html = row.html.trim();
   if (rows.length > 1 && (options.resolveArtifactPath || options.resolveAttachment)) {
     // Keep the first position, preferring a labelled, registered link over a bare mention.
     const unique = new Map();

@@ -1,3 +1,4 @@
+import { mountLibrary } from "./library.js";
 import { liveScene } from "./live-scene.js";
 import { buildScene, parsePrototype } from "../../../src/kit/prototype/scene.ts";
 import { ui, language } from "../ui/language.js";
@@ -106,6 +107,7 @@ export function mountSpace(root, options) {
   const title = root.querySelector(".prototype-head strong");
   const version = button("versions");
   const drawing = mountScene(world, scene, (id) => view.focus(id), signal);
+  const library = mountLibrary(root, options, signal);
   const view = createViewport(root, scene, {
     signal,
     camera: options.camera,
@@ -132,7 +134,7 @@ export function mountSpace(root, options) {
   function paintFull() {
     const full = expanded();
     const node = button("expand");
-    const label = full ? ui("回到分栏") : ui("放大画布");
+    const label = full ? ui("分栏查看") : ui("放大画布");
     node.innerHTML = full ? `${icon("panel-right")}<span>${label}</span>` : icon("expand");
     node.title = label;
     node.setAttribute("aria-label", label);
@@ -365,6 +367,7 @@ export function mountSpace(root, options) {
   signal.addEventListener("abort", () => arrival?.cancel(), { once: true });
   function expand() {
     toggleFull();
+    library.update(ref, undefined, expanded());
     paintFull();
     revealStage(expanded() ? 24 : -24, 0.65);
   }
@@ -382,9 +385,13 @@ export function mountSpace(root, options) {
       if (["pending", "versions", "boards"].includes(studio)) return toggleMenu(studio);
       closeMenu();
       if (board) return view.focus(board);
-      if (version || studio === "latest" || studio === "previous") {
+      if (control.dataset.designPath || version || studio === "latest" || studio === "previous") {
         if (comments.editing && !comments.canStart()) {
           options.showToast(ui("请先暂存或取消当前评论"));
+          return;
+        }
+        if (control.dataset.designPath) {
+          if (control.dataset.designPath !== ref.path) options.selectDesign(control.dataset.designPath);
           return;
         }
         const selected = version ? versions.find((v) => v.version === Number(version)) : versions[0];
@@ -477,6 +484,9 @@ export function mountSpace(root, options) {
   updateHeader();
   if (!options.camera) revealStage(18, 0);
   return {
+    library(items) {
+      if (library.update(ref, items, expanded())) paintFull();
+    },
     update,
     progress,
     rollback,

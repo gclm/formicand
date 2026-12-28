@@ -81,8 +81,10 @@ test("桌面原型在客户端重启后保留暂存评论并能交给 Maestro �
     await quitDesktop(native);
     await launch();
     await page.locator(`.conversation-item[data-task="${task}"]`).click({ timeout: 30000 });
-    await cards().first().click();
+    await page.locator("#designs-pane-toggle").click();
+    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
     await expect(tool("pending")).toContainText("1");
+    await tool("expand").click();
     await tool("pending").click();
     await expect(page.locator(".prototype-menu")).toContainText("把电脑状态放到待我回复下面。");
     await page.screenshot({ path: testInfo.outputPath("desktop-pending.png") });

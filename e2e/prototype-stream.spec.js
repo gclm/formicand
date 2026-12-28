@@ -25,7 +25,7 @@ async function send(page, text) {
   await page.locator("#composer-input").fill(text);
   await page.locator("#send-button").click();
 }
-test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁边的画板", async ({ page }) => {
+test("逐层生成不显示会话卡，停止改稿恢复旧版且不重画旁边的画板", async ({ page }) => {
   test.setTimeout(60000);
   const first = Promise.withResolvers(),
     second = Promise.withResolvers();
@@ -46,10 +46,8 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
   try {
     await page.goto(dashboard.base);
     await send(page, "帮我做一个观测首页的原型。");
-    await expect(cards.first()).toContainText("正在设计", { timeout: 22000 });
-    const firstCard = await cards.first().elementHandle();
-    await expect(layer("heading")).toBeVisible();
-    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(layer("heading")).toBeVisible({ timeout: 22000 });
+    await expect(cards).toHaveCount(0);
     await expect(page.locator("#composer-input")).toBeFocused();
     await expect(world.locator("[data-layer]")).toHaveCount(2);
     await expect(layer("home")).toHaveAttribute("data-designing", "");
@@ -59,7 +57,7 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
     first.resolve();
     await expect(versions).toHaveText("V1", { timeout: 15000 });
     await expect(cards).toHaveCount(1);
-    expect(await firstCard.evaluate((c) => c.isConnected && c.textContent.includes("V1"))).toBe(true);
+    await expect(cards.first().locator(".prototype-current")).toBeVisible();
     expect(await heading.evaluate((c) => c.isConnected)).toBe(true);
     await expect(world.locator("[data-designing]")).toHaveCount(0);
     await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
@@ -75,7 +73,7 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
     await expect(versions).toHaveText("V1");
     expect(await other.evaluate((c) => c.isConnected)).toBe(true);
     await page.locator("#stop-button").click();
-    await expect(cards.last()).toContainText("已停止");
+    await expect(cards).toHaveCount(1);
     await expect(layer("inbox")).toHaveCSS("top", "364px");
     await expect(versions).toHaveText("V1");
     await expect(world.locator("[data-designing]")).toHaveCount(0);
@@ -85,7 +83,7 @@ test("逐层生成只使用一张卡，停止改稿恢复旧版且不重画旁�
     second.resolve();
     await page.reload();
     await expect(cards.first()).toContainText("V1");
-    await expect(page.locator("[data-prototype-draft]")).toHaveCount(0);
+    await expect(cards).toHaveCount(1);
     await cards.first().click();
     await expect(layer("inbox")).toHaveCSS("top", "364px");
   } finally {
@@ -180,7 +178,7 @@ test("光标点出小图层、涂出大图层，画完扫光收尾，停止时�
       .poll(async () => (await drawn({ layer: "inbox" })).map((entry) => entry.keys.join()))
       .toContain("translate");
     await page.locator("#stop-button").click();
-    await expect(page.locator("#conversation .prototype-card").last()).toContainText("已停止");
+    await expect(page.locator("#conversation .prototype-card")).toHaveText([/V1/]);
     await expect(world.locator(traces)).toHaveCount(0);
     expect(await drawn({ name: "prototype-sheen" })).toEqual([]);
     await expect(layer("inbox")).toHaveCSS("translate", "none");
@@ -512,8 +510,8 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
       observer.observe(drawer, { childList: true, subtree: true });
     });
     await send(page, "画一个节点控制台");
-    await expect(card).toContainText("正在设计", { timeout: 22000 });
-    await expect(stage).toBeVisible();
+    await expect(stage).toBeVisible({ timeout: 22000 });
+    await expect(card).toHaveCount(0);
     expect(await page.evaluate(() => window.canvasEntrance)).toBe(true);
     await expect(stage).toHaveCSS("transform", "none");
     await expect.poll(symbols).toEqual(expected);
@@ -551,8 +549,10 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
 for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
   test(`设计期间${scenario}后不再自动打开，仍可从卡片查看`, async ({ page }) => {
     const gate = Promise.withResolvers();
+    const waiting = Promise.withResolvers();
     const provider = await prototypeProvider({
       stream(args, id) {
+        waiting.resolve();
         const text = JSON.stringify(args);
         const at = scenario === "关闭画布" ? text.indexOf('{"id":"date"') : text.indexOf('"boards"');
         return pauseAfter(text, id, at, gate.promise);
@@ -566,7 +566,8 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
       if (scenario === "在窄窗口打字") await page.setViewportSize({ width: 860, height: 760 });
       await page.goto(dashboard.base);
       await send(page, "设计首页原型");
-      await expect(card).toContainText("正在设计", { timeout: 22000 });
+      await waiting.promise;
+      await expect(page.locator("#composer-input")).toHaveValue("");
       if (scenario === "在窄窗口打字") await page.keyboard.type("再加一页设置");
       else if (scenario === "关闭画布") {
         await expect(world.locator('[data-layer="heading"]')).toBeVisible();
@@ -576,7 +577,7 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
         await expect(drawer.locator(".catalog-search")).toBeVisible();
       }
       await expect(world).toHaveCount(0);
-      await expect(card.locator(".prototype-current")).toBeHidden();
+      await expect(card).toHaveCount(0);
       gate.resolve();
       await expect(card).toContainText("V1", { timeout: 14000 });
       await expect(world).toHaveCount(0);
@@ -595,7 +596,7 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
   });
 }
 
-test("回复逐段写出原型链接时，会话里始终只有一张卡", async ({ page }) => {
+test("回复逐段写出原型链接时不显示卡片，结束后只显示一张", async ({ page }) => {
   const link = Promise.withResolvers(),
     rest = Promise.withResolvers();
   const provider = await prototypeProvider({
@@ -618,7 +619,7 @@ test("回复逐段写出原型链接时，会话里始终只有一张卡", async
     await expect(answer).toContainText("上方是两台电脑", { timeout: 22000 });
     link.resolve();
     await expect(answer).toContainText("可以开始");
-    await expect(cards).toHaveText([/V1/]);
+    await expect(cards).toHaveCount(0);
     rest.resolve();
     await expect(page.locator('[data-answer-kind="final"]')).toContainText("可以开始试用了。");
     await expect(cards).toHaveText([/V1/]);
@@ -643,16 +644,16 @@ test("切换会话只关闭画布，回到会话可继续预览和接收交付",
     await page.goto(dashboard.base);
     await send(page, "设计首页原型");
     const card = page.locator("#conversation .prototype-card");
-    await expect(card).toContainText("正在设计", { timeout: 22000 });
-    const task = await card.getAttribute("data-message-task");
-    await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible();
+    await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible({ timeout: 22000 });
+    const task = await page.locator(".conversation-item.active").getAttribute("data-task");
+    await expect(card).toHaveCount(0);
     await page.locator("#new-conversation").click();
     await expect(page.locator(".prototype-world")).toHaveCount(0);
     await expect(card).toHaveCount(0);
     await page.locator(`.conversation-item[data-task="${task}"]`).click();
-    await expect(card).toContainText("正在设计");
+    await expect(card).toHaveCount(0);
     await expect(page.locator(".prototype-world")).toHaveCount(0);
-    await card.click();
+    await page.locator("#designs-pane-toggle").click();
     await expect(page.locator('.prototype-world [data-layer="heading"]')).toBeVisible();
     // What was drawn while away is there at once; the cursor picks up from here.
     await expect(page.locator(".prototype-world [data-arrival]")).toHaveCount(0);
@@ -773,7 +774,7 @@ test("混排、换行、填充和绝对定位在生成与发布间保持原位",
   try {
     await page.goto(dashboard.base);
     await send(page, "设计预约表单");
-    await page.locator("[data-prototype-draft]").click({ timeout: 22000 });
+    await expect(page.locator(".prototype-canvas")).toBeVisible({ timeout: 22000 });
     await expect(world.locator('[data-layer="c"]')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const label = await world.locator('[data-layer="pay"]').elementHandle();
@@ -844,15 +845,15 @@ test("未闭合和无效图层不显示，发布失败移除草稿", async ({ pa
     await page.goto(dashboard.base);
     await send(page, "帮我做一个单页原型");
     const card = page.locator(".prototype-card");
-    await expect(card).toContainText("正在设计", { timeout: 22000 });
-    await card.click();
+    await expect(page.locator(".prototype-canvas")).toBeVisible({ timeout: 22000 });
+    await expect(card).toHaveCount(0);
     const layers = page.locator(".prototype-world [data-layer]");
     await expect(layers).toHaveCount(2);
     await expect(layers.last()).toHaveText(layer.text);
     await expect(layers.last()).toHaveCSS("animation-name", "none");
     gate.resolve();
-    await expect(card).toContainText("设计失败", { timeout: 15000 });
-    await expect(card).toHaveAttribute("aria-disabled", "true");
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 15000 });
+    await expect(card).toHaveCount(0);
     await expect(page.locator(".prototype-space")).not.toBeVisible();
     await expect(page.locator("[data-message-artifact]")).toHaveCount(0);
   } finally {
@@ -948,25 +949,29 @@ test("评论只改标注的画板，回看旧卡不跟稿，下一句聊天可�
     await expect(page.locator("#conversation .prototype-review")).toBeVisible();
     await cards.first().click();
     draw.resolve();
-    await expect(cards.last()).toContainText("正在修改");
+    await expect(cards).toHaveCount(1);
     await expect(cards.first().locator(".prototype-current")).toBeVisible();
     await expect(page.locator(".prototype-space")).not.toHaveAttribute("data-designing", "");
-    await cards.last().click();
+    const reopen = async () => {
+      await page.locator(".prototype-head [data-close-drawer]").click();
+      await page.locator("#designs-pane-toggle").click();
+      await page.locator('[data-studio="expand"]').click();
+    };
+    await reopen();
     await expect(layer("home")).toHaveText("青花瓷");
     await expect(layer("info")).toHaveText("器物介绍");
     const current = cards.locator(".prototype-current:visible");
-    await expect(current).toHaveCount(1);
-    await expect(cards.last().locator(".prototype-current")).toBeVisible();
+    await expect(current).toHaveCount(0);
     await cards.first().click();
     await expect(layer("home")).toHaveText("陶器首页");
     await expect(cards.first().locator(".prototype-current")).toBeVisible();
     await expect(current).toHaveCount(1);
-    await cards.last().click();
+    await reopen();
     await expect(layer("home")).toHaveText("青花瓷");
-    await expect(cards.last().locator(".prototype-current")).toBeVisible();
+    await expect(current).toHaveCount(0);
     await page.reload();
-    await expect(cards.last()).toContainText("正在修改");
-    await cards.last().click();
+    await expect(cards).toHaveCount(1);
+    await page.locator("#designs-pane-toggle").click();
     await expect(layer("home")).toHaveText("青花瓷");
     await expect(layer("info")).toHaveText("器物介绍");
     await page.locator(".prototype-head [data-close-drawer]").click();
@@ -1081,7 +1086,8 @@ test("风格查询与截图不会生成卡片，自检和会话重载沿用已�
     await page.addInitScript(() => localStorage.setItem("formicand.appearance", "system"));
     await page.goto(dashboard.base);
     await send(page, "为一个节点设计原型，检查截图");
-    await expect(cards).toHaveText([/V1/], { timeout: 30000 });
+    await expect(page.locator(".prototype-version")).toContainText("V1", { timeout: 30000 });
+    await expect(cards).toHaveCount(0);
     await expect(page.locator('.prototype-world [data-layer="address"]')).toHaveCSS(
       "font-family",
       /Formicand Mono/
@@ -1104,8 +1110,7 @@ test("风格查询与截图不会生成卡片，自检和会话重载沿用已�
         await checkHighlight();
       }
     }
-    await expect(cards).toHaveText([/V1/]);
-    await expect(page.locator("[data-prototype-draft]")).toHaveCount(0);
+    await expect(cards).toHaveCount(0);
     release.resolve();
     await expect(page.locator('[data-answer-kind="final"]')).toContainText("已检查节点和地址。");
     await expect(cards).toHaveText([/V1/]);

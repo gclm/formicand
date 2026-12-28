@@ -105,7 +105,7 @@ test("a published prototype survives compaction without a final message and stay
   assert.equal(document.querySelector(".prototype-card"), null);
   state.detail.artifacts = [item];
   render();
-  assert.equal(document.querySelectorAll(".prototype-card").length, 1);
+  assert.equal(document.querySelector(".prototype-card"), null);
   const next = { role: "user", id: "later", content: "其他问题", timestamp: 6 };
   const answer = { role: "assistant", id: "last", content: "已回答", timestamp: 7, stopReason: "stop" };
   state.detail.runtimeEvents.push(
@@ -123,7 +123,7 @@ test("a published prototype survives compaction without a final message and stay
   assert.equal(document.querySelector(".prototype-card"), null);
 });
 
-test("a streamed version and a fast repair keep their positions when the answer arrives", () => {
+test("published designs wait for the round to finish and follow receipt order", () => {
   const taskId = "design-order";
   const files = [2, 3].map((version) => ({
     taskId,
@@ -133,10 +133,7 @@ test("a streamed version and a fast repair keep their positions when the answer 
     relativePath: `prototypes/0123456789abcdef0123/v${version}-2/Home.prototype.json`
   }));
   const reply = { role: "assistant", timestamp: 2, content: "新版已完成", stopReason: "stop" };
-  let streamed = [];
-  const { document, state, render } = fixture(taskId, "", {
-    designs: { sync() {}, inRound: () => streamed }
-  });
+  const { document, state, render } = fixture(taskId);
   const order = () =>
     [...document.querySelectorAll(".prototype-card")].map((node) => node.dataset.messageArtifact);
   const paths = files.map((f) => f.relativePath);
@@ -150,24 +147,14 @@ test("a streamed version and a fast repair keep their positions when the answer 
       result: { details: { ...f, artifactPath: f.relativePath } }
     }))
   ];
-  streamed = [{ key: "slow", status: "published", path: paths[0] }];
   render();
-  const first = document.querySelector(".prototype-card");
-  assert.deepEqual(order(), paths);
+  assert.deepEqual(order(), []);
   state.detail.runtimeEvents.push({ type: "message_end", message: reply });
   state.detail.runtime.active = false;
   state.detail.task.status = "completed";
   render([user, reply]);
   assert.deepEqual(order(), paths);
-  assert.equal(document.querySelector(".prototype-card"), first);
-  streamed = [
-    { key: "interrupted", status: "stopped", position: 0, taskId, action: "revise" },
-    { key: "fast", status: "published", path: paths[1] }
-  ];
-  state.detail.artifacts = files.slice();
-  render([user, reply]);
-  assert.deepEqual(order(), [undefined, ...paths]);
-  assert.match(document.querySelector(".prototype-card").textContent, /已停止/);
+  assert.ok(document.querySelector('.chat-message[data-answer-kind="final"] .prototype-card'));
 });
 
 test("a pasted path followed by a labelled link keeps the single prototype card", () => {
@@ -192,6 +179,13 @@ test("a pasted path followed by a labelled link keeps the single prototype card"
       sha256: receipt.sha256
     }
   ];
+  state.detail.runtimeEvents.push(
+    update("text_start", 1),
+    update("text_delta", 1, { delta: "已生成草图。\n\n" + reply.content })
+  );
+  render();
+  assert.match(document.querySelector("#conversation").textContent, /已生成草图/);
+  assert.equal(document.querySelectorAll(".prototype-card").length, 0);
   state.detail.runtimeEvents = [
     { type: "message_start", message: user },
     {

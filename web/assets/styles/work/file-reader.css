@@ -60,7 +60,11 @@ html[data-theme] .app-layout[data-reader] #output-pane-toggle {
   opacity: 1;
   background: transparent;
 }
-html[data-theme] #files-pane-toggle[aria-expanded="true"] {
+#designs-pane-toggle .prototype-mark {
+  width: 19px;
+  height: 19px;
+}
+html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="true"] {
   color: var(--color-text);
   background: var(--color-surface-3);
 }

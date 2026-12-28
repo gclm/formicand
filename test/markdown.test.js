@@ -188,7 +188,7 @@ test("standalone references keep one card per published file and line, preferrin
       "`tables.sql`",
       "",
       `\`${path}\``,
-      `[建表脚本](<${path}>)`,
+      `\u3000[建表脚本](<${path}>)\u00a0`,
       "`export/tables.sql:7`",
       `${path}#L7`,
       `${path}:8`

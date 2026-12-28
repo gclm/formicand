@@ -125,7 +125,7 @@ test("mixed prose keeps inline references together and standalone files in rows"
       "",
       "另附说明",
       "",
-      "[说明](docs/readme.md)"
+      "\u3000[说明](docs/readme.md)\u00a0"
     ];
     await seedConversation(page, dashboard, reply.join("\n"));
     await page.goto(dashboard.base);
@@ -147,6 +147,8 @@ test("mixed prose keeps inline references together and standalone files in rows"
         row.querySelector(".file-icon").getBoundingClientRect().width
       ]);
     expect(await dimensions(single)).toEqual(await dimensions(grouped));
+    // Indentation around a standalone link must not create extra line boxes.
+    expect(await single.evaluate((file) => file.parentElement.offsetHeight - file.offsetHeight)).toBe(0);
     const inline = opening.getByRole("button", { name: "entry.ts L12" });
     await expect(inline.locator(".file-icon")).toBeVisible();
     await expect(inline).toHaveAttribute("title", "打开 src/entry.ts:12");

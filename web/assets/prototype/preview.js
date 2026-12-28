@@ -2,7 +2,7 @@ import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
-import { studioMark } from "./messages.js";
+import { studioMark, sessionDesigns } from "./messages.js";
 
 // The normal attachment index, caps, backend binding and cancellation still
 // apply. The design engine is only fetched after opening a prototype.
@@ -11,12 +11,14 @@ export function createPrototypePreview({
   bindDrawer,
   attachResize,
   openArtifact,
+  readDesign,
   sendPrototypeComments,
   showToast
 }) {
   let active;
-  function leave() {
-    if (active?.draft) active.draft.opened = false;
+  let navigation = {};
+  function leave(switching = false) {
+    if (!switching) navigation = {};
     active?.view?.destroy();
     active?.styles?.remove();
     active = undefined;
@@ -49,10 +51,10 @@ export function createPrototypePreview({
       active.promote &&
       active.promote === ref.path;
     if (promoting && cached.status === "loading") return true;
-    const sameDocument =
-      ref && active?.taskId === taskId && active.backend === backend && active.ref.id === ref.id;
+    const sameTask = ref && active?.taskId === taskId && active.backend === backend;
+    const sameDocument = sameTask && active.ref.id === ref.id;
     const transition =
-      sameDocument && active.transition?.path === ref.path && !intent?.review ? active.transition : undefined;
+      sameTask && active.transition?.path === ref.path && !intent?.review ? active.transition : undefined;
     if (transition) {
       // Leave the existing canvas live until the requested file is ready.
       // A comment or interaction can start while that request is in flight.
@@ -71,6 +73,7 @@ export function createPrototypePreview({
       leave();
       return false;
     }
+    const items = sessionDesigns(artifacts, taskId);
     const versions = artifacts
       .filter((a) => a.taskId === taskId)
       .map((a) => prototypeReference(a.relativePath))
@@ -103,6 +106,7 @@ export function createPrototypePreview({
             transition: undefined,
             intent: undefined
           });
+          active.view.library(items);
           drawer.dataset.tab = tab.id;
           bindDrawer(drawer, { tab, file, cached });
           return true;
@@ -125,7 +129,9 @@ export function createPrototypePreview({
     // must not loop on a missing stylesheet.
     if (sameDocument && active.cached === cached && !(active.failed && intent)) {
       active.transition = undefined;
+      active.items = items;
       active.versions = versions;
+      active.view?.library(items);
       if (intent) active.intent = intent;
       active.view?.update(versions, intent);
       active.revision = revision;
@@ -133,11 +139,11 @@ export function createPrototypePreview({
       return true;
     }
     const pending = intent ?? (sameDocument && active.ref.path === ref.path ? active.intent : undefined);
-    const camera = transition && active.view.snapshot();
+    const camera = transition && sameDocument ? active.view.snapshot() : undefined;
     const previous = transition?.automatic ? active.ref.path : undefined;
     const reuse = transition && { styles: active.styles, mountSpace: active.mountSpace };
     if (reuse) active.styles = undefined;
-    leave();
+    leave(true);
     reader.leave(true);
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
@@ -150,9 +156,8 @@ export function createPrototypePreview({
     drawer.replaceChildren(root);
     bindDrawer(drawer, { tab, file, cached });
     attachResize(drawer);
-    const session = { taskId, backend, ref, cached, versions, intent: pending, tab, draft, revision };
+    const session = { items, taskId, backend, ref, cached, versions, intent: pending, tab, draft, revision };
     active = session;
-    if (draft) draft.opened = true;
     if (draft || cached.status === "ready") {
       const mount = (mountSpace) => {
         if (active !== session) return;
@@ -169,6 +174,14 @@ export function createPrototypePreview({
           backend,
           camera,
           previous,
+          navigation,
+          items: session.items,
+          readDesign,
+          selectDesign(path) {
+            if (active !== session) return;
+            session.transition = { path };
+            openArtifact(path, { published: true });
+          },
           versions: session.versions,
           intent: session.intent,
           openVersion(path, automatic = false) {

@@ -203,6 +203,8 @@ export function bindWorkShortcuts({
   openTaskSearch,
   toggleOutputPane,
   artifactDrawerOpen,
+  openDesigns,
+  designOpen,
   openFiles,
   readerShortcut,
   closeArtifactDrawer
@@ -216,7 +218,7 @@ export function bindWorkShortcuts({
       floatingPanelOpen() &&
       !artifactDrawerOpen() &&
       !event.target.closest(
-        '#agent-pane, #output-pane-toggle, #files-pane-toggle, #topbar-requirement, dialog[open], [role="dialog"], .modal-backdrop'
+        '#agent-pane, #output-pane-toggle, #designs-pane-toggle, #files-pane-toggle, #topbar-requirement, dialog[open], [role="dialog"], .modal-backdrop'
       )
     )
       void toggleOutputPane();
@@ -238,8 +240,9 @@ export function bindWorkShortcuts({
     if (artifactDrawerOpen()) showProgress();
     else void toggleOutputPane();
   });
+  $("#designs-pane-toggle")?.addEventListener("click", openDesigns);
   $("#files-pane-toggle").addEventListener("click", () => {
-    if (artifactDrawerOpen()) closeArtifactDrawer({ restoreFocus: true });
+    if (artifactDrawerOpen() && !designOpen?.()) closeArtifactDrawer({ restoreFocus: true });
     else openFiles();
   });
   $("[data-panel-collapse]")?.addEventListener("click", () => void toggleOutputPane());

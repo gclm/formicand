@@ -593,3 +593,85 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
     await dashboard.stop();
   }
 });
+
+test("右上角直接打开当前会话的设计页，按设计切换并保留版本菜单", async ({ page }, testInfo) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-library";
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    for (const id of [taskId, "empty-designs"]) {
+      await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+        data: { taskId: id, goal: "观测首页改版 " + id }
+      });
+    }
+    const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "library-seed" };
+    const first = await designPrototype(task, {
+      action: "create",
+      title: "观测首页",
+      boards: overviewBoards()
+    });
+    await designPrototype(task, {
+      action: "revise",
+      artifactPath: first.artifactPath,
+      changes: [{ id: "heading", text: "工作概览 V2" }]
+    });
+    await designPrototype(task, { action: "create", title: "独立方案", boards: overviewBoards() });
+    await seedAssistantMessage(page, dashboard, taskId, "两份原型已经完成。");
+    await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const toggle = page.locator("#designs-pane-toggle");
+    const close = page.locator("#artifact-drawer [data-close-drawer]");
+    const title = page.locator(".prototype-head strong");
+    const entries = page.locator(".design-list [data-design-path]");
+    const show = page.locator('[data-studio="designs"]');
+    await expect(toggle).toHaveAccessibleName("设计稿");
+    await expect(toggle).toHaveText("");
+    await toggle.click();
+    await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
+    await expect(title).toHaveText("独立方案");
+    await expect(page.locator("#conversation-sidebar")).toBeHidden();
+    await expect(entries).toHaveCount(2);
+    await expect(entries.first()).toHaveAttribute("aria-current", "true");
+    await expect(entries.last()).toContainText("V2 · 4 个画板");
+    await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
+    await entries.last().click();
+    await expect(title).toHaveText("观测首页");
+    await expect(page.locator('[data-studio="versions"]')).toHaveText("V2");
+    await expect(entries.last()).toHaveAttribute("aria-current", "true");
+    await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath("designs.png"), animations: "disabled" });
+    await page.locator('[data-studio="expand"]').click();
+    await expect(show).toBeVisible();
+    await expect(page.locator("#conversation-sidebar")).toBeVisible();
+    await expect(page.locator("#conversation")).toBeVisible();
+    await expect(entries.first()).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath("split.png"), animations: "disabled" });
+    await page.locator("#files-pane-toggle").click();
+    await expect(page.locator(".catalog-search")).toBeVisible();
+    await toggle.click();
+    await expect(title).toHaveText("观测首页");
+    await expect(entries.first()).toBeVisible();
+    await close.click();
+    await page.setViewportSize({ width: 752, height: 700 });
+    await toggle.click();
+    await expect(show).toBeVisible();
+    await show.click();
+    await expect(entries.first()).toBeVisible();
+    await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath("narrow.png"), animations: "disabled" });
+    await page.getByRole("button", { name: "收起设计稿列表" }).click();
+    await expect(show).toBeVisible();
+    await close.click();
+    await page.goto(dashboard.base + "/?task=empty-designs");
+    await toggle.click();
+    await expect(page.locator(".design-empty")).toContainText("当前会话还没有设计稿");
+    await expect(entries).toHaveCount(0);
+    await close.click();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    expect(errors).toEqual([]);
+  } finally {
+    await dashboard.stop();
+  }
+});

@@ -45,13 +45,6 @@ html[data-theme="dark"] .prototype-mark {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  &[data-design="drawing"] small {
-    color: var(--color-accent, light-dark(#305bd5, #91acff));
-  }
-  &[aria-disabled="true"] {
-    pointer-events: none;
-    box-shadow: none;
-  }
   & .prototype-open,
   & .prototype-current {
     font-size: 13px;
@@ -160,6 +153,20 @@ html[data-theme="dark"] .prototype-mark {
 }
 html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-editing) .user-message-bubble {
   padding: 10px 15px;
+}
+
+/* Give the design list the full left edge without changing sidebar preferences. */
+@media (min-width: 1280px) {
+  html[data-theme] body .app-layout[data-entry="work"][data-reader="full"][data-design-page] {
+    & #work-entry {
+      --rail-inset: 0px;
+      grid-column: 1 / -1;
+      margin-left: 10px;
+    }
+    & :is(.conversation-sidebar, .sidebar-divider, #sidebar-toggle) {
+      display: none;
+    }
+  }
 }
 
 /* A prototype can give more room to the canvas while keeping the composer
@@ -346,5 +353,26 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
       width: 18px;
       height: 18px;
     }
+  }
+}
+
+#artifact-drawer .design-empty {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+  background: light-dark(#edf0ef, #24282c);
+  & strong {
+    color: var(--ink);
+    font-size: 16px;
+  }
+  & .prototype-mark {
+    width: 44px;
+    height: 44px;
+    margin-bottom: 10px;
   }
 }

@@ -287,26 +287,8 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       const card = cards.get(key);
       if (card?.status === "drawing") open(card);
     },
-    inRound(records) {
-      if (!cards.size) return [];
-      const found = [];
-      for (const [position, r] of records.entries()) {
-        const card = cards.get(r.eventId);
-        if (card && card.taskId === taskId) found.push({ ...card, position });
-      }
-      // A run left in the background can still deliver a verified artifact.
-      return found.filter(
-        (card) =>
-          card.status === "drawing" ||
-          card.status === "published" ||
-          !records.some(
-            (r) =>
-              r.payload?.type === "tool_execution_end" &&
-              r.payload.toolCallId === card.callId &&
-              !r.payload.isError &&
-              r.payload.result?.details?.artifactId
-          )
-      );
+    current() {
+      return Array.from(cards.values()).findLast((card) => card.status === "drawing");
     }
   };
 }

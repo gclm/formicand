@@ -1,4 +1,4 @@
-import { deliveredNow, prototypeCard, reviewTarget } from "../prototype/messages.js";
+import { prototypeCard, reviewTarget } from "../prototype/messages.js";
 import { createConversationViewport } from "./conversation-viewport.js";
 import { patchStreamingAnswer } from "./conversation-stream-view.js";
 import { stoppedRequestFailure } from "./conversation-failure.js";
@@ -132,7 +132,7 @@ export function createConversationView({
     return renderMarkdown(source, {
       resolveLocalLink: (path) => resolveArtifactLink(state.detail, path),
       resolveArtifactImage: (path) => referencedArtifact(state.detail, path),
-      renderArtifactCard: (link) => (deliveredNow(link, state.detail) ? "" : prototypeCard(link)),
+      renderArtifactCard: (link) => prototypeCard(link, options.streaming || options.hideDesigns),
       resolveArtifactPath: (path) => artifactReferencePath(state.detail, path),
       resolveFile,
       codeReferences: true,
@@ -287,7 +287,6 @@ export function createConversationView({
   };
   const hasOpenHistory = (cacheKey) => isHistoryOpenFor(cacheKey);
   const roundRenderer = createConversationRounds({
-    designs,
     state,
     messageEdit,
     markdown,
@@ -395,7 +394,7 @@ export function createConversationView({
         button.addEventListener("click", () => openFiles(""));
         list.after(button);
       }
-    queryInRoots(roots, "[data-message-artifact],[data-prototype-draft]").forEach((link) => {
+    queryInRoots(roots, "[data-message-artifact]").forEach((link) => {
       if (boundNodes.has(link)) return;
       boundNodes.add(link);
       link.addEventListener("click", (event) => {
@@ -404,8 +403,6 @@ export function createConversationView({
         event.preventDefault();
         const path = link.dataset.messageArtifact;
         const taskId = link.dataset.messageTask;
-        if (link.dataset.prototypeDraft && state.selected === taskId)
-          return designs?.open(link.dataset.prototypeDraft);
         if (
           state.selected === taskId &&
           state.detail?.task?.taskId === taskId &&

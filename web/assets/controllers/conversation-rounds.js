@@ -83,7 +83,6 @@ function renderUserText(source, markdown, key, localUploads) {
 
 export function createConversationRounds({
   state,
-  designs,
   messageEdit,
   markdown,
   visibleText,
@@ -247,11 +246,10 @@ export function createConversationRounds({
       !state.detail?.parked &&
       Boolean(state.detail?.runtime?.active || state.submittingTaskId === task.taskId || frame.resendActive);
     const deliveries =
-      !state.subagent && cachedContext.hasPrototypes
+      !active && !state.subagent && cachedContext.hasPrototypes
         ? publishedPrototypes(round.events, task.taskId, cachedContext.artifacts)
         : undefined;
-    const cards = state.subagent ? "" : designCards(designs?.inRound(round.events), deliveries);
-    // Keep the same keyed article (and its card) as the final text arrives.
+    const cards = designCards(deliveries);
     const designKey = cards ? ` data-view-key="${esc(cacheKey)}:design"` : "";
     const options = { active, historyOpen, deliveries, cards, designKey };
     let markup = singleExchange
@@ -362,7 +360,9 @@ export function createConversationRounds({
     const { active, deliveries, cards, designKey } = options;
     const text = visibleText(message.content);
     if (!text.trim()) return "";
-    const body = deliveries?.size ? prototypeReply(markdown, text, deliveries) : markdown(text);
+    const body = deliveries?.size
+      ? prototypeReply(markdown, text, deliveries)
+      : markdown(text, { hideDesigns: active });
     options.cards = "";
     return `<article class="chat-message main"${designKey} data-history-message="${esc(`assistant:${message.id || message.timestamp}`)}" data-answer-kind="final"${message.id ? ` data-message-id="${esc(message.id)}"` : ""}><div class="message-copy">${mainAuthor(message.timestamp)}${task.browserSession ? pageLinks(browserReads(round)) : ""}<div class="markdown-body">${body}</div>${browserQuotes(message.browserSources)}${receipt}${cards}${active ? "" : replyActions(message, round)}</div></article>`;
   }

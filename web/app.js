@@ -742,6 +742,8 @@ createConversationLayout($("#conversation"));
 $("#stop-button").addEventListener("click", () => void runControl.interrupt());
 
 bindWorkShortcuts({
+  openDesigns: artifacts.openDesigns,
+  designOpen: artifacts.designOpen,
   $,
   beginNewConversation: (projectId) => {
     if (entryController.state().mode !== "work") entryController.setMode("work");

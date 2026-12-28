@@ -144,6 +144,11 @@ function draw(node, layer, board) {
   return el;
 }
 
+export function sizeThumbnail(replica, board, width, height) {
+  const k = Math.min(width / board.width, height / board.height);
+  Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
+}
+
 export function mountScene(world, scene, focus, signal) {
   const { graph, boards, layers, specs } = scene;
   const previews = new Set();
@@ -493,8 +498,7 @@ export function mountScene(world, scene, focus, signal) {
       node.removeAttribute("data-arrival");
       node.style.translate = "";
     }
-    const k = Math.min(50 / board.width, 38 / board.height);
-    Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
+    sizeThumbnail(replica, board, 50, 38);
     return replica;
   }
   return {
