@@ -13,13 +13,13 @@ test("Formicand replaces the old name in the title, mark and about row", async (
     await expect(page.locator("#conversation-sidebar .brand-lockup")).toHaveCount(0);
 
     const icon = await page.locator('link[rel="icon"]').getAttribute("href");
-    expect(icon).toBe("/assets/brand/app-icon.svg");
+    expect(icon).toBe("/assets/brand/formicand-icon.png");
     const iconResponse = await page.evaluate(async (path) => {
       const response = await fetch(path);
       return { status: response.status, type: response.headers.get("content-type") };
     }, icon);
     expect(iconResponse.status).toBe(200);
-    expect(iconResponse.type).toContain("svg");
+    expect(iconResponse.type).toContain("image/png");
 
     const settings = await openSettings(page);
     await page.locator("#settings-about").click();

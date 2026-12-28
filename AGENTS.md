@@ -72,6 +72,10 @@
 - 保留表单标签和读屏所需的可访问名称。删除、支付、提交永久性变更等危险或不可逆操作，必须清楚提示后果。
 - 动效、图标和列表优先保证流畅度，在此基础上打磨细节。具体要求见[前端指引](web/AGENTS.md#性能与动效)。
 
+### 品牌标志
+
+设计 Formicand 界面时，按[品牌标志与设计稿](docs/development.md#品牌标志与设计稿)选用三段圆环 `i-formicand-mark`。右上圆点固定为品牌橙 `#FF6418`，圆弧和中心点跟随文字颜色。本机桌面稿从 `design/formicand.pen` 的「品牌 · Formicand」页复用组件，移动稿单独维护在 `design/formicand-mobile.pen`。不要从历史截图、球体纹样或旧导出稿提取 Logo。
+
 ### 通用图标
 
 通用界面图标必须选自 [Formicand 自绘图标库](design/exports/formicand-icons/index.html)。

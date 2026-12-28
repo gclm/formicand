@@ -29,13 +29,15 @@ await sync("site/index.html", (html) => {
   const names = Array.from(html.matchAll(/data-icon="([\w-]+)"/g), (match) => match[1]);
   return embed(
     html,
-    names.filter((name) => name !== "logo" && name !== "repo")
+    names.filter((name) => name !== "repo")
   );
 });
 await sync("site/real-ui.html", (html) => {
   const names = Array.from(html.replace(block, "").matchAll(/<use href="#i-([\w-]+)"/g), (match) => match[1]);
   return embed(html, names);
 });
+
+await sync("desktop/startup-relay.cjs", (source) => embed(source, ["formicand-mark"]));
 
 const filesBlock = /<!-- file-icons -->[\s\S]*?<!-- \/file-icons -->/;
 const fileSprite = (await readFile(new URL("../web/assets/file-icons.svg", import.meta.url), "utf8"))
@@ -93,8 +95,8 @@ await sync("design/exports/formicand-icons/index.html", (html) => {
   if (!filesBlock.test(html)) throw new Error("图库缺少 file-icons 标记");
   const ui = html.replace(filesBlock, "");
   const names = Array.from(ui.matchAll(/data-name="([\w-]+)"/g), (match) => match[1]);
-  const gallery = new Set(["formicand-mark", ...names]);
-  if (gallery.size !== names.length + 1) throw new Error("图库中存在重复图标");
+  const gallery = new Set(names);
+  if (gallery.size !== names.length) throw new Error("图库中存在重复图标");
   for (const [name, symbol] of icons) {
     if (!gallery.has(name) && !symbol.includes("<use ")) throw new Error(`请为 i-${name} 添加图库名称和分组`);
   }

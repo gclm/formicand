@@ -180,7 +180,7 @@
             d="M31.897 15.799A14.07 14.07 0 0 1 20.925 31.763M13.419 31.303A14.07 14.07 0 0 1 4.189 15.315M7.544 8.585A14.07 14.07 0 0 1 20.201 4.103"
           />
           <circle cx="18" cy="18" r="5.09" />
-          <circle cx="28.08" cy="7.92" r="3.68" fill="var(--formicand-mark-dot, currentColor)" />
+          <circle cx="28.08" cy="7.92" r="3.68" fill="#ff6418" />
         </symbol>
         <symbol id="i-chat" viewBox="0 0 24 24" fill="currentColor" stroke="none" fill-rule="evenodd">
           <path
@@ -1132,7 +1132,7 @@
         <div class="brand">
           <svg aria-hidden="true"><use href="#i-formicand-mark" /></svg>Formicand
         </div>
-        <div>图标库 <span id="count">213 / 213</span></div>
+        <div>图标库 <span id="count">214 / 214</span></div>
       </header>
       <div class="bar">
         <input id="search" type="search" placeholder="搜索名称、标识或扩展名" aria-label="搜索图标" />
@@ -1159,7 +1159,17 @@
       <section>
         <h2>工作与观测</h2>
         <div class="grid">
-          <button class="tile" data-name="chat" title="下载 chat.svg" aria-label="下载 工作 SVG">
+          <button
+            class="tile"
+            data-name="formicand-mark"
+            data-alias="logo 品牌 标识"
+            title="下载 formicand-mark.svg"
+            aria-label="下载 Formicand 标志 SVG"
+          >
+            <span
+              ><svg class="glyph" aria-hidden="true"><use href="#i-formicand-mark" /></svg></span
+            ><small>品牌标志</small></button
+          ><button class="tile" data-name="chat" title="下载 chat.svg" aria-label="下载 工作 SVG">
             <span
               ><svg class="glyph" aria-hidden="true"><use href="#i-chat" /></svg></span
             ><small>工作</small></button
@@ -2954,7 +2964,7 @@
         get("theme").setAttribute("aria-pressed", dark);
         get("theme").textContent = dark ? "浅色" : "深色";
       };
-const files = tiles.filter((tile) => tile.hasAttribute("data-keys"));
+      const files = tiles.filter((tile) => tile.hasAttribute("data-keys"));
       function resize() {
         const size = get("size").value;
         body.style.setProperty("--sz", size + "px");
@@ -2969,15 +2979,20 @@ const files = tiles.filter((tile) => tile.hasAttribute("data-keys"));
         const query = get("search").value.toLowerCase().trim();
         const base = query.split(/[\\/]/).pop();
         const exact = files.find((tile) =>
-          tile.dataset.keys.split(" ").some((key) => key && (key.endsWith("*") ? base.startsWith(key.slice(0, -1)) : key === base))
+          tile.dataset.keys
+            .split(" ")
+            .some((key) => key && (key.endsWith("*") ? base.startsWith(key.slice(0, -1)) : key === base))
         );
         const suffix = base.includes(".") && base.split(".").pop();
-        const match = exact || (suffix && files.find((tile) => tile.dataset.keys.split(" ").includes(suffix)));
+        const match =
+          exact || (suffix && files.find((tile) => tile.dataset.keys.split(" ").includes(suffix)));
         let total = 0;
         for (const t of tiles) {
           const isFile = t.hasAttribute("data-keys");
           const included = !group || group === (isFile ? "files" : "ui");
-          const text = [t.dataset.name, t.textContent, t.dataset.keys].join(" ").toLowerCase();
+          const text = [t.dataset.name, t.textContent, t.dataset.keys, t.dataset.alias]
+            .join(" ")
+            .toLowerCase();
           t.hidden = !included || (isFile && match ? t !== match : !text.includes(query));
           if (!t.hidden) total++;
         }
@@ -3009,7 +3024,7 @@ const files = tiles.filter((tile) => tile.hasAttribute("data-keys"));
               width: 24,
               height: 24,
               "stroke-width": source.getAttribute("stroke-width") || "1.7",
-              viewBox: "0 0 24 24",
+              viewBox: source.getAttribute("viewBox") || "0 0 24 24",
               "stroke-linecap": "round",
               "stroke-linejoin": "round",
               "fill-rule": source.getAttribute("fill-rule") || "nonzero",
@@ -3022,7 +3037,8 @@ const files = tiles.filter((tile) => tile.hasAttribute("data-keys"));
             for (const use of svg.querySelectorAll("use")) {
               const shape = get(use.getAttribute("href").slice(1)).cloneNode(true);
               shape.removeAttribute("id");
-              if (use.hasAttribute("transform")) shape.setAttribute("transform", use.getAttribute("transform"));
+              if (use.hasAttribute("transform"))
+                shape.setAttribute("transform", use.getAttribute("transform"));
               use.replaceWith(shape);
             }
             svg.innerHTML = svg.innerHTML.replaceAll("currentColor", ink);

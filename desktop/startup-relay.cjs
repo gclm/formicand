@@ -94,19 +94,20 @@ const relay = `<svg class="relay" viewBox="0 0 240 180" aria-hidden="true">
       <path d="M-32 8Q-38-18-16-40Q-31-12-23 6Z" fill="white" opacity=".8"/>
       <path d="M.3-39Q31-28 34-2Q23-23 .3-39" fill="white" opacity=".75"/>
     </g>
-    <g id="ant" color="#f9f5ee" transform="scale(.301) translate(-64 -64)">
-      <g fill="currentColor" transform="translate(2.545 2.545)">
-        <circle cx="36.315" cy="36.315" r="9.45"/>
-        <circle cx="54.829" cy="54.829" r="14.175"/>
-        <circle cx="80.946" cy="80.946" r="20.189"/>
-        <circle cx="76.737" cy="26.93" r="5.155"/>
-        <circle cx="26.93" cy="76.737" r="5.155"/>
-        <path transform="translate(48.45 28.776)" d="M-.389 3.049l20.337-4.723.777 3.348-20.336 4.722z"/>
-        <path transform="translate(65.44 33.349)" d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"/>
-        <path transform="translate(33.349 65.44)" d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"/>
-        <path transform="translate(35.066 77.37)" d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"/>
-      </g>
-    </g>
+    <!-- ui-icons -->
+        <symbol id="i-formicand-mark" viewBox="0 0 36 36" fill="currentColor" stroke="none">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M31.897 15.799A14.07 14.07 0 0 1 20.925 31.763M13.419 31.303A14.07 14.07 0 0 1 4.189 15.315M7.544 8.585A14.07 14.07 0 0 1 20.201 4.103"
+          />
+          <circle cx="18" cy="18" r="5.09" />
+          <circle cx="28.08" cy="7.92" r="3.68" fill="#ff6418" />
+        </symbol>
+        <!-- /ui-icons -->
   </defs>
   <g transform="translate(120 90)">
     <path d="M-72 0H72" stroke="currentColor" opacity=".16" stroke-dasharray=".2 4" stroke-linecap="round" stroke-width="1.8"/>
@@ -117,7 +118,7 @@ const relay = `<svg class="relay" viewBox="0 0 240 180" aria-hidden="true">
         <g transform="scale(.43)">
           <circle r="50" fill="url(#blackBody)"/>
           <use href="#highlights"/>
-          <use href="#ant"/>
+          <use href="#i-formicand-mark" x="-18" y="-18" width="36" height="36" color="#f9f5ee"/>
         </g>
       </g>
     </g>

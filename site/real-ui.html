@@ -8,7 +8,7 @@
       name="description"
       content="工作空间里的个人 Agent 团队。从编码出发，走向设计、写作与更多本地工作空间；桌面端直连本地后端，数据与密钥留在本机，模型自由接入。"
     />
-    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+    <link rel="icon" type="image/png" href="./assets/formicand-logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -34,6 +34,18 @@
     <svg width="0" height="0" style="position: absolute" aria-hidden="true">
       <defs>
         <!-- ui-icons -->
+        <symbol id="i-formicand-mark" viewBox="0 0 36 36" fill="currentColor" stroke="none">
+          <path
+            fill="none"
+            stroke="currentColor"
+            stroke-width="4.35"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            d="M31.897 15.799A14.07 14.07 0 0 1 20.925 31.763M13.419 31.303A14.07 14.07 0 0 1 4.189 15.315M7.544 8.585A14.07 14.07 0 0 1 20.201 4.103"
+          />
+          <circle cx="18" cy="18" r="5.09" />
+          <circle cx="28.08" cy="7.92" r="3.68" fill="#ff6418" />
+        </symbol>
         <symbol id="i-moon" viewBox="0 0 24 24" fill="currentColor" stroke="none">
           <path d="M10.2 2.4q1.4-.24.94 1.1a8 8 0 0 0 9.36 9.94q1.51-.35 1.1 1.2A10 10 0 1 1 10.2 2.4Z" />
           <path
@@ -108,30 +120,8 @@
     <header class="topbar" id="top">
       <div class="container topbar__inner">
         <a class="brand" href="#top" aria-label="Formicand">
-          <svg width="24" height="24" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-            <g transform="translate(2.545 2.545)" fill="currentColor">
-              <path
-                transform="translate(35.0664 77.3704)"
-                d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"
-              />
-              <path
-                transform="translate(33.3486 65.4404)"
-                d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"
-              />
-              <path
-                transform="translate(65.4404 33.3486)"
-                d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"
-              />
-              <path
-                transform="translate(48.4495 28.7755)"
-                d="M-.389 3.049l20.337-4.723 .777 3.348-20.336 4.722z"
-              />
-              <circle cx="80.946" cy="80.946" r="20.189" />
-              <circle cx="26.93" cy="76.737" r="5.155" />
-              <circle cx="54.829" cy="54.829" r="14.175" />
-              <circle cx="76.737" cy="26.93" r="5.155" />
-              <circle cx="36.315" cy="36.315" r="9.45" />
-            </g>
+          <svg width="24" height="24" aria-hidden="true">
+            <use href="#i-formicand-mark" />
           </svg>
           <span class="brand__wordmark">Formicand</span>
           <span class="brand__ver">0.1-beta</span>
@@ -225,72 +215,8 @@
                 <span class="orbital-emblem__ring orbital-emblem__ring--pulse"></span>
                 <span class="orbital-emblem__ring"></span>
                 <span class="orbital-emblem__ring orbital-emblem__ring--inner"></span>
-                <svg class="orbital-emblem__svg" width="46" height="46" viewBox="0 0 128 128" fill="none">
-                  <g transform="translate(2.545 2.545)">
-                    <circle
-                      class="mark-ring mark-ring--1"
-                      cx="80.946"
-                      cy="80.946"
-                      r="21"
-                      stroke="currentColor"
-                      stroke-width="3"
-                    />
-                    <circle
-                      class="mark-ring mark-ring--2"
-                      cx="26.93"
-                      cy="76.737"
-                      r="7"
-                      stroke="currentColor"
-                      stroke-width="3"
-                    />
-                    <circle
-                      class="mark-ring mark-ring--3"
-                      cx="54.829"
-                      cy="54.829"
-                      r="15"
-                      stroke="currentColor"
-                      stroke-width="3"
-                    />
-                    <circle
-                      class="mark-ring mark-ring--4"
-                      cx="76.737"
-                      cy="26.93"
-                      r="7"
-                      stroke="currentColor"
-                      stroke-width="3"
-                    />
-                    <circle
-                      class="mark-ring mark-ring--5"
-                      cx="36.315"
-                      cy="36.315"
-                      r="11"
-                      stroke="currentColor"
-                      stroke-width="3"
-                    />
-                    <g fill="currentColor">
-                      <path
-                        transform="translate(35.0664 77.3704)"
-                        d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"
-                      />
-                      <path
-                        transform="translate(33.3486 65.4404)"
-                        d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"
-                      />
-                      <path
-                        transform="translate(65.4404 33.3486)"
-                        d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"
-                      />
-                      <path
-                        transform="translate(48.4495 28.7755)"
-                        d="M-.389 3.049l20.337-4.723 .777 3.348-20.336 4.722z"
-                      />
-                      <circle class="mark-node mark-node--1" cx="80.946" cy="80.946" r="20.189" />
-                      <circle class="mark-node mark-node--2" cx="26.93" cy="76.737" r="5.155" />
-                      <circle class="mark-node mark-node--3" cx="54.829" cy="54.829" r="14.175" />
-                      <circle class="mark-node mark-node--4" cx="76.737" cy="26.93" r="5.155" />
-                      <circle class="mark-node mark-node--5" cx="36.315" cy="36.315" r="9.45" />
-                    </g>
-                  </g>
+                <svg class="orbital-emblem__svg" width="46" height="46">
+                  <use href="#i-formicand-mark" />
                 </svg>
               </div>
 
@@ -644,30 +570,8 @@
       <section class="workspaces" id="workspaces">
         <div class="container workspaces__header">
           <h2 class="workspaces__h2" data-i18n="workspaces.h2">一套底座，生长出不同形态的工作空间</h2>
-          <svg width="28" height="28" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-            <g transform="translate(2.545 2.545)" fill="currentColor">
-              <path
-                transform="translate(35.0664 77.3704)"
-                d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"
-              />
-              <path
-                transform="translate(33.3486 65.4404)"
-                d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"
-              />
-              <path
-                transform="translate(65.4404 33.3486)"
-                d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"
-              />
-              <path
-                transform="translate(48.4495 28.7755)"
-                d="M-.389 3.049l20.337-4.723 .777 3.348-20.336 4.722z"
-              />
-              <circle cx="80.946" cy="80.946" r="20.189" />
-              <circle cx="26.93" cy="76.737" r="5.155" />
-              <circle cx="54.829" cy="54.829" r="14.175" />
-              <circle cx="76.737" cy="26.93" r="5.155" />
-              <circle cx="36.315" cy="36.315" r="9.45" />
-            </g>
+          <svg width="28" height="28" aria-hidden="true">
+            <use href="#i-formicand-mark" />
           </svg>
         </div>
 
@@ -977,30 +881,8 @@
                       font-weight: 600;
                     "
                   >
-                    <svg width="18" height="18" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-                      <g transform="translate(2.545 2.545)" fill="currentColor">
-                        <path
-                          transform="translate(35.0664 77.3704)"
-                          d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"
-                        />
-                        <path
-                          transform="translate(33.3486 65.4404)"
-                          d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"
-                        />
-                        <path
-                          transform="translate(65.4404 33.3486)"
-                          d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"
-                        />
-                        <path
-                          transform="translate(48.4495 28.7755)"
-                          d="M-.389 3.049l20.337-4.723 .777 3.348-20.336 4.722z"
-                        />
-                        <circle cx="80.946" cy="80.946" r="20.189" />
-                        <circle cx="26.93" cy="76.737" r="5.155" />
-                        <circle cx="54.829" cy="54.829" r="14.175" />
-                        <circle cx="76.737" cy="26.93" r="5.155" />
-                        <circle cx="36.315" cy="36.315" r="9.45" />
-                      </g>
+                    <svg width="18" height="18" aria-hidden="true">
+                      <use href="#i-formicand-mark" />
                     </svg>
                     <span data-i18n="blueprint.topoMain">Maestro · 常驻主会话</span>
                   </span>
@@ -1259,30 +1141,8 @@ state.tab = <span class="tok-kw">await</span> <span class="tok-fn">cua.chrome.op
           <div class="container colophon__inner">
             <div class="colophon__left">
               <a class="brand" href="#top" style="gap: 9px">
-                <svg width="20" height="20" viewBox="0 0 128 128" fill="none" aria-hidden="true">
-                  <g transform="translate(2.545 2.545)" fill="currentColor">
-                    <path
-                      transform="translate(35.0664 77.3704)"
-                      d="M.133-1.713l22.754 1.773-.267 3.426-22.753-1.773z"
-                    />
-                    <path
-                      transform="translate(33.3486 65.4404)"
-                      d="M9.028 1.351l-7.967 6.256-2.122-2.703 7.966-6.255z"
-                    />
-                    <path
-                      transform="translate(65.4404 33.3486)"
-                      d="M7.607 1.061l-6.256 7.967-2.702-2.123 6.255-7.966z"
-                    />
-                    <path
-                      transform="translate(48.4495 28.7755)"
-                      d="M-.389 3.049l20.337-4.723 .777 3.348-20.336 4.722z"
-                    />
-                    <circle cx="80.946" cy="80.946" r="20.189" />
-                    <circle cx="26.93" cy="76.737" r="5.155" />
-                    <circle cx="54.829" cy="54.829" r="14.175" />
-                    <circle cx="76.737" cy="26.93" r="5.155" />
-                    <circle cx="36.315" cy="36.315" r="9.45" />
-                  </g>
+                <svg width="20" height="20" aria-hidden="true">
+                  <use href="#i-formicand-mark" />
                 </svg>
                 <span style="font-size: 15.5px; font-weight: 700; letter-spacing: -0.02em">Formicand</span>
               </a>

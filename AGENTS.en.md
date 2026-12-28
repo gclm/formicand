@@ -72,6 +72,10 @@ Only modules that own the Pi process may import `@earendil-works/pi-*` at runtim
 - Keep form labels and accessible names for screen readers. Explain the consequences of dangerous or irreversible actions such as deletion, payment or permanent submission.
 - Preserve smooth animation and responsive icons and lists while refining the visuals. See the [frontend guide](web/AGENTS.md#性能与动效).
 
+### Brand marks
+
+Use the three-segment ring `i-formicand-mark` for Formicand UI, following the [brand and design guide](docs/development.md#品牌标志与设计稿). Keep the upper-right dot orange (`#FF6418`) in every theme. Only the arcs and center dot follow the text color. Reuse components from the “品牌 · Formicand” page in the local desktop file `design/formicand.pen`. Keep mobile designs in `design/formicand-mobile.pen`. Avoid copying logos from old screenshots, sphere artwork or past exports.
+
 ### General-purpose icons
 
 Use only [Formicand’s hand-drawn set](design/exports/formicand-icons/index.html) for general-purpose UI icons.

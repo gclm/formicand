@@ -1,6 +1,24 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
+test("the gallery exports the complete Formicand logo for offline design work", async ({ page }) => {
+  await page.goto(new URL("../design/exports/formicand-icons/index.html", import.meta.url).href);
+  await page.getByRole("searchbox").fill("logo");
+  const ready = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下载 Formicand 标志 SVG" }).click();
+  const download = await ready;
+  expect(download.suggestedFilename()).toBe("formicand-mark.svg");
+  const svg = await readFile(await download.path(), "utf8");
+  await page.goto("data:image/svg+xml," + encodeURIComponent(svg));
+  await expect(page.locator("svg")).toHaveAttribute("viewBox", "0 0 36 36");
+  await expect(page.locator("circle")).toHaveCount(2);
+  await expect(page.locator("circle").first()).toHaveCSS(
+    "fill",
+    await page.locator("path").evaluate((path) => getComputedStyle(path).stroke)
+  );
+  await expect(page.locator("circle").last()).toHaveCSS("fill", "rgb(255, 100, 24)");
+});
+
 test("the offline gallery finds a file by name and downloads the drawing for the chosen size", async ({
   page
 }) => {

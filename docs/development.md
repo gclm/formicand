@@ -441,6 +441,18 @@ Maestro 和子代理的 shell 命令使用 `AI_AGENT=formicand`，长输出写�
 - 时长用 [`--motion-*`](../web/assets/ui.css)，脚本动效在 [motion.js](../web/assets/ui/motion.js) 登记。[播放选择](../web/assets/ui/native-motion.js)决定使用 Web 或[桌面桥](../desktop/motion.cjs)。同一实例只走一种实现。隐藏、卸载和切换「减少动态效果」时停止或降级。
 - 标题栏安全区和拖拽范围集中在 [desktop-titlebar.css](../web/assets/styles/formicand/desktop-titlebar.css)。在浅色和深色、1440 / 1280 与 474 / 320 宽度检查菜单位置、对比度、标题截断和横向溢出。系统按钮和面板开关另跑[桌面标题栏用例](../e2e/p45-titlebar-desktop.spec.js)。
 
+### 品牌标志与设计稿
+
+Formicand 的界面标志在所有主题和使用位置都保留右上角的品牌橙圆点（`#FF6418`）。三段圆弧和中心点跟随文字颜色。在[交互式图库](../design/exports/formicand-icons/index.html)搜索 `logo` 或「品牌标志」，点击即可下载独立的 `formicand-mark.svg`。
+
+| 使用位置                                 | 来源和用法                                                                                                                                                                                                    |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 欢迎页、设置页、更新提示、官网和启动窗口 | 复用 [SVG 符号表](../web/index.html) 的 `i-formicand-mark`，36 × 36 画布。独立矢量文件见 [tray-template.svg](../web/assets/brand/tray-template.svg)。                                                         |
+| 应用图标和网页标签                       | [Formicand](../web/assets/brand/formicand-icon.png) 使用完整的黑色金属环图标，[Queen](../web/assets/brand/queen-icon.png) 使用橙球。官网和文档站使用主应用图标的缩小版。打包见[品牌图标校验](#品牌图标校验)。 |
+| 浏览器扩展                               | 使用[银球](../scripts/browser-handoff/extension/icon-128.png)和扩展目录内的各尺寸导出。球面上的蚁形纹样仅随球体使用。                                                                                         |
+
+本机设计稿由设计者单独保存，Git 跟踪[交互式图库](../design/exports/formicand-icons/index.html)。桌面、浏览器扩展、代码引用和原型评审集中在 `design/formicand.pen`。从首页「品牌 · Formicand」选用 `Formicand / 界面标志` 的实例。移动端在 `design/formicand-mobile.pen` 中复用自己的 `Formicand / 品牌标志`。复制历史画板时检查标志实例及明暗主题，避免沿用独立的五节点图形。
+
 ### 自绘图标
 
 先从[交互式图库](../design/exports/formicand-icons/index.html)选用现有图形。缺图时按[界面设计](../AGENTS.md#界面设计)登记「待补图标」。维护图库时区分两类来源。
@@ -448,11 +460,9 @@ Maestro 和子代理的 shell 命令使用 `AI_AGENT=formicand`，长输出写�
 - **通用图标。** [SVG 符号表](../web/index.html)使用 24 × 24 画布和 `currentColor` 分层，动态引用走 [icon](../web/assets/ui/icons.js)。新增图形在图库对应分组登记同名 `data-name` 和中文名。[电脑系统图标](../web/assets/ui/computer-usage.js)按系统标识选择。
 - **文件图标。** [文件符号表](../web/assets/file-icons.svg)复用折角纸张和内部图形。标准版命名为 `i-type-名称`，小于 20 px 使用 `i-type-名称-small`。在 [fileTypes](../web/assets/ui/file-icons.js) 登记类别、显示名、扩展名和特殊文件名。链接、引用菜单和附件卡片共用 `fileIcon`，首次使用时加载符号表。预览和下载能力独立判断。
 
-Formicand 品牌标记共用 `i-formicand-mark`。只有[设置页签名](../web/assets/styles/settings/page-head.css)通过 `--formicand-mark-dot` 把右上角圆点设为橙色，欢迎页和更新提示沿用文字颜色。
-
 [本机程序标志](../web/assets/controllers/model-sources.js)在模型设置和模型选择浮窗中共用[品牌配色](../web/assets/styles/model-popover.css)。Antigravity 按明暗使用两档蓝色，独立于审查状态色。回归见[模型设置](../e2e/model-settings.spec.js)。
 
-运行 `npm run sync:icons` 同步扩展侧栏、官网、图库和选择框背景。`npm run build:web-assets` 会先执行同步，`npm run sync:icons -- --check` 只检查差异。Queen 配对窗口和文档站各自在构建时内联所需图形。回归见[图标引用测试](../test/ui-icons.test.js)和[离线下载用例](../e2e/icon-gallery.spec.js)。
+运行 `npm run sync:icons` 同步扩展侧栏、官网、桌面启动图、图库和选择框背景。`npm run build:web-assets` 会先执行同步，`npm run sync:icons -- --check` 只检查差异。Queen 配对窗口和文档站各自在构建时内联所需图形。回归见[图标引用测试](../test/ui-icons.test.js)和[离线下载用例](../e2e/icon-gallery.spec.js)。
 
 ### 消息与文件预览
 
@@ -599,7 +609,7 @@ npm run server:package
 
 ### 品牌图标校验
 
-[主应用](../web/assets/brand/formicand-icon.png)与 [Queen](../web/assets/brand/queen-icon.png)各用一张透明背景的 1024 × 1024 PNG 母版。应用图标的验收对象是最终分发文件。界面内的 SVG 见[自绘图标](#自绘图标)。
+[主应用](../web/assets/brand/formicand-icon.png)与 [Queen](../web/assets/brand/queen-icon.png)各用一张透明背景的 1024 × 1024 PNG 母版。应用图标的验收对象是最终分发文件。界面内的 SVG 见[品牌标志与设计稿](#品牌标志与设计稿)。
 
 - [Mac 校验](../scripts/mac-release-icons.mjs)从母版重建 ICNS，读取最终 DMG 和两份更新 ZIP，核对应用标识、`Info.plist` 与实际图标。构建记录保存母版和 ICNS 的 SHA-256。上传前与发版提交再次核对。
 - [Windows 和 Linux 校验](../scripts/desktop-release-icons.mjs)读取安装程序的全部图标尺寸及 AppImage 的桌面入口、图标链接与 PNG。Windows 组合包使用主应用图标，Agent 独立包使用 Queen 图标。
