@@ -78,7 +78,8 @@ async function dispatch(
     const card = await s.conversations.work.create(
       t.conversation,
       { title, message, operationId: "group/" + t.id },
-      { id: t.id, signal }
+      { id: t.id, signal },
+      "channel"
     );
     return { work: card.id };
   }
@@ -98,7 +99,7 @@ async function dispatch(
       source: order.source,
       brief: order.brief
     },
-    { id: t.id, signal }
+    { id: t.id, signal, replyVia: "channel" }
   );
   if (result.state === "notified") return { reason: result.reason ?? "请检查电脑连接和版本。" };
   return { work: t.id, chosen };

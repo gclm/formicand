@@ -56,6 +56,9 @@ export function parseExternalSource(value: unknown): ExternalSource {
   return source.data;
 }
 
+export const replyVia = z.enum(["client", "terminal", "channel"]);
+export type ReplyVia = z.infer<typeof replyVia>;
+
 /** Only the owner's messages are instructions. */
 export type MessageSource =
   | ExternalSource
@@ -65,16 +68,18 @@ export type MessageSource =
        * How the owner reached it: the local `chat` command, a paired Formicand
        * client, or their answer to a proposal, which the service writes down for them.
        */
-      via: "terminal" | "client" | "confirmation" | "channel";
+      via: ReplyVia | "confirmation";
       /** Exact match to a notification in this binding only. */
       replyToWork?: string;
       /** Set only from this private binding’s delivery receipts. */
       replyToNotice?: string;
+      replyToAttachment?: string;
       choice?: MessageChoice;
     }
   /** The program's report on jobs other computers were given, quoting what those said. */
   | {
       from: "node";
+      replyVia?: ReplyVia;
       /** Only present when this report concerns exactly one work. */
       workId?: string;
       deliveries?: {

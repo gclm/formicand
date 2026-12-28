@@ -93,7 +93,7 @@ test("the brain keeps one session for the owner's messages and continues it afte
     assert.equal(model.requests[0].userAgent, `Formicand-Queen/${pkg.version}`);
     const first = model.requests[0].body;
     assert.match(first.messages[0].content, /owner's personal Agent/);
-    assert.match(first.messages[0].content, /ui_reference/);
+    assert.doesNotMatch(first.messages[0].content, /ui_reference|queen-jsx/);
     assert.doesNotMatch(first.messages[0].content, /<model>|provider: formicand-/);
     assert.doesNotMatch(first.messages[0].content, /### Charts|### Layouts|At most one view/);
     assert.deepEqual(
@@ -115,7 +115,6 @@ test("the brain keeps one session for the owner's messages and continues it afte
           "visit",
           "memory",
           "load_skill",
-          "ui_reference",
           "read_attachment",
           "install_skill",
           "remove_skill",

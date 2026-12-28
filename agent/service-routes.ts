@@ -528,7 +528,7 @@ const ROUTES: [string, string | RegExp, Route][] = [
       const input = await body();
       const turn = brain.status().activeId;
       if (turn && typeof input.operationId === "string") input.operationId = turn + "/" + input.operationId;
-      reply(200, await conversations.work.create(conversationId, input));
+      reply(200, await conversations.work.create(conversationId, input, undefined, brain.replyVia()));
     }
   ],
   [
@@ -621,7 +621,12 @@ const ROUTES: [string, string | RegExp, Route][] = [
   ["PUT", REACH, reachComputer],
   ["GET", "/nodes", async ({ nodes }, { reply }) => reply(200, { nodes: await nodes.list() })],
   ["GET", "/jobs", ({ jobs }, { reply }) => reply(200, { jobs: jobs.list() })],
-  ["POST", "/jobs", async ({ jobs }, { body, reply }) => reply(200, await jobs.dispatch(await body()))],
+  [
+    "POST",
+    "/jobs",
+    async ({ jobs, brain }, { body, reply }) =>
+      reply(200, await jobs.dispatch(await body(), brain.replyVia()))
+  ],
   ["GET", /^\/jobs\/([^/?]+)$/, async ({ jobs }, { id, reply }) => reply(200, await jobs.read(id))],
   [
     "GET",
@@ -686,6 +691,23 @@ const ROUTES: [string, string | RegExp, Route][] = [
     /^\/brain\/files\?/,
     async ({ status, conversationId }, { query, request, reply }) =>
       reply(200, await saveUpload(brainPaths(status.home, conversationId).work, query, request))
+  ],
+  [
+    "POST",
+    "/brain/reply-files",
+    async ({ brain, channels, conversationId }, { body, reply }) => {
+      const input = await body();
+      if (!channels.presentation(conversationId).media) throw new RequestInputError("当前绑定不支持附件");
+      reply(200, await brain.selectReplyFiles(input.attempt, input.files));
+    }
+  ],
+  [
+    "GET",
+    "/brain/reply-context",
+    ({ brain, channels, conversationId }, { reply }) => {
+      const context = brain.replyContext();
+      reply(200, { ...context, ...(context.via === "channel" ? channels.presentation(conversationId) : {}) });
+    }
   ],
   ["POST", "/brain/messages", sendMessage],
   [

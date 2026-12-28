@@ -118,7 +118,7 @@ async function discordRoom(t, options) {
     sent = [],
     dm = [],
     lookups = [];
-  const fake = await platform(t, (url, raw, req, res) => {
+  const fake = await platform(t, async (url, raw, req, res) => {
     assert.ok(req.headers.authorization === "Bot " + token);
     if (url.pathname === "/api/v10/gateway/bot") return { url: "wss://gateway.discord.gg" };
     const chat = /^\/api\/v10\/channels\/(\d+)(?:\/messages)?$/.exec(url.pathname)?.[1];
@@ -133,8 +133,19 @@ async function discordRoom(t, options) {
       }
       return c;
     }
-    const body = JSON.parse(raw);
     const id = String(4000 + sent.length + dm.length);
+    if (Buffer.isBuffer(raw)) {
+      assert.equal(chat, dmChat);
+      const form = await new Response(raw, {
+        headers: { "content-type": req.headers["content-type"] }
+      }).formData();
+      const payload = JSON.parse(form.get("payload_json"));
+      assert.deepEqual(payload.allowed_mentions, { parse: [] });
+      assert.equal(await form.get("files[0]").text(), "私人文件内容");
+      dm.push({ ...payload, id });
+      return { id, channel_id: chat };
+    }
+    const body = JSON.parse(raw);
     assert.equal(body.flags, 4);
     if (chat === dmChat) {
       assert.deepEqual(body.allowed_mentions, { parse: [] });
@@ -272,6 +283,7 @@ test("Discord forum posts share activation, never share histories or accept a de
   const end = await waitFor(() => q.sent.find((x) => x.content === "已整理报告。"), "original thread", 800);
   assert.equal(end.chat, "24");
   assert.equal(end.message_reference.message_id, "105");
+  await waitFor(() => q.dm.some((m) => m.attachments?.[0].filename === "note.md"), "Discord DM upload");
   assert.equal(q.assignments.length, 1);
   assert.doesNotMatch(JSON.stringify(q.sent), /内部详情|private|note\.md/);
   await q.revoke("discord");

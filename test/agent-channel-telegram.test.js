@@ -148,10 +148,20 @@ async function telegramRoom(t, options = {}) {
   let pending,
     seq = 0,
     q;
-  const fake = await platform(t, (url, raw, req, res) => {
+  const fake = await platform(t, async (url, raw, req, res) => {
     const method = url.pathname.split("/").at(-1);
     if (method === "getMe")
       return { ok: true, result: { ...bot, can_join_groups: true, can_read_all_group_messages: false } };
+    if (method === "sendDocument") {
+      const form = await new Response(raw, {
+        headers: { "content-type": req.headers["content-type"] }
+      }).formData();
+      assert.equal(form.get("chat_id"), String(owner));
+      assert.equal(await form.get("document").text(), "私人文件内容");
+      const id = 2000 + sent.length + dm.length;
+      dm.push({ id, text: form.get("caption"), file: form.get("document").name });
+      return { ok: true, result: { message_id: id } };
+    }
     const body = JSON.parse(raw);
     if (method === "getUpdates") {
       assert.deepEqual(body.allowed_updates, ["message", "my_chat_member"]);
@@ -337,6 +347,7 @@ test("Telegram moves a basic group to its supergroup once, carrying history and 
   assert.equal(conclusion.chat_id, upgraded.id);
   assert.equal(conclusion.reply_parameters, undefined);
   assert.equal(q.assignments.length, 1);
+  await waitFor(() => q.dm.find((m) => m.file === "note.md"), "file in private chat only");
   await q.emit(userMessage(8, "停用", { chat: upgraded }));
   assert.deepEqual(q.rooms(), []);
   await q.revoke("telegram");

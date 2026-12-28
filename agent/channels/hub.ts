@@ -7,6 +7,9 @@ import type { KeptEvent } from "../brain/transcript.js";
 import { MAX_MESSAGE_CHARS } from "../brain/incoming.js";
 import type { Conversations } from "../conversations.js";
 import type { Nodes } from "../nodes.js";
+import { deliveryFile } from "../work-files.js";
+import { privateParts } from "./private-reply.js";
+import type { Attachment } from "./reply-files.js";
 import { replyOf } from "../outputs.js";
 import type { SecretStore } from "../secrets.js";
 import { svgQr, terminalQr } from "../qr.js";
@@ -42,6 +45,7 @@ function reconnectDelay(previous: number, connectedMs: number) {
 const keyName = (id: string) => "channel-" + id;
 const saved = z.record(z.string(), z.string());
 type Source = Extract<KeptEvent, { type: "work-notice" | "external-notice" | "settled" }>;
+type SessionKeys = Record<string, string>;
 type Link = {
   provider: Provider;
   id: string;
@@ -57,6 +61,9 @@ type Link = {
   detach?: () => void;
   account?: string;
   send?: Send;
+  keys?: SessionKeys;
+  canUpload?: boolean;
+  pending?: Map<string, () => void>;
   groupAdapter?: GroupAdapter;
   groups?: Groups;
   problem?: string;
@@ -208,7 +215,7 @@ export class Channels {
             if (link.binding) await this.store.set(keyName(link.binding.conversation), JSON.stringify(next));
             Object.assign(keys, fields);
           },
-          ready: (account, send, groups) => {
+          ready: (account, send, groups, canUpload) => {
             signal.throwIfAborted();
             const identity = fingerprint(provider.id, account);
             if (!account || (link.binding && link.binding.account !== identity))
@@ -216,6 +223,8 @@ export class Channels {
             connectedAt ??= Date.now();
             link.account = identity;
             link.send = send;
+            link.keys = keys;
+            link.canUpload = canUpload;
             link.groupAdapter = groups;
             link.problem = undefined;
             this.openGroups(link);
@@ -257,6 +266,7 @@ export class Channels {
         session.abort();
         link.qr = link.pin = undefined;
         link.send = undefined;
+        link.keys = undefined;
         link.groups?.disconnect();
         link.groupAdapter = undefined;
       }
@@ -268,6 +278,16 @@ export class Channels {
         if (!stopped()) throw error;
       }
     }
+  }
+
+  presentation(conversation: string) {
+    const link = Array.from(this.links.values()).find((l) => l.binding?.conversation === conversation);
+    const provider = link?.provider;
+    return {
+      platform: provider?.name,
+      hint: provider?.replyHint,
+      media: Boolean(provider?.sendFile) && link?.canUpload !== false
+    };
   }
 
   replyTo(provider?: string) {
@@ -387,17 +407,32 @@ export class Channels {
         return;
       try {
         this.collect(link, brain.history(), event);
+        completed();
         this.flush(link);
       } catch (error) {
         link.problem = channelProblem(error, "回报未能入队，请检查本机存储");
       }
     };
     brain.on("event", record);
-    link.detach = () => brain.off("event", record);
+    const completed = (id?: string) => {
+      try {
+        if (!link.pending?.size) return;
+        for (const [key, check] of link.pending) if (!id || key.startsWith(id + "/")) check();
+        this.flush(link);
+      } catch (error) {
+        link.problem = channelProblem(error, "回报未能入队，请检查本机存储");
+      }
+    };
+    this.conversations.on("work", completed);
+    link.detach = () => {
+      brain.off("event", record);
+      this.conversations.off("work", completed);
+    };
     const history = brain.history();
     for (const e of history)
       if (e.type === "work-notice" || e.type === "external-notice" || e.type === "settled")
         this.collect(link, history, e);
+    completed();
   }
 
   private collect(link: Link, history: KeptEvent[], event: Source) {
@@ -405,32 +440,85 @@ export class Channels {
     if (!b || link.stop.signal.aborted) return;
     let body: string;
     let work: string | undefined;
+    let files: Attachment[] = [];
     let notice = event.id;
     if (event.type === "external-notice") body = event.text;
     else if (event.type === "work-notice") {
+      if (event.replyVia && event.replyVia !== "channel") return;
       work = event.workId;
-      body = event.text + (event.files?.length ? "\n文件请在桌面「产出」查看。" : "");
+      body = event.text;
+      if (event.replyVia === "channel" && !event.localOnly)
+        files = (event.files ?? []).map((file) => ({ archive: event.workId, file, original: false }));
+      else if (event.files?.length) body += "\n文件请在桌面「产出」查看。";
     } else {
       if (event.stopped) return;
       const request = history.find((e) => e.id === event.id && e.type === "message");
       if (request?.type !== "message") return;
       const from = request.source;
       if (from.from === "external" || (from.from === "owner" && from.via !== "channel")) return;
+      if (from.from === "node" && from.replyVia && from.replyVia !== "channel") return;
       if (from.from === "node") work = from.workId;
       const entries = history.filter((e) => e.id === event.id && e.seq < event.seq);
       let start = 0;
       for (const [i, e] of entries.entries()) if (e.type === "retry") start = i;
       const turn = entries.slice(start);
-      body = turn.some((e) => e.type === "error")
-        ? "本轮处理失败，请在桌面检查。"
-        : replyOf(turn, event.id).trim();
+      const failed = turn.some((e) => e.type === "error");
+      body = failed ? "本轮处理失败，请在桌面检查。" : replyOf(turn, event.id).trim();
+      if (!failed && from.from === "owner") files = event.selection?.attachments ?? [];
+      if (!failed && from.from === "node" && from.replyVia === "channel") {
+        for (const d of from.deliveries ?? []) {
+          const card = this.conversations.workCard(d.workId);
+          const version = card?.versions[d.version - 1];
+          if (card?.origin !== b.conversation || !version || version.runId !== d.runId) continue;
+          if (!d.files) {
+            this.pendingFiles(link, d.workId, d.runId, d.version);
+            continue;
+          }
+          for (const file of version.files)
+            if (d.files.some((f) => f.id === file.id))
+              files.push({ archive: d.workId, file, original: false });
+        }
+      }
       if (turn[0]?.type === "retry") notice += "/" + String(turn[0].seq);
+    }
+    if (event.type !== "external-notice") {
+      this.records.enqueueParts(
+        b.conversation,
+        notice,
+        privateParts(link.provider, body, files, link.canUpload),
+        work
+      );
+      return;
     }
     if (!body) return;
     const chars = Array.from(body);
     if (chars.length > link.provider.limit)
       body = chars.slice(0, link.provider.limit - 32).join("") + "…\n全文请在桌面查看。";
     this.records.enqueue(b.conversation, notice, body, work);
+  }
+
+  /** Late node files have their own receipt. The report itself has already been queued. */
+  private pendingFiles(link: Link, work: string, run: string, version: number) {
+    const b = link.binding;
+    if (!b || !link.provider.sendFile) return;
+    const key = work + "/" + run;
+    const pending = (link.pending ??= new Map());
+    pending.set(key, () => {
+      const card = this.conversations.workCard(work);
+      const item = card?.versions[version - 1];
+      if (card?.origin !== b.conversation || item?.runId !== run || !("pending" in item && item.pending)) {
+        if (card?.origin === b.conversation && item?.runId === run) {
+          const files = item.files.map((file) => ({ archive: work, file, original: false }));
+          this.records.enqueueParts(
+            b.conversation,
+            "node-files/" + key,
+            privateParts(link.provider, "", files, link.canUpload),
+            work
+          );
+        }
+        pending.delete(key);
+      }
+    });
   }
 
   /** Program notices may be enqueued directly in the same transaction as their source. */
@@ -459,7 +547,21 @@ export class Channels {
         }
         let outcome: Outcome;
         try {
-          if (row.group) {
+          if (row.attachment) {
+            const send = link.provider.sendFile;
+            const keys = link.keys;
+            if (!send || !keys || link.canUpload === false) throw new Rejected("无法发送文件");
+            const { archive, file, original } = row.attachment;
+            const copy = await deliveryFile(this.groupService.home, archive, file);
+            link.stop.signal.throwIfAborted();
+            outcome = await send({ keys, network: this.transport, signal: link.stop.signal }, address, {
+              name: file.name,
+              bytes: copy.bytes,
+              mimeType: copy.file.mimeType,
+              original,
+              caption: String(row.body)
+            });
+          } else if (row.group) {
             if (!link.groups) throw new Rejected("此通道不支持群回复");
             outcome = await link.groups.reply(row.group, String(row.body), link.stop.signal);
           } else
@@ -470,7 +572,10 @@ export class Channels {
           outcome =
             error instanceof RetryLater
               ? unsent(error)
-              : { state: error instanceof Rejected ? "failed" : "unknown" };
+              : {
+                  state:
+                    error instanceof Rejected || error instanceof RequestInputError ? "failed" : "unknown"
+                };
         }
         this.records.finish(row.sequence, row.attempt, outcome);
       }

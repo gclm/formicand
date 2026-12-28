@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { attachmentRecord, type Attachment } from "./reply-files.js";
 import { GroupRecords } from "./group-records.js";
 
 const binding = z.object({
@@ -34,6 +35,9 @@ export class ChannelRecords {
         work TEXT, body TEXT NOT NULL, message TEXT,
         state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','sending','sent','unknown','failed','revoked')),
         UNIQUE(conversation,notice)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS channel_attachment (
+        sequence INTEGER PRIMARY KEY, data TEXT NOT NULL
       ) STRICT;
       CREATE TABLE IF NOT EXISTS channel_quote (
         sequence INTEGER PRIMARY KEY, reference TEXT NOT NULL
@@ -119,6 +123,48 @@ export class ChannelRecords {
       .run(notice, body, work ?? null, conversation);
   }
 
+  /** An existing text-only receipt also seals the notice against later file replay. */
+  enqueueParts(
+    conversation: string,
+    notice: string,
+    parts: { text: string; attachment?: Attachment }[],
+    work?: string
+  ) {
+    if (!parts.length) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const [index, part] of parts.entries()) {
+        const key = index === 0 ? notice : notice + "/part/" + String(index);
+        const archive = part.attachment?.archive;
+        const row = this.db
+          .prepare(
+            `INSERT INTO channel_delivery(conversation,notice,body,work)
+          SELECT conversation,?,?,? FROM channel_binding WHERE conversation=?
+          ON CONFLICT(conversation,notice) DO NOTHING RETURNING sequence`
+          )
+          .get(key, part.text, archive && archive !== conversation ? archive : (work ?? null), conversation);
+        if (!row) break;
+        if (part.attachment)
+          this.db
+            .prepare("INSERT INTO channel_attachment(sequence,data) VALUES (?,?)")
+            .run(row.sequence, JSON.stringify(part.attachment));
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  attachment(conversation: string, notice: string) {
+    const row = this.db
+      .prepare(
+        "SELECT data FROM channel_delivery JOIN channel_attachment USING(sequence) WHERE conversation=? AND notice=? AND state='sent'"
+      )
+      .get(conversation, notice);
+    return row ? attachmentRecord.parse(JSON.parse(String(row.data))) : undefined;
+  }
+
   offerReply(conversation: string, message: string, expires?: number) {
     if (expires === undefined) return;
     // Replayed messages cannot extend the deadline, reset usage or displace a later request.
@@ -145,7 +191,8 @@ export class ChannelRecords {
     // Don't let a later answer overtake a delayed head of the queue.
     const row = this.db
       .prepare(
-        `SELECT d.sequence,d.body,d.notice,r.attempts,r.due,h.notice AS held FROM channel_delivery d
+        `SELECT d.sequence,d.body,d.notice,r.attempts,r.due,h.notice AS held,a.data FROM channel_delivery d
+        LEFT JOIN channel_attachment a ON a.sequence=d.sequence
         LEFT JOIN channel_hold h ON h.notice=d.notice
         JOIN channel_binding USING(conversation) LEFT JOIN channel_retry r ON r.sequence=d.sequence
         WHERE conversation=? AND state='pending' ORDER BY d.sequence LIMIT 1`
@@ -164,6 +211,7 @@ export class ChannelRecords {
       sequence: Number(row.sequence),
       body,
       attempt: Number(row.attempts) + 1,
+      ...(row.data ? { attachment: attachmentRecord.parse(JSON.parse(String(row.data))) } : {}),
       ...(group ? { group } : {})
     };
   }
@@ -201,6 +249,26 @@ export class ChannelRecords {
         this.db
           .prepare("INSERT INTO channel_quote(sequence,reference) VALUES (?,?)")
           .run(sequence, result.reference);
+      if (changes && (state === "failed" || state === "unknown")) {
+        const failed = this.db
+          .prepare(
+            "SELECT conversation,notice,work,body,data FROM channel_delivery JOIN channel_attachment USING(sequence) WHERE sequence=?"
+          )
+          .get(sequence);
+        if (failed) {
+          const { file } = attachmentRecord.parse(JSON.parse(String(failed.data)));
+          const reason =
+            state === "unknown" ? "发送结果待核对，请先检查聊天记录。" : "未能发送，请在桌面 Queen 查看。";
+          this.enqueue(
+            String(failed.conversation),
+            "attachment-status/" + String(failed.notice),
+            [state === "failed" ? String(failed.body) : "", file.name + " " + reason]
+              .filter(Boolean)
+              .join("\n"),
+            typeof failed.work === "string" ? failed.work : undefined
+          );
+        }
+      }
       if (changes && outbound)
         this.groups.delivered(
           String(outbound.notice),

@@ -225,7 +225,9 @@ Expand a platform, enter the application details and choose **Start binding**. W
 
 When launched from the Dock or at login, Queen does not inherit proxy environment variables set only in your terminal, so channels that rely on them may fail to connect.
 
-Each channel has a separate text conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. In Slack, reply in the notification’s thread. Name the work if the quote cannot be matched. Full replies and files remain on the desktop. Complete local approvals on the computer that requires them.
+Each channel has its own conversation. Queen adapts replies and attachments to the platform. Work started on the desktop stays there even when you open a channel conversation. Checking progress or adding instructions elsewhere keeps the original delivery destination. When you quote a work notification, Queen looks up its platform message ID. In Slack, reply in the notification’s thread. Name the work if the quote cannot be matched. Complete local approvals on the computer that requires them.
+
+**Receiving images and files.** Queen can send files to your Telegram, Feishu, Discord and Slack DMs. For example, ask Queen to draw a sunset on Telegram to see the photo in chat. Quote the photo and ask for the original to receive that exact version as a file. For Feishu, add the `im:resource` upload permission and publish the updated app. For Slack, grant the bot `files:write` and reinstall the app. Weixin Bot and QQBot receive text replies. Check Outputs in Queen on the desktop for files on these platforms or when an upload is rejected. If delivery is uncertain, check the chat before requesting another copy.
 
 For images, files and voice messages, the bot asks you to send text. If your Weixin login expires, revoke the binding and scan again.
 

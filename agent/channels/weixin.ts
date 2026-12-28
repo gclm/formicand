@@ -133,6 +133,7 @@ async function selfBind(io: Session) {
 
 export const weixin: Provider = {
   id: "weixin",
+  replyHint: "WeChat private chat. Use compact paragraphs and plain links for phone screens.",
   name: "微信 Bot",
   limit: 2000,
   fields: [],

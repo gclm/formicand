@@ -13,6 +13,7 @@ import type { Brain } from "./brain/brain.js";
 import {
   envelope,
   externalSource,
+  replyVia,
   parseExternalSource,
   xmlAttribute,
   type ExternalSource
@@ -64,6 +65,7 @@ export interface Job {
   project: string;
   projectName: string;
   title: string;
+  replyVia?: z.infer<typeof replyVia>;
   /** Kept across unconfirmed delivery and retries. Never use the normal endpoint for this job. */
   external?: true;
   source?: ExternalSource;
@@ -107,6 +109,7 @@ export interface Job {
 /** A job as the owner's page shows it. */
 export type JobCard = Omit<
   Job,
+  | "replyVia"
   | "message"
   | "open"
   | "told"
@@ -164,6 +167,7 @@ function isJob(value: unknown): value is Job {
     ].every((field) => typeof job[field] === "string") &&
     ((job.external === undefined && job.source === undefined) ||
       (job.external === true && externalSource.safeParse(job.source).success)) &&
+    (job.replyVia === undefined || replyVia.safeParse(job.replyVia).success) &&
     typeof job.open === "boolean" &&
     Array.isArray(job.toldQuestions) &&
     (job.versions === undefined || nodeVersion.array().safeParse(job.versions).success) &&
@@ -323,6 +327,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
 
   private card(job: Job): JobCard {
     const {
+      replyVia: _replyVia,
       message: _message,
       open: _open,
       told: _told,
@@ -533,11 +538,11 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
   }
 
   /** Send work to a project on an online computer. */
-  async dispatch(input: Record<string, unknown>): Promise<JobView> {
+  async dispatch(input: Record<string, unknown>, destination?: Job["replyVia"]): Promise<JobView> {
     if ("external" in input || "source" in input) throw new RequestInputError("外部工作只能由程序派发");
     const node = await this.nodes.find(text(input.computer, "电脑"));
     if (!node) throw new RequestInputError("没有这台电脑，用 list_nodes 看有哪些");
-    return this.sendTo(node, input);
+    return this.sendTo(node, input, undefined, undefined, destination);
   }
 
   /** Only program code supplies the instruction. The brief and its provenance are quoted together. */
@@ -550,7 +555,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
       brief: string;
       source: ExternalSource;
     },
-    reservation?: { id: string; signal?: AbortSignal }
+    reservation?: { id: string; signal?: AbortSignal; replyVia?: Job["replyVia"] }
   ): Promise<JobView | { state: "notified"; reason?: string }> {
     const source = parseExternalSource(input.source);
     const instruction = text(input.instruction, "要做的事");
@@ -572,7 +577,8 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
         node,
         { project: input.project, title: input.title, message },
         source,
-        reservation?.id
+        reservation?.id,
+        reservation?.replyVia
       );
     } catch (error) {
       if (!(error instanceof NodeIsolationError)) throw error;
@@ -595,7 +601,8 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
     node: NodeView,
     input: Record<string, unknown>,
     source?: ExternalSource,
-    jobId?: string
+    jobId?: string,
+    destination?: Job["replyVia"]
   ): Promise<JobView> {
     const message = text(input.message, "要做的事");
     const title = text(input.title, "标题").replace(/\s+/g, " ").slice(0, 100);
@@ -606,6 +613,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
     const at = new Date(this.now()).toISOString();
     const job: Job = {
       id: jobId ?? randomUUID(),
+      replyVia: destination,
       computer: node.id,
       computerName: node.name,
       project: project.id,
@@ -953,7 +961,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
       }
       // Reading a later item can wait on the network. Recheck the entire batch
       // together before sending any old question or linking a receipt to its files.
-      const news = candidates.filter(
+      const current = candidates.filter(
         ({ job, turn, state, runId, questions }) =>
           !this.closed &&
           job.open &&
@@ -964,6 +972,10 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
           (!ENDS.has(state) || job.told !== state) &&
           questions.every((id) => !job.toldQuestions.includes(id) && job.questions?.some((q) => q.id === id))
       );
+      // A desktop and its bound private chat may be working in the same topic.
+      // Never summarize reports for different audiences in one model turn.
+      const destination = current[0]?.job.replyVia;
+      const news = current.filter(({ job }) => job.replyVia === destination);
       if (!news.length) return;
       const deliveries = news.flatMap(({ job, state, runId }) => {
         const version = (job.versions?.findIndex((v) => v.runId === runId) ?? -1) + 1;
@@ -978,6 +990,7 @@ export class NodeJobs extends EventEmitter<{ job: [JobCard]; gone: [string] }> {
         news.map((item) => item.text).join("\n"),
         {
           from: "node",
+          ...(destination ? { replyVia: destination } : {}),
           ...(news.length === 1 ? { workId: news[0].job.id } : {}),
           ...(deliveries.length ? { deliveries } : {})
         },

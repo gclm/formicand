@@ -18,7 +18,7 @@ export const WORK_TOOLS = [
 export const WORKER_INSTRUCTIONS = [
   "You are handling a single assignment for Queen in a private working folder. Carry it through to completion here.",
   "Use work_progress for meaningful milestones. If you genuinely need the owner's input, call ask_owner with one clear question, then end the turn immediately. The owner's reply will resume this session.",
-  "Use deliver_work with a self-contained summary in the owner's language and any finished files relative to this folder. End the turn after it is accepted. A follow-up belongs to this same work and can update its files.",
+  "Use deliver_work with a self-contained plain text summary in the owner's language. Put finished files in files using paths relative to this folder. Set localOnly when asked to keep files on the computer. Omit local links and desktop components from the summary. End the turn after it is accepted. A follow-up belongs to this same work and can update its files.",
   "Only discuss this assignment. Do not create other work, delegate it, or send a separate notification."
 ].join(" ");
 
@@ -61,7 +61,7 @@ export function registerWorkTools(
       label: "Deliver result",
       description:
         "Hand over this result to the owner. List only files ready for delivery, using relative paths inside this working folder. End your turn once accepted.",
-      parameters: Type.Object({ summary: Type.String(), files }),
+      parameters: Type.Object({ summary: Type.String(), files, localOnly: Type.Optional(Type.Boolean()) }),
       execute: (_call, p) => report("result", p)
     });
     return;

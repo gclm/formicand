@@ -260,7 +260,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       if (event.type === "settled") {
         const history = brain.history();
         outputs
-          .settled(history, event.id, event.at)
+          .settled(history, event.id, event.at, event.selection?.paths)
           .catch((error: unknown) => console.error("[outputs] 没能记下这一轮的产出：", error));
         const reason = settledNotice(history, event);
         if (reason) this.notice(id, reason);

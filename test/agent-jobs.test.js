@@ -336,6 +336,28 @@ test("Queen hears once when a job ends, and hears together what ended while she 
   assert.equal((await side.jobs.read(third.id)).reply.length, 10_000);
 });
 
+test("node reports keep desktop and private replies separate across a Queen restart", async (t) => {
+  const side = await jobsSide(t);
+  const job = { computer: side.computer, project: "p", title: "导出", message: "导出" };
+  const local = await side.jobs.dispatch(job, "client");
+  const remote = await side.jobs.dispatch(job, "channel");
+  await side.jobs.close();
+  Object.assign(side.has.get(local.id), { state: "done", reply: "桌面结果" });
+  Object.assign(side.has.get(remote.id), { state: "done", reply: "私聊结果" });
+  const seen = new Map();
+  const { send } = side.brain;
+  side.brain.send = (text, source, ...args) => {
+    seen.set(source.replyVia, text);
+    return send(text, source, ...args);
+  };
+  const jobs = await side.open();
+  await side.until(() => seen.size === 2, "separate reports", jobs);
+  assert.match(seen.get("client"), /桌面结果/);
+  assert.doesNotMatch(seen.get("client"), /私聊结果/);
+  assert.match(seen.get("channel"), /私聊结果/);
+  assert.doesNotMatch(seen.get("channel"), /桌面结果/);
+});
+
 test("a job that may not have arrived is sent again as the same one, but not forever", async (t) => {
   const side = await jobsSide(t);
   let lost = 1;

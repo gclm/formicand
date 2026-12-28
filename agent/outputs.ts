@@ -155,11 +155,11 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
   }
 
   /** A turn ended: keep the files it made and named. One after another, as turns end. */
-  settled(events: KeptEvent[], turn: string, at: string): Promise<void> {
+  settled(events: KeptEvent[], turn: string, at: string, selected: string[] = []): Promise<void> {
     if (this.turn?.id !== turn) return Promise.resolve();
     const since = Date.parse(this.turn.at);
     const reply = replyOf(events, turn);
-    const take = () => this.take(reply, since, turn, at);
+    const take = () => this.take(reply, since, turn, at, selected);
     this.working = this.working.then(take, take);
     return this.working;
   }
@@ -169,10 +169,16 @@ export class Outputs extends EventEmitter<{ change: [Output[]] }> {
     await Promise.allSettled([this.working]);
   }
 
-  private async take(reply: string, since: number, turn: string, at: string): Promise<void> {
+  private async take(
+    reply: string,
+    since: number,
+    turn: string,
+    at: string,
+    selected: string[]
+  ): Promise<void> {
     const { work } = brainPaths(this.home, this.conversationId);
     const made: KeptOutput[] = [];
-    for (const path of namedFiles(reply, work)) {
+    for (const path of new Set([...selected.map((name) => join(work, name)), ...namedFiles(reply, work)])) {
       const output = await this.made(path, since);
       if (output) made.push({ ...output, turn, at });
     }

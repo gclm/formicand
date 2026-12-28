@@ -40,17 +40,44 @@ function endpoint(value: string) {
   return url.href;
 }
 
+const botHeaders = (token: string) => ({
+  Authorization: "Bot " + token,
+  "User-Agent": "DiscordBot (https://github.com/suntianc/formicand, 1.0)"
+});
 export const discord: Provider = {
   id: "discord",
+  replyHint: "Discord direct message. Use short lists and fenced code where helpful. Avoid mentions.",
   name: "Discord",
   limit: 2000,
   hint: "创建 Bot 并邀请到共同服务器，允许私信，在机器人一对一私信中发送口令。",
   fields: [{ key: "token", label: "Bot Token", secret: true }],
+  captionLimit: 2000,
+  async sendFile(io, address, { name, mimeType, bytes, caption }) {
+    const form = new FormData();
+    form.set(
+      "payload_json",
+      JSON.stringify({
+        content: caption,
+        allowed_mentions: { parse: [] },
+        attachments: [{ id: 0, filename: name }]
+      })
+    );
+    form.set("files[0]", new Blob([new Uint8Array(bytes)], { type: mimeType }), name);
+    const data = await api(
+      io,
+      base + "/channels/" + id.parse(address.chat) + "/messages",
+      { method: "POST", headers: botHeaders(io.keys.token), body: form },
+      60000,
+      undefined,
+      (value) => throttle.safeParse(value).data?.retry_after ?? false
+    );
+    const ack = z.object({ id, channel_id: z.literal(address.chat) }).safeParse(data);
+    return ack.success ? { state: "sent", message: ack.data.id } : { state: "unknown" };
+  },
   async run(io) {
     const { token } = io.keys;
     const headers = {
-      Authorization: "Bot " + token,
-      "User-Agent": "DiscordBot (https://github.com/suntianc/formicand, 1.0)",
+      ...botHeaders(token),
       "Content-Type": "application/json"
     };
     // RESUME keeps the previous intents. An existing DM-only binding must identify once.

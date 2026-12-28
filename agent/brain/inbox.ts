@@ -18,6 +18,7 @@ const message = z.object({
     via: z.enum(["terminal", "client", "confirmation", "channel"]),
     replyToWork: z.uuid().optional(),
     replyToNotice: z.uuid().optional(),
+    replyToAttachment: z.string().optional(),
     choice: choiceSchema.optional()
   }),
   files: z

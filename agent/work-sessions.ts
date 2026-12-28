@@ -138,7 +138,8 @@ export class WorkSessions {
   async create(
     origin: string,
     input: Record<string, unknown>,
-    reservation?: { id: string; signal: AbortSignal }
+    reservation?: { id: string; signal: AbortSignal },
+    replyVia?: Work["replyVia"]
   ) {
     if (this.closing) throw new AgentTransitionError();
     const title = requiredText(input.title, 100);
@@ -157,6 +158,7 @@ export class WorkSessions {
       const work: Work = {
         id,
         origin,
+        replyVia,
         title,
         goal: message,
         startKey: key,
@@ -313,7 +315,13 @@ export class WorkSessions {
         await discardDeliveries(this.host.home, id, files);
         throw error;
       }
-      work.draftResult = { runId: work.runId, at: now(), summary, files };
+      work.draftResult = {
+        runId: work.runId,
+        at: now(),
+        summary,
+        files,
+        ...(input.localOnly === true ? { localOnly: true } : {})
+      };
     } else throw new RequestInputError("不支持这个工作事件");
     this.save(work);
     return { accepted: true };
@@ -463,6 +471,8 @@ export class WorkSessions {
     } else {
       const result = work.draftResult ?? {
         summary: summary.slice(0, 32000),
+        // An inferred link is useful on the desktop but cannot authorize a file upload.
+        localOnly: true as const,
         files: files ?? [],
         runId: work.runId,
         at: now()
@@ -493,6 +503,7 @@ export class WorkSessions {
         const work = this.get(id);
         const notice = work.deliveries.find((d) => d.state === "pending");
         if (!notice) return;
+        const version = notice.version ? work.versions[notice.version - 1] : undefined;
         let state: "delivered" | "blocked" = "delivered";
         try {
           await this.host.deliver(
@@ -501,12 +512,14 @@ export class WorkSessions {
               type: "work-notice",
               id: notice.id,
               workId: id,
+              replyVia: work.replyVia,
               runId: notice.runId,
               at: notice.at,
               text: notice.text,
               question: notice.question,
               version: notice.version,
-              files: notice.version ? work.versions[notice.version - 1]?.files : undefined
+              files: version?.files,
+              localOnly: version?.localOnly
             },
             () =>
               this.host.records

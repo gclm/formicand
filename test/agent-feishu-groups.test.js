@@ -621,6 +621,7 @@ test("only a public conclusion returns to a group, local worker questions, files
   );
   const done = await f.request("/works/" + w.id);
   assert.equal(done.versions[0].files[0].name, "note.md");
+  await waitFor(() => f.sent.find((m) => m.resource === "fixture-file"), "private file");
   await f.post("/works/" + w.id + "/message", {
     runId: done.runId,
     message: "本人交付范围后续",

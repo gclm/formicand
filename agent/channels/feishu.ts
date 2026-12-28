@@ -2,7 +2,7 @@ import protobuf from "protobufjs";
 import { z } from "zod";
 import { feishuGroups } from "./feishu-groups.js";
 import type { Outcome } from "./records.js";
-import { api, listen, post, unsent, type Provider, type Session } from "./transport.js";
+import { api, listen, post, Rejected, unsent, type Provider, type Session } from "./transport.js";
 
 const host = "https://open.feishu.cn";
 // Feishu's long-connection wire format (larksuite/oapi-sdk-go, ws/pbbp2).
@@ -69,8 +69,18 @@ const tenant = z.object({ code: z.literal(0), tenant_access_token: id, expire: z
 const limited = (data: unknown) =>
   z.object({ code: z.union([z.literal(99991400), z.literal(99991403)]) }).safeParse(data).success;
 const sent = z.object({ code: z.number(), data: z.object({ message_id: id }).nullish() });
+async function accessToken(io: Pick<Session, "keys" | "network" | "signal">, signal: AbortSignal) {
+  return tenant.parse(
+    await api(
+      io,
+      host + "/open-apis/auth/v3/tenant_access_token/internal",
+      post({ app_id: io.keys.appId, app_secret: io.keys.appSecret }, undefined, signal)
+    )
+  );
+}
 export const feishu: Provider = {
   id: "feishu",
+  replyHint: "Feishu direct message. Use short plain text paragraphs and numbered choices.",
   name: "飞书",
   limit: 3800,
   hint: "企业自建机器人用长连接接收消息，授权读取单聊和发送消息。群聊另开群 @ 权限，订阅移出和解散事件。绑定后在群里 @ 机器人说「启用」。",
@@ -78,6 +88,53 @@ export const feishu: Provider = {
     { key: "appId", label: "App ID" },
     { key: "appSecret", label: "App Secret", secret: true }
   ],
+  async sendFile(io, address, { name, bytes, mimeType, original }) {
+    const image = !original && bytes.length < 10000000 && ["image/jpeg", "image/png"].includes(mimeType);
+    const type = image ? "image" : "file";
+    const key = type + "_key";
+    const form = new FormData();
+    form.set(type + "_type", image ? "message" : "stream");
+    if (!image) form.set("file_name", name);
+    form.set(type, new Blob([new Uint8Array(bytes)], { type: mimeType }), name);
+    let token: string;
+    let resource: string;
+    try {
+      token = (await accessToken(io, io.signal)).tenant_access_token;
+      const uploaded = await api(
+        io,
+        host + "/open-apis/im/v1/" + type + "s",
+        {
+          method: "POST",
+          headers: { Authorization: "Bearer " + token },
+          body: form
+        },
+        60000,
+        undefined,
+        limited
+      );
+      const handle = z.object({ code: z.literal(0), data: z.object({ [key]: id }) }).safeParse(uploaded);
+      if (!handle.success) return { state: "failed" };
+      resource = handle.data.data[key];
+    } catch (error) {
+      if (error instanceof Rejected) throw error;
+      return unsent(error);
+    }
+    const result = sent.parse(
+      await api(
+        io,
+        host + "/open-apis/im/v1/messages?receive_id_type=chat_id",
+        post(
+          { receive_id: address.chat, msg_type: type, content: JSON.stringify({ [key]: resource }) },
+          token
+        ),
+        15000,
+        undefined,
+        limited
+      )
+    );
+    if (result.code !== 0) return { state: "failed" };
+    return result.data ? { state: "sent", message: result.data.message_id } : { state: "unknown" };
+  },
   async run(io) {
     const { appId, appSecret } = io.keys;
     const { data } = endpoint.parse(
@@ -96,13 +153,7 @@ export const feishu: Provider = {
       .finish();
     async function authenticate(signal: AbortSignal) {
       if (Date.now() >= expires) {
-        const auth = tenant.parse(
-          await api(
-            io,
-            host + "/open-apis/auth/v3/tenant_access_token/internal",
-            post({ app_id: appId, app_secret: appSecret }, undefined, signal)
-          )
-        );
+        const auth = await accessToken(io, signal);
         token = auth.tenant_access_token;
         expires = Date.now() + Math.max(0, (auth.expire ?? 0) - 60) * 1000;
       }

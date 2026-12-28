@@ -3,6 +3,7 @@ import { replaceFile } from "../../src/kit/replace-file.js";
 import type { ActivityRecord } from "./activity.js";
 import type { ExternalSource, MessageSource } from "./incoming.js";
 import type { MessageFile } from "./uploads.js";
+import type { Selection } from "../channels/reply-files.js";
 import type { WorkNotice } from "../work-records.js";
 
 const TURN_TYPES = new Set([
@@ -52,7 +53,14 @@ export type TurnEvent =
   | { type: "retry"; id: string; at: string }
   | { type: "activity"; id: string; record: ActivityRecord; program?: "github" }
   | { type: "error"; id: string; message: string }
-  | { type: "settled"; id: string; at: string; stopped?: true; noticesThrough?: number };
+  | {
+      type: "settled";
+      id: string;
+      at: string;
+      stopped?: true;
+      noticesThrough?: number;
+      selection?: Selection;
+    };
 
 /** A turn event as it was kept, numbered in the order it happened. */
 export type KeptEvent = TurnEvent & { seq: number };

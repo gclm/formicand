@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RequestInputError } from "../src/kit/request-input-error.js";
-import { MAX_MESSAGE_CHARS } from "./brain/incoming.js";
+import { MAX_MESSAGE_CHARS, replyVia } from "./brain/incoming.js";
 import { MAX_MESSAGE_FILES, MAX_UPLOAD_BYTES } from "./brain/uploads.js";
 import { MAIN_CONVERSATION } from "./conversation.js";
 
@@ -36,6 +36,7 @@ export const versionRecord = z.object({
   runId: uuid,
   at: time,
   summary: message,
+  localOnly: z.literal(true).optional(),
   files: z.array(fileRecord).max(MAX_MESSAGE_FILES)
 });
 export type WorkVersion = z.infer<typeof versionRecord>;
@@ -51,6 +52,7 @@ const receipt = z.object({
 });
 export type WorkNotice = {
   type: "work-notice";
+  replyVia?: z.infer<typeof replyVia>;
   id: string;
   at: string;
   text: string;
@@ -58,6 +60,7 @@ export type WorkNotice = {
   runId: string;
   version?: number;
   files?: WorkFile[];
+  localOnly?: true;
   question?: string;
   request?: string;
   choices?: { id: string; runId: string; question: string; title: string; text: string }[];
@@ -90,6 +93,7 @@ const operation = z.string().min(1).max(512);
 const record = z.object({
   id: uuid,
   origin,
+  replyVia: replyVia.optional(),
   title: z.string().min(1).max(100),
   goal: message,
   createdAt: time,

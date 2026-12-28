@@ -26,6 +26,7 @@ const CREDENTIALS_FD = 3;
  * readable to every command its tools run, even after it deletes them.
  */
 export interface BrainCredentials {
+  managed?: boolean;
   /** Present only in a private worker process, for this invocation of the work session. */
   assignment?: string;
   /** The model's key. */

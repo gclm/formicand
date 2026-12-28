@@ -1,3 +1,4 @@
+import { imageSize } from "image-size";
 import { z } from "zod";
 import type { Outcome } from "./records.js";
 import { api, post, type Provider } from "./transport.js";
@@ -49,12 +50,45 @@ const receipt = z.object({
 });
 const flood = z.object({ error_code: z.literal(429), parameters: z.object({ retry_after: id }).optional() });
 
+function rateLimit(value: unknown) {
+  const limit = flood.safeParse(value);
+  return limit.success ? (limit.data.parameters?.retry_after ?? 1) : false;
+}
+
+function photo(bytes: Buffer, mime: string) {
+  if (!["image/jpeg", "image/png"].includes(mime) || bytes.length > 10000000) return false;
+  try {
+    const { width, height } = imageSize(bytes);
+    return width + height <= 10000 && Math.max(width, height) <= 20 * Math.min(width, height);
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
 export const telegram: Provider = {
   id: "telegram",
+  replyHint:
+    "Telegram direct message. Send viewable images as photos by default and use original mode for uncompressed files. Keep captions brief. Use numbered choices the owner can answer by text.",
   name: "Telegram",
   limit: 4000,
+  captionLimit: 1024,
   hint: "用 @BotFather 创建专用机器人，关闭 webhook 和其他轮询，在私聊点「开始」。",
   fields: [{ key: "token", label: "Bot Token", secret: true }],
+  async sendFile(io, address, { name, bytes, mimeType, original, caption }) {
+    const preview = !original && photo(bytes, mimeType);
+    const form = new FormData();
+    form.set("chat_id", address.chat);
+    if (caption) form.set("caption", caption);
+    form.set(preview ? "photo" : "document", new Blob([new Uint8Array(bytes)], { type: mimeType }), name);
+    const url =
+      "https://api.telegram.org/bot" + io.keys.token + "/" + (preview ? "sendPhoto" : "sendDocument");
+    const data = receipt.parse(
+      await api(io, url, { method: "POST", body: form }, 60000, undefined, rateLimit)
+    );
+    if (!data.ok) return { state: "failed" };
+    return data.result ? { state: "sent", message: String(data.result.message_id) } : { state: "unknown" };
+  },
   async run(io) {
     const { token } = io.keys;
     if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) throw new Error("无效的机器人令牌");
@@ -86,10 +120,7 @@ export const telegram: Provider = {
           ),
           15000,
           undefined,
-          (value) => {
-            const limit = flood.safeParse(value);
-            return limit.success ? (limit.data.parameters?.retry_after ?? 1) : false;
-          }
+          rateLimit
         )
       );
       if (!data.ok) return { state: "failed" };

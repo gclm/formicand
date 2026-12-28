@@ -7,12 +7,13 @@ import type { Writable } from "node:stream";
 import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import { SessionBinding, SessionProblem } from "./session-binding.js";
+import { prepareSelection, discardSelection, type Selection } from "../channels/reply-files.js";
 import type { Inbox } from "./inbox.js";
 import { conversationHome, MAIN_CONVERSATION } from "../conversation.js";
 import { readAgentModel, readModelConnection } from "../model.js";
 import { brainSearch } from "../search.js";
 import type { SecretStore } from "../secrets.js";
-import { envelope, type MessageChoice, type MessageSource } from "./incoming.js";
+import { envelope, type MessageChoice, type MessageSource, type ReplyVia } from "./incoming.js";
 import { withoutMcpSecrets } from "../../src/kit/mcp/mcp-secrets.js";
 import { MCP_SECRETS_KEY, mcpSecretValues, parseMcpSecrets } from "./installed.js";
 import { brainLaunch, brainModel, credentialsLine, type BrainModel } from "./launch.js";
@@ -61,6 +62,8 @@ interface Waiting {
   retry?: true;
   /** There was no completed assistant message to pin the original request in Pi. */
   includeRequest?: true;
+  selection?: Selection;
+  failed?: true;
   noticesThrough?: number;
   accepted?: true;
   /** Told once whether the message got into Pi's session: false when its turn ended before it did. */
@@ -197,6 +200,61 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     return this.images.get(this.history(), query);
   }
 
+  /** A retry resumes the original audience even if a different device requested it. */
+  private replySource() {
+    const turn = this.current;
+    const original = turn?.retry
+      ? this.history().find((e) => e.type === "message" && e.id === turn.id)
+      : undefined;
+    return original?.type === "message" ? original.source : turn?.source;
+  }
+
+  replyVia(): ReplyVia | undefined {
+    const source = this.replySource();
+    if (source?.from === "node") return source.replyVia;
+    if (source?.from !== "owner") return undefined;
+    return source.via === "confirmation" ? "client" : source.via;
+  }
+
+  private quotedAttachment() {
+    const source = this.replySource();
+    if (source?.from === "owner" && source.replyToAttachment)
+      return this.inbox?.channels.attachment(this.conversationId, source.replyToAttachment);
+    return undefined;
+  }
+
+  async selectReplyFiles(attempt: unknown, files: unknown) {
+    const turn = this.current;
+    if (
+      !turn ||
+      turn.attemptId !== attempt ||
+      this.replyVia() !== "channel" ||
+      this.replySource()?.from !== "owner"
+    )
+      throw new RequestInputError("当前没有可附加文件的私聊回复");
+    const quoted = this.quotedAttachment();
+    const prior = turn.selection;
+    turn.selection = undefined;
+    if (prior) await discardSelection(this.home, this.conversationId, prior, quoted);
+    const selection = await prepareSelection(this.home, this.conversationId, files, quoted);
+    if (this.current !== turn || this.stopping || this.closing) {
+      await discardSelection(this.home, this.conversationId, selection, quoted);
+      throw new RequestInputError("本轮已结束");
+    }
+    turn.selection = selection;
+    return { prepared: selection.attachments.map((a) => a.file.name), registered: selection.paths };
+  }
+
+  replyContext() {
+    const via = this.replyVia() ?? "client";
+    return {
+      via,
+      quoted: Boolean(this.quotedAttachment()),
+      attempt: this.current?.attemptId,
+      node: this.replySource()?.from === "node"
+    };
+  }
+
   status(): BrainStatus {
     const pendingChoices = this.queue.flatMap(({ source }) =>
       source.from === "owner" && source.choice ? [source.choice] : []
@@ -219,6 +277,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
 
   /** A turn event: kept in the transcript, then published with its number. */
   private keep(event: TurnEvent, recorded?: () => void) {
+    if (event.type === "error" && this.current?.id === event.id) this.current.failed = true;
     this.publish(this.transcript.add(event, recorded));
   }
 
@@ -292,7 +351,9 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     const credentials = child.stdio[3] as Writable;
     // A process that died takes its pipes with it; the close below reports why.
     credentials.on("error", () => undefined);
-    credentials.end(credentialsLine({ key, mcpSecrets, search, assignment: this.assignment }));
+    credentials.end(
+      credentialsLine({ key, mcpSecrets, search, managed: Boolean(this.inbox), assignment: this.assignment })
+    );
     const rpc = new PiRpc(child);
     this.child = child;
     this.rpc = rpc;
@@ -341,6 +402,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.launched = undefined;
     clearTimeout(this.idleTimer);
     const lost = this.current;
+    if (lost) this.clearSelection(lost);
     this.current = undefined;
     this.stopping = undefined;
     if (lost) {
@@ -495,6 +557,9 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
           from: "owner",
           via: "channel",
           replyToWork,
+          ...(notice && this.inbox.channels.attachment(this.conversationId, notice)
+            ? { replyToAttachment: notice }
+            : {}),
           ...(notice && this.inbox.github.routing.quoted(notice) ? { replyToNotice: notice } : {})
         },
         files: []
@@ -719,15 +784,25 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     tell?.(taken);
   }
 
+  private clearSelection(turn: Waiting) {
+    if (!turn.selection) return;
+    void discardSelection(this.home, this.conversationId, turn.selection, this.quotedAttachment()).catch(
+      (error: unknown) => console.error("[reply] 清理未发送的文件失败", error)
+    );
+    turn.selection = undefined;
+  }
+
   private settled(turn: Waiting) {
     if (this.current !== turn) return;
     const { id } = turn;
     this.tell(this.current, false);
-    this.current = undefined;
     const stopped = this.stopping === turn.attemptId;
+    if (stopped || turn.failed) this.clearSelection(turn);
+    this.current = undefined;
     this.stopping = undefined;
     this.keep({
       type: "settled",
+      ...(!stopped && turn.selection ? { selection: turn.selection } : {}),
       id,
       at: new Date().toISOString(),
       ...(stopped ? { stopped: true } : {}),

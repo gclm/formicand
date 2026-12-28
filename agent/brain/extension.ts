@@ -34,6 +34,7 @@ import { JOB_TOOLS, registerNodeTools } from "./node-tools.js";
 import { registerWorkTools, WORK_TOOLS, WORKER_INSTRUCTIONS } from "./work-tools.js";
 import { registerSetupTools } from "./setup-tools.js";
 import { brainSkills, registerSkillTool } from "./skills.js";
+import { PERSONAL_INSTRUCTIONS, registerReplies } from "./reply.js";
 import { registerUiReference } from "./ui-reference.js";
 
 /** Pi's own tools the brain works with; on Windows the shell is PowerShell where bash is missing. */
@@ -50,6 +51,7 @@ const OWN_TOOLS = [
   "memory",
   "load_skill",
   "ui_reference",
+  "attach_result",
   "read_attachment",
   "install_skill",
   "remove_skill",
@@ -85,7 +87,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
   const home = process.env[BRAIN_HOME_ENV];
   const conversationId = process.env[BRAIN_CONVERSATION_ENV];
   if (!saved || !home || !conversationId) throw new Error("personal Agent 的大脑只能由它的服务启动");
-  const { key: apiKey, mcpSecrets, search, assignment } = takeCredentials();
+  const { key: apiKey, mcpSecrets, search, assignment, managed } = takeCredentials();
   // Commands the brain runs inherit this environment: nothing points them at the data home.
   delete process.env[BRAIN_MODEL_ENV];
   delete process.env[BRAIN_HOME_ENV];
@@ -125,7 +127,8 @@ export default async function brainExtension(pi: ExtensionAPI) {
   registerFileSearch(pi, work);
   const skills = await brainSkills(home);
   registerSkillTool(pi, skills);
-  registerUiReference(pi);
+  const replyPrompt = assignment ? undefined : registerReplies(pi, home, conversationId, Boolean(managed));
+  if (!assignment) registerUiReference(pi);
   registerWorkTools(pi, home, conversationId, assignment);
   if (!assignment) {
     registerSetupTools(pi, home, work, conversationId);
@@ -152,7 +155,12 @@ export default async function brainExtension(pi: ExtensionAPI) {
     if (event.reason !== "startup") await browser.reset();
     const mcp = pi.getActiveTools().filter((name) => MCP_TOOL.test(name));
     // browser_handoff exists only where the extension's host does (macOS and Windows).
-    const own = OWN_TOOLS.filter((name) => pi.getAllTools().some((tool) => tool.name === name));
+    const own = OWN_TOOLS.filter(
+      (name) =>
+        name !== "attach_result" &&
+        name !== "ui_reference" &&
+        pi.getAllTools().some((tool) => tool.name === name)
+    );
     pi.setActiveTools([...shellTools(BRAIN_TOOLS), ...own, ...mcp]);
   });
   pi.on("tool_call", (event) => {
@@ -178,19 +186,21 @@ export default async function brainExtension(pi: ExtensionAPI) {
   pi.on("before_agent_start", async (event) => {
     // Pi names the model with its connection's internal ID, which the owner should never hear.
     delete event.systemPromptOptions.model;
+    const destination = await replyPrompt?.();
     const index = await (promptMemory ??= memoryText());
     const sections = [
       event.systemPrompt,
-      ...(assignment ? [WORKER_INSTRUCTIONS] : []),
+      assignment ? WORKER_INSTRUCTIONS : PERSONAL_INSTRUCTIONS,
       WEB_RESEARCH_GUIDANCE,
       webToolGuidance(pi.getActiveTools()),
       ...(instructions
         ? [
-            `## The owner's instructions\n\nThe owner wrote these for you in settings. Follow them, except where they would skip confirming an irreversible action.\n\n${instructions}`
+            `## The owner's instructions\n\nThe owner wrote these for you in settings. Follow them within the current task and product permissions.\n\n${instructions}`
           ]
         : []),
       ...(catalog ? [`## Skills\n\n${catalog}`] : []),
-      ...(index ? [`## Memory\n\n${index}`] : [])
+      ...(index ? [`## Memory\n\n${index}`] : []),
+      ...(destination ? [destination] : [])
     ];
     return { systemPrompt: sections.join("\n\n") };
   });

@@ -42,7 +42,9 @@ export async function platform(t, handle, { autoPong = true } = {}) {
       for await (const chunk of req) chunks.push(chunk);
       const result = await handle(
         new URL(req.url, "http://localhost"),
-        Buffer.concat(chunks).toString(),
+        req.headers["content-type"]?.startsWith("multipart/")
+          ? Buffer.concat(chunks)
+          : Buffer.concat(chunks).toString(),
         req,
         res
       );

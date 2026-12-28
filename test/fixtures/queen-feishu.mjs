@@ -48,6 +48,10 @@ export async function fixture(t, handler, groupApi) {
       return { code: 0, tenant_access_token: token, expire: 7200 };
     }
     assert.ok(req.headers.authorization === "Bearer " + token);
+    if (url.pathname === "/open-apis/im/v1/files" || url.pathname === "/open-apis/im/v1/images") {
+      assert.ok(Buffer.isBuffer(body));
+      return { code: 0, data: { file_key: "fixture-file", image_key: "fixture-image" } };
+    }
     if (groupApi && url.pathname !== "/open-apis/im/v1/messages") return groupApi(url, body, req, res);
     assert.equal(url.pathname, "/open-apis/im/v1/messages");
     assert.equal(url.searchParams.get("receive_id_type"), "chat_id");
@@ -59,7 +63,12 @@ export async function fixture(t, handler, groupApi) {
       return { code: limit === 403 ? 99991663 : 99991400 };
     }
     const id = "out-" + sent.length;
-    sent.push({ id, text: JSON.parse(data.content).text });
+    if (data.msg_type === "text") sent.push({ id, text: JSON.parse(data.content).text });
+    else {
+      const key = JSON.parse(data.content)[data.msg_type + "_key"];
+      assert.equal(key, "fixture-" + data.msg_type);
+      sent.push({ id, text: "", resource: key });
+    }
     if (lose) {
       lose = false;
       res.destroy();

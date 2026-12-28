@@ -129,7 +129,7 @@ export interface Session {
   pin(): Promise<string>;
   /** Updates opaque credentials or cursors. Never part of a public status. */
   save(fields: Record<string, string>): Promise<void>;
-  ready(account: string, send: Send, groups?: GroupAdapter): void;
+  ready(account: string, send: Send, groups?: GroupAdapter, canUpload?: boolean): void;
   acceptsGroup(chat: string, peer: string): boolean;
   activeGroups(): string[];
   group(event: GroupEvent): void;
@@ -145,6 +145,13 @@ export interface Provider {
   id: string;
   name: string;
   hint: string;
+  replyHint?: string;
+  captionLimit?: number;
+  sendFile?(
+    io: Pick<Session, "keys" | "network" | "signal">,
+    address: Binding,
+    attachment: { name: string; mimeType: string; bytes: Buffer; original: boolean; caption: string }
+  ): Promise<Outcome>;
   fields: { key: string; label: string; secret?: boolean }[];
   limit: number;
   replyTo?: ReplyTo;
@@ -158,7 +165,8 @@ export async function api(
   init: RequestInit = {},
   timeout = 15000,
   parse?: (text: string) => unknown,
-  limited?: (data: unknown) => boolean | number
+  limited?: (data: unknown) => boolean | number,
+  headers?: (value: Headers) => void
 ): Promise<unknown> {
   const response = await io.network.fetch(url, {
     ...init,
@@ -185,6 +193,7 @@ export async function api(
     if (response.status >= 400 && response.status < 500) throw new Rejected("平台拒绝请求");
     throw new Error("通道请求失败");
   }
+  headers?.(response.headers);
   const result: unknown = parse ? parse(await response.text()) : await response.json();
   const seconds = limited?.(result);
   if (seconds) throw new RetryLater(typeof seconds === "number" ? seconds * 1000 : 0);

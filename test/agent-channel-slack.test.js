@@ -246,13 +246,33 @@ async function slackRoom(t, options) {
     acks = new Map(),
     sockets = [];
   let q;
-  const server = await platform(t, (url, raw, req) => {
+  const server = await platform(t, (url, raw, req, res) => {
     if (url.pathname === "/api/apps.connections.open") {
       assert.ok(req.headers.authorization === "Bearer " + appToken);
       return { ok: true, url: "wss://wss-primary.slack.com/link/?ticket=" + randomUUID() };
     }
+    if (url.pathname === "/upload/v1/fixture") {
+      assert.equal(req.headers.authorization, undefined);
+      assert.equal(raw, "私人文件内容");
+      return { ok: true };
+    }
     assert.ok(req.headers.authorization === "Bearer " + botToken);
-    if (url.pathname === "/api/auth.test") return { ok: true, team_id: "T1", bot_id: "B1", user_id: "U1" };
+    if (url.pathname === "/api/files.getUploadURLExternal") {
+      assert.match(req.headers["content-type"], /^application\/x-www-form-urlencoded/);
+      const ticket = new URLSearchParams(raw);
+      assert.equal(ticket.get("filename"), "note.md");
+      assert.equal(ticket.get("length"), String(Buffer.byteLength("私人文件内容")));
+      return { ok: true, file_id: "F1", upload_url: "https://files.slack.com/upload/v1/fixture" };
+    }
+    if (url.pathname === "/api/files.completeUploadExternal") {
+      assert.equal(JSON.parse(raw).channel_id, "D1");
+      dm.push({ text: "", file: "F1" });
+      return { ok: true, files: [{ id: "F1" }] };
+    }
+    if (url.pathname === "/api/auth.test") {
+      res.setHeader("x-oauth-scopes", "chat:write,files:write");
+      return { ok: true, team_id: "T1", bot_id: "B1", user_id: "U1" };
+    }
     if (url.pathname === "/api/conversations.info" || url.pathname === "/api/users.info") {
       assert.equal(req.method, "GET");
       const field = url.pathname === "/api/conversations.info" ? "channel" : "user";
@@ -461,6 +481,7 @@ test("Slack keeps the opening question and answer in their own thread and requir
   assert.equal(result.channel, "C1");
   assert.equal(result.thread_ts, thread.thread_ts);
   assert.equal(q.assignments.length, 1);
+  await waitFor(() => q.dm.find((m) => m.file === "F1"), "Slack DM upload");
   assert.doesNotMatch(JSON.stringify(q.sent), /内部详情|note\.md|private|私人文件/);
   await q.revoke("slack");
 });

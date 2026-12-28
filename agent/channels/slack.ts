@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Outcome } from "./records.js";
 import { slackText, slackGroup, slackGroups } from "./slack-groups.js";
-import { api, listen, post, type Provider } from "./transport.js";
+import { api, listen, post, Rejected, unsent, type Provider } from "./transport.js";
 
 const base = "https://slack.com/api/";
 const id = z.string().min(1).max(256);
@@ -50,6 +50,7 @@ const limited = z.object({ ok: z.literal(false), error: z.enum(["ratelimited", "
 
 export const slack: Provider = {
   id: "slack",
+  replyHint: "Use plain text. Ask the owner to reply in the notification thread when a quote is needed.",
   name: "Slack",
   limit: 3900,
   replyTo: (target) => `请在${target}的线程里单独回复`,
@@ -58,9 +59,71 @@ export const slack: Provider = {
     { key: "appToken", label: "App-Level Token (xapp)", secret: true },
     { key: "botToken", label: "Bot User OAuth Token (xoxb)", secret: true }
   ],
+  async sendFile(io, address, { name, bytes }) {
+    const call = (method: string, body: unknown) =>
+      api(
+        io,
+        base + method,
+        body instanceof URLSearchParams
+          ? { method: "POST", headers: { Authorization: "Bearer " + io.keys.botToken }, body }
+          : post(body, io.keys.botToken),
+        30000,
+        undefined,
+        (value) => limited.safeParse(value).success
+      );
+    let file: string;
+    try {
+      const ticket = z
+        .object({ ok: z.literal(true), file_id: id, upload_url: z.string() })
+        .safeParse(
+          await call(
+            "files.getUploadURLExternal",
+            new URLSearchParams({ filename: name, length: String(bytes.length) })
+          )
+        );
+      if (!ticket.success) return { state: "failed" };
+      file = ticket.data.file_id;
+      const url = new URL(ticket.data.upload_url);
+      if (
+        url.origin !== "https://files.slack.com" ||
+        !url.pathname.startsWith("/upload/") ||
+        url.username ||
+        url.password
+      )
+        return { state: "failed" };
+      // The upload URL is signed. Never pass an OAuth token to storage or follow redirects.
+      await api(
+        io,
+        url.href,
+        {
+          method: "POST",
+          body: new Uint8Array(bytes),
+          headers: { "Content-Type": "application/octet-stream" }
+        },
+        60000,
+        (text) => text
+      );
+    } catch (error) {
+      if (error instanceof Rejected) throw error;
+      return unsent(error);
+    }
+    const result = z.object({ ok: z.boolean(), files: z.array(z.object({ id })).optional() }).parse(
+      await call("files.completeUploadExternal", {
+        files: [{ id: file, title: name }],
+        channel_id: address.chat
+      })
+    );
+    if (!result.ok) return { state: "failed" };
+    return result.files?.some((item) => item.id === file) ? { state: "sent" } : { state: "unknown" };
+  },
   async run(io) {
     const { appToken, botToken } = io.keys;
-    const bot = identity.parse(await api(io, base + "auth.test", post({}, botToken)));
+    const scopes = new Set<string>();
+    const bot = identity.parse(
+      await api(io, base + "auth.test", post({}, botToken), 15000, undefined, undefined, (headers) => {
+        for (const scope of (headers.get("x-oauth-scopes") ?? "").split(",")) scopes.add(scope.trim());
+      })
+    );
     const connection = connected.parse(await api(io, base + "apps.connections.open", post({}, appToken)));
     const url = new URL(connection.url);
     if (!url.hostname.endsWith(".slack.com") || url.username || url.password)
@@ -129,7 +192,8 @@ export const slack: Provider = {
           io.ready(
             JSON.stringify([app, bot.team_id, bot.bot_id]),
             publish,
-            slackGroups(io, botToken, publish)
+            slackGroups(io, botToken, publish),
+            scopes.has("files:write")
           );
           return;
         }

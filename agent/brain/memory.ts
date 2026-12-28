@@ -14,8 +14,8 @@ import {
 
 const DESCRIPTION =
   "Your memory, kept across context windows and restarts. Save, without asking, what will still help later: " +
-  "the owner's preferences, habits and circumstances (type user); a correction they gave or an approach they confirmed, with the reason (feedback); " +
-  "plans, commitments and matters still open (project); where outside information lives (reference). " +
+  "the owner's preferences, habits and circumstances (type user); a durable correction or standing preference in the owner's own words, with the reason (feedback); " +
+  "lasting plans and commitments (project); where outside information lives (reference). " +
   "Do not save what only matters to this exchange. Update an existing memory instead of adding a near-duplicate, and delete one that proved wrong. " +
   "The index is in your system prompt and in each handoff; read a memory before relying on it.";
 
