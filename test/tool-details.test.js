@@ -668,7 +668,6 @@ test("prototype screenshots pair the actual image with its scope and bounded lay
     );
   const clean = check({
     status: "read",
-    revision: 42,
     screenshots: [shot],
     layoutIssues: [],
     visualCheck: "rendered",
@@ -676,31 +675,53 @@ test("prototype screenshots pair the actual image with its scope and bounded lay
   });
   assert.equal(clean.summary.title, "检查原型截图");
   assert.equal(clean.summary.subject, "月度报表 · 导出设置");
-  assert.doesNotMatch(clean.summary.summary, /42/);
+  assert.equal(clean.summary.summary, "");
   const panel = clean.read().querySelector(".tool-illustrated");
   assert.match(panel.querySelector("figcaption").textContent, /414 × 184/);
   assert.match(panel.querySelector(".tool-inspection").textContent, /未检测到越界或文字截断/);
   assert.match(panel.textContent, /导出设置面板/);
   assert.doesNotMatch(panel.textContent, /替代图标|未发现布局问题|0 个/);
-  const legacy = view(
-    "design_prototype",
-    { action: "screenshot" },
+  const saved = view(
+    "design_execute",
+    { input: "TakeScreenshot()" },
     {
-      details: { version: 2, displayName: "月度报表", layoutChecked: true, screenshots: [shot] },
+      details: {
+        status: "saved",
+        saved: true,
+        displayName: "月度报表",
+        layoutIssues: [],
+        screenshots: [shot]
+      },
       content: [image]
     }
   );
-  assert.equal(legacy.summary.summary, "第 2 版");
-  assert.match(legacy.read().textContent, /未检测到越界或文字截断/);
+  assert.equal(saved.summary.summary, "已保存");
+  assert.match(saved.read().textContent, /未检测到越界或文字截断/);
+  const incomplete = check({
+    status: "saved",
+    screenshots: [shot],
+    layoutIssues: [],
+    issueCount: 2,
+    emptyBoards: ["n2"],
+    mediaPending: 1,
+    failedReplacements: [{ node: "cover" }]
+  });
+  const details = incomplete.read().textContent;
+  assert.doesNotMatch(details, /未检测到|第 \d+ 版|草稿/);
+  assert.match(details, /仍有 2 项布局问题/);
+  assert.match(details, /1 个空白画板/);
+  assert.match(details, /1 张图片尚未就绪/);
+  assert.match(details, /替换失败，已保留原图/);
   assert.doesNotMatch(check({ screenshots: [shot] }).read().textContent, /未检测到|通过/);
   const trouble = check({
-    status: "draft",
+    status: "needs_changes",
+    saved: true,
     screenshots: [shot],
     layoutIssues: ["n3 超出画板 8px"],
     warnings: ["<img> → square"],
     directChecks: { passed: ["ok"], failed: [], notRun: [], remaining: 0 }
   });
-  assert.equal(trouble.summary.summary, "草稿");
+  assert.equal(trouble.summary.summary, "已保存");
   assert.match(trouble.read().textContent, /n3 超出画板 8px/);
   assert.match(trouble.read().textContent, /直接交互.*1/);
   assert.match(trouble.read().textContent, /<img> → square/);
@@ -708,7 +729,7 @@ test("prototype screenshots pair the actual image with its scope and bounded lay
   assert.doesNotMatch(trouble.read().textContent, /未检测到/);
 });
 
-test("prototype records distinguish unavailable images, drafts, rollback and playback", () => {
+test("prototype records distinguish unavailable images, rollback and playback", () => {
   const unavailable = view(
     "design_execute",
     {},
@@ -725,12 +746,12 @@ test("prototype records distinguish unavailable images, drafts, rollback and pla
   const rolled = view(
     "design_execute",
     {},
-    json({ status: "rolled_back", revision: 3, errors: [{ line: 7, message: "unknown variable" }] }),
+    json({ status: "rolled_back", errors: [{ line: 7, message: "unknown variable" }] }),
     { isError: true }
   );
   assert.match(rolled.summary.failureReason, /已回滚/);
   assert.match(rolled.read().textContent, /7.*unknown variable/);
-  assert.doesNotMatch(rolled.read().textContent, /未检测到|第 3 版/);
+  assert.doesNotMatch(rolled.read().textContent, /未检测到|已保存/);
   const played = view(
     "design_execute",
     {},
@@ -741,7 +762,7 @@ test("prototype records distinguish unavailable images, drafts, rollback and pla
   const context = view(
     "design_context",
     {},
-    json({ title: "月度报表", version: 2, boards: [{ name: "导出设置", width: 460, height: 226 }] })
+    json({ title: "月度报表", saved: true, boards: [{ name: "导出设置", width: 460, height: 226 }] })
   );
   assert.equal(context.summary.title, "查看原型");
   assert.match(context.read().textContent, /导出设置.*460 × 226/);
@@ -750,6 +771,74 @@ test("prototype records distinguish unavailable images, drafts, rollback and pla
     /Use a frame/
   );
   assert.equal(view("design_style", {}, json({ name: "Tablet" })).summary.subject, "Tablet");
+});
+
+test("design details separate failed clicks, incomplete exploration and unsampled controls", () => {
+  const trouble = view(
+    "design_execute",
+    { description: "试用联系入口" },
+    json({
+      status: "needs_changes",
+      play: [
+        { status: "passed" },
+        {
+          status: "needs_changes",
+          steps: [
+            {
+              step: 2,
+              target: "contact",
+              ok: false,
+              code: "target_occluded",
+              hit: "card",
+              coveringAncestor: "grid"
+            }
+          ]
+        },
+        { status: "unavailable" }
+      ],
+      directChecks: { passed: ["x"], failed: [], notRun: ["disabled"], remaining: 3 }
+    })
+  );
+  assert.match(trouble.read().textContent, /交互回放.*通过 1.*失败 1.*未执行 1/);
+  assert.match(trouble.read().textContent, /contact.*grid.*遮挡/);
+  assert.match(trouble.read().textContent, /直接交互.*未执行 4/);
+  const partial = view(
+    "design_execute",
+    {},
+    json({
+      status: "read",
+      routes: {
+        status: "incomplete",
+        passed: [["a", "b"], ["c"]],
+        failed: [],
+        pendingCount: 3,
+        uncheckedCount: 2,
+        remaining: 4,
+        omittedViews: 1,
+        emptyTargets: ["b", "c"],
+        oneWay: ["c"]
+      }
+    })
+  );
+  assert.match(partial.read().textContent, /待补页面 2/);
+  assert.match(
+    partial.read().textContent,
+    /自动试用.*未完成.*通过 2.*待连接 3.*未试控件 2.*未试路径 4.*未试视图 1.*单向跳转 1/
+  );
+  const unavailable = view("design_execute", {}, json({ status: "read", routes: { status: "unavailable" } }));
+  assert.match(unavailable.read().textContent, /自动试用.*不可用/);
+  assert.doesNotMatch(unavailable.read().textContent, /通过/);
+  const group = view(
+    "design_help",
+    { topic: "views,overlay" },
+    json({
+      answers: [
+        { topic: "views", usage: "Use siblings." },
+        { topic: "overlay", usage: "Place last." }
+      ]
+    })
+  );
+  assert.match(group.read().textContent, /Use siblings.*Place last/s);
 });
 
 test("local creations with counts and resources without a structured listing retain the actual result", () => {

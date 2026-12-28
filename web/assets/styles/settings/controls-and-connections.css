@@ -30,14 +30,6 @@
   flex: 0 1 260px;
 }
 
-/* Tool rows are created by the search and window-access controllers; the
-   design reads search first, then window access. */
-#profile-settings-tools > .profile-setting {
-  order: 1;
-}
-#profile-settings-tools > .computer-setting {
-  order: 2;
-}
 .settings-row #appearance-status,
 .settings-row #language-status {
   flex-basis: auto;
@@ -271,22 +263,23 @@
   }
 }
 
-.computer-setting > .settings-row-copy {
-  width: 100%;
-}
-.computer-setting > summary {
-  list-style: none;
-  cursor: pointer;
-}
-.computer-setting > summary::-webkit-details-marker {
-  display: none;
-}
 .computer-setting > summary:focus-visible {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
   border-radius: 4px;
 }
-.computer-setting[open] .settings-row-action .ui-icon {
+.computer-setting > summary [data-computer-state] {
+  margin-inline-start: auto;
+  text-align: right;
+  font: 500 14px/20px var(--ui-font);
+  color: var(--color-text-2);
+}
+.computer-setting > summary .ui-icon {
+  color: var(--color-text-3);
+  margin-inline-end: 1px;
+  flex-shrink: 0;
+}
+.computer-setting[open] > summary .ui-icon {
   transform: rotate(90deg);
 }
 .computer-setting-content > p {
@@ -295,26 +288,10 @@
   font-size: 12px;
   line-height: 1.6;
 }
-.computer-setting strong,
-.computer-setting small {
-  display: block;
-}
-.computer-setting small {
-  margin-top: 4px;
-  color: var(--ui-muted);
-  font-size: 12px;
-}
 .computer-permission-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.computer-setting > p {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--ui-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
 }
 .computer-setting [data-computer-error] {
   color: var(--ui-danger);

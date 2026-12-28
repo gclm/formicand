@@ -1,7 +1,7 @@
 import { RequestInputError } from "../kit/request-input-error.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, lstat, open, rename, rm, realpath } from "node:fs/promises";
+import { mkdir, lstat, open, readdir, rename, rm, realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { Readable } from "node:stream";
 import { attachmentFormat, validateSignature } from "../kit/attachments/formats.js";
@@ -212,6 +212,40 @@ export class InputStore {
     });
   }
 }
+// Enumerate only validated task input metadata. A design never sees local paths.
+export async function taskImageIds(taskRoot: string) {
+  const task = await lstat(taskRoot);
+  if (!task.isDirectory() || task.isSymbolicLink()) throw new Error("任务目录不安全");
+  const root = join(await realpath(taskRoot), "inputs");
+  try {
+    const dir = await lstat(root);
+    if (!dir.isDirectory() || dir.isSymbolicLink()) throw new Error("附件目录不安全");
+    const ids = [];
+    for (const id of await readdir(root)) {
+      if (!/^upload-[a-f0-9-]{36}$/.test(id)) continue;
+      try {
+        const file = await metadata(root, id);
+        if (file.kind !== "image") continue;
+        if (!file.reference) {
+          // An interrupted cleanup can leave only metadata behind. Don't offer
+          // the missing original ahead of a document's embedded image.
+          const stat = await lstat(join(root, id, file.relativePath));
+          if (!stat.isFile() || stat.size !== file.size) continue;
+        }
+        ids.push("attachment:" + id);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "ENOENT") continue;
+        throw error;
+      }
+      if (ids.length === 100) break;
+    }
+    return ids;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 export async function readTaskInput(taskRoot: string, uploadId: string) {
   const task = await lstat(taskRoot);
   if (!task.isDirectory() || task.isSymbolicLink()) throw new Error("任务目录不安全");

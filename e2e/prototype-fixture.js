@@ -1,5 +1,6 @@
 import { startLocalProvider } from "../test/fixtures/pi-process-fixture.mjs";
-import { withoutMainState } from "../test/fixtures/main-state.mjs";
+import { executeDesign } from "../dist/src/workspace/design.js";
+import { join } from "node:path";
 
 // A small interactive document. Coordinates in each frame are local, including
 // the two sections that move in the second revision.
@@ -18,7 +19,13 @@ export function overviewBoards() {
       color,
       ...props
     });
-  const symbol = (id, icon, x, y, size, color) => rect(id, x, y, size, size, { type: "icon", icon, color });
+  const symbol = (id, icon, x, y, size, color) =>
+    rect(id, x, y, size, size, {
+      type: "icon",
+      icon,
+      color,
+      library: icon === "search" ? "Material Symbols Rounded" : "lucide"
+    });
   const button = (id, text, x, y, width, focusBoard, props = {}) =>
     rect(id, x, y, width, 40, { type: "button", text, focusBoard, ...props });
   function machine(id, name, x, lineColor) {
@@ -172,68 +179,68 @@ export function overviewBoards() {
   ];
 }
 
+export function drawBoards(boards = overviewBoards(), title = "观测首页") {
+  const script = [`Title(${JSON.stringify(title)})`];
+  for (const { layers, ...board } of boards) {
+    script.push(`Insert(page,${JSON.stringify({ ...board, type: "frame", layout: "none" })})`);
+    for (const { parent, ...layer } of layers) {
+      const node = layer.type === "frame" ? { ...layer, layout: "none" } : layer;
+      script.push(`Insert(${JSON.stringify(parent ?? board.id)},${JSON.stringify(node)})`);
+    }
+  }
+  return script;
+}
+export async function publishDesign(task, script, doc) {
+  const input = Array.isArray(script) ? script.join("\n") : script;
+  const result = await executeDesign(task, { input, doc });
+  if (!result.saved || result.incomplete) throw Error(JSON.stringify(result).slice(0, 800));
+  const ref = result;
+  const absolutePath = join(task.workspaceRoot, task.taskId, "artifacts", ref.artifactPath);
+  return { ...ref, absolutePath };
+}
+
+export const moveSections = [
+  "Update('home',{stroke:'#365fe0',strokeWidth:2})",
+  "Update('inbox',{y:125})",
+  "Update('computers',{y:482})",
+  "Update('reply',{x:395})"
+];
 export async function prototypeProvider({
-  newDesign = false,
   beforeRevision,
-  links = () => 1,
-  stream,
-  reply
+  beforeFirst,
+  afterFirst,
+  afterRevision,
+  batches = [drawBoards().join("\n")],
+  newDesign = false,
+  revision = moveSections.join("\n")
 } = {}) {
-  let first,
-    stage = "create";
+  let stage = 0;
   return startLocalProvider({
     model: "browser-fixture",
     async handle(body, requests) {
-      const call = (name, args) => {
-        const callId = "prototype_" + requests.length;
-        if (stream && name === "design_prototype" && ["create", "revise"].includes(args.action))
-          return { chunks: stream(args, callId) };
-        return { name, arguments: args, callId };
-      };
-      if (body.tools?.some((t) => t.function.name === "formicand_connection_check"))
+      const call = (name, args) => ({ name, arguments: args, callId: "prototype_" + requests.length });
+      const has = (name) => body.tools?.some((t) => t.function.name === name);
+      if (has("formicand_connection_check"))
         return call("formicand_connection_check", { status: "connected", color: "none", code: "none" });
-      if (!body.tools?.some((t) => t.function.name === "design_prototype"))
-        return call("enable_tools", { groups: ["design"] });
-      const last = () =>
-        JSON.parse(withoutMainState(body.messages.findLast((m) => m.role === "tool").content));
-      const publish = (ref, description) => {
-        const text = description + `\n\n[${ref.displayName}](<${ref.absolutePath}>)`.repeat(links(ref));
-        return reply ? { chunks: reply(text) } : { text };
-      };
-      if (stage === "create") {
-        stage = "first";
-        return call("design_prototype", { action: "create", title: "观测首页", boards: overviewBoards() });
+      if (!has("design_execute")) return call("enable_tools", { groups: ["design"] });
+      const index = stage++;
+      if (index < batches.length) {
+        if (index === 0) await beforeFirst?.();
+        const item = batches[index];
+        const script = typeof item === "function" ? await item() : item;
+        return call("design_execute", { input: script });
       }
-      if (stage === "first") {
-        first = last();
-        stage = "review";
-        return publish(first, "上方是两台电脑的运行状态，下面是两条待回复的任务。可以直接试着回复第一条。");
+      if (index === batches.length) {
+        await afterFirst?.();
+        return { text: "上方是两台电脑的运行状态，下面是两条待回复的任务。可以直接试着回复第一条。" };
       }
-      if (stage === "review") {
-        stage = "revise";
-        return call("design_prototype", {
-          action: "inspect",
-          artifactPath: first.artifactPath,
-          boardId: "home"
-        });
-      }
-      if (stage === "revise") {
-        stage = "done";
+      if (index === batches.length + 1) return call("design_context", {});
+      if (index === batches.length + 2) {
         await beforeRevision?.();
-        if (newDesign)
-          return call("design_prototype", { action: "create", title: "第二方案", boards: overviewBoards() });
-        return call("design_prototype", {
-          action: "revise",
-          artifactPath: first.artifactPath,
-          changes: [
-            { id: "home", stroke: "#365fe0", strokeWidth: 2 },
-            { id: "inbox", y: 125 },
-            { id: "computers", y: 482 },
-            { id: "reply", x: 395 }
-          ]
-        });
+        return call("design_execute", { input: revision, doc: newDesign ? "new" : undefined });
       }
-      return publish(last(), "已把「待我回复」移到电脑状态上方，并把回复按钮移到选项旁。");
+      await afterRevision?.();
+      return { text: "已把「待我回复」移到电脑状态上方，并把回复按钮移到选项旁。" };
     }
   });
 }

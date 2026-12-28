@@ -57,10 +57,8 @@ export function createReaderTools({
     tabsObserver,
     full = false;
   const search = createReaderSearch();
-  let marked, revision;
+  let marked;
   function markActive(tab) {
-    if (tab?.kind === "draft" || (tab?.kind === "attachment" && tab.path === revision?.base.path))
-      tab = undefined;
     if (!tab && !marked) return;
     if (
       tab?.id === marked?.id &&
@@ -337,7 +335,6 @@ export function createReaderTools({
   const findBar = ({ searchable }) => (searchable ? searchBar() : "");
 
   function leave(changing = false) {
-    revision = undefined;
     tabsObserver?.disconnect();
     tabsObserver = undefined;
     linkObserver?.disconnect();
@@ -440,10 +437,6 @@ export function createReaderTools({
     resetSession(keepDesign) {
       resumeConversation = undefined;
       if (!keepDesign) layoutMode();
-    },
-    markRevision(path, card) {
-      revision = card;
-      markActive({ kind: "attachment", id: "attachment:" + path, path });
     },
     isExpanded: () => full,
     isDesign: () => layout.hasAttribute("data-design-page"),

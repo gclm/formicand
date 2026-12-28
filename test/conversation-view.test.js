@@ -77,23 +77,33 @@ test("a context divider keeps its chronological position and shows nothing of th
   assert.equal(document.querySelectorAll(".context-window-divider").length, 1);
 });
 
-test("a published prototype survives compaction without a final message and stays in its original round", () => {
+test("a saved prototype survives compaction without a final message and stays in its original round", () => {
   const taskId = "design-archive";
   const { document, state, render } = fixture(taskId);
-  const path = "prototypes/0123456789abcdef0123/v1-2/工作台.prototype.json";
+  const path = "prototypes/0123456789abcdef0123.prototype.json";
   const item = {
     taskId,
     producerAgentId: "main",
     relativePath: path,
     artifactId: "artifact-1",
-    sha256: "published"
+    sha256: "published",
+    boardCount: 2,
+    displayName: "工作台"
   };
   const end = {
     type: "tool_execution_end",
-    toolName: "design_prototype",
+    toolName: "design_execute",
     toolCallId: "publish",
     isError: false,
-    result: { details: { artifactId: item.artifactId, artifactPath: path, sha256: item.sha256 } }
+    result: {
+      details: {
+        saved: true,
+        doc: "0123456789abcdef0123",
+        artifactId: item.artifactId,
+        artifactPath: path,
+        sha256: "before"
+      }
+    }
   };
   state.detail.runtimeEvents = [
     { type: "message_start", message: user },
@@ -105,7 +115,7 @@ test("a published prototype survives compaction without a final message and stay
   assert.equal(document.querySelector(".prototype-card"), null);
   state.detail.artifacts = [item];
   render();
-  assert.equal(document.querySelector(".prototype-card"), null);
+  assert.ok(document.querySelector(".prototype-card"));
   const next = { role: "user", id: "later", content: "其他问题", timestamp: 6 };
   const answer = { role: "assistant", id: "last", content: "已回答", timestamp: 7, stopReason: "stop" };
   state.detail.runtimeEvents.push(
@@ -123,14 +133,17 @@ test("a published prototype survives compaction without a final message and stay
   assert.equal(document.querySelector(".prototype-card"), null);
 });
 
-test("published designs wait for the round to finish and follow receipt order", () => {
+test("saved designs appear immediately and follow receipt order", () => {
   const taskId = "design-order";
   const files = [2, 3].map((version) => ({
     taskId,
     producerAgentId: "main",
     artifactId: "file-" + version,
     sha256: "match-" + version,
-    relativePath: `prototypes/0123456789abcdef0123/v${version}-2/Home.prototype.json`
+    boardCount: 2,
+    displayName: "Home",
+    doc: "0123456789abcdef012" + version,
+    relativePath: `prototypes/0123456789abcdef012${version}.prototype.json`
   }));
   const reply = { role: "assistant", timestamp: 2, content: "新版已完成", stopReason: "stop" };
   const { document, state, render } = fixture(taskId);
@@ -142,13 +155,21 @@ test("published designs wait for the round to finish and follow receipt order", 
     { type: "message_start", message: user },
     ...files.map((f) => ({
       type: "tool_execution_end",
-      toolName: "design_prototype",
+      toolName: "design_execute",
       toolCallId: f.artifactId,
-      result: { details: { ...f, artifactPath: f.relativePath } }
+      result: {
+        details: {
+          saved: true,
+          doc: f.doc,
+          artifactId: f.artifactId,
+          sha256: f.sha256,
+          artifactPath: f.relativePath
+        }
+      }
     }))
   ];
   render();
-  assert.deepEqual(order(), []);
+  assert.deepEqual(order(), paths);
   state.detail.runtimeEvents.push({ type: "message_end", message: reply });
   state.detail.runtime.active = false;
   state.detail.task.status = "completed";
@@ -160,7 +181,7 @@ test("published designs wait for the round to finish and follow receipt order", 
 test("a pasted path followed by a labelled link keeps the single prototype card", () => {
   const taskId = "design-links";
   const { document, state, render } = fixture(taskId);
-  const path = "prototypes/0123456789abcdef0123/v1-2/Home.prototype.json";
+  const path = "prototypes/0123456789abcdef0123.prototype.json";
   const absolute = `/workspace/${taskId}/artifacts/${path}`;
   const receipt = { artifactId: "artifact-1", sha256: "published", artifactPath: path };
   const reply = {
@@ -176,7 +197,9 @@ test("a pasted path followed by a labelled link keeps the single prototype card"
       producerAgentId: "main",
       relativePath: path,
       artifactId: receipt.artifactId,
-      sha256: receipt.sha256
+      sha256: receipt.sha256,
+      boardCount: 2,
+      displayName: "Home"
     }
   ];
   state.detail.runtimeEvents.push(
@@ -190,9 +213,15 @@ test("a pasted path followed by a labelled link keeps the single prototype card"
     { type: "message_start", message: user },
     {
       type: "tool_execution_end",
-      toolName: "design_prototype",
+      toolName: "design_execute",
       toolCallId: "publish",
-      result: { details: receipt }
+      result: {
+        details: {
+          ...receipt,
+          saved: true,
+          doc: "0123456789abcdef0123"
+        }
+      }
     },
     { type: "message_end", message: reply }
   ];

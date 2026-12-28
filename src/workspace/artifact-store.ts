@@ -1,13 +1,25 @@
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream, type Stats } from "node:fs";
-import { lstat, mkdir, open, readFile, readdir, realpath, rename, unlink, writeFile } from "node:fs/promises";
+import {
+  link,
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  unlink,
+  writeFile
+} from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { withFileLock } from "../storage/file-lock.js";
 import { readStoredTask } from "../storage/local-index.js";
 import { containedDirectory, containedFile, pathParts, UnsafePath } from "./contained-path.js";
+import { maxPrototypeBytes, prototypeReference } from "../kit/prototype/reference.js";
 import { mimeTypeOf } from "./file-types.js";
 
 export interface Artifact {
@@ -22,6 +34,7 @@ export interface Artifact {
   displayName?: string;
   mimeType?: string;
   mtimeMs?: number;
+  boardCount?: number;
 }
 
 interface TaskLocation {
@@ -168,6 +181,10 @@ async function hashFile(path: string): Promise<string> {
   }
 }
 
+export function taskArtifactId(taskId: string, relativePath: string) {
+  return `artifact_${createHash("sha256").update(`${taskId}\0${relativePath}`).digest("hex").slice(0, 24)}`;
+}
+
 async function indexFile(
   paths: TaskPaths,
   input: TaskLocation,
@@ -178,6 +195,33 @@ async function indexFile(
   const file = await containedFile(paths.artifacts, relativePath);
   const cached = previous && unchanged(previous, file.stat);
   const sha256 = cached ? previous.artifact.sha256 : await hashFile(file.absolutePath);
+  const ref = prototypeReference(relativePath);
+  let boardCount = cached ? previous.artifact.boardCount : undefined;
+  let title = cached ? previous.artifact.displayName : undefined;
+  // Rebuild presentation metadata even if the writer stopped between rename and indexing.
+  if (ref && boardCount === undefined && file.stat.size <= maxPrototypeBytes) {
+    const handle = await open(file.absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const size = file.stat.size;
+      const bytes = Buffer.alloc(size);
+      if ((await handle.read(bytes, 0, size, 0)).bytesRead !== size)
+        throw new ArtifactChangedDuringIndexing(relativePath);
+      const { readPrototype } = await import("../kit/prototype/scene.js");
+      let design;
+      try {
+        design = readPrototype(bytes.toString("utf8"), relativePath);
+      } catch (error) {
+        // A malformed file is still an ordinary artifact, never an editable target.
+        if (!(error instanceof Error)) throw error;
+      }
+      if (design) {
+        title = design.title;
+        boardCount = design.boards.length;
+      }
+    } finally {
+      await handle.close();
+    }
+  }
   const after = await containedFile(paths.artifacts, relativePath);
   if (
     file.stat.size !== after.stat.size ||
@@ -188,7 +232,7 @@ async function indexFile(
     throw new ArtifactChangedDuringIndexing(`artifact changed while being indexed: ${relativePath}`);
   }
   const artifact: Artifact = {
-    artifactId: `artifact_${createHash("sha256").update(`${input.taskId}\0${relativePath}`).digest("hex").slice(0, 24)}`,
+    artifactId: taskArtifactId(input.taskId, relativePath),
     taskId: input.taskId,
     runId: metadata.runId ?? previous?.artifact.runId ?? "workspace",
     producerAgentId: metadata.producerAgentId ?? previous?.artifact.producerAgentId ?? "main",
@@ -199,7 +243,8 @@ async function indexFile(
       previous?.artifact.createdAt ??
       metadata.createdAt ??
       new Date(file.stat.birthtimeMs || file.stat.mtimeMs).toISOString(),
-    displayName: metadata.displayName ?? previous?.artifact.displayName ?? basename(relativePath),
+    ...(boardCount !== undefined ? { boardCount } : {}),
+    displayName: title ?? metadata.displayName ?? previous?.artifact.displayName ?? basename(relativePath),
     mimeType: metadata.mimeType ?? previous?.artifact.mimeType ?? mimeTypeOf(relativePath),
     mtimeMs: file.stat.mtimeMs
   };
@@ -302,6 +347,10 @@ export async function publishTaskArtifact(
       relativePath: string;
       sourcePath?: string;
       content?: string | Uint8Array;
+      createOnly?: boolean;
+      expectedSha256?: string;
+      /** Reserved under the design-session lock for crash recovery. */
+      designStage?: string;
     }
 ): Promise<Artifact> {
   const parts = pathParts(input.relativePath);
@@ -320,7 +369,9 @@ export async function publishTaskArtifact(
     } catch (error) {
       if (!missing(error)) throw error;
     }
-    const temporary = join(paths.runtime, "artifact-staging", randomUUID());
+    if (input.designStage !== undefined && !/^design-[0-9a-f]{32}$/.test(input.designStage))
+      throw new Error("Invalid design staging id.");
+    const temporary = join(paths.runtime, "artifact-staging", input.designStage ?? randomUUID());
     let source;
     try {
       if (input.sourcePath !== undefined) {
@@ -343,7 +394,11 @@ export async function publishTaskArtifact(
       } catch (error) {
         if (!missing(error)) throw error;
       }
-      await rename(temporary, target);
+      if (input.expectedSha256 !== undefined && (await hashFile(target)) !== input.expectedSha256)
+        throw new Error("The design changed. Inspect design_context and Get before editing again.");
+      // Named exports must never overwrite an existing user artifact.
+      if (input.createOnly) await link(temporary, target);
+      else await rename(temporary, target);
       const cache = await readCache(paths);
       const previous = cache.entries.find((entry) => entry.artifact.relativePath === input.relativePath);
       const { entry } = await indexFile(paths, input, input.relativePath, previous, input);

@@ -56,12 +56,12 @@ export interface SearchServiceSetting {
 export type ServiceRestReason = "quota" | "rate";
 
 export class SearchServiceError extends Error {
-  constructor(
-    readonly service: SearchServiceId,
-    message: string,
-    readonly rest?: { reason: ServiceRestReason; until: number }
-  ) {
+  readonly service: SearchServiceId;
+  readonly rest?: { reason: ServiceRestReason; until: number };
+  constructor(service: SearchServiceId, message: string, rest?: SearchServiceError["rest"]) {
     super(message);
+    this.service = service;
+    this.rest = rest;
   }
 }
 

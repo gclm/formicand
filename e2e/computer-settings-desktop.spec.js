@@ -75,7 +75,7 @@ async function isolatedBackend(data, helper) {
 async function openWindowSettings(page) {
   const entry = page.locator("#settings-entry");
   if (!(await entry.isVisible())) await page.locator("#user-menu-button").click();
-  await page.locator('[data-settings-section="tools"]').click();
+  await page.locator('[data-settings-section="general"]').click();
   await openAccessRow(page);
 }
 

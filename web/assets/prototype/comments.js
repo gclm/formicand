@@ -1,3 +1,4 @@
+import { visualBounds } from "../../../src/kit/prototype/visual-bounds.js";
 import { icon } from "../ui/icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { ui, language } from "../ui/language.js";
@@ -6,7 +7,7 @@ import { screenBox, localBox } from "./viewport.js";
 
 const sessions = new Map();
 
-// An outstanding send can outlive the drawer. Reopening the same version
+// An outstanding send can outlive the drawer. Reopening the same design
 // reconnects to that operation and does not offer a second submit button.
 function draftSession(key, showToast) {
   if (sessions.has(key)) return sessions.get(key);
@@ -45,7 +46,7 @@ export function createComments(
   root,
   scene,
   view,
-  { taskId, backend, ref, send, showToast, signal, changed, enterMode, reveal }
+  { taskId, backend, ref, send, showToast, signal, changed, enterMode, reveal, onClose }
 ) {
   const { graph, boards } = scene;
   const stage = root.querySelector(".prototype-stage");
@@ -74,7 +75,7 @@ export function createComments(
     if (!b) return;
     if (note.layerId) {
       if (note.layerId !== b.id && !graph.isWithin(note.layerId, b.id)) return;
-      return graph.getAbsoluteBounds(note.layerId);
+      return visualBounds(graph, note.layerId);
     }
     const r = note.bounds;
     if (r.x < 0 || r.y < 0 || r.x + r.width > b.width + 0.001 || r.y + r.height > b.height + 0.001) return;
@@ -148,6 +149,7 @@ export function createComments(
     activeIndex = -1;
     markRow(-1);
     paint();
+    onClose();
     return wasOpen;
   }
 
@@ -173,7 +175,13 @@ export function createComments(
 
   function open(note, index, { focus = false } = {}) {
     if (!note || !worldBox(note)) {
-      showToast(ui("未找到这条评论对应的区域"));
+      if (note) {
+        markRow(index);
+        editor.hidden = false;
+        editor.style.left = "16px";
+        editor.style.top = "16px";
+        editor.innerHTML = `<header><strong>${ui("原目标已删除")} · ${esc(note.target)}</strong>${labelButton("cancel", "close", ui("关闭"), index)}</header><p>${esc(note.text)}</p>`;
+      } else showToast(ui("未找到这条评论对应的区域"));
       return;
     }
     if (!history && !canStart()) return;
@@ -203,7 +211,7 @@ export function createComments(
             ...selection,
             target: node.name,
             layerId: node.id,
-            bounds: localBox(graph.getAbsoluteBounds(node.id), boardById(note.boardId))
+            bounds: localBox(visualBounds(graph, node.id), boardById(note.boardId))
           };
           paint();
           editing.focus({ preventScroll: true });
@@ -275,12 +283,12 @@ export function createComments(
     const rows = session.notes
       .map(
         (n, i) => `<li>
-      <div><button type="button" data-note="edit" data-index="${i}"><span class="prototype-number">${i + 1}</span><strong>${esc(single ? n.target : n.board + " / " + n.target)}</strong></button>
+      <div><button type="button" data-note="edit" data-index="${i}"><span class="prototype-number">${i + 1}</span><strong>${worldBox(n) ? "" : ui("原目标已删除") + " · "}${esc(single ? n.target : n.board + " / " + n.target)}</strong></button>
       ${labelButton("edit", "pencil", ui("编辑评论"), i)}${labelButton("delete", "trash", ui("删除评论"), i)}</div>
       <p>${esc(n.text)}</p></li>`
       )
       .join("");
-    return `<header><strong>${ui("待发送的评论")}</strong><span>${esc(name)} · V${ref.version}</span></header>
+    return `<header><strong>${ui("待发送的评论")}</strong><span>${esc(name)}</span></header>
     <ol>${rows}</ol>
     <button type="button" data-note="send" class="prototype-primary" ${session.busy ? "disabled" : ""}>${icon("send")}${session.busy ? ui("正在发送…") : button}</button>`;
   }

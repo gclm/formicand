@@ -8,8 +8,7 @@ body {
   box-sizing: border-box;
 }
 [hidden],
-.prototype-caption,
-.icon-defs {
+.prototype-caption {
   display: none !important;
 }
 .ui-icon {

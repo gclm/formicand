@@ -24,6 +24,8 @@ export default {
   截图范围: "Capture area",
   指定状态: "Forced state",
   交互回放: "Interaction playback",
+  自动试用: "Automatic playback",
+  试用未完成: "Incomplete",
   直接交互: "Direct interactions",
   已回滚: "Rolled back",
   // Reply actions and code blocks.

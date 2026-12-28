@@ -24,7 +24,7 @@ const formats = new Map<string, MagickFormat>([
   ["avif", MagickFormat.Avif]
 ]);
 
-async function convert({ source, mimeType, thumbnail }: ImageRequest) {
+async function convert({ source, mimeType, thumbnail, design }: ImageRequest) {
   const extension = mimeType.slice("image/".length);
   const format = formats.get(extension);
   if (!format) throw new Error("Unsupported image");
@@ -44,6 +44,23 @@ async function convert({ source, mimeType, thumbnail }: ImageRequest) {
     const edge = thumbnail ? 256 : 2048;
     if (Math.max(image.width, image.height) > edge) image.thumbnail(edge, edge);
     image.strip();
+    if (design) {
+      const { width, height } = image;
+      // UI artwork and screenshots need exact colors. Use the decoded PNG
+      // whenever its data URL fits. Input size alone says little after resizing.
+      if (mimeType === "image/png") {
+        const png = image.write(MagickFormat.Png, (data) =>
+          4 * Math.ceil(data.length / 3) + "data:image/png;base64,".length <= 8388608
+            ? Uint8Array.from(data)
+            : undefined
+        );
+        if (png) return { value: { data: png, width, height, mimeType } };
+      }
+      image.quality = 88;
+      return image.write(MagickFormat.WebP, (data) => ({
+        value: { data: Uint8Array.from(data), width, height, mimeType: "image/webp" }
+      }));
+    }
     return image.write(MagickFormat.Png, (data) => ({ value: Uint8Array.from(data) }));
   });
 }

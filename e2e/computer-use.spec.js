@@ -19,7 +19,7 @@ test("window access keeps desktop-only controls behind its settings row and pres
       await page.locator("#user-menu-button").click();
       const settings = page.locator("#settings-entry");
       await expect(settings).toBeVisible();
-      await page.locator('[data-settings-section="tools"]').click();
+      await page.locator('[data-settings-section="general"]').click();
       const access = settings.locator(".computer-setting");
       // Desktop-only controls stay behind the collapsed row until it is opened; the
       // row may open itself while it has a state to report.
@@ -79,7 +79,7 @@ test("native window permission state is read on open without requesting anything
     await page.goto(dashboard.base);
     await page.locator("#user-menu-button").click();
     const settings = page.locator("#settings-entry");
-    await page.locator('[data-settings-section="tools"]').click();
+    await page.locator('[data-settings-section="general"]').click();
     const access = settings.locator(".computer-setting");
     await access.locator("summary").click();
     await expect(access.locator("[data-computer-state]")).toHaveText("已开启");

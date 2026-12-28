@@ -3,7 +3,7 @@ import {
   reviewBubble,
   designCards,
   prototypeReply,
-  publishedPrototypes
+  savedPrototypes
 } from "../prototype/messages.js";
 import { sentAttachments } from "../ui/attachment-cards.js";
 import { userText } from "./conversation-user-text.js";
@@ -246,8 +246,8 @@ export function createConversationRounds({
       !state.detail?.parked &&
       Boolean(state.detail?.runtime?.active || state.submittingTaskId === task.taskId || frame.resendActive);
     const deliveries =
-      !active && !state.subagent && cachedContext.hasPrototypes
-        ? publishedPrototypes(round.events, task.taskId, cachedContext.artifacts)
+      !state.subagent && cachedContext.hasPrototypes
+        ? savedPrototypes(round.events, task.taskId, cachedContext.artifacts)
         : undefined;
     const cards = designCards(deliveries);
     const designKey = cards ? ` data-view-key="${esc(cacheKey)}:design"` : "";

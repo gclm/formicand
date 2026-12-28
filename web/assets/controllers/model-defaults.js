@@ -13,8 +13,10 @@ const roles = [
   ["main", ROLE_NAMES.main, ui("主对话，拆解和派活，只能用 API 供应商")],
   ["executor", ROLE_NAMES.executor, ui("写代码")],
   ["reviewer", ROLE_NAMES.reviewer, ui("审查改动")],
-  ["utility", ui("辅助模型"), ui("标题、润色和换窗摘要，只能用 API 供应商")]
+  ["utility", ui("辅助模型"), ui("标题、润色和换窗摘要，只能用 API 供应商")],
+  ["image", ui("图片生成模型"), ui("设计稿生图，需支持 OpenAI Images，按供应商计费")]
 ];
+const isService = (key) => key === "utility" || key === "image";
 const isCustom = (key) => key.startsWith("global:");
 const roleOf = (data, name) => data.modelRoles?.roles?.find((role) => role.role === name);
 const definitions = (data) =>
@@ -31,10 +33,11 @@ function customChoice(definition) {
 /** Change only the binding. Both Agent endpoints replace the whole record. */
 async function persist(request, key, choice) {
   const { profileId, model, thinkingLevel } = choice;
-  if (key === "utility") {
-    const saved = await request("POST", { profileId: profileId ?? "" }, "/api/model-settings/utility");
-    if ((profileId ?? null) !== saved.utilityModel) throw new Error(ui("保存未完成"));
-    return { profileId: saved.utilityModel };
+  if (isService(key)) {
+    const saved = await request("POST", { profileId: profileId ?? "" }, "/api/model-settings/" + key);
+    const selected = saved[key + "Model"];
+    if ((profileId ?? null) !== selected) throw new Error(ui("保存未完成"));
+    return { profileId: selected };
   }
   if (isCustom(key)) {
     const latest = definitions(await request("GET", undefined, agentsPath)).get(key);
@@ -68,6 +71,7 @@ export function createModelDefaults({
 }) {
   let snapshot;
   let api = [];
+  let images = [];
   let agents;
   let agentError;
   let agentRead = 0;
@@ -82,12 +86,17 @@ export function createModelDefaults({
     api = apiSources({
       providers: providers.filter(({ enabled, configured }) => enabled === true && configured === true)
     });
+    images = apiSources({
+      providers: providers.filter(
+        ({ api, enabled, configured }) => api !== "anthropic-messages" && enabled && configured
+      )
+    });
   }
   function accept(data, before) {
     snapshot = data;
     if (before !== revision) return;
     for (const [key] of roles) {
-      const choice = key === "utility" ? { profileId: data.utilityModel } : roleOf(data, key)?.host;
+      const choice = isService(key) ? { profileId: data[key + "Model"] } : roleOf(data, key)?.host;
       saved.set(key, choice ?? {});
     }
   }
@@ -109,6 +118,7 @@ export function createModelDefaults({
   function inherited(key) {
     const { profileId, model } = binding(key);
     const selected = !profileId && !model;
+    if (key === "image") return { label: ui("未启用"), selected };
     if (key === "utility") return { label: ui("跟随会话模型"), selected };
     const main = binding("main");
     const first = api[0]?.models[0];
@@ -135,8 +145,8 @@ export function createModelDefaults({
     const key = active;
     const choice = binding(key);
     const inherit = inherited(key);
-    const local = key !== "main" && key !== "utility";
-    const sources = local ? [...programs.current(), ...api] : api;
+    const local = key !== "main" && !isService(key);
+    const sources = key === "image" ? images : local ? [...programs.current(), ...api] : api;
     return {
       sources,
       inherit,
@@ -145,7 +155,7 @@ export function createModelDefaults({
         profileId: binding("main").profileId ?? api[0]?.models[0]?.profileId
       }),
       allowOff: true,
-      effort: key !== "utility",
+      effort: !isService(key),
       rememberOnSave: true
     };
   }
@@ -165,12 +175,12 @@ export function createModelDefaults({
     const source = display.source ?? (program ? { program, ...PROGRAMS[program] } : undefined);
     const name = inherit.selected ? inherit.label : known?.name || display.name;
     const level =
-      key !== "utility" &&
-      (inherit.selected ? choice.thinkingLevel : (display.level ?? known?.defaultEffort));
+      !isService(key) && (inherit.selected ? choice.thinkingLevel : (display.level ?? known?.defaultEffort));
     const title = [name, LEVEL_LABELS[level], !inherit.selected && source?.name].filter(Boolean).join(" · ");
     const disabled =
       !isCustom(key) &&
-      ((key !== "utility" && !roleOf(snapshot, key)) ||
+      ((key === "image" && !images.length && !choice.profileId) ||
+        (!isService(key) && !roleOf(snapshot, key)) ||
         ((snapshot.managedByEnvironment || !snapshot.providers?.length) &&
           (key === "main" || key === "utility")));
     const open = active === key && picker?.isOpen;
@@ -231,7 +241,7 @@ export function createModelDefaults({
         if (isCustom(key)) agentRead++;
         else revision++;
         saved.set(key, result);
-        if (next.entry && key !== "utility" && queue.get(key) === next) {
+        if (next.entry && !isService(key) && queue.get(key) === next) {
           const level = modelEffort(next.entry, result.thinkingLevel);
           recent.remember(next.entry, level === "off" && !result.thinkingLevel ? null : level);
         }
@@ -291,13 +301,16 @@ export function createModelDefaults({
     refreshAgents,
     render,
     revision: () => revision,
-    close: () => picker?.close(false),
+    close() {
+      picker?.close(false);
+    },
     reset() {
       picker?.close(false);
       pending = new Map();
       saved.clear();
       agents = snapshot = agentError = undefined;
       api = [];
+      images = [];
       revision++;
       agentRead++;
     }

@@ -1,10 +1,11 @@
+import { stockLibraries } from "../../../src/kit/prototype/stock.ts";
+import { SEARCH_SERVICES } from "../../../src/kit/web/search-services.ts";
 import { language, ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
 
 /**
- * The list of search services that Formicand's search settings and Queen's
- * search page both show: a row per service with its logo, state and switch,
+ * Shared by search, stock photos and Queen search. A row shows status, a switch,
  * and under it, on request, its key. Rows come from the status the app
  * returns (`services`, see src/kit/web/search-settings.ts); every control asks
  * the page to save one change.
@@ -42,26 +43,41 @@ export const servicesHeading = (status) =>
   ui`搜索服务 · 开启 ${status.services.filter((service) => service.active).length} 家`;
 
 function serviceRow(service, prefix) {
-  const keyArea = `${prefix}-key-${service.id}`;
+  // Build key links from the bundled catalog, never from remote host data.
+  const catalog = prefix === "stock" ? stockLibraries : SEARCH_SERVICES;
+  const entry = catalog.find((s) => s.id === service.id);
+  if (prefix === "stock" && !entry) return "";
+  const keyArea = esc(`${prefix}-key-${service.id}`);
   const setKey = esc(ui`设置 ${service.label} 的密钥`);
+  const keyInput =
+    (prefix !== "stock" || entry?.keyUrl) &&
+    (service.id === "unsplash" ? "Unsplash Access Key" : ui`${service.label} API 密钥`);
+  const brand =
+    prefix === "stock"
+      ? ""
+      : `<span class="provider-logo" style="--logo-size:22px" aria-hidden="true"><img src="/assets/brand/providers/${esc(service.id)}.svg" alt=""></span>`;
   return `<li class="search-service" data-service="${esc(service.id)}">
       <div class="search-service-row">
-        <span class="provider-logo" style="--logo-size:22px" aria-hidden="true"><img src="/assets/brand/providers/${esc(service.id)}.svg" alt=""></span>
+        ${brand}
         <span class="search-service-copy"><strong>${esc(service.label)}</strong><small data-service-state></small></span>
-        <button type="button" class="settings-icon-button" data-service-expand aria-expanded="false" aria-controls="${keyArea}" aria-label="${setKey}" title="${setKey}">${icon("key-round")}</button>
+        ${keyInput ? `<button type="button" class="settings-icon-button" data-service-expand aria-expanded="false" aria-controls="${keyArea}" aria-label="${setKey}" title="${setKey}">${icon("key-round")}</button>` : ""}
         <button type="button" class="ui-switch" role="switch" data-service-enabled aria-checked="false" aria-label="${esc(ui`启用 ${service.label}`)}"></button>
       </div>
-      <div class="search-service-key" id="${keyArea}" hidden>
+      ${
+        keyInput
+          ? `<div class="search-service-key" id="${keyArea}" hidden>
         ${service.id === "deepseek" ? ui`<label class="settings-checkbox"><input data-service-reuse type="checkbox"><span>沿用模型 DeepSeek 的密钥</span></label>` : ""}
         <span class="provider-input-row">
-          <input name="${esc(service.id)}ApiKey" data-service-key type="password" autocomplete="off" spellcheck="false" aria-label="${esc(ui`${service.label} API 密钥`)}">
+          <input name="${esc(service.id)}ApiKey" data-service-key type="password" autocomplete="off" spellcheck="false" aria-label="${esc(keyInput)}">
           <button type="button" class="app-button is-secondary" data-service-save>${ui("保存")}</button>
         </span>
         <span class="search-service-links">
           <button type="button" data-service-clear hidden>${ui("清除密钥")}</button>
-          <a href="${esc(service.keyUrl)}" target="_blank" rel="noreferrer">${ui("获取密钥")}${icon("arrow-up-right")}</a>
+          ${entry?.keyUrl ? `<a href="${esc(entry.keyUrl)}" target="_blank" rel="noreferrer">${ui("获取密钥")}${icon("arrow-up-right")}</a>` : ""}
         </span>
-      </div>
+      </div>`
+          : ""
+      }
     </li>`;
 }
 
@@ -98,20 +114,23 @@ export function showServices(list, status, { locked = false } = {}) {
     if (!item) continue;
     const state = serviceState(service);
     const line = item.querySelector("[data-service-state]");
-    line.textContent = state.text;
+    line.textContent = service.id === "unsplash" ? state.text + " · " + ui("图片需联网查看") : state.text;
     line.classList.toggle("is-warn", Boolean(state.warn));
     const off = locked || !status.enabled;
     const toggle = item.querySelector("[data-service-enabled]");
     toggle.setAttribute("aria-checked", String(service.enabled && usable(service)));
     toggle.disabled = off || status.servicesManagedByEnvironment || !usable(service);
     item.classList.toggle("is-off", !status.enabled);
-    item.querySelector("[data-service-expand]").disabled = !status.enabled;
     const key = item.querySelector("[data-service-key]");
+    if (!key) continue;
+    item.querySelector("[data-service-expand]").disabled = !status.enabled;
     key.placeholder = service.keyFromEnvironment
       ? ui("保存后优先使用新密钥")
       : service.hasKey
         ? ui("已保存，留空保留原密钥")
-        : ui("粘贴 API 密钥");
+        : service.id === "unsplash"
+          ? ui("粘贴 Access Key")
+          : ui("粘贴 API 密钥");
     const clear = item.querySelector("[data-service-clear]");
     clear.hidden = !service.hasKey || Boolean(service.keyFromEnvironment);
     clear.textContent = service.hasEnvironmentKey ? ui("恢复使用环境密钥") : ui("清除密钥");
@@ -133,7 +152,7 @@ export function typedKeys(list) {
   return Object.fromEntries(
     [...list.querySelectorAll("[data-service]")].map((item) => [
       item.dataset.service,
-      item.querySelector("[data-service-key]").value
+      item.querySelector("[data-service-key]")?.value ?? ""
     ])
   );
 }

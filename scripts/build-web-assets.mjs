@@ -64,20 +64,16 @@ const prototypeNotices = await Promise.all(
   })
 );
 await writeFile(resolve(destination, "prototype-LICENSE.txt"), prototypeNotices.join("\n\n"));
-// Keep the legacy symbol IDs used by original prototypes. The preview page
-// imports the renderer on demand, never the app or its desktop bridges.
-const index = await readFile(resolve(web, "index.html"), "utf8");
-const symbols = index.match(/<svg [^>]*class="icon-defs"[^>]*>[\s\S]*?<\/svg>/)?.[0];
-if (!symbols) throw new Error("Missing prototype legacy icons.");
+// Offline previews load the renderer and bundled icons, with validated raster fills embedded as data URLs.
 await writeFile(
   resolve(destination, "prototype-snapshot.html"),
   `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' data: https://images.unsplash.com">
 <link rel="stylesheet" href="/assets/fonts.css">
 <link rel="stylesheet" href="./prototype-canvas.css">
 <link rel="stylesheet" href="./prototype-snapshot.css">
-</head><body>${symbols}<div id="artifact-drawer"><div class="prototype-world"></div></div></body></html>`
+</head><body><div id="artifact-drawer"><div class="prototype-world"></div></div></body></html>`
 );
 const options = {
   absWorkingDir: web,
@@ -132,9 +128,20 @@ const options = {
   ]
 };
 
+const player = {
+  entryPoints: [resolve(web, "assets/prototype/player.js")],
+  outfile: resolve(destination, "prototype-player.js"),
+  bundle: true,
+  minify: true,
+  format: "iife",
+  target: "es2022",
+  charset: "utf8"
+};
 if (process.argv.includes("--watch")) {
+  const playerCompiler = await context(player);
+  await playerCompiler.watch();
   const compiler = await context({ ...options, sourcemap: "linked" });
   await compiler.watch();
 } else {
-  await build(options);
+  await Promise.all([build(options), build(player)]);
 }

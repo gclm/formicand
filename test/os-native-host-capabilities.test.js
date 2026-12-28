@@ -236,7 +236,7 @@ test("cancelling session verification rejects before releasing a credential", as
 test("desktop settings ignore stale host permission replies after a reset", async (t) => {
   let status = { available: true, screenRecording: false, accessibility: true, windows: [] };
   const { window, document } = parseHTML(`
-    <div id="settings-entry"><div id="profile-settings-tools"></div></div>
+    <div id="settings-entry"><button id="settings-about"></button></div>
     <button id="user-menu-button"></button><main id="conversation"></main>`);
   const previous = { window: globalThis.window, document: globalThis.document };
   globalThis.window = window;

@@ -1,3 +1,4 @@
+import { visualBounds } from "../../../src/kit/prototype/visual-bounds.js";
 import { reducedMotion } from "../ui/motion.js";
 import { ui } from "../ui/language.js";
 
@@ -247,7 +248,7 @@ export function createViewport(
     if (!board) return;
     const leaf = graph.hitTestDeep(point.x, point.y, page.id);
     const node = leaf && graph.isWithin(leaf.id, board.id) ? leaf : board;
-    return { board, node, box: graph.getAbsoluteBounds(node.id) };
+    return { board, node, box: visualBounds(graph, node.id) };
   }
   function highlight(box, region) {
     hover.hidden = false;
@@ -342,7 +343,7 @@ export function createViewport(
         return;
       }
       if (!drag) {
-        if (root.dataset.mode !== "comment" || space) {
+        if ((root.dataset.mode !== "comment" && root.dataset.mode !== "inspect") || space) {
           hover.hidden = true;
           return;
         }
@@ -358,7 +359,7 @@ export function createViewport(
         if (dx || dy) userMoved = true;
         pan(dx, dy);
         drag.p = p;
-      } else if (Math.hypot(dx, dy) > 5 || drag.box) {
+      } else if (root.dataset.mode === "comment" && (Math.hypot(dx, dy) > 5 || drag.box)) {
         drag.box = selectionBox(drag.pos, toWorld(p), drag.target.board);
         highlight(drag.box, true);
       }

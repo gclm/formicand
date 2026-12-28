@@ -1,5 +1,5 @@
-/* Web search settings: one row per search service, a key area under it on request. */
-.settings-card [data-search-state]:empty {
+/* Shared settings for web search and stock photos. */
+.settings-card :is([data-search-state], [data-stock-state]):empty {
   display: none;
 }
 .search-service-list {
@@ -49,6 +49,9 @@
   display: grid;
   gap: 8px;
   padding: 0 14px 14px 48px;
+}
+[data-stock-services] .search-service-key {
+  padding-left: 14px;
 }
 .search-service-key .provider-input-row input {
   flex: 1 1 auto;

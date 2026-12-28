@@ -193,10 +193,7 @@ export function createObservationSettings({
   observePane.addEventListener("click", visitTask);
   refreshButton.addEventListener("click", refreshView);
   observeOverview.applyEntry(entryController.state());
-  observeData.subscribe(() => {
-    observeSidebar.render();
-    settingsPages.refresh();
-  });
+  observeData.subscribe(() => observeSidebar.render());
   return {
     data: observeData,
     settingsPages,

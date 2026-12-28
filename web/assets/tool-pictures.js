@@ -66,7 +66,7 @@ function caption(ctx, entry, index, amount, page) {
 export function withToolPictures(ctx, content) {
   const { name, args, result, hint, callId, runId, taskId, includeDetails } = ctx;
   const { raw, data } = result;
-  const prototype = name === "design_prototype" || name === "design_execute";
+  const prototype = name === "design_execute";
   const images = prototype ? data.screenshots : data.images;
   const entries = Array.isArray(images) ? images : [];
   const observed = record(data.observation) ? data.observation : data;

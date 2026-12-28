@@ -148,3 +148,80 @@ test("the sidebar and title bar show the title from the model picked in Models",
     await utility.close();
   }
 });
+
+test("图片生成模型留在默认模型，工具页单独管理图库", async ({ page }) => {
+  const dashboard = await startDashboard({ defaultProject: false });
+  try {
+    const request = pageRequest(page, dashboard.base);
+    const saved = await saveTestConnection(request, {
+      profileName: "Studio",
+      baseUrl: "https://studio.example.test/v1",
+      model: "studio-image",
+      apiKey: "fixture-image-key",
+      api: "openai-completions"
+    });
+    expect(saved.status).toBe(200);
+    await page.goto(dashboard.base);
+    await openSettings(page, "models");
+    const button = page.locator('[data-role-model="image"]');
+    await expect(page.locator('[data-settings-panel="models"]')).not.toContainText("Pexels");
+    await expect(button).toHaveText("未启用");
+    await button.click();
+    const menu = popover(page);
+    await expect(menu.locator("[data-source^='local:']")).toHaveCount(0);
+    await expect(menu.getByRole("slider")).toHaveCount(0);
+    await menu.locator('[data-model="studio-image"]').click();
+    await expect
+      .poll(async () => (await request("/api/model-settings")).body.imageModel)
+      .toBe(saved.profileId);
+    await expect(trigger(page)).toHaveText("跟随会话模型");
+    await openSettings(page, "tools");
+    const summary = page.locator("[data-stock-status]");
+    await expect(summary).toHaveText("Wikimedia Commons");
+    await page.locator("[data-stock-open]").click();
+    const dialog = page.getByRole("dialog", { name: "图库", exact: true });
+    const service = (id) => dialog.locator(`[data-service="${id}"]`);
+    await expect(dialog.getByRole("switch")).toHaveCount(4);
+    await expect(service("wikimedia").getByRole("switch")).toBeChecked();
+    await expect(service("wikimedia").locator("input")).toHaveCount(0);
+    for (const id of ["pexels", "pixabay", "unsplash"]) {
+      const row = service(id);
+      await expect(row.getByRole("switch")).toBeDisabled();
+      await row.locator("[data-service-expand]").click();
+      const input = row.locator("input");
+      await expect(input).toHaveAttribute("type", "password");
+      await input.fill("fixture-stock-" + id);
+      await input.press("Enter");
+      await expect(row.getByRole("switch")).toBeChecked();
+      await expect(input).toHaveValue("");
+    }
+    await service("pixabay").getByRole("switch").click();
+    await expect(service("pixabay").getByRole("switch")).not.toBeChecked();
+    await expect(summary).toHaveText("Pexels、Unsplash 等 3 家");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-stock-open]")).toBeFocused();
+    await page.reload();
+    await openSettings(page, "tools");
+    await expect(summary).toHaveText("Pexels、Unsplash 等 3 家");
+    await page.locator("[data-stock-open]").click();
+    const pixabay = service("pixabay");
+    await expect(pixabay.getByRole("switch")).not.toBeChecked();
+    await expect(pixabay).toContainText("已填密钥");
+    await pixabay.locator("[data-service-expand]").click();
+    await expect(pixabay.locator("input")).toHaveValue("");
+    await pixabay.locator("[data-service-clear]").click();
+    await expect(pixabay.getByRole("switch")).toBeDisabled();
+    const status = await request("/api/stock-settings");
+    expect(JSON.stringify(status.body)).not.toContain("fixture-stock-");
+    expect(status.body.services.find((s) => s.id === "pixabay").hasKey).toBe(false);
+    await page.keyboard.press("Escape");
+    await openSettings(page, "models");
+    await expect(button).toHaveText("studio-image");
+    await button.click();
+    await menu.locator(".model-inherit").click();
+    await expect.poll(async () => (await request("/api/model-settings")).body.imageModel).toBe(null);
+    await expect(button).toHaveText("未启用");
+  } finally {
+    await dashboard.stop();
+  }
+});

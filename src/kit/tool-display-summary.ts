@@ -183,18 +183,12 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
   const label = (key: string, value: unknown) => {
     if (typeof value === "string" && value) result[key] = clipText(value, 150);
   };
-  if (
-    name === "design_prototype" ||
-    name === "design_execute" ||
-    name === "design_context" ||
-    name === "design_style"
-  ) {
+  if (name === "design_execute" || name === "design_context" || name === "design_style") {
     const shots = Array.isArray(data.screenshots) ? data.screenshots : [];
     const shot = shots.length === 1 && isRecord(shots[0]) ? shots[0] : undefined;
     label("designTitle", data.displayName ?? data.title ?? data.name ?? shot?.documentTitle);
     label("designBoard", shot?.boardName);
     label("designStatus", data.status);
-    if (Number.isSafeInteger(data.version)) result.designVersion = data.version;
     if (shots.length || data.visualCheck === "unavailable") result.screenshot = true;
   } else if (name === "search" || name === "web_search") {
     const sources = data.sources ?? data.results;

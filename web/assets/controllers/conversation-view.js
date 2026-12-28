@@ -413,7 +413,7 @@ export function createConversationView({
           openArtifact?.(path, {
             inApp: event.metaKey || event.ctrlKey,
             line: Number(link.dataset.fileLine) || undefined,
-            published: link.classList.contains("prototype-card"),
+            split: link.classList.contains("prototype-card"),
             review: reviewTarget(link)
           });
       });

@@ -1,3 +1,5 @@
+import { unsplashImagePattern } from "./stock.js";
+import { designFormat } from "./reference.js";
 import { Type, type Static } from "typebox";
 
 const strict = { additionalProperties: false };
@@ -44,6 +46,7 @@ const padding = Type.Union(
 const layout = Type.Object(
   {
     direction: Type.Union([Type.Literal("row"), Type.Literal("column")]),
+    columns: optional(Type.Integer({ minimum: 1, maximum: 100 })),
     gap: optional(spacing),
     padding: optional(padding),
     justify: optional(
@@ -61,7 +64,13 @@ const layout = Type.Object(
     ),
     align: optional(
       Type.Union(
-        [Type.Literal("start"), Type.Literal("center"), Type.Literal("end"), Type.Literal("stretch")],
+        [
+          Type.Literal("start"),
+          Type.Literal("center"),
+          Type.Literal("end"),
+          Type.Literal("stretch"),
+          Type.Literal("baseline")
+        ],
         { description: "Cross axis, default start." }
       )
     ),
@@ -76,6 +85,145 @@ const mode = Type.Union([Type.Literal("fixed"), Type.Literal("hug"), Type.Litera
   description: "Fixed uses pixels. Hug fits content. Fill shares remaining space in a layout."
 });
 const offset = Type.Number({ minimum: -1024, maximum: 1024 });
+const alpha = Type.Number({ minimum: 0, maximum: 1 });
+const radius = Type.Number({ minimum: 0, maximum: 8192 });
+const lengthRatio = Type.Number({ exclusiveMinimum: 0, maximum: 128 });
+const angle = Type.Number({ minimum: -360, maximum: 360 });
+const strength = Type.Number({ minimum: 0, maximum: 512 });
+const lineWidth = Type.Number({ minimum: 0, maximum: 200 });
+const boxTuple = Type.Tuple([point, point, length, length]);
+const layerPaint = {
+  enabled: optional(Type.Boolean()),
+  opacity: optional(alpha),
+  blendMode: optional(
+    Type.Enum([
+      "normal",
+      "multiply",
+      "screen",
+      "darken",
+      "lighten",
+      "light",
+      "difference",
+      "overlay",
+      "softLight",
+      "hardLight",
+      "colorBurn",
+      "colorDodge",
+      "exclusion",
+      "hue",
+      "saturation",
+      "color",
+      "luminosity",
+      "linearDodge",
+      "linearBurn"
+    ])
+  )
+};
+const brush = Type.Union([
+  Type.Object({ type: Type.Literal("color"), color: paint, ...layerPaint }, strict),
+  Type.Object(
+    {
+      type: Type.Literal("gradient"),
+      gradientType: optional(Type.Enum(["linear", "radial", "angular"])),
+      rotation: optional(angle),
+      colors: Type.Array(Type.Object({ color: paint, position: alpha }, strict), {
+        minItems: 2,
+        maxItems: 64
+      }),
+      center: optional(Type.Object({ x: optional(offset), y: optional(offset) }, strict)),
+      size: optional(Type.Object({ width: optional(lengthRatio), height: optional(lengthRatio) }, strict)),
+      ...layerPaint
+    },
+    strict
+  ),
+  Type.Object(
+    {
+      type: Type.Literal("image"),
+      url: Type.String({ minLength: 1, maxLength: 8192 }),
+      mode: optional(Type.Enum(["cover", "contain", "stretch"])),
+      transform: optional(Type.Tuple([offset, offset, offset, offset, offset, offset])),
+      ...layerPaint
+    },
+    strict
+  )
+]);
+const composite = Type.Array(brush, { maxItems: 24 });
+const enable = { enabled: optional(Type.Boolean()) };
+const effect = Type.Union([
+  Type.Object(
+    { type: Type.Enum(["blur", "background_blur"]), radius: optional(strength), ...enable },
+    strict
+  ),
+  Type.Object(
+    {
+      type: Type.Literal("shadow"),
+      shadowType: optional(Type.Enum(["inner", "outer"])),
+      offset: optional(Type.Object({ x: offset, y: offset }, strict)),
+      blur: optional(strength),
+      spread: optional(offset),
+      color: optional(paint),
+      blendMode: layerPaint.blendMode,
+      ...enable
+    },
+    strict
+  ),
+  Type.Object(
+    {
+      type: Type.Literal("glass"),
+      blur: optional(strength),
+      depth: optional(strength),
+      refraction: optional(strength),
+      tint: optional(paint),
+      ...enable
+    },
+    strict
+  )
+]);
+const pathGeometry = Type.String({
+  maxLength: 48000,
+  pattern: "^[Mm][MmLlHhVvCcSsQqTtAaZzEe0-9.,+ \\-\\r\\n\\t]+$"
+});
+const graphics = {
+  paints: optional(composite),
+  strokePaints: optional(composite),
+  corners: optional(Type.Tuple([radius, radius, radius, radius])),
+  effects: optional(Type.Array(effect, { maxItems: 16 })),
+  strokeAlignment: optional(Type.Enum(["inner", "center", "outer"])),
+  strokeDash: optional(Type.Array(lineWidth, { maxItems: 48 })),
+  strokeLinecap: optional(Type.Enum(["butt", "round", "square"])),
+  strokeLinejoin: optional(Type.Enum(["miter", "round", "bevel"])),
+  edges: optional(
+    Type.Object(
+      {
+        top: optional(lineWidth),
+        right: optional(lineWidth),
+        bottom: optional(lineWidth),
+        left: optional(lineWidth)
+      },
+      strict
+    )
+  ),
+  mask: optional(
+    Type.Union([
+      Type.Literal("ellipse"),
+      Type.Object(
+        {
+          geometry: pathGeometry,
+          viewBox: optional(boxTuple),
+          fillRule: optional(Type.Enum(["nonzero", "evenodd"]))
+        },
+        strict
+      )
+    ])
+  )
+};
+export const mediaSchema = Type.Record(
+  Type.String({ minLength: 1, maxLength: 128 }),
+  Type.Union([
+    Type.String({ maxLength: 8388608, pattern: "^data:image/(?:png|webp|jpeg);base64,[A-Za-z0-9+/]+=*$" }),
+    Type.String({ maxLength: 2048, pattern: unsplashImagePattern.source })
+  ])
+);
 const effects = {
   shadow: optional(
     Type.Union([
@@ -112,8 +260,31 @@ const outline = {
 // Check the four resolved fields separately when the other fields match
 // an already validated streamed layer.
 export const boundsSchema = Type.Object({ x: point, y: point, width: length, height: length });
+// Only the names and public editing paths used by the layer inspector.
+// The viewer never decodes authoring data or evaluates a design script.
+const designInfo = Type.Object(
+  {
+    path: optional(Type.String({ maxLength: 2048 })),
+    component: optional(name),
+    variant: optional(Type.String({ maxLength: 512 })),
+    theme: optional(Type.String({ maxLength: 512 })),
+    credits: optional(
+      Type.Array(
+        Type.Object(
+          { text: Type.String({ maxLength: 640 }), href: optional(Type.String({ maxLength: 8192 })) },
+          strict
+        ),
+        { maxItems: 16 }
+      )
+    ),
+    variables: optional(Type.String({ maxLength: 512 }))
+  },
+  strict
+);
 const box = {
+  designInfo: optional(designInfo),
   ...outline,
+  ...graphics,
   ...effects,
   layout: optional(layout),
   id,
@@ -121,15 +292,24 @@ const box = {
   fill: optional(paint),
   radius: optional(Type.Number({ minimum: 0, maximum: 8192 }))
 };
-const fontFamily = Type.Enum(["sans", "text", "mono"], { type: "string" });
+const fontFamily = Type.Enum(["sans", "text", "mono", "serif"], { type: "string" });
 const style = {
+  rotation: optional(Type.Number({ minimum: -360, maximum: 360 })),
+  margin: optional(padding),
   fontFamily: optional(fontFamily),
+  face: optional(Type.String({ pattern: "^[A-Za-z0-9 ._\\-\u3400-\u9FFF]{1,80}$" })),
+  fontStyle: optional(Type.Enum(["normal", "italic"])),
+  underline: optional(Type.Boolean()),
+  strikethrough: optional(Type.Boolean()),
+  textAlignVertical: optional(Type.Enum(["top", "middle", "bottom"])),
   name: optional(name),
   text: optional(Type.String({ maxLength: 8000 })),
   color: optional(paint),
   fontSize: optional(Type.Number({ minimum: 4, maximum: 500 })),
   fontWeight: optional(Type.Integer({ minimum: 100, maximum: 900 })),
-  align: optional(Type.Union([Type.Literal("left"), Type.Literal("center"), Type.Literal("right")])),
+  align: optional(
+    Type.Union([Type.Literal("left"), Type.Literal("center"), Type.Literal("right"), Type.Literal("justify")])
+  ),
   opacity: optional(Type.Number({ minimum: 0, maximum: 1 })),
   clip: optional(
     Type.Boolean({
@@ -162,11 +342,24 @@ const style = {
     Type.String({ ...id, description: "Enable when this control, or radio group, is checked." })
   ),
   icon: optional(iconName),
+  iconPosition: optional(Type.Enum(["left", "right"])),
+  activeFill: optional(paint),
+  anchorTo: optional(id),
+  placement: optional(Type.Enum(["top", "bottom", "left", "right"])),
+  offset: optional(offset),
+  alternate: optional(id),
   library: optional(library),
   weight: optional(
     Type.Number({ minimum: 100, maximum: 700, description: "Material Symbols stroke weight, default 200." })
   ),
-  path: optional(Type.String({ maxLength: 12000, pattern: "^[Mm][MmLlHhVvCcSsQqTtAaZzEe0-9.,+ \\-]+$" }))
+  path: optional(pathGeometry),
+  fitPath: optional(Type.Boolean()),
+  viewBox: optional(boxTuple),
+  fillRule: optional(Type.Enum(["nonzero", "evenodd"])),
+  innerRadius: optional(alpha),
+  startAngle: optional(angle),
+  sweepAngle: optional(angle),
+  polygonCount: optional(Type.Integer({ minimum: 3, maximum: 1024 }))
 };
 export const layerSchema = Type.Object(
   {
@@ -180,6 +373,7 @@ export const layerSchema = Type.Object(
         "text",
         "icon",
         "path",
+        "polygon",
         "button",
         "input",
         "checkbox",
@@ -209,6 +403,10 @@ export const boardSchema = Type.Object(
   {
     ...box,
     name,
+    standalone: optional(Type.Boolean()),
+    pageId: optional(id),
+    pageName: optional(name),
+    reflow: optional(Type.Boolean()),
     x: optional(point),
     y: optional(point),
     layers: Type.Array(layerSchema, layerLimit)
@@ -223,10 +421,21 @@ const title = Type.String({
 });
 export const documentSchema = Type.Object(
   {
-    format: Type.Literal("formicand.open-pencil/1"),
+    format: Type.Literal(designFormat),
     id: Type.String({ pattern: "^[a-f0-9]{20}$" }),
-    version: Type.Integer({ minimum: 1, maximum: 9999999 }),
     title,
+    // Offline viewers use the numeric boards only. The editor can restore the
+    // authored dimensions, shared components and bindings from this payload.
+    media: optional(mediaSchema),
+    authoring: optional(
+      Type.Object(
+        {
+          codec: Type.Literal("gzip-base64"),
+          source: Type.String({ maxLength: 1048576, pattern: "^[a-zA-Z0-9+/]+=*$" })
+        },
+        strict
+      )
+    ),
     boards
   },
   strict
@@ -246,133 +455,3 @@ export const envelopeSchema = Type.Object(
 export type PrototypeDocument = Static<typeof documentSchema>;
 export type Board = PrototypeDocument["boards"][number];
 export type Layer = Board["layers"][number];
-export const designParameters = Type.Object(
-  {
-    action: Type.Union(
-      ["guide", "style", "create", "inspect", "screenshot", "revise", "list", "icons"].map((k) =>
-        Type.Literal(k)
-      )
-    ),
-    topics: optional(
-      Type.Array(
-        Type.Enum(
-          [
-            "new-design",
-            "web-app",
-            "mobile-app",
-            "design-system",
-            "components",
-            "table",
-            "charts",
-            "landing-page",
-            "composition",
-            "logo",
-            "slides",
-            "responsive"
-          ],
-          { type: "string" }
-        ),
-        {
-          minItems: 1,
-          maxItems: 4,
-          uniqueItems: true,
-          description: "Load focused design guides alone or with a named style."
-        }
-      )
-    ),
-    style: optional(
-      Type.String({
-        minLength: 1,
-        maxLength: 80,
-        description:
-          "Action style lists directions. Call again with a style name for composition and reusable values."
-      })
-    ),
-    palette: optional(
-      Type.String({ minLength: 1, maxLength: 64, description: "Optional palette name from style." })
-    ),
-    fonts: optional(
-      Type.Object(
-        {
-          headings: optional(fontFamily),
-          body: optional(fontFamily),
-          data: optional(fontFamily),
-          captions: optional(fontFamily)
-        },
-        strict
-      )
-    ),
-    elevation: optional(
-      Type.Enum(["Gentle Lift", "Sharp Depth", "Soft Cloud", "Soft Lift", "Flat"], { type: "string" })
-    ),
-    nodeIds: optional(
-      Type.Array(id, {
-        minItems: 1,
-        maxItems: 4,
-        uniqueItems: true,
-        description:
-          "For screenshot, one image per board or layer id, in order. Omit to see the whole design."
-      })
-    ),
-    detail: optional(
-      Type.Boolean({ description: "For screenshot: longest edge up to 1440 px instead of 400 px." })
-    ),
-    title: optional(title),
-    artifactPath: optional(
-      Type.String({
-        maxLength: 512,
-        description:
-          "Task-relative path from the previous result or review. Required for inspect, screenshot and revise."
-      })
-    ),
-    boardId: optional(Type.String({ ...id, description: "Inspect or screenshot a single board." })),
-    library: optional(
-      Type.Enum(iconLibraries, {
-        type: "string",
-        description: "Filter action icons only. For create or revise set library on each icon layer."
-      })
-    ),
-    query: optional(
-      Type.String({
-        maxLength: 80,
-        description: "English keywords for icons or the style index. Omit library to search all icon sets."
-      })
-    ),
-    limit: optional(Type.Integer({ minimum: 1, maximum: 100 })),
-    offset: optional(Type.Integer({ minimum: 0, maximum: 100000 })),
-    boards: optional(
-      Type.Array(
-        Type.Object({ ...boardSchema.properties, layers: Type.Array(inputLayerSchema, layerLimit) }, strict),
-        boardLimit
-      )
-    ),
-    changes: optional(
-      Type.Array(
-        Type.Object(
-          {
-            id,
-            ...optionalBox,
-            layout: box.layout,
-            ...effects,
-            fill: box.fill,
-            radius: box.radius,
-            ...outline,
-            ...style
-          },
-          strict
-        ),
-        {
-          minItems: 1,
-          maxItems: 2000,
-          description:
-            "Patch by id. Omitted fields stay unchanged. Supply a whole layout or gradient to replace it. Boards accept geometry, name, layout and paint."
-        }
-      )
-    ),
-    remove: optional(
-      Type.Array(id, { maxItems: 500, description: "Remove these boards or layers with their children." })
-    )
-  },
-  strict
-);
-export type DesignRequest = Static<typeof designParameters>;

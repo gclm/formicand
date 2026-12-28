@@ -1,10 +1,11 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { renderPdfPage } from "../kit/attachments/pdf-page.js";
+import { maxPrototypeBytes, prototypeReference } from "../kit/prototype/reference.js";
 import { extractDocument } from "./input-reader.js";
 import { mimeTypeOf, previewKindOf, type PreviewKind } from "./file-types.js";
 
-/** Longest text a preview reads; the rest stays in the original file. */
+/** Limit for the excerpt of an ordinary text file. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024;
 /** Most characters an Office preview extracts. */
 const OFFICE_PREVIEW_CHARS = 20_000;
@@ -74,9 +75,11 @@ export async function readFilePreview(input: {
       return { ...base, previewKind: "download", notice: (error as Error).message };
     }
   }
+  // The canvas needs the complete design, including its embedded assets.
+  const limit = prototypeReference(input.name) ? maxPrototypeBytes : TEXT_PREVIEW_BYTES;
   const text = input.bytes
-    ? decodeText(input.bytes.subarray(0, TEXT_PREVIEW_BYTES), input.size)
-    : await readText(input.absolutePath, input.size);
+    ? decodeText(input.bytes.subarray(0, limit), input.size)
+    : await readText(input.absolutePath, input.size, limit);
   if (text === undefined) return { ...base, previewKind: "download" };
   return { ...base, previewKind: "text", content: text.content, truncated: text.truncated };
 }
@@ -84,11 +87,12 @@ export async function readFilePreview(input: {
 /** The leading text of a file, or undefined when its bytes are not UTF-8 text. */
 async function readText(
   absolutePath: string,
-  size: number
+  size: number,
+  limit: number
 ): Promise<{ content: string; truncated: boolean } | undefined> {
   const handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const buffer = Buffer.alloc(Math.min(size, TEXT_PREVIEW_BYTES));
+    const buffer = Buffer.alloc(Math.min(size, limit));
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     return decodeText(buffer.subarray(0, bytesRead), size);
   } finally {

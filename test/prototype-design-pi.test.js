@@ -25,150 +25,57 @@ function response(body) {
 }
 
 test(
-  "the bundled prototype skill enables Maestro, which sees real overview, crop and revision pixels",
+  "the model sees a scoped screenshot, an edit and a fresh crop of the same file",
   { ...browserTestOptions, timeout: 60000 },
   async (t) => {
-    let path;
     const runner = await sessionContextFixture(t, (body, step) => {
-      const design = (args) => ({ name: "design_prototype", arguments: args, callId: "prototype_" + step });
-      if (step === 1) {
-        assert.match(JSON.stringify(body.messages), /prototype-design/);
-        return { name: "load_skill", arguments: { name: "prototype-design" }, callId: "activate" };
+      function call(name, args) {
+        return { name, arguments: args, callId: "check_" + step };
       }
-      assert.ok(body.tools.some((t) => t.function.name === "design_prototype"));
+      if (step === 1) return call("enable_tools", { groups: ["design"] });
       const { data, images } = response(body);
-      if (step === 2) {
-        assert.match(data.content, /screenshot/);
-        return design({
-          action: "style",
-          style: "Technical Console 1",
-          topics: ["web-app", "charts"],
+      if (step === 2)
+        return call("design_style", {
+          name: "Technical Console 1",
+          topics: ["charts"],
           palette: "Electric Cobalt"
         });
-      }
       if (step === 3) {
-        assert.ok(data.guides.charts.length);
         assert.equal(data.colors.accent, "#0062FF");
-        return design({
-          action: "create",
-          title: "节点管理",
-          boards: [
-            {
-              id: "hosts",
-              name: "节点",
-              width: 640,
-              height: 320,
-              x: -800,
-              y: -320,
-              layers: [
-                {
-                  id: "heading",
-                  type: "text",
-                  text: "主机 Node 07",
-                  x: 30,
-                  y: 20,
-                  widthMode: "hug",
-                  heightMode: "hug",
-                  ...data.typography.heading
-                },
-                {
-                  id: "group",
-                  type: "frame",
-                  x: 60,
-                  y: 90,
-                  width: 400,
-                  height: 164,
-                  fill: "#eeeeee",
-                  radius: 10
-                },
-                {
-                  id: "value",
-                  type: "frame",
-                  parent: "group",
-                  x: 12,
-                  y: 32,
-                  width: 240,
-                  height: 80,
-                  fill: data.colors.accent
-                },
-                {
-                  id: "symbol",
-                  type: "icon",
-                  parent: "value",
-                  library: "lucide",
-                  icon: "server",
-                  x: 20,
-                  y: 18,
-                  width: 32,
-                  height: 32,
-                  fill: "#fff"
-                },
-                {
-                  id: "status",
-                  type: "icon",
-                  parent: "value",
-                  library: "Material Symbols Rounded",
-                  icon: "check_circle",
-                  x: 84,
-                  y: 18,
-                  width: 32,
-                  height: 32,
-                  fill: "#fff"
-                }
-              ]
-            },
-            { id: "next", name: "状态", width: 320, height: 160, x: 0, y: -320, fill: "#00aa55", layers: [] }
-          ]
+        return call("design_execute", {
+          input: `Title('节点管理')
+   home=Insert(page,{type:'frame',name:'概览',width:520,height:410,fill:'#CC2200'})
+   detail=Insert(page,{type:'frame',name:'详情',width:480,height:360,fill:'#00AA22'})
+   thumbnail=Insert(detail,{type:'rectangle',name:'预览',width:200,height:160,fill:'#0000FF'})
+   TakeScreenshot([home,thumbnail])`
         });
       }
-      assert.equal(images.length, 2, data.visualCheck);
+      const color = (image) =>
+        Array.from(
+          image.data.slice(
+            4 * (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)),
+            4 * (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) + 3
+          )
+        );
       if (step === 4) {
-        path = data.artifactPath;
-        assert.equal(data.version, 1);
-        assert.equal(data.screenshots[1].nodeId, "hosts");
-        assert.deepEqual(
-          images.map((img) => [img.width, img.height]),
-          [
-            [400, 115],
-            [640, 320]
-          ]
-        );
-        return design({ action: "screenshot", artifactPath: path, nodeIds: ["value", "next"], detail: true });
+        assert.equal(images.length, 2);
+        assert.deepEqual(color(images[0]), [204, 34, 0]);
+        assert.deepEqual(color(images[1]), [0, 0, 255]);
+        assert.equal(data.screenshots[1].boardName, "详情");
+        return call("design_execute", {
+          input: "Update(thumbnail,{fill:'#FFCC99'}); TakeScreenshot([thumbnail],'detail')"
+        });
       }
-      const rgb = (image, x, y) => [
-        ...image.data.subarray(4 * (y * image.width + x), 4 * (y * image.width + x) + 3)
-      ];
-      if (step === 5) {
-        assert.equal(data.artifactId, undefined);
-        assert.deepEqual(
-          images.map((img) => [img.width, img.height]),
-          [
-            [240, 80],
-            [320, 160]
-          ]
-        );
-        assert.deepEqual(rgb(images[0], 200, 40), [0, 98, 255]);
-        for (const left of [20, 84]) {
-          let pixels = 0;
-          for (let y = 18; y < 50; y++)
-            for (let x = left; x < left + 32; x++) if (rgb(images[0], x, y)[0] > 90) pixels++;
-          assert.ok(pixels > 15, "the crop must include the loaded icon");
-        }
-        assert.deepEqual(rgb(images[1], 10, 10), [0, 170, 85]);
-        return design({ action: "revise", artifactPath: path, changes: [{ id: "next", fill: "#f0aabb" }] });
-      }
-      assert.equal(step, 6);
-      assert.equal(data.version, 2);
-      assert.equal(data.screenshots[1].nodeId, "next");
-      assert.deepEqual(rgb(images[1], 10, 10), [240, 170, 187]);
-      return { text: "已检查两版。" };
+      assert.equal(images.length, 1);
+      assert.deepEqual(color(images[0]), [255, 204, 153]);
+      assert.equal(data.screenshots[0].detail, true);
+      return { text: "检查完成。" };
     });
     await runner.launch("设计一份节点管理原型，检查截图并调整第二屏。", {
       launchEnv: { FORMICAND_SUPPORTS_IMAGES: "1" }
     });
-    assert.equal(runner.requests.length, 6);
     const files = await listTaskArtifacts({ workspaceRoot: runner.workspace, taskId: runner.taskId });
-    assert.equal(files.length, 2);
-    assert.ok(files.every((file) => file.relativePath.endsWith(".prototype.json")));
+    assert.equal(files.length, 1);
+    assert.ok(files[0].relativePath.endsWith(".prototype.json"));
   }
 );

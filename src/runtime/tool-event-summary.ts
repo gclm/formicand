@@ -1,3 +1,4 @@
+import { prototypeReference } from "../kit/prototype/reference.js";
 import { COMPLETION_CRITERIA_LIMIT, COMPLETION_CRITERION_LENGTH } from "../domain/project-development.js";
 import { isRecord } from "../kit/is-record.js";
 import {
@@ -230,6 +231,19 @@ export function summarizeToolResult(
     return { result, omitted: false };
   }
   const details = collectSummaryDetails(result);
+  if (
+    isRecord(result) &&
+    isRecord(result.details) &&
+    result.details.saved === true &&
+    typeof result.details.artifactPath === "string" &&
+    prototypeReference(result.details.artifactPath)
+  ) {
+    for (const key of ["artifactId", "artifactPath", "sha256", "doc"]) {
+      const value = result.details[key];
+      if (typeof value === "string" && value.length <= 128) details[key] = value;
+    }
+    details.saved = true;
+  }
   const compact: Record<string, unknown> = {};
   if (isError) {
     const excerpt = clipErrorExcerpt(extractTextContent(result));

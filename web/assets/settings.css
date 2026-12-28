@@ -369,7 +369,6 @@ html:where([data-title-bar="inset"], [data-title-bar="overlay"]):not([data-deskt
 }
 .settings-rows > .computer-setting > .computer-setting-content {
   padding: 0 2px 14px;
-  margin-inline-start: calc(var(--row-icon-size) + var(--row-copy-gap));
 }
 .settings-row-label,
 .settings-row-name {

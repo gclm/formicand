@@ -159,6 +159,9 @@ export function indexedArtifactLink(artifact) {
   return {
     taskId,
     artifactPath: artifact.relativePath,
+    ...(artifact.boardCount !== undefined
+      ? { displayName: artifact.displayName, boardCount: artifact.boardCount }
+      : {}),
     ...(Number.isFinite(artifact.size) ? { size: artifact.size } : {}),
     href: artifactRequestUrls(taskId, artifact.relativePath, artifactVersion(artifact)).downloadUrl
   };

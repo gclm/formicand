@@ -1,20 +1,23 @@
+import { isUnsplashImage } from "../kit/prototype/stock.js";
 import { fileURLToPath } from "node:url";
 import type { Page } from "playwright-core";
 import { PrototypeBrowser } from "./prototype-browser.js";
 import type { buildScene } from "../kit/prototype/scene.js";
-import type { Board, DesignRequest } from "../kit/prototype/schema.js";
+import { visualBounds } from "../kit/prototype/visual-bounds.js";
+import type { Board } from "../kit/prototype/schema.js";
 
 type Scene = ReturnType<typeof buildScene>;
 type Box = { x: number; y: number; width: number; height: number };
 type View = { nodeId?: string; detail: boolean };
 export interface Preview {
   browser?: PrototypeBrowser;
+  stockPreviews?: ReadonlyMap<string, string>;
   signal?: AbortSignal;
   onPublished?: (receipt: { artifactPath: string; artifactId: string; sha256: string }) => void;
   onImage?: (png: Buffer) => void;
 }
 
-function envelope(boards: Box[]) {
+export function envelope(boards: Box[]) {
   const x = Math.min(...boards.map((b) => b.x));
   const y = Math.min(...boards.map((b) => b.y));
   return {
@@ -25,10 +28,10 @@ function envelope(boards: Box[]) {
   };
 }
 
-function crop({ graph, layers, specs }: Scene, id: string) {
+export function crop({ graph, layers, specs }: Scene, id: string) {
   if (!layers.has(id) && !specs.has(id))
     throw new Error(`Unknown screenshot target ${id}. Inspect the board and use a board or layer id.`);
-  const box = graph.getAbsoluteBounds(id);
+  const box = visualBounds(graph, id);
   let boardId;
   let { x, y } = box;
   let right = x + box.width,
@@ -37,7 +40,7 @@ function crop({ graph, layers, specs }: Scene, id: string) {
     if (!node.visible || node.opacity === 0)
       throw new Error(`${id} is hidden in the initial state. Inspect its visible parent instead.`);
     if (node.clipsContent) {
-      const parent = graph.getAbsoluteBounds(node.id);
+      const parent = visualBounds(graph, node.id);
       x = Math.max(x, parent.x);
       y = Math.max(y, parent.y);
       right = Math.min(right, parent.x + parent.width);
@@ -65,6 +68,7 @@ function plan(scene: Scene, view: View, bounds: Box) {
 
 const origin = "https://prototype.invalid";
 const shell = "/assets/markdown/generated/shell/";
+export const snapshotModule = origin + shell + "prototype-snapshot.js";
 const web = new URL("../../../web/", import.meta.url);
 // Nothing in a document can supply a URL, file path, script or style sheet.
 const allowed =
@@ -80,17 +84,41 @@ function selectedBoards(scene: Scene, plans: Shot[]) {
   return scene.doc.boards
     .filter((b) => ids.has(b.id))
     .map((b) => {
-      // Older documents can position boards implicitly. Keep the original
-      // world coordinates even when the preceding boards are left out.
+      // Preserve world coordinates when earlier boards are left out.
       const { x, y } = scene.graph.getAbsoluteBounds(b.id);
       return { ...b, x, y };
     });
 }
 
-async function mount(page: Page, scene: Scene, boards: Board[], bounds: Box) {
+export async function mount(
+  page: Page,
+  scene: Scene,
+  boards: Board[],
+  bounds: Box,
+  previews?: Preview["stockPreviews"]
+) {
   const missing = new Set<string>();
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
+    // The isolated page stays offline. Only serve host-decoded pixels for
+    // the exact Unsplash URLs in this render, never forward browser traffic.
+    const data =
+      route.request().resourceType() === "image" && isUnsplashImage(url.href)
+        ? previews?.get(url.href)
+        : undefined;
+    if (data) {
+      const [prefix, payload] = data.split(",");
+      try {
+        await route.fulfill({
+          contentType: prefix.slice(5, -7),
+          body: Buffer.from(payload, "base64"),
+          headers: { "Access-Control-Allow-Origin": "*" }
+        });
+      } catch (error) {
+        if (!page.isClosed() && page.context().browser()?.isConnected()) throw error;
+      }
+      return;
+    }
     if (url.origin === origin && allowed.test(url.pathname)) {
       const path = fileURLToPath(new URL(url.pathname.slice(1), web));
       try {
@@ -119,9 +147,9 @@ async function mount(page: Page, scene: Scene, boards: Board[], bounds: Box) {
       await renderer.render(JSON.parse(doc), bounds);
     },
     {
-      doc: JSON.stringify({ ...scene.doc, boards }),
+      doc: JSON.stringify({ ...scene.doc, authoring: undefined, boards }),
       bounds,
-      moduleUrl: origin + shell + "prototype-snapshot.js"
+      moduleUrl: snapshotModule
     }
   );
   await page.waitForFunction(
@@ -136,8 +164,8 @@ async function mount(page: Page, scene: Scene, boards: Board[], bounds: Box) {
   if (missing.size) throw new Error("Missing prototype assets: " + [...missing].join(", "));
 }
 
-async function capture(page: Page, scene: Scene, boards: Board[], plans: Shot[]) {
-  await mount(page, scene, boards, envelope(plans.map((p) => p.box)));
+async function capture(page: Page, scene: Scene, boards: Board[], plans: Shot[], output: Preview) {
+  await mount(page, scene, boards, envelope(plans.map((p) => p.box)), output.stockPreviews);
   const images: Buffer[] = [];
   for (const { width, height, box, scale, boardId } of plans) {
     const current = page.viewportSize();
@@ -159,7 +187,7 @@ export async function previewPrototype(
   workspaceRoot: string,
   scene: Scene,
   output: Preview,
-  request?: DesignRequest,
+  request?: { boardId?: string; nodeIds?: string[]; detail?: boolean },
   affected?: ReadonlySet<string>
 ) {
   const bounds = envelope(scene.boards);
@@ -189,7 +217,7 @@ export async function previewPrototype(
   try {
     const renderer = output.browser ?? new PrototypeBrowser(workspaceRoot, 0);
     const images = await renderer.capture(plans[0], output.signal, (page) =>
-      capture(page, scene, boards, plans)
+      capture(page, scene, boards, plans, output)
     );
     output.signal?.throwIfAborted();
     images.forEach(output.onImage);

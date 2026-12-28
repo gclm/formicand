@@ -47,6 +47,7 @@ export const PROTOTYPE_RENDERER_FILES = [
   "web/assets/fonts",
   "web/assets/markdown/generated/shell/prototype-snapshot.html",
   "web/assets/markdown/generated/shell/prototype-snapshot.js",
+  "web/assets/markdown/generated/shell/prototype-player.js",
   "web/assets/markdown/generated/shell/prototype-snapshot.css",
   "web/assets/markdown/generated/shell/prototype-canvas.css",
   "web/assets/markdown/generated/shell/prototype-icons",

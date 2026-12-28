@@ -1,5 +1,64 @@
 import type { Board, InputLayer, Layer } from "./schema.js";
 
+// Two sibling buttons with reciprocal targets select a view. A single
+// button or switch still toggles. The player and the path planner use the
+// same pairing so an active tab never turns its own panel off.
+export function viewPairs(layers: Iterable<Layer>) {
+  const byTarget = new Map<string, Layer>();
+  const pairs = new Map<string, Layer>();
+  for (const layer of layers) {
+    const { type, parent, toggle, alternate } = layer;
+    if (type !== "button" || !toggle || !alternate || layer.focusBoard || layer.enabledBy) continue;
+    const other = byTarget.get([parent, alternate, toggle].join("/"));
+    if (other) {
+      pairs.set(layer.id, other);
+      pairs.set(other.id, layer);
+    }
+    byTarget.set([parent, toggle, alternate].join("/"), layer);
+  }
+  return pairs;
+}
+
+// Use board-local pixels both at rest and after a view changes the flex flow.
+export function anchorBox(
+  layer: Pick<Layer, "width" | "height" | "placement" | "offset">,
+  anchor: Pick<Layer, "x" | "y" | "width" | "height">,
+  board: Pick<Board, "width" | "height">
+) {
+  const gap = layer.offset ?? 8;
+  let side = layer.placement ?? "bottom";
+  // Keep the trigger reachable near an edge. Prefer the opposite side
+  // when clamping would otherwise place the popover over its trigger.
+  const space = {
+    top: anchor.y - layer.height - gap,
+    bottom: board.height - anchor.y - anchor.height - layer.height - gap,
+    left: anchor.x - layer.width - gap,
+    right: board.width - anchor.x - anchor.width - layer.width - gap
+  };
+  const opposite = ({ top: "bottom", bottom: "top", left: "right", right: "left" } as const)[side];
+  if (space[side] < 0 && space[opposite] >= 0) side = opposite;
+  function aligned(start: number, extent: number, size: number, limit: number) {
+    const center = start + (extent - size) / 2;
+    return center < 0 ? start : center + size > limit ? start + extent - size : center;
+  }
+  const x =
+    side === "left"
+      ? anchor.x - layer.width - gap
+      : side === "right"
+        ? anchor.x + anchor.width + gap
+        : aligned(anchor.x, anchor.width, layer.width, board.width);
+  const y =
+    side === "top"
+      ? anchor.y - layer.height - gap
+      : side === "bottom"
+        ? anchor.y + anchor.height + gap
+        : aligned(anchor.y, anchor.height, layer.height, board.height);
+  return {
+    x: Math.max(0, Math.min(board.width - layer.width, x)),
+    y: Math.max(0, Math.min(board.height - layer.height, y))
+  };
+}
+
 export function clipsFrame(layer: Layer) {
   return layer.type === "frame" && (layer.clip ?? !layer.layout);
 }
@@ -27,7 +86,11 @@ export function boxedLayer(layer: InputLayer, parent: Board["layout"]): Layer | 
   const flow = parent && layer.position !== "absolute";
   const problem = paintError(layer);
   if (problem) return problem;
-  if (type !== "icon" && (layer.library !== undefined || layer.weight !== undefined))
+  if (
+    type !== "icon" &&
+    !(type === "button" && layer.icon) &&
+    (layer.library !== undefined || layer.weight !== undefined)
+  )
     return `${id}: use library and weight on icon layers only. For text use fontWeight.`;
   if (layer.clip !== undefined && type !== "frame")
     return `${id}: set clip on the parent frame, not on a ${type}.`;
@@ -47,6 +110,7 @@ export function boxedLayer(layer: InputLayer, parent: Board["layout"]): Layer | 
     (widthMode === "hug" || heightMode === "hug") &&
     !layer.layout &&
     !layer.text &&
+    !(type === "button" && layer.iconPosition && layer.icon) &&
     !["checkbox", "radio", "switch"].includes(type)
   )
     return `${id}: hug needs text or a frame with layout and children. Otherwise give a fixed size.`;

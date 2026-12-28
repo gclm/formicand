@@ -1,3 +1,4 @@
+import { imageEndpoint } from "../kit/model/image-endpoint.js";
 import { assertApiModel, assertApiSelection, parseLocalSelection } from "../local-agents/selection.js";
 import { RequestInputError } from "../kit/request-input-error.js";
 import { randomUUID } from "node:crypto";
@@ -256,7 +257,7 @@ export function withActiveConnection(config: FormicandConfig): FormicandConfig {
   return { ...rest, ...connection };
 }
 
-/** Built-in Agents and the utility model that chose a model; deleting or disabling it is refused. */
+/** Built-in Agents and host services that chose a model; deleting or disabling it is refused. */
 function usedBy(config: FormicandConfig, match: (profileId: string) => boolean): string[] {
   const uses: string[] = [];
   const references = (value?: string) => {
@@ -271,6 +272,7 @@ function usedBy(config: FormicandConfig, match: (profileId: string) => boolean):
       if (references(settings.profileId)) uses.push(`${role}（${directory}）`);
   const utility = config.utilityModel?.profileId;
   if (references(utility)) uses.push("辅助模型");
+  if (references(config.imageModel?.profileId)) uses.push("图片生成模型");
   return uses;
 }
 
@@ -317,6 +319,11 @@ export function saveProvider(config: FormicandConfig, input: Record<string, unkn
     throw new RequestInputError("请填写有效的 API Key");
   const api = normalizeModelApi(input.api ?? previous?.api ?? "openai-completions");
   const enabled = input.enabled ?? previous?.enabled ?? true;
+  if (previous && config.imageModel?.profileId.startsWith(previous.id + "#")) {
+    if (api === "anthropic-messages")
+      throw new RequestInputError("该供应商正用于图片生成模型，请先改选其他模型");
+    imageEndpoint(baseUrl);
+  }
   if (previous && previous.enabled && !enabled)
     assertUnused(config, (id) => id.startsWith(`${previous.id}#`), `供应商「${previous.name}」的模型`);
   const provider: ModelProvider = {

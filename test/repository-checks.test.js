@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { checkDocumentation, markdownAnchors } from "../scripts/check-docs.mjs";
+import { PROTOTYPE_RENDERER_FILES } from "../scripts/stage-server.mjs";
 import { cleanCompiled } from "../scripts/clean-compiled.mjs";
 import { verify, verificationScripts, fullVerificationScripts } from "../scripts/verify.mjs";
 
@@ -227,6 +228,7 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
     await put("web/assets/genui/jsx-sandbox.js", "export const sandbox = 1");
     await put("web/index.html", '<svg class="icon-defs"><symbol id="i-arrow"></symbol></svg>');
     await put("web/assets/prototype/snapshot.js", 'import "./snapshot.css"; export function render() {}');
+    await put("web/assets/prototype/player.js", 'document.querySelector("main").hidden = false;');
     await put("web/assets/prototype/snapshot.css", "body {margin:0}");
     await put("web/english.js", 'export default "English";');
     await put("web/shell.css", '@import "./assets/math.css";');
@@ -264,10 +266,13 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       "web/assets/markdown/generated/shell/prototype-snapshot.html",
       "web/assets/markdown/generated/shell/prototype-snapshot.css",
       "web/assets/markdown/generated/shell/prototype-snapshot.js",
+      "web/assets/markdown/generated/shell/prototype-player.js",
       "web/assets/markdown/generated/shell/prototype-LICENSE.txt",
       "web/assets/markdown/generated/shell/shell.css"
-    ])
+    ]) {
       assert.ok((await readFile(join(root, path))).length > 0, path);
+      if (path.includes("/shell/prototype-")) assert.ok(PROTOTYPE_RENDERER_FILES.includes(path), path);
+    }
     // Chunks carry a content hash in their names.
     const shell = await readdir(join(root, "web/assets/markdown/generated/shell"));
     assert.ok(

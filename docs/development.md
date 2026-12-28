@@ -78,7 +78,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 - **试改、审查和合入**　[台账工具](../.pi/runtime/tools/project-ledger.ts)和[开发工具](../.pi/runtime/tools/project-development.ts) → [开发路由](../src/dashboard/project-development-routes.ts) → [Direct 工作树](../src/dashboard/direct-workspace-service.ts)或[正式开发](../src/dashboard/project-development-service.ts) → [交付回归](../test/project-development-streamline.test.js)。
 - **上传、引用与看图**　[附件卡片](../web/assets/ui/attachment-cards.js) → [输入存储](../src/workspace/input-store.ts) → [附件读取器](../src/kit/attachments/reader.ts)或[看图工具](../src/tools/read-image.ts) → [附件回归](../test/builtin-attachments.test.js)。
 - **项目文件和交付物预览**　[文件中心](../web/assets/controllers/artifact-catalog.js) → [只读面板](../web/assets/controllers/artifact-controller.js) → [文件路由](../src/dashboard/task-file-routes.ts) → [预览服务](../src/workspace/file-preview.ts) → [阅读器用例](../e2e/file-reader.spec.js)。
-- **交互原型**　[设计方法](../.pi/skills/prototype-design/SKILL.md) → [设计工具](../.pi/runtime/tools/prototype.ts) → [交付与修订](../src/workspace/prototype.ts) → [自动布局与越界检查](../src/workspace/prototype-layout.ts) → [OpenPencil 场景图](../src/kit/prototype/scene.ts) → [画布](../web/assets/prototype/space.js)与[批量评论](../web/assets/prototype/comments.js)。[生成预览](../web/assets/prototype/streams.js)与设计工具共用[评论范围](../src/kit/prototype/review.js)，[流式测试](../e2e/prototype-stream.spec.js)覆盖增量显示、停止和失败。[文件与版本测试](../test/prototype.test.js)覆盖修订冲突和坐标，[Pi 测试](../test/prototype-pi.test.js)与[浏览器测试](../e2e/prototype.spec.js)覆盖工具发现和批量反馈。
+- **交互原型**　[设计方法](../.pi/skills/prototype-design/SKILL.md) → [设计工具](../.pi/runtime/tools/design.ts) → [批次执行](../src/workspace/design.ts) → [设计文件](../src/workspace/design-store.ts) → [编辑器](../src/workspace/design-editor.ts) → [布局编译](../src/workspace/design-layout.ts) → [自动布局与越界检查](../src/workspace/prototype-layout.ts) → [OpenPencil 场景图](../src/kit/prototype/scene.ts) → [画布](../web/assets/prototype/space.js)、[图层检查器](../web/assets/prototype/inspector.js)与[批量评论](../web/assets/prototype/comments.js)。[批次测试](../test/design-execute.test.js)、[试用测试](../test/design-play.test.js)、[Pi 会话](../test/design-execute-pi.test.js)和[画布验收](../e2e/design-execute.spec.js)覆盖局部修改、回滚、点击与保存。[生成预览](../web/assets/prototype/streams.js)与设计工具共用[评论范围](../src/kit/prototype/review.js)，[流式测试](../e2e/prototype-stream.spec.js)覆盖增量显示、停止和失败。[文件测试](../test/prototype.test.js)覆盖文件身份和坐标，[连续保存与中断测试](../test/design-file.test.js)覆盖重开、撤销和素材响应，[Pi 测试](../test/prototype-pi.test.js)与[浏览器测试](../e2e/prototype.spec.js)覆盖工具发现和批量反馈。
 - **存储空间**　[设置页](../web/assets/controllers/storage-settings.js) → [路由](../src/dashboard/storage-space-routes.ts) → [统计与清理服务](../src/dashboard/storage-space.ts) → [清理范围和代码副本检查](../src/workspace/task-scratch.ts) → [清理测试](../test/storage-space.test.js)。扫描和删除在[独立进程](../src/workspace/disk-usage-process.ts)中运行。
 - **更换数据位置**　[设置页](../web/assets/controllers/storage-settings.js) → [位置检查](../desktop/data-place.cjs) → [移动窗口](../desktop/data-move-window.cjs) → [分步移动与续做](../desktop/data-move.cjs) → [复制与核对](../src/workspace/folder-copy.ts) → [移动测试](../test/data-move.test.js)和[桌面用例](../e2e/data-move-desktop.spec.js)。
 
@@ -475,35 +475,75 @@ Formicand 的界面标志在所有主题和使用位置都保留右上角的品�
 
 ### Maestro 交互原型
 
-Maestro 用 `load_skill` 加载内置的 [prototype-design](../.pi/skills/prototype-design/SKILL.md) 时会一并启用 `design`，也可用 `enable_tools` 直接选择该组。`design_prototype` 的 `style` 先列出可用方向，选定 `style` 名称后返回构图建议和可用于图层的[配色、字阶、间距和投影](../src/workspace/prototype-style.ts)，可用 `palette`、`fonts`、`elevation` 调整。`guide` 和 `style` 都可传一至四个 `topics` 获取[场景规范](../src/workspace/prototype-guides.ts)。图层的 `fontFamily` 只接受随包字体 `sans`、`text` 和 `mono`。省略时保留原有排版。
+加载 [prototype-design](../.pi/skills/prototype-design/SKILL.md) 或选择 `enable_tools` 的 `design` 组会启用[四个入口](../src/kit/prototype/design-tools.ts)。用 `design_execute` 发一批同步 JS，`design_context` 恢复目标、命名 ID、画板和待补项。`design_help` 按主题查[示例与字段](../src/workspace/design-help.ts)。`{topic:"views,overlay,Play"}` 一次查最多八组示例，单独查询节点类型可读字段清单。`design_style` 可选用[配色、字阶、间距和投影](../src/workspace/prototype-style.ts)。
 
-`list` 列出当前任务的原型版本。`create` 和 `revise` 通过原有交付物存储发布 `prototypes/<id>/v<版本>-<画板数>/<标题>.prototype.json`。`inspect` 可按 `boardId` 读取。
+```js
+home = Insert(page, { type: "frame", name: "首页", width: 960, layout: "vertical", padding: 48 });
+next = Insert(home, {
+  type: "button",
+  text: "查看案例",
+  icon: "arrow-right",
+  iconPosition: "right",
+  focusBoard: "@atlas"
+});
+TakeScreenshot([next], "detail");
+```
 
-图标图层使用 `library`、`icon`、`fill` 和可选的 `weight`。`icons` 接受 `query`、`library`、`offset` 和 `limit`，默认每页 32 个名称。未指定库时搜索合并同名结果，Material Symbols 的三种样式共用名称。草稿和正式稿共用[名称解析](../src/kit/prototype/icons.ts)，优先匹配指定图库，默认使用 Material Symbols Rounded，找不到时跨库查找，最后使用方形占位。文件保存实际图库和图标名，`iconSubstitutions` 报告前 10 处替换。旧稿没有 `library` 的图标仍取自桌面 SVG 符号表，明确改图标时切换到设计图库。
+下一批用 `atlas = Insert(page, {type:'frame',name:'Atlas',width:960,height:640})` 绑定目标，再补齐内容。显式 `id:'atlas'` 也能连接 `@atlas`，具名全局引用优先。`Insert` 返回字符串 ID。`Print(Children(home))` 列子节点 ID，`Print(Get(home))` 默认取节点与直接子项，返回 `parentId` 和实测 `bounds`。空容器的 `children` 为空数组，达到深度上限时另有 `truncated` 与 `childCount`。用 `depth`、`fields` 限制范围。`Bounds(id)` 取相对父级的实测坐标、宽高和中心，`Bounds(id,'board').centerX` 可对齐不同父级下的图层。`Get(id, (n,c) => c.bounds)` 返回各节点相对父级的坐标数组，`c.boardBounds` 和 `c.worldBounds` 分别对应画板和画布，包含当前层和祖先的旋转。相对父级的 `bounds` 保留排版用的未旋转矩形。`Update` 改属性。切换为 `layout:'none'` 时保留当前子节点的位置和填充尺寸，移除旧布局的间距与对齐设置。`Move` 改父级或顺序，`Replace` 保留根 ID，`Delete` 删除子树。`Copy` 对普通节点生成独立副本，对 `reusable:true` 生成联动实例，`descendants` 覆盖局部属性。`SetVariables` 设置可复用的颜色、数字、字符串和布尔值。
+
+[脚本执行器](../src/workspace/design-script.ts)每批新建 QuickJS 上下文，只通过受限 JSON 桥访问设计操作。脚本最多 96 KiB，内存上限 48 MiB，执行限时 3.5 秒。成功批次的顶层 `let`、`const`、`var`、全局赋值和可恢复的函数可跨批使用。节点引用和 `SetVariables` 写入设计。私有数据和辅助函数留在编辑会话里，函数应只依赖参数、内置操作和已保存的全局变量。打开设计文件不执行脚本。
+
+失败批次回滚并返回 `rolled_back`。按 `next.tool` 调用 `next.arguments`。可验证的修改返回 `design_execute({editId,edits:[{find,replace}]})`，逐项唯一匹配，显式指定 `all:true` 可修改所有匹配。需要核对源代码时用 `design_context({editId,line,offset})`，行号从 1 起，行内偏移从 0 起，每次最多 1,200 个字符。补丁受任务、运行、文档内容和批注范围约束。Pi 在模型后续请求中折叠已执行的长脚本，保留诊断和本机会话原文。`helpers` 在结果和上下文中列出可复用函数及参数顺序，省略默认表达式和函数体。输出截断的调用不执行，下一次请求会提醒模型拆分脚本，先绘制一个独立区块。
+
+[设计文件](../src/workspace/design-store.ts)按[固定路径](../src/kit/prototype/reference.js)写入 `artifacts/prototypes/<docId>.prototype.json`。默认沿用当前设计。`doc:'new'` 另起一份，`duplicate:true` 复制为独立设计。`design_context` 可查询可用文档。每批在任务锁内校验、排版并调用[产物存储](../src/workspace/artifact-store.ts)原子替换文件。用内容摘要检查并发写入和失效补丁。冲突后重新读取。同一调用重发时按运行和调用 ID 去重。任务 `.runtime/design-session.json` 保存有界的会话绑定、待试路径、错误脚本和写入摘要。中断后核对文件修复索引并确认已写入的调用。[撤销](../src/workspace/design-undo.ts)只在当前进程持有最近一次编辑的逆操作，`design_execute({undo:true})` 检查文档、会话、摘要和批注范围。
+
+[文件格式](../src/kit/prototype/schema.ts)为 `formicand.design/2`，包含可直接预览的画板、内嵌素材和 [authoring](../src/workspace/design-document.ts)。可编辑数据使用 gzip 和 Base64，解压上限 2 MiB。文件上限 40 MiB。[文件预览](../src/workspace/file-preview.ts)按固定路径完整读取设计稿，普通文本仍按原限制截取。只有设计文件也能重开和修改。未上线的旧版目录与草稿不加载、不迁移，现存实验文件留在原处。
+
+在 `design_execute` 中用 `layout:'horizontal'|'vertical'|'grid'|'none'` 选择布局，网格指定 `columns`。网格内随布局排列的自动布局容器省略宽度时占满所在列，长段落在列内换行。用 `width:'fit_content'` 让徽标等容器按内容收窄。带 `layout` 或 `children` 的节点可省略 `type:'frame'`。尺寸可用像素、`fit_content` 或 `fill_container`。手动布局直接使用子项坐标。流式布局会合并提示非零的冗余坐标，用 `position:'absolute'` 自由定位或用 `{x:null,y:null}` 清除。`textGrowth` 采用 `auto`、`fixed-width` 或 `fixed-width-height`。手动布局中，子节点的坐标和尺寸全部确定时，省略的父级尺寸按子节点外沿计算。`padding` 和流内子节点的 `margin` 接受一至四个按 CSS 顺序排列的像素值。`rotation` 以图层中心为原点，顺时针为正。`fontFamily` 支持 `sans`、`text`、`mono`、`serif` 和字体家族名。本机字库和回退字体会影响文字宽度，需在目标环境检查换行。`lineHeight` 为倍率，`lineHeightPx` 为像素。`alternate` 与 `toggle` 配对切换两个内容区。单个开关每次点击都会切换，同一父级下指向相反目标的两个按钮各自选中对应视图，再点已选中的按钮保持当前视图。自动高度画板会为较高的内容区预留空间，页脚跟随可见内容移动。`anchorTo` 和 `placement` 将浮层贴在触发器旁。新按钮图标默认使用 Lucide，`iconPosition` 可选 `left` 或 `right`。开关、单选和复选控件可用 `activeFill` 设置选中颜色，默认继承 `accent` 颜色变量。
+
+`Print(Problems(id))` 查询局部裁剪和越界，摘要显示前十项。`TakeScreenshot` 从本批最终状态生成全览或局部图，指定 `show/hide/check/uncheck` 时在副本上检查，标为 `forced`。[Play](../src/workspace/design-play.ts) 在离线 Chromium 里用指针和键盘试用。例如 `Play(home,[{click:next,expect:{board:atlas},shot:true}])` 检查跳转。长页面可用 `Play(home,[{scroll:1200,expect:{visible:footer}}],{viewportHeight:600})` 滚动到页脚并检查。带 `scroll` 的路径默认视口高 900 像素，回执给出实际移动量和滚动位置。每次从初态开始，实际操作标为 `played`，遇到遮挡会报告命中图层。每批自动试用最多八个直接跳转或显隐操作，优先检查刚改过的控件和目标。隐藏和禁用项单列，超出数量时会给出未测数量及部分节点 ID。
+
+`Play(home)` 按[画板中的连接](../src/workspace/design-routes.ts)生成至多 16 条独立路径，试点初态和切换视图的入口、返回和关闭。弹层只探索新出现的操作。遇到 `enabledBy` 时，先尝试可见的单选、复选或开关，再检查目标是否启用。`routes` 分别列出点通、失败、单向、未试和待连接的目标。`incomplete` 表示已试路径通过，还有目标待连接或未覆盖。`oneWay` 提醒检查是否需要返回入口。[工具详情](../web/assets/tool-prototype.js)分别汇总显式回放、自动试用和直接交互。自动试用按控件、路径、视图分列未覆盖项，同一控件可以出现在多条路径中。自动探索无法推断用户想要但尚未创建的页面或按钮，需对照需求验收。
+
+带 `expect` 或 `required:true` 的显式试用保存在会话中，通过后移除。保存成功后才运行检查。`saved:true` 说明文件已更新，`incomplete`、`mediaPending` 和 `checksPending` 分别说明未完成内容、待补素材和交互检查。中断或失败的路径会在下一次编辑时重试。测试步骤本身有误时，用 `design_context` 取得 `failedPaths` 中的 `pathId`，在新 `Play` 第三个参数里传 `replaces` 和旧路径 ID。仅用于探测失败状态时可传 `required:false`，已记录的必测项保持不变。
+
+`Pages()` 列出页面。`kit=Insert(document,{type:'page',name:'Kit'})` 创建独立的组件页。`Get(page,{depth:1})` 读取当前页，`Get((n,c)=>[n.id,c.page])` 遍历全稿。[查询](../src/workspace/design-query.ts)默认保留变量和实例引用，`resolveVariables:true`、`resolveInstances:true` 和 `includePathGeometry:true` 分别展开当前主题的值、组件内容和路径数据。[编辑器](../src/workspace/design-editor.ts)接受节点 ID、带 ID 的节点对象、唯一名称或实例路径。`Selection()` 返回当前批注指向的节点。
+
+[组件](../src/workspace/design-components.ts)用 `reusable:true` 标记。`Copy(card,home)` 与 `Insert(home,{type:'ref',ref:card})` 都创建联动实例。`Update(instance+'/Title',{content:'项目'})` 改一个实例，`Insert(instance+'/'+slotId,spec)` 填充母版中的空容器，`slot:[]` 表示不限定推荐组件。`descendants` 中带 `type` 的条目替换整个子树，只传 `children` 则替换一组子节点。变体组用 `type:'variants',reusable:{size:['sm','lg']}` 声明选项，子组件用 `reusable:{size:'lg'}` 指定匹配条件，实例用 `variant:{size:'lg'}` 切换。`Update` 可同时切换变体、用 `null` 移除旧覆盖和添加新覆盖。`Libraries()` 列出同任务其他设计的组件。`Import(doc,id)` [复制组件和依赖](../src/workspace/design-library.ts)，`Link(doc,id)` [链接组件](../src/workspace/design-links.ts)，源稿更新时同步，源稿不可用时保留嵌入内容。`Unlink(master)` 解除关联。
+
+[主题变量](../src/workspace/design-variables.ts)先按父级主题选值，再参与[布局](../src/workspace/design-layout.ts)。`SetVariables({ink:{type:'color',value:[{theme:{mode:'light'},value:'#172322'},{theme:{mode:'dark'},value:'#FAFAFA'}]}})` 声明两个模式。设置 `theme:{mode:'dark'}` 后，容器和子层的 `fill:'$ink'` 随之切换。`GetVariables()` 返回变量和主题。`Get(home,{viewportWidth:390})`、`CheckLayout(home,[390,768])`、`TakeScreenshot([home],{widths:[390,768]})` 和 `Play(home,steps,{viewportWidth:390})` 在指定宽度重排，保留原稿尺寸。
+
+[图形绘制](../web/assets/prototype/paints.js)支持多层填充、渐变、图片、描边、投影、模糊和遮罩。[几何](../web/assets/prototype/geometry.js)处理矢量路径、圆弧和多边形。`Assets()` 列出当前任务的图片附件和产物。`Assets('info')` 查看服务。`fill:{type:'image',url:'./hero.png',mode:'cover'}` 可传产物、`attachment:<uploadId>` 或公开 HTTPS 图片。`Generate('stock',id,query,{provider:'pixabay'})` 在现有图层填图。`Generate('ai',id,prompt)` 使用已配置的生成服务。
+
+[图库设置](../src/dashboard/stock-settings.ts)使用 `GET /api/stock-settings` 读取状态，`POST /api/stock-settings` 每次修改一家，例 `{services:{unsplash:{apiKey:"…",enabled:true}}}`。`{enabled:false}` 保留密钥，`{clearApiKey:true}` 单独清除。图库凭据保存在宿主凭据库，接口只返回状态。设置入口在「工具 → 图库」，和「联网搜索」独立。窗口访问在「通用」中管理。
+
+[图片服务](../src/workspace/design-providers.ts)按 `pexels`、`unsplash`、`pixabay`、`wikimedia` 顺序尝试已启用且凭据可用的图库。指定 `provider` 只查询该家，省略或 `auto` 才自动切换。`Assets('info').services.stock` 列出可用 ID。[图库适配器](../src/workspace/design-stock.ts)保留 Unsplash 的原始 CDN 链接和作者主页，写入设计后才通知选用。Pixabay 搜索结果在宿主私有缓存中保留 24 小时，选中后嵌入图片。检查图层可查看署名。宿主限制下载目标和重定向。
+
+[图片设置](../src/runtime/image-settings.ts)和模型设置共用配置文件锁，在每次设计调用开始时读取。`POST /api/model-settings/image` 接受 `{profileId}`，空字符串关闭，其他值引用已有兼容 OpenAI Images 的 API 供应商。生图使用所选连接的 `/images/generations`，失败不切换到其他模型或自动重试。服务可返回 `data[0].b64_json` 或公开图片 URL。
+
+[素材处理](../src/workspace/design-media.ts)先保存含占位的布局，在锁外获取图片，写回时检查文档、节点和填充标识。PNG、JPEG、WebP、AVIF 输入上限为 12 MiB 和 3200 万像素。宿主解码压缩后按内容去重，内嵌素材总量上限 32 MiB。打开文件时直接读取嵌入数据，Unsplash 图片从 `images.unsplash.com` 在线显示。服务不可用时返回原因，单独替换目标图层即可。
+
+[导出](../src/workspace/design-export.ts)读取当前批次最终场景。`Export([home],'png','./images',{scale:2})` 以图层 ID 命名图片，另可选 `jpeg`、`webp` 和 `svg`。`Export([home,atlas],'pdf','./review')` 生成多页 `review/export.pdf`。`Export(page,'html-css','./preview.html')` 或 `html-tailwind` 生成网页，传入相互跳转的所有画板即可离线点击。产物目录相对当前任务，同路径文件保留，导出回执列出结果和错误。存在未完成内容时返回 `exportWarning`。网页与画布共用[交互实现](../web/assets/prototype/interactions.js)，[播放器](../web/assets/prototype/player.js)随构建打包。
+
+`design_help({topic:'icons',query:'mail'})` 查询图标名。[名称解析](../src/kit/prototype/icons.ts)优先使用指定图库，默认 Lucide，找不到时跨库查找，最后使用方形占位。检查 `warnings` 并按 ID 更正。Material Symbols 的 `weight` 范围为 100 到 700。
 
 [构建脚本](../scripts/prototype-icons.mjs)给远端工具提供名称索引，给桌面[画布](../web/assets/prototype/icons.js)按每组 64 个图标准备本地图形。Lucide、Feather、Phosphor 用 SVG 符号，Material Symbols 在构建时提取轮廓和可变粗细的坐标差值。画布仅按需加载本地资源，应用界面仍使用[自绘图标](#自绘图标)。
 
-修订以最新版的 `artifactPath` 为基准，用 `changes` 按稳定 ID 更新，`remove` 连同子图层删除，`boards` 按 ID 替换或追加画板。同一原型的修订串行执行，保留旧版本。画板和图层都支持可选的 `stroke` 与 `strokeWidth`。画板不接受图层专用字段，错误会指出画板 ID 和字段名。
+[裁剪规则](../src/kit/prototype/layout.ts)同时用于命中、显示和布局检查。自动布局的容器默认显示溢出内容，可用 `clip:true` 裁剪。画板始终裁剪。`layoutIssues` 列出新增或加重的越界、文字截断和明显重叠。忽略隐藏图层、阴影和部分装饰出血。提示保留在检查结果中，不阻止文件保存。
 
-[文档协议](../src/kit/prototype/schema.ts)使用 `formicand.open-pencil/1`。每份文档最多 1 MiB，最多 100 张画板、每张 1500 个图层、合计 5000 个节点。工具和预览器共用校验与场景构建。画板使用世界坐标，子图层相对父框。预览只执行声明的控件状态和定位操作。缩放、输入和点击不写回交付文件。
+[预览浏览器](../src/workspace/prototype-browser.ts)按工作区串行截图，同轮复用 Chromium 进程，每次请求使用独立的离线上下文。等待和渲染共限时 12 秒。空闲 10 秒、当前轮结束或会话关闭时回收进程。取消截图立即返回，轮次结束和会话关闭会等候正在启动或关闭的浏览器退出。离线预览页为场景提供独立的 `AbortSignal`，页面关闭时结束监听。截图时加载[画布渲染入口](../web/assets/prototype/snapshot.js)，只允许构建出的本地脚本、字体、样式和图标。宿主在截图或导出时按目标范围提供经校验解码的 Unsplash 图片，离线浏览器不会直接联网。[服务器包](../scripts/stage-server.mjs)随附渲染资源。截图仅读取设计画面。图像输入或渲染不可用时，`visualCheck` 说明降级原因，文件和布局检查结果仍可用。
 
-画板或 frame 可设置 `layout`，通过 `direction`、`padding`、`gap`、`justify`、`align` 与 `wrap` 控制排版。子层的 `widthMode` 和 `heightMode` 支持 `fixed`、`hug` 和 `fill`。流内省略 x/y，`position: "absolute"` 的图层保留相对坐标。草稿用浏览器原生 Flex 布局，[后端](../src/workspace/prototype-layout.ts)按需加载 OpenPencil Taffy，使用[随构建提取的字宽](../scripts/prototype-fonts.mjs)计算尺寸。修订时保留声明并重新排版，发布时用数值坐标接管原节点，命中、评论与 `inspect` 共用同一套坐标。纯坐标稿沿用原格式。渐变、投影、行高与字距仅接受协议规定的值。文字的 `widthMode: "hug"` 以上级可用宽度为限，搭配 `heightMode: "hug"` 可随换行增高。
+[生成预览](../web/assets/prototype/streams.js)通过 SSE 接收 `design_execute` 的小型保存回执，文件内容按产物索引读取。保存和文件索引可先后到达。[会话历史](../src/runtime/conversation-history.ts)在工具中断时保留最后一次成功写入的回执。[已挂载的画布](../web/assets/prototype/live-scene.js)按文件内容更新图层，复用未变化的节点。内容摘要只用于缓存失效和写入检查。
 
-[裁剪规则](../src/kit/prototype/layout.ts)同时用于命中、显示和布局检查。带布局的 frame 默认显示溢出内容，可用 `clip: true` 裁剪。普通 frame 默认裁剪，画板始终裁剪。`create` 与 `revise` 在返回值的 `layoutIssues` 中按元素列出父级或画板越界的方向与像素数、文字截断情况，最多 10 条。忽略隐藏图层和投影，未发现问题时省略字段。提示不阻止发布，也不写入原型文件。
+[顶部设计稿按钮](../web/assets/controllers/reader-tools.js)从主面板展开画布，在分栏和展开布局下均直接关闭。设计稿卡片默认分栏打开，画布已打开时保留布局。以首次加载的会话交付物索引为基线，后续新建或更新的文件显示橙点。从顶部打开优先选择最新未读稿，[画布预览](../web/assets/prototype/preview.js)成功挂载或原位更新后清除对应文件的提示。
 
-支持图像输入时，`create` 和 `revise` 在释放发布锁后先用 `tool_execution_update` 送出交付回执，再把全览和必要的首张或受影响画板大图作为工具图片交给模型。`screenshot` 接受当前任务的 `artifactPath`，可指定 `boardId` 或一至四个 `nodeIds`。默认长边上限 400 像素，`detail: true` 时为 1440 像素。[截图服务](../src/workspace/prototype-snapshot.ts)保留全览的真实堆叠顺序。指定画板或图层后，只加载相关画板、检查其布局，逐张隔离目标画板并遵循父级裁剪。
+[会话渲染](../web/assets/controllers/conversation-rounds.js)根据回执里的文档 ID、产物 ID、相对路径核对当前任务和所有者。同一轮相同文档只显示一张卡片，已有文件立即可打开。回复结束后卡片位于正文与操作栏之间。重开旧消息的链接时读取当前文件。首次打开时按需加载画布。分栏复用[预览宽度控制](../web/assets/controllers/artifact-drawer-resize.js)，拖拽范围覆盖两栏间隙，画布和文件分别为会话保留至少 320 和 400 像素。样式加载失败后清除失败的样式表，点击卡片可重试。
 
-[预览浏览器](../src/workspace/prototype-browser.ts)按工作区串行截图，同轮复用 Chromium 进程，每次请求使用独立的离线上下文。等待和渲染共限时 12 秒。空闲 10 秒、当前轮结束或会话关闭时回收进程。取消截图立即返回，轮次结束和会话关闭会等候正在启动或关闭的浏览器退出。离线预览页为场景提供独立的 `AbortSignal`，页面关闭时结束监听。截图时加载[画布渲染入口](../web/assets/prototype/snapshot.js)，只允许构建出的本地脚本、字体、样式和图库，使用已校验文档的初始状态。[服务器包](../scripts/stage-server.mjs)随附渲染资源。截图不会增加版本或读取用户窗口。图像输入或渲染不可用时，`visualCheck` 说明降级原因，交付和布局检查保留。
+画布的「检查图层」读取当前场景几何与图层样式，沿父级查找生效的组件和主题。编译时将实例路径、变体和变量名写入场景的 `designInfo` 字段，检查器不执行设计脚本。
 
-[生成预览](../web/assets/prototype/streams.js)按会话、运行、工具调用和消息块接收现有 SSE 事件。[参数解析](../web/assets/prototype/arguments.js)按完整对象分段，只有打开画布才加载[场景更新](../web/assets/prototype/live-scene.js)。新原型的第一块画板出现时，[文件面板](../web/assets/controllers/artifact-controller.js)自动分栏预览。按用户消息位置区分常驻运行中的多轮请求，每轮最多触发一次，手动关闭空画布也会阻止本轮再次弹出。快速生成时，用本轮开始前的交付物索引识别新 V1。回执和文件索引到达顺序不限，两者与主助手的工具调用核对后再打开。同批 V1 全部登记，只对开始事件最新的一份触发自动打开。回读历史不主动打开已完成的原型。新稿不替换已打开的文件或其他设计。临时图层经过校验后按帧增量显示。停止或失败时撤销临时预览。切换会话保留画布开关和布局，按后端与会话恢复设计和视角。正式文件通过身份、结构和引用校验后，内容一致的图层沿用已有节点。
+[评论消息](../web/assets/prototype/messages.js)携带文件路径、文档 ID、画板和图层 ID 或画板内框选范围。暂存评论按后端、会话与文档保存在本机，发送走会话或插话通道，服务接受后清空这一批。只允许改动标注过的画板，比较作者节点和展开的结果，检查共享组件和变量的影响。回看时按图层定位，目标消失时保留原文并标注。点[稿名](../web/assets/prototype/library.js)可切换设计。[画布](../web/assets/prototype/space.js)保留视角和工具模式，评论输入或试用期间推迟替换，结束编辑或重新开始体验后再同步。
 
-[顶部设计稿按钮](../web/assets/controllers/reader-tools.js)从主面板展开画布，在分栏和展开布局下均直接关闭。交付卡片默认分栏打开，画布已打开时保留布局。以首次加载的会话交付物索引为基线，后续新版本显示橙点。从顶部打开优先选择最新未读稿，[画布预览](../web/assets/prototype/preview.js)成功挂载或原位更新后清除对应版本的提示。
-
-[会话渲染](../web/assets/controllers/conversation-rounds.js)从当前轮次成功发布的工具回执提取产物 ID、相对路径和 SHA-256，与当前任务的交付物索引核对，按版本去重。结果归档或模型省略链接时仍会显示卡片，旧回复中的链接继续可用。交付卡片位于回复正文和操作栏之间。首次打开时按需加载画布，内容就绪后播放入场动效。切换版本沿用视角。分栏复用[预览宽度控制](../web/assets/controllers/artifact-drawer-resize.js)，拖拽范围覆盖两栏间隙，画布和文件分别为会话保留至少 320 和 400 像素。样式加载失败后清除失败的样式表，点击卡片可重试。
-
-[评论消息](../web/assets/prototype/messages.js)携带版本路径、画板和图层 ID 或框选范围。坐标相对画板左上角。暂存评论按后端、会话与版本保存在本机，发送走现有会话或插话通道，服务接受后清空这一批。预览和发布都按本批评论的画板 ID 限制修改，自检修订沿用同一范围。混合请求保留范围内的更改，用 `reviewNotice` 告知跳过项。普通聊天重新按用户要求改稿。回看时用当前任务的交付物索引校验路径。[会话卡片](../web/assets/controllers/conversation-rounds.js)在本轮结束后按发布记录排序，点卡片固定显示该版本。会话右上角的设计稿图标在主面板内展开或收起画布。[预览控制器](../web/assets/controllers/artifact-controller.js)在切换会话时保留设计页布局，按后端与会话选择上次查看的设计或最新交付。[原型预览](../web/assets/prototype/preview.js)在内存中保留各会话最后一份设计的画布视角，卸载旧场景。点稿名展开的[设计稿列表](../web/assets/prototype/library.js)按当前会话的设计 ID 合并版本，按交付时间倒序排列，仅在展开时加载可见缩略图。[画布](../web/assets/prototype/space.js)在最新版跟随同一原型的更新，保留视角和工具模式。切换前再次检查编辑、草稿、控件操作和历史状态。
-
-[作画光标](../web/assets/prototype/design-cursor.js)只负责表现，图层到达时已经在画板上。宽或高达到 180 的图层用裁剪涂出，其余的点击弹出。一笔期间到达的图层合并到下一笔。几块画板一次到达时，中间的直接显示，光标只画最新一块。改稿时旧样子留到光标画上新样子为止。停止、失败、关闭画布、启用「减少动态效果」，以及发布后操作控件、选中评论目标或重新开始，都会立刻显示全部图层并移除光标。
+[作画光标](../web/assets/prototype/design-cursor.js)只负责表现，图层到达时已经在画板上。宽或高达到 180 的图层用裁剪涂出，其余的点击弹出。一笔期间到达的图层合并到下一笔。几块画板一次到达时，中间的直接显示，光标只画最新一块。改稿时旧样子留到光标画上新样子为止。停止、失败、关闭画布、启用「减少动态效果」，以及操作控件、选中评论目标或重新开始，都会立刻显示全部图层并移除光标。
 
 [画板渲染](../web/assets/prototype/scene-view.js)在 8 块以内保留全部画板，超过时按视口和移动方向预加载。控件状态独立于画板节点保存，`updateBoard(id)` 可单独刷新已挂载的画板。
 

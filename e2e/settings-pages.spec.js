@@ -235,7 +235,10 @@ test("the tools show only their own information", async ({ page }) => {
     await navItem(page, "tools").click();
     const tools = page.locator("#profile-settings-tools");
     await expect(tools).toContainText("联网搜索");
-    await expect(tools).toContainText("窗口访问");
+    await expect(tools).toContainText("图库");
+    await expect(tools).not.toContainText("窗口访问");
+    await expect(page.locator('[data-settings-panel="tools"]')).not.toContainText("内置工具");
+    await expect(page.locator('[data-settings-panel="general"] .computer-setting')).toHaveCount(1);
     await tools.getByRole("button", { name: "管理联网搜索" }).click();
     await expect(page.getByRole("dialog", { name: "联网搜索" })).toBeVisible();
     await page.getByRole("button", { name: "关闭设置", exact: true }).click();
@@ -322,7 +325,8 @@ test("settings keep their rows legible at wide and narrow widths and show the de
       await page.screenshot({ path: info.outputPath(`overview-${width}.png`) });
       await page.locator('[data-settings-section="tools"]').click();
       await expect(settings.locator("#profile-settings-tools")).toContainText("联网搜索");
-      await expect(settings.locator("#profile-settings-tools")).toContainText("窗口访问");
+      await expect(settings.locator("#profile-settings-tools")).toContainText("图库");
+      await expect(settings.locator('[data-settings-panel="general"]')).toContainText("窗口访问");
       await page.locator("#settings-back").click();
       await expect(settings).toBeHidden();
     }

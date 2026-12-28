@@ -22,12 +22,20 @@ export async function handleModelSettingsRequest(
     else sendJson(response, 405, { error: "method not allowed" });
     return true;
   }
+  if (url.pathname === "/api/stock-settings") {
+    if (request.method === "GET") sendJson(response, 200, ports.modelSettings.stockStatus());
+    else if (request.method === "POST")
+      sendJson(response, 200, await ports.modelSettings.saveStock(await readJsonBody(request)));
+    else sendJson(response, 405, { error: "method not allowed" });
+    return true;
+  }
   const modelSettingsActions = {
     "/api/model-settings/providers": "saveProvider",
     "/api/model-settings/providers/delete": "deleteProvider",
     "/api/model-settings/models": "saveModels",
     "/api/model-settings/models/list": "listModels",
-    "/api/model-settings/utility": "saveUtility"
+    "/api/model-settings/utility": "saveUtility",
+    "/api/model-settings/image": "saveImage"
   } as const;
   const modelSettingsAction = Object.hasOwn(modelSettingsActions, url.pathname)
     ? modelSettingsActions[url.pathname as keyof typeof modelSettingsActions]

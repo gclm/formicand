@@ -1,33 +1,14 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
+import { interactions, isChoice } from "./interactions.js";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
-import { icon as legacyIcon } from "../ui/icons.js";
 import { designIcon } from "./icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
+import { drawPaints } from "./paints.js";
 import { createDesignCursor } from "./design-cursor.js";
 
 // Only render the allowed scene properties. All text stays text and prototype
 // controls operate on this private scene, never on the host application.
 const cssColor = (paint) => paint && colorToCSS({ ...paint.color, a: paint.opacity });
-const choices = ["radio", "checkbox", "switch"];
-const isChoice = (layer) => choices.includes(layer.type);
-const svgNS = "http://www.w3.org/2000/svg";
-
-function vector(node, layer, fill, stroke) {
-  const svg = document.createElementNS(svgNS, "svg");
-  // In fluid boxes the SVG viewport already uses local CSS pixels.
-  if ((layer.widthMode ?? "fixed") === "fixed" && (layer.heightMode ?? "fixed") === "fixed")
-    svg.setAttribute("viewBox", `0 0 ${node.width} ${node.height}`);
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(svgNS, "path");
-  path.setAttribute("d", layer.path);
-  path.setAttribute("fill", fill || "none");
-  path.setAttribute("stroke", stroke || "none");
-  path.setAttribute("stroke-width", String(node.strokes[0]?.weight ?? 1));
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.append(path);
-  return svg;
-}
 
 function place(style, node) {
   style.left = node.x + "px";
@@ -51,7 +32,8 @@ function styleBox(el, spec) {
     style.boxShadow += (style.boxShadow ? ", " : "") + value;
   }
   if (layout) {
-    el.dataset.layout = layout.direction;
+    el.dataset.layout = layout.columns ? "grid" : layout.direction;
+    if (layout.columns) style.gridTemplateColumns = "repeat(" + layout.columns + ",minmax(0,1fr))";
     style.flexDirection = layout.direction;
     style.flexWrap = layout.wrap ? "wrap" : "nowrap";
     style.gap = (layout.gap ?? 0) + "px";
@@ -64,11 +46,22 @@ function styleBox(el, spec) {
     const { top, right, bottom, left } = insets(padding);
     style.padding = `${top}px ${right}px ${bottom}px ${left}px`;
   }
+  if (spec.margin !== undefined) {
+    const { top, right, bottom, left } = insets(spec.margin);
+    el.dataset.margin = "";
+    style.setProperty("--prototype-margin", [top, right, bottom, left].map((n) => n + "px").join(" "));
+  }
   if (spec.position === "absolute") el.dataset.absolute = "";
+  if (spec.activeFill) {
+    el.dataset.themed = "";
+    style.setProperty("--prototype-active", spec.activeFill);
+  }
   if (spec.widthMode && spec.widthMode !== "fixed") el.dataset.widthMode = spec.widthMode;
   if (spec.heightMode && spec.heightMode !== "fixed") el.dataset.heightMode = spec.heightMode;
   if (spec.fontFamily === "mono") style.fontFamily = "var(--ui-mono)";
   if (spec.fontFamily === "text") style.fontFamily = "var(--ui-text-font)";
+  if (spec.fontFamily === "serif")
+    style.fontFamily = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
   if (
     spec.fontFamily ||
     spec.widthMode ||
@@ -78,14 +71,14 @@ function styleBox(el, spec) {
   ) {
     const { leading, weight, tracking } = textStyle(spec);
     el.dataset.typeset = "";
-    style.fontWeight = weight;
+    style.fontWeight = spec.fontWeight ?? weight;
     style.lineHeight = leading + "px";
     style.letterSpacing = tracking + "px";
     if (spec.widthMode === "hug" && spec.type !== "text") style.whiteSpace = "pre";
   }
 }
 
-function draw(node, layer, board) {
+function draw(node, layer, board, media) {
   const el = document.createElement("div");
   const type = layer?.type ?? "board";
   el.className = "prototype-layer";
@@ -96,6 +89,11 @@ function draw(node, layer, board) {
   const stroke = cssColor(node.strokes[0]);
   const style = el.style;
   place(style, node);
+  if (node.rotation) {
+    style.transformOrigin = "center";
+    style.rotate = node.rotation + "deg";
+  }
+  if (type === "board" && board.standalone) style.boxShadow = "none";
   if (type === "frame" && !node.clipsContent) style.overflow = "visible";
   Object.assign(style, {
     borderRadius: type === "ellipse" ? "50%" : node.cornerRadius + "px",
@@ -105,19 +103,38 @@ function draw(node, layer, board) {
     fontWeight: node.fontWeight,
     textAlign: node.textAlignHorizontal.toLowerCase()
   });
-  if (type === "path") {
-    el.append(vector(node, layer, fill, stroke));
-  } else {
+  const spec = layer ?? board;
+  const isVector =
+    type === "path" ||
+    type === "polygon" ||
+    (type === "ellipse" && (layer.innerRadius !== undefined || layer.sweepAngle !== undefined));
+  if (!isVector) {
     if (type === "icon" && layer.library && !layer.color && fill) style.color = fill;
-    else if (type !== "text" && fill) style.background = fill;
-    if (stroke && type === "board") {
+    else if (type !== "text" && fill && !spec.paints) style.background = fill;
+    const simpleStroke = stroke && !spec.paints && !spec.edges && !spec.strokeDash && !spec.strokeAlignment;
+    if (simpleStroke && type === "board") {
       // Keep the canvas shadow and the board's content origin intact.
       style.outline = `${node.strokes[0].weight}px solid ${stroke}`;
       style.outlineOffset = -node.strokes[0].weight + "px";
-    } else if (stroke) style.boxShadow = `inset 0 0 0 ${node.strokes[0].weight}px ${stroke}`;
+    } else if (simpleStroke) style.boxShadow = `inset 0 0 0 ${node.strokes[0].weight}px ${stroke}`;
     if (type === "icon") {
-      if (layer.library) el.append(designIcon(layer));
-      else el.innerHTML = legacyIcon(layer.icon);
+      el.append(designIcon(layer));
+    } else if (type === "button" && layer.icon && layer.iconPosition && layer.library) {
+      el.dataset.buttonIcon = layer.iconPosition;
+      style.justifyContent =
+        node.textAlignHorizontal === "LEFT"
+          ? "flex-start"
+          : node.textAlignHorizontal === "RIGHT"
+            ? "flex-end"
+            : "center";
+      const glyph = designIcon(layer);
+      if (node.text) {
+        const label = document.createElement("span");
+        label.textContent = node.text;
+        el.append(label);
+      }
+      if (layer.iconPosition === "left") el.prepend(glyph);
+      else el.append(glyph);
     } else if (type === "input") {
       const input = document.createElement("input");
       input.autocomplete = "off";
@@ -135,7 +152,8 @@ function draw(node, layer, board) {
       el.append(label);
     }
   }
-  styleBox(el, layer ?? board);
+  styleBox(el, spec);
+  drawPaints(el, spec, media);
   if (layer && (isChoice(layer) || layer.toggle || layer.focusBoard || type === "button")) {
     el.setAttribute("role", isChoice(layer) ? type : "button");
     el.setAttribute("aria-label", node.name);
@@ -149,17 +167,9 @@ export function sizeThumbnail(replica, board, width, height) {
   Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
 }
 
-export function mountScene(world, scene, focus, signal) {
+export function mountScene(world, scene, focus, signal, { panWithSpace = false } = {}) {
   const { graph, boards, layers, specs } = scene;
-  const previews = new Set();
-  function preview(id, active) {
-    if (previews.has(id) === active) return;
-    if (active) previews.add(id);
-    else previews.delete(id);
-    mounted.get(id)?.root.toggleAttribute("data-preview", active);
-  }
   const mounted = new Map();
-  const checked = new Set();
   const fields = new Map();
   const revealed = new Set();
   const cursor = createDesignCursor(world, (id) => mounted.get(id)?.root, signal);
@@ -170,33 +180,27 @@ export function mountScene(world, scene, focus, signal) {
     designing,
     opening;
 
-  // Controls only refer to siblings on their own board. Their values and
-  // graph visibility outlive the DOM, including while a board is off screen.
-  function refresh(controls) {
-    const enabled = new Set();
-    for (const { layer } of controls) {
-      if (!checked.has(layer.id)) continue;
-      enabled.add(layer.id);
-      if (layer.group) enabled.add(layer.group);
+  const { checked, refresh, reflow } = interactions({
+    world,
+    signal,
+    panWithSpace,
+    layers,
+    specs,
+    mounted,
+    focus,
+    visible: (id) => graph.getNode(id)?.visible === true,
+    setVisible: (id, visible) => graph.updateNode(id, { visible }),
+    onInteract: () => {
+      interacted = true;
     }
-    for (const { layer, el } of controls) {
-      if (isChoice(layer)) el.setAttribute("aria-checked", String(checked.has(layer.id)));
-      if (layer.enabledBy) {
-        const blocked = !enabled.has(layer.enabledBy);
-        el.setAttribute("aria-disabled", String(blocked));
-        if (el.firstChild instanceof HTMLInputElement) el.firstChild.disabled = blocked;
-      }
-      if (layer.toggle)
-        el.setAttribute("aria-expanded", String(graph.getNode(layer.toggle)?.visible === true));
-    }
-  }
+  });
 
   function build(board) {
     const elements = new Map(),
       controls = [];
     function drawTree(node) {
       const layer = layers.get(node.id);
-      const el = draw(node, layer, specs.get(board.id));
+      const el = draw(node, layer, specs.get(board.id), scene.doc.media);
       elements.set(node.id, el);
       if (revealed.has(node.id)) el.hidden = false;
       if (layer && (isChoice(layer) || layer.enabledBy || layer.toggle)) controls.push({ layer, el });
@@ -211,8 +215,8 @@ export function mountScene(world, scene, focus, signal) {
       return el;
     }
     const root = drawTree(board);
-    if (previews.has(board.id)) root.dataset.preview = "";
     refresh(controls);
+    reflow(root, elements);
     return { root, elements, controls };
   }
 
@@ -269,7 +273,11 @@ export function mountScene(world, scene, focus, signal) {
     caption.style.left = board.x + "px";
     caption.style.top = board.y + "px";
     sizeCaption(caption, board, scale);
-    caption.innerHTML = `<span>${String(index + 1).padStart(2, "0")}</span><b>${esc(board.name)}</b>`;
+    const label =
+      new Set(boards.map((b) => specs.get(b.id)?.pageId)).size > 1
+        ? specs.get(board.id)?.pageName + " / " + board.name
+        : board.name;
+    caption.innerHTML = `<span>${String(index + 1).padStart(2, "0")}</span><b>${esc(label)}</b>`;
     if (board.id === designing) entry.root.setAttribute("data-designing", "");
     world.insertBefore(caption, next);
     world.insertBefore(entry.root, next);
@@ -326,36 +334,6 @@ export function mountScene(world, scene, focus, signal) {
     lastScale = scale;
   }
 
-  // The scene graph owns the geometry. Redrawing one changed board leaves
-  // every other board (including its inputs and focus) untouched.
-  function replaceBoard(id) {
-    const entry = mounted.get(id);
-    const index = boards.findIndex((board) => board.id === id);
-    if (!entry || index < 0) return;
-    const next = entry.root.nextSibling;
-    unmount(id);
-    mount(boards[index], index, next, lastScale);
-  }
-  // Only the board's own look changed, so its layers keep their elements and
-  // the cursor can still see where each of them was.
-  function updateBoard(id) {
-    const entry = mounted.get(id);
-    const board = boards.find((item) => item.id === id);
-    if (!entry || !board) return;
-    const { root, caption } = entry;
-    const next = draw(board, undefined, specs.get(id));
-    root.style.cssText = next.style.cssText;
-    for (const name of ["data-layout", "data-typeset"]) {
-      const value = next.getAttribute(name);
-      if (value === null) root.removeAttribute(name);
-      else root.setAttribute(name, value);
-    }
-    caption.style.left = board.x + "px";
-    caption.style.top = board.y + "px";
-    caption.lastChild.textContent = board.name;
-    sizeCaption(caption, board, lastScale);
-  }
-
   // The graph has already accepted these layers. A frame can collect many
   // tokens; insert just its new elements and refresh controls once per board.
   function updateLayers(board, edits) {
@@ -387,7 +365,7 @@ export function mountScene(world, scene, focus, signal) {
       }
       const parent = elements.get(node.parentId);
       if (!parent) continue;
-      const el = draw(node, layer);
+      const el = draw(node, layer, undefined, scene.doc.media);
       elements.set(id, el);
       if (isChoice(layer) || layer.enabledBy || layer.toggle) controls.push({ layer, el });
       if (old) {
@@ -418,53 +396,15 @@ export function mountScene(world, scene, focus, signal) {
       if (graph.getNode(layer.id).visible === Boolean(layer.hidden))
         graph.updateNode(layer.id, { visible: !layer.hidden });
     }
-    for (const { elements, controls } of mounted.values()) {
+    for (const { elements, controls, root } of mounted.values()) {
       for (const [id, el] of elements) {
         el.hidden = !graph.getNode(id).visible;
         if (el.firstChild instanceof HTMLInputElement) el.firstChild.value = "";
       }
       refresh(controls);
+      reflow(root, elements);
     }
   }
-  for (const layer of layers.values()) if (layer.checked && isChoice(layer)) checked.add(layer.id);
-
-  function activate(event) {
-    if (world.inert) return;
-    if (event.target instanceof HTMLInputElement) {
-      if (event.type === "click" && !event.target.disabled) interacted = true;
-      return;
-    }
-    const el = event.target.closest("[data-layer][role]");
-    if (!el || el.getAttribute("aria-disabled") === "true") return;
-    const layer = layers.get(el.dataset.layer);
-    if (!layer) return;
-    event.preventDefault();
-    interacted = true;
-    const { controls, elements } = mounted.get(el.closest('[data-shape="board"]').dataset.layer);
-    if (isChoice(layer)) {
-      if (layer.type === "radio") {
-        for (const item of controls) {
-          if (item.layer.type === "radio" && item.layer.group === layer.group) checked.delete(item.layer.id);
-        }
-        checked.add(layer.id);
-      } else if (!checked.delete(layer.id)) checked.add(layer.id);
-    }
-    if (layer.toggle && elements.has(layer.toggle)) {
-      const target = elements.get(layer.toggle);
-      target.hidden = !target.hidden;
-      graph.updateNode(layer.toggle, { visible: !target.hidden });
-    }
-    refresh(controls);
-    if (layer.focusBoard) focus(layer.focusBoard);
-  }
-  world.addEventListener("input", () => {
-    interacted = true;
-  });
-  world.addEventListener("click", activate);
-  world.addEventListener("keydown", (event) => {
-    if (!event.repeat && event.key === "Enter") activate(event);
-  });
-
   function reveal(id) {
     for (const key of revealed) {
       const el = world.querySelector(`[data-layer="${key}"]`);
@@ -503,9 +443,6 @@ export function mountScene(world, scene, focus, signal) {
   }
   return {
     paint,
-    preview,
-    updateBoard,
-    replaceBoard,
     updateLayers,
     dropBoard,
     mark,

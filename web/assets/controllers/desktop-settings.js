@@ -1,5 +1,5 @@
 import { ui } from "../ui/language.js";
-import { installWebSearchSettings } from "./web-search-settings.js";
+import { installStockSettings, installWebSearchSettings } from "./web-search-settings.js";
 import { createSettingsBackend } from "./settings-backend.js";
 import { installModelProviders } from "./model-providers.js";
 
@@ -65,6 +65,7 @@ export function installDesktopSettings({
   });
   host?.onSection?.("models", models.enter);
   installWebSearchSettings({ showToast, host, api, identity });
+  installStockSettings({ showToast, host, api, identity });
   return {
     /** Open settings on the model page; without providers the add dialog opens too. */
     open: () => {

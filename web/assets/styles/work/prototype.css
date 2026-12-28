@@ -303,12 +303,6 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
   & > .prototype-spacer {
     flex: 1;
   }
-  & > .prototype-version {
-    font-size: 12px;
-    background: var(--soft);
-    min-height: 25px;
-    padding: 3px 9px;
-  }
   & [aria-haspopup] > .ui-icon:last-child {
     height: 12px;
     width: 12px;
@@ -319,21 +313,7 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
   & [aria-expanded="true"] {
     background: var(--color-surface-3);
   }
-  & [data-studio="versions"]:disabled > .ui-icon {
-    display: none;
-  }
-  & .prototype-update {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 2px;
-    color: var(--muted);
-    font-size: 12px;
-    white-space: nowrap;
-  }
-  & [data-studio="pending"],
-  & [data-studio="previous"],
-  & [data-studio="latest"] {
+  & [data-studio="pending"] {
     color: var(--blue-ink);
     font-weight: 500;
   }

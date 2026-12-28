@@ -11,12 +11,12 @@ import {
   type Layer,
   type PrototypeDocument
 } from "./schema.js";
-import { prototypePath } from "./reference.js";
+import { maxPrototypeBytes, prototypePath } from "./reference.js";
 import { clipsFrame } from "./layout.js";
 
 // Both the publishing tool and the read-only renderer compile the same restricted
 // document. Never spread a file's properties into a SceneNode or execute its text.
-export const maxPrototypeBytes = 1024 * 1024;
+export { maxPrototypeBytes };
 export function parsePrototype(json: string, path: string) {
   return buildScene(readPrototype(json, path));
 }
@@ -76,7 +76,7 @@ export function readPrototype(
   known?: ReadonlyMap<string, Layer>,
   moved?: Set<string>
 ) {
-  if (new TextEncoder().encode(json).length > maxPrototypeBytes) throw new Error("Prototype exceeds 1 MiB.");
+  if (new TextEncoder().encode(json).length > maxPrototypeBytes) throw new Error("Prototype exceeds 40 MiB.");
   const data: unknown = JSON.parse(json);
   if (!validDocument(data, known, moved)) {
     const error = Errors(documentSchema, data)[0];
@@ -95,6 +95,7 @@ export function nodeType(layer: Layer): NodeType {
       return "FRAME";
     case "ellipse":
       return "ELLIPSE";
+    case "polygon":
     case "path":
       return "VECTOR";
     // The renderer draws glyphs and native controls inside these bounds.
@@ -124,6 +125,7 @@ export function attributes(layer: Layer): Partial<SceneNode> {
   return {
     x: layer.x,
     y: layer.y,
+    rotation: layer.rotation ?? 0,
     width: layer.width,
     height: layer.height,
     name: layer.name?.trim() || layer.text?.trim().slice(0, 80) || layer.id,
@@ -184,8 +186,10 @@ export function validateElementCount(boards: readonly { layers: readonly unknown
     );
 }
 
-export function validateStructure(doc: PrototypeDocument) {
+type BrokenLink = { id: string; field: string; target: string };
+export function validateStructure(doc: PrototypeDocument, reportLinks?: (links: BrokenLink[]) => never) {
   validateElementCount(doc.boards);
+  const broken: BrokenLink[] = [];
   const boardIds = new Set(doc.boards.map((b) => b.id));
   const ids = new Set<string>();
   function unique(id: string) {
@@ -220,12 +224,15 @@ export function validateStructure(doc: PrototypeDocument) {
       local.add(layer.id);
     }
     for (const layer of board.layers) {
-      if (
-        (layer.toggle && !local.has(layer.toggle)) ||
-        (layer.focusBoard && !boardIds.has(layer.focusBoard)) ||
-        (layer.enabledBy && !controls.has(layer.enabledBy))
-      )
-        throw new Error(`Unknown interaction target for ${layer.id}`);
+      for (const field of ["toggle", "alternate", "anchorTo", "focusBoard", "enabledBy"] as const) {
+        const target = layer[field];
+        if (!target) continue;
+        const allowed = field === "focusBoard" ? boardIds : field === "enabledBy" ? controls : local;
+        if (allowed.has(target)) continue;
+        if (!reportLinks) throw new Error(`Unknown interaction target for ${layer.id}`);
+        broken.push({ id: layer.id, field, target });
+      }
     }
   }
+  if (broken.length) reportLinks?.(broken);
 }

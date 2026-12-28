@@ -46,7 +46,7 @@ const GROUPS = {
   design: {
     description:
       "Design interactive prototypes with visual styles, surface guides, screenshots and comment revisions.",
-    tools: ["design_prototype"]
+    tools: ["design_execute", "design_context", "design_help", "design_style"]
   },
   delivery: {
     description: "Publish an existing verified file as a downloadable Task artifact.",

@@ -1,10 +1,10 @@
 import { prototypeReference } from "./reference.js";
 
 // Keep the review self-contained in a single user turn. Reopening a saved
-// conversation needs neither a transient DOM id nor access to local drafts.
+// conversation needs neither a transient DOM id nor a second copy of the document.
 export const reviewIntro = {
-  "zh-CN": "请根据以下原型评论一起修改，交付一个新版本。坐标相对各自画板左上角。",
-  en: "Apply these prototype comments together and deliver one revision. Coordinates are relative to each board's top left."
+  "zh-CN": "请根据以下原型评论一起修改原稿。坐标相对各自画板左上角。",
+  en: "Apply these comments to the same design. Coordinates are relative to each board's top left."
 };
 
 export function validComments(notes) {
@@ -44,11 +44,14 @@ export function readReview(text) {
     throw error;
   }
   const ref = prototypeReference(data?.artifactPath);
-  if (!ref || ref.version !== data.version || !validComments(data.comments)) return;
-  return { ref, comments: data.comments };
+  if (!ref || ref.id !== data.docId || !validComments(data.comments)) return;
+  return {
+    ref: { ...ref, title: typeof data.title === "string" ? data.title.slice(0, 64) : "Design" },
+    comments: data.comments
+  };
 }
 
-/** @typedef {{ id: string, boards: ReadonlySet<string> }} ReviewScope */
+/** @typedef {{ id: string, boards: ReadonlySet<string>, targets?: Array<{boardId:string,layerId?:string,bounds:{x:number,y:number,width:number,height:number}}> }} ReviewScope */
 
 /**
  * A review belongs to one request, including its follow-up tool calls.
@@ -66,5 +69,9 @@ export function reviewForMessage(message) {
     : content;
   const review = readReview(text);
   if (!review) return null;
-  return { id: review.ref.id, boards: new Set(review.comments.map((note) => note.boardId)) };
+  return {
+    id: review.ref.id,
+    boards: new Set(review.comments.map((note) => note.boardId)),
+    targets: review.comments.map(({ boardId, layerId, bounds }) => ({ boardId, layerId, bounds }))
+  };
 }

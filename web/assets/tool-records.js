@@ -328,19 +328,6 @@ function records({ name, args, result, hint }) {
     return { title: ui("查阅设计规范"), subject: firstString(args.topic), sections: [] };
   if (name === "design_style")
     return { title: ui("参考设计风格"), subject: firstString(data.name, args.name), sections: [] };
-  if (name === "design_prototype") {
-    if (args.action === "icons") return flat(ui("查看原型图标"));
-    if (args.action === "guide") return flat(ui("查阅设计规范"));
-    if (args.action === "style")
-      return { title: ui("参考设计风格"), subject: firstString(data.name, args.style), sections: [] };
-    if (args.action === "screenshot") return flat(ui("检查原型截图"));
-    const viewing = args.action === "inspect" || args.action === "list";
-    return {
-      title: args.action === "revise" ? ui("更新原型") : viewing ? ui("查看原型") : ui("设计原型"),
-      subject: firstString(data.displayName, data.title, args.title),
-      sections: []
-    };
-  }
   if (name === "publish_artifact") {
     const title = firstString(data.displayName, data.relativePath, args.sourcePath).split(/[\\/]/).at(-1);
     if (title) return { subject: title, sections: [rows([fileRow({ name: title, size: data.size })])] };

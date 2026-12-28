@@ -55,8 +55,90 @@
     opacity: 0.7;
   }
 }
-.prototype-space[data-mode="comment"] .prototype-canvas {
+.prototype-space:is([data-mode="comment"], [data-mode="inspect"]) .prototype-canvas {
   cursor: crosshair;
+}
+#artifact-drawer .prototype-inspected {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  outline: 2px solid #365fe0;
+  outline-offset: 1px;
+  background: #4566fc0a;
+}
+#artifact-drawer .prototype-inspector {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  right: 14px;
+  width: min(235px, calc(100% - 28px));
+  padding: 10px 14px 15px;
+  max-height: calc(100% - 106px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 15px;
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--popup-shadow);
+  font-size: 12px;
+  line-height: 1.55;
+  &.is-left {
+    left: 14px;
+    right: auto;
+  }
+  & header {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  & button {
+    padding: 4px;
+    min-height: 24px;
+  }
+  & button .ui-icon {
+    height: 14px;
+    width: 14px;
+  }
+  & strong {
+    font-size: 13px;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 12px;
+    margin: 11px 0 0;
+    font-variant-numeric: tabular-nums;
+    user-select: text;
+  }
+  & dt {
+    color: var(--muted);
+  }
+  & dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  & dd i {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+    box-shadow: inset 0 0 0 1px #8884;
+  }
+  & code {
+    font: 11px/1.55 var(--ui-mono);
+    user-select: all;
+  }
 }
 .prototype-space .prototype-canvas.can-pan {
   cursor: grab;
@@ -91,6 +173,17 @@
     height: 100%;
     width: 100%;
     display: block;
+  }
+  &[data-button-icon] {
+    gap: 0.5em;
+    & > svg {
+      flex: none;
+      width: 1.15em;
+      height: 1.15em;
+    }
+    & > span:not(.prototype-tick) {
+      width: auto;
+    }
   }
   &[data-shape="board"] {
     box-shadow:
@@ -142,6 +235,11 @@
     outline: 1px solid #7c9dfd;
     outline-offset: -1px;
     background: #f6f8ff !important;
+    &[data-themed] {
+      color: color-mix(in srgb, var(--prototype-active), black 20%) !important;
+      outline-color: var(--prototype-active);
+      background: color-mix(in srgb, var(--prototype-active) 6%, white) !important;
+    }
   }
   & .prototype-tick {
     display: grid;
@@ -159,8 +257,8 @@
     visibility: hidden;
   }
   &[aria-checked="true"] .prototype-tick {
-    background: #365fe0;
-    border-color: #365fe0;
+    background: var(--prototype-active, #365fe0);
+    border-color: var(--prototype-active, #365fe0);
   }
   &[aria-checked="true"] .prototype-tick svg {
     visibility: visible;
@@ -194,7 +292,7 @@
   }
   &[role="switch"][aria-checked="true"] .prototype-tick {
     justify-content: flex-end;
-    background: #365fe0;
+    background: var(--prototype-active, #365fe0);
   }
 }
 
@@ -207,7 +305,7 @@
   text-spacing-trim: space-all;
   text-autospace: no-autospace;
 }
-#artifact-drawer .prototype-layer[data-preview] {
+#artifact-drawer .prototype-layer[data-reflow] {
   & [data-shape="text"][data-width-mode="hug"] {
     max-width: 100%;
   }
@@ -229,15 +327,14 @@
   & [data-layout] {
     & > .prototype-layer:not([data-absolute]) {
       position: relative;
+      &[data-margin] {
+        margin: var(--prototype-margin);
+      }
       top: auto !important;
       left: auto !important;
       min-width: 0;
       min-height: 0;
       flex: none;
-      &[hidden] {
-        display: flex !important;
-        visibility: hidden;
-      }
     }
     &[data-layout="row"] > [data-shape="text"][data-width-mode="hug"] {
       flex-shrink: 1;
@@ -250,9 +347,18 @@
     &[data-layout="column"] > [data-width-mode="fill"] {
       align-self: stretch;
     }
+    &[data-layout="grid"] {
+      display: grid;
+      justify-items: start;
+      & > [data-width-mode="fill"] {
+        justify-self: stretch;
+      }
+      & > [data-height-mode="fill"] {
+        align-self: stretch;
+      }
+    }
   }
 }
-
 /* The cursor shows where work happens. Without motion the board is outlined. */
 #artifact-drawer .prototype-world[data-still] [data-designing] {
   box-shadow:
@@ -438,7 +544,6 @@
     gap: 5px;
     padding-inline: 10px;
     & [data-studio="boards"] span,
-    & .prototype-update > span,
     & [data-studio="pending"] span {
       display: none;
     }

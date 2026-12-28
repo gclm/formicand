@@ -146,21 +146,25 @@ export function createArtifactController({
   let designSession;
 
   function paintDesignStatus() {
-    reader.designStatus(Boolean(designs.current()), Boolean(designSession?.unread.size));
+    reader.designStatus(designs.drawing(), Boolean(designSession?.unread.size));
   }
 
   function syncDesigns(artifacts) {
     if (!state.selected || state.detail?.task?.taskId !== state.selected || state.detail.loading) return;
     const key = JSON.stringify([getBackend?.(), state.selected]);
     const previous = designSessions.get(key);
-    // The first complete index is history. Only a new latest version gets a dot.
+    // Show a dot only for new or changed documents after the first complete index.
     const items = sessionDesigns(artifacts, state.selected);
     const unread = new Set();
     for (const item of items) {
-      if (previous && (!previous.latest.has(item.path) || previous.unread.has(item.path)))
+      if (previous && (previous.latest.get(item.path) !== item.digest || previous.unread.has(item.path)))
         unread.add(item.path);
     }
-    designSession = { lastId: previous?.lastId, latest: new Set(items.map((item) => item.path)), unread };
+    designSession = {
+      lastId: previous?.lastId,
+      latest: new Map(items.map((item) => [item.path, item.digest])),
+      unread
+    };
     designSessions.set(key, designSession);
     paintDesignStatus();
   }
@@ -172,7 +176,7 @@ export function createArtifactController({
     if (designTab()) return closeArtifactDrawer({ restoreFocus: true });
     reader.setExpanded(true);
     const [unread] = designSession?.unread ?? [];
-    if (unread) return openArtifact(unread, { live: true });
+    if (unread) return openArtifact(unread);
     releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
@@ -265,7 +269,7 @@ export function createArtifactController({
     attachResize,
     openArtifact,
     viewed(ref) {
-      if (!designSession) return;
+      if (!designSession || designSession.latest.get(ref.path) !== ref.digest) return;
       designSession.lastId = ref.id;
       if (designSession.unread.delete(ref.path)) paintDesignStatus();
     },
@@ -281,54 +285,33 @@ export function createArtifactController({
     showToast
   });
   const designs = createDesignStreams({
-    progress(card) {
-      prototype.progress(card);
-      paintDesignStatus();
-    },
+    change: paintDesignStatus,
     begin(card) {
-      // The stream can be read while the conversation renders.
       queueMicrotask(() => {
-        if (state.selected !== card.taskId || state.subagent) return;
-        // In a narrow window the canvas covers the message being typed.
+        if (
+          state.selected !== card.taskId ||
+          state.subagent ||
+          state.detail?.task?.activeRunId !== card.runId
+        )
+          return;
         if (window.matchMedia("(max-width: 900px)").matches && $("#composer-input").value.trim()) return;
-        // Same-design revisions update in place through progress(). A new
-        // design never replaces an open file or another design.
         if (drawerOpen && (browsing || drawerTab !== "designs")) return;
         if (!drawerOpen) reader.setExpanded(false);
-        if (card.status === "published") openArtifact(card.path);
-        else designs.open(card.key);
+        openArtifact(card.path);
       });
-    },
-    open(card) {
-      if (card.action === "revise" && card.base) openArtifact(card.base.path, { live: true });
-      else {
-        prototypeIntent = { path: card.key };
-        showTab("draft:" + card.key);
-      }
-    },
-    finish(card) {
-      paintDesignStatus();
-      const id = "draft:" + card.key;
-      const attached = card.path && "attachment:" + card.path;
-      openFiles = openFiles.flatMap((item) => (item !== id ? [item] : attached ? [attached] : []));
-      if (drawerTab === id) drawerTab = attached ?? openFiles.at(-1);
-      if (prototype.finish(card))
-        queueMicrotask(() => {
-          if (state.selected === card.taskId) renderArtifactDrawer();
-        });
     }
   });
   let prototypeIntent;
 
   /** `inApp` (a ⌘/Ctrl click) hands the file to the system's default application where the desktop can. */
-  function openArtifact(path, { inApp = false, line, review, published, live } = {}) {
+  function openArtifact(path, { inApp = false, line, review, split } = {}) {
     if (!path) return;
     const artifact = state.detail?.artifacts?.find((entry) => entry.relativePath === path);
     if (!artifact) return;
     if (inApp && openWith.openDefault(state.selected, { source: "artifact", path })) return;
     drawerLine = line ? { path, line } : null;
-    if ((published || review) && !designTab()) reader.setExpanded(false);
-    prototypeIntent = { path, review, live, pin: published ? designs.pinVersion() : undefined };
+    if ((split || review) && !designTab()) reader.setExpanded(false);
+    prototypeIntent = { path, review };
     showTab(`attachment:${path}`);
   }
 
@@ -627,7 +610,6 @@ export function createArtifactController({
     return openFiles
       .map(parseTab)
       .filter((tab) => {
-        if (tab.kind === "draft") return designs.find(tab.path)?.status === "drawing";
         if (tab.kind === "diff") return changed.size > 0;
         if (tab.kind === "change") return changed.has(tab.path);
         if (tab.kind === "attachment") return artifacts.some((entry) => entry.relativePath === tab.path);
@@ -638,18 +620,16 @@ export function createArtifactController({
       .map((tab) => ({
         ...tab,
         label:
-          tab.kind === "draft"
-            ? designs.find(tab.path).title || ui("交互原型")
-            : tab.kind === "upload"
-              ? (uploadCache.get(tab.path)?.file?.name ?? uploads.get(tab.path).name)
-              : tab.kind === "diff"
-                ? ui("改动")
-                : tab.kind === "choose"
-                  ? fileBaseName(choosing.reference)
-                  : tab.kind === "attachment"
-                    ? artifacts.find((entry) => entry.relativePath === tab.path)?.displayName ||
-                      fileBaseName(tab.path)
-                    : fileBaseName(tab.path)
+          tab.kind === "upload"
+            ? (uploadCache.get(tab.path)?.file?.name ?? uploads.get(tab.path).name)
+            : tab.kind === "diff"
+              ? ui("改动")
+              : tab.kind === "choose"
+                ? fileBaseName(choosing.reference)
+                : tab.kind === "attachment"
+                  ? artifacts.find((entry) => entry.relativePath === tab.path)?.displayName ||
+                    fileBaseName(tab.path)
+                  : fileBaseName(tab.path)
       }));
   }
 
@@ -970,9 +950,7 @@ export function createArtifactController({
       if (!loading) {
         const items = sessionDesigns(state.detail.artifacts, state.selected);
         const selected = items.find((entry) => entry.id === designSession?.lastId) ?? items[0];
-        if (selected) return openArtifact(selected.path, { live: true });
-        const current = designs.current();
-        if (current?.taskId === state.selected) return designs.open(current.key);
+        if (selected) return openArtifact(selected.path);
       }
       reader.layoutMode("design");
       const tab = loading ? "designs-loading" : "designs";
@@ -992,7 +970,7 @@ export function createArtifactController({
           loading
             ? ui("正在加载原型…")
             : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong>
-          <span>${ui("回复完成后，已交付的设计稿会出现在这里。")}</span>`
+          <span>${ui("首次保存后，设计稿会出现在这里。")}</span>`
         }</div></section>`;
       const expand = drawer.querySelector('[data-studio="expand"]');
       paintDesignSize(expand, reader.isExpanded());
@@ -1035,21 +1013,18 @@ export function createArtifactController({
       return;
     }
     const ref = tab.kind === "attachment" && prototypeReference(tab.path);
-    reader.layoutMode(ref || tab.kind === "draft" ? "design" : "file", tab);
+    reader.layoutMode(ref ? "design" : "file", tab);
     const isChange = tab.kind === "diff" || tab.kind === "change";
     const isFile = ["attachment", "project", "upload", "linked"].includes(tab.kind);
     const path = tab.kind === "upload" ? tab.label : tab.path;
-    // Unlike published artifacts, a project file can change outside the session.
+    // Project files can also change outside the session.
     if (tab.kind === "project" && drawer.dataset.tab !== tab.id) projectCache.delete(projectKey(tab.path));
     const file = isFile ? fileEntry(tab) : undefined;
-    const draft = tab.kind === "draft" ? designs.find(tab.path) : undefined;
-    const cached = requests.preview(file) ?? draft;
+    const cached = requests.preview(file);
     const intent = prototypeIntent?.path === path ? prototypeIntent : undefined;
     prototypeIntent = undefined;
     if (
       prototype.render({
-        draft,
-        revision: tab.kind === "attachment" ? designs.revision(path) : undefined,
         drawer,
         tab,
         file,
@@ -1057,6 +1032,7 @@ export function createArtifactController({
         intent,
         taskId: state.selected,
         backend: getBackend?.(),
+        drawing: ref && designs.active(path, state.detail),
         artifacts: state.detail?.artifacts ?? []
       })
     ) {

@@ -8,6 +8,7 @@ import { modelProviders, type ModelProviders } from "./model-providers.js";
 import { parseReasoningLevels } from "../kit/model/connection-profile.js";
 import { parseAutoLimits } from "../kit/model/model-limits.js";
 import { validateRoleModelConfig, type RoleModelConfig } from "./role-models.js";
+import { parseImageModel, type ImageModelSettings } from "./image-settings.js";
 import { parseUtilityModel, type UtilityModelSettings } from "./utility-model.js";
 import { type RuntimeSettingsConfig } from "./runtime-settings.js";
 import { normalizeModelApi, normalizeContextWindow } from "../kit/model/model-settings.js";
@@ -27,6 +28,7 @@ export interface FormicandConfig extends RuntimeSettingsConfig, WebSearchConfig 
   roleModels?: RoleModelConfig;
   /** The host's model for context summaries and conversation titles; absent follows each session's model. */
   utilityModel?: UtilityModelSettings;
+  imageModel?: ImageModelSettings;
   baseUrl?: string;
   apiBase?: string;
   apiKey?: string;
@@ -89,6 +91,7 @@ export function readFormicandConfig(
   assertApiModel(config.model);
   validateRoleModelConfig(config.roleModels);
   parseUtilityModel(config.utilityModel);
+  if (config.imageModel !== undefined) config.imageModel = parseImageModel(config.imageModel);
   if (config.supportsImages !== undefined && typeof config.supportsImages !== "boolean")
     throw new Error("模型配置 supportsImages 必须为布尔值");
   if (config.supportsPromptCacheKey !== undefined && typeof config.supportsPromptCacheKey !== "boolean")

@@ -1,3 +1,4 @@
+import { isStockId, stockLibraries, validStockKey, type StockCredentials } from "../kit/prototype/stock.js";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, rename, writeFile } from "node:fs/promises";
@@ -16,7 +17,7 @@ import { withFileLock } from "../storage/file-lock.js";
  * and never travels back through a settings response. The format is versioned
  * so an unreadable or future file is reported instead of being replaced.
  */
-export interface HostCredentials {
+export interface HostCredentials extends StockCredentials {
   version: 1;
   /** Provider keys by provider id; `default` holds a single-connection host's key. */
   modelProviders: Record<string, string>;
@@ -57,6 +58,18 @@ function parseCredentials(path: string, raw: string): HostCredentials {
     if (!id || typeof secret !== "string" || !secret || /[\r\n\0]/.test(secret)) throw unavailable(path);
     entries.push([id, secret]);
   }
+  const stock: StockCredentials = {};
+  for (const { field } of stockLibraries) {
+    if (!field || record[field] === undefined) continue;
+    const key = record[field];
+    if (!validStockKey(key)) throw unavailable(path);
+    stock[field] = key;
+  }
+  const disabled = record.disabledStock;
+  if (disabled !== undefined) {
+    if (!Array.isArray(disabled) || !disabled.every(isStockId)) throw unavailable(path);
+    stock.disabledStock = [...new Set(disabled)];
+  }
   const search: unknown = record.webSearch;
   const searchKeys: HostCredentials["webSearch"] = {};
   if (search !== undefined) {
@@ -71,6 +84,7 @@ function parseCredentials(path: string, raw: string): HostCredentials {
   return {
     version: 1,
     modelProviders: Object.fromEntries(entries),
+    ...stock,
     ...(Object.keys(searchKeys).length ? { webSearch: searchKeys } : {})
   };
 }
@@ -206,7 +220,8 @@ export function retainProviderCredentials(
 export function mergeHostCredentials(current: HostCredentials, incoming: HostCredentials): HostCredentials {
   const webSearch = { ...current.webSearch, ...incoming.webSearch };
   return {
-    version: 1,
+    ...current,
+    ...incoming,
     modelProviders: { ...current.modelProviders, ...incoming.modelProviders },
     ...(Object.keys(webSearch).length ? { webSearch } : {})
   };
@@ -222,15 +237,18 @@ export function withoutSearchKeys(
       ([field]) => !fields.includes(field as WebSearchKeyField)
     )
   );
+  const { webSearch: _previous, ...other } = credentials;
   return {
-    version: 1,
-    modelProviders: credentials.modelProviders,
+    ...other,
     ...(Object.keys(webSearch).length ? { webSearch } : {})
   };
 }
 
 export function hasHostCredentials(credentials: HostCredentials): boolean {
   return (
-    Object.keys(credentials.modelProviders).length > 0 || Object.keys(credentials.webSearch ?? {}).length > 0
+    Boolean(credentials.disabledStock?.length) ||
+    stockLibraries.some(({ field }) => field && credentials[field]) ||
+    Object.keys(credentials.modelProviders).length > 0 ||
+    Object.keys(credentials.webSearch ?? {}).length > 0
   );
 }

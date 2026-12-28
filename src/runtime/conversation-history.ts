@@ -4,6 +4,7 @@ import { runtimeLogWindow, type LogWindow } from "./runtime-log-window.js";
 import { readFile, readdir, stat, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { isRecord } from "../kit/is-record.js";
+import { compactDesignCall } from "../kit/prototype/design-arguments.js";
 import { visitSource } from "../kit/web/visit-source.js";
 import { liveRuntimeOutput, runtimeLogEvents, type PositionedEvent } from "./runtime-output.js";
 import { readQueuedUserTurn } from "./queued-user-turn.js";
@@ -570,9 +571,24 @@ export function settledRuntimeEvents(
     }
     if (payload.type === "tool_execution_update" || payload.type === "tool_execution_end") {
       const call = `${stream}:${String(payload.toolCallId)}`;
+      // Preserve the file receipt if the run stops before the final tool result.
+      if (payload.type === "tool_execution_update" && payload.toolName === "design_execute") {
+        const partial = payload.partialResult;
+        if (isRecord(partial) && isRecord(partial.details) && partial.details.saved === true) {
+          for (const earlier of progress.get(call) ?? []) dropped.add(earlier);
+          progress.set(call, [index]);
+          return;
+        }
+      }
       if (payload.type === "tool_execution_update") remember(progress, call, index);
       else {
-        for (const update of progress.get(call) ?? []) dropped.add(update);
+        if (
+          payload.toolName !== "design_execute" ||
+          (isRecord(payload.result) &&
+            isRecord(payload.result.details) &&
+            payload.result.details.saved === true)
+        )
+          for (const update of progress.get(call) ?? []) dropped.add(update);
         progress.delete(call);
       }
       return;
@@ -631,6 +647,10 @@ export function viewConversationMessage(message: ConversationMessage): Conversat
       continue;
     }
     let part = raw as Record<string, unknown>;
+    if (part.type === "toolCall") {
+      part = compactDesignCall(part);
+      if (part !== raw) changed = true;
+    }
     if ("thinkingSignature" in part || "textSignature" in part) {
       const { thinkingSignature: _thinking, textSignature: _text, ...stripped } = part;
       part = stripped;
@@ -672,12 +692,22 @@ export function viewRuntimeEvent(record: Record<string, unknown>): Record<string
   if (payload?.type === "message_update") {
     const update = payload.assistantMessageEvent as Record<string, unknown> | undefined;
     const hasPartial = Boolean(update && "partial" in update);
-    const call = update?.type === "toolcall_end" && isRecord(update.toolCall) ? update.toolCall : undefined;
+    const original =
+      update?.type === "toolcall_end" && isRecord(update.toolCall) ? update.toolCall : undefined;
+    const call = original && compactDesignCall(original);
     const compact = call && summarizeToolArgs(call.arguments);
-    if (!("usage" in payload) && !("message" in payload) && !hasPartial && !compact?.omitted) return record;
+    if (
+      !("usage" in payload) &&
+      !("message" in payload) &&
+      !hasPartial &&
+      !compact?.omitted &&
+      call === original
+    )
+      return record;
     const { usage: _usage, message: _message, ...rest } = payload;
-    if (update && (hasPartial || compact?.omitted)) {
+    if (update && (hasPartial || compact?.omitted || call !== original)) {
       const { partial: _partial, ...restUpdate } = update;
+      if (call !== original) restUpdate.toolCall = call;
       if (call && compact?.omitted) {
         restUpdate.toolCall = {
           ...call,
@@ -702,7 +732,7 @@ export function viewRuntimeEvent(record: Record<string, unknown>): Record<string
   }
   if (payload?.type === "tool_execution_update") {
     // Pi repeats the tool arguments alongside progress, including every
-    // layer of a design whose small publication receipt is already ready.
+    // layer of a design whose small save receipt is already ready.
     const args = summarizeToolArgs(payload.args);
     const summarized = summarizeToolPartialResult(payload.partialResult);
     if (!args.omitted && !summarized.omitted) return record;
@@ -758,7 +788,8 @@ export function viewRuntimeEvent(record: Record<string, unknown>): Record<string
     if (content) {
       nextContent = [];
       for (const part of content) {
-        let current = part;
+        let current = part.type === "toolCall" ? compactDesignCall(part) : part;
+        if (current !== part) contentChanged = true;
         if ("thinkingSignature" in current || "textSignature" in current) {
           const { thinkingSignature: _thinking, textSignature: _text, ...stripped } = current;
           current = stripped;

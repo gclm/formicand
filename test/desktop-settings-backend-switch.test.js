@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
-import { installWebSearchSettings } from "../web/assets/controllers/web-search-settings.js";
+import {
+  installWebSearchSettings,
+  installStockSettings
+} from "../web/assets/controllers/web-search-settings.js";
 import { installDesktopSettings } from "../web/assets/controllers/desktop-settings.js";
 import { createSettingsBackend } from "../web/assets/controllers/settings-backend.js";
 
@@ -107,6 +110,73 @@ function searchFixture(t, intercept) {
     }
   };
 }
+
+test("a late stock save on A cannot overwrite the summary or carry a key into B", async (t) => {
+  const { window, document } = parseHTML('<html><body><div id="profile-settings-tools"></div></body></html>');
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window, document });
+  t.after(() => Object.assign(globalThis, previous));
+  window.HTMLElement.prototype.getClientRects = function () {
+    return this.closest("[hidden]") ? [] : [{ width: 1, height: 1 }];
+  };
+  const pending = Promise.withResolvers();
+  const requests = [];
+  let host = "a",
+    refresh;
+  const status = () => ({
+    enabled: true,
+    services: [
+      {
+        id: "unsplash",
+        label: "Unsplash",
+        keyUrl: "https://incorrect.invalid/",
+        enabled: true,
+        active: host === "a",
+        hasKey: host === "a"
+      }
+    ]
+  });
+  installStockSettings({
+    showToast() {},
+    host: {
+      close: () => true,
+      open() {},
+      onSection(_name, fn) {
+        refresh = fn;
+      }
+    },
+    identity: () => host,
+    async api(path, options) {
+      assert.equal(path, "/api/stock-settings");
+      if (options.method === "POST") {
+        requests.push({ host, body: JSON.parse(options.body) });
+        return pending.promise;
+      }
+      return status();
+    }
+  });
+  const get = (selector) => document.querySelector(selector);
+  get("[data-stock-open]").click();
+  await tick();
+  assert.equal(get("[data-stock-status]").textContent, "Unsplash");
+  assert.equal(get("[data-service] a").getAttribute("href"), "https://unsplash.com/oauth/applications");
+  get("[data-service-key]").value = "fixture-a";
+  get("[data-service-save]").click();
+  get("[data-stock-close]").click();
+  host = "b";
+  refresh();
+  await tick();
+  assert.equal(get("[data-stock-status]").textContent, "已关闭");
+  pending.resolve(status());
+  await tick();
+  assert.equal(get("[data-stock-status]").textContent, "已关闭");
+  get("[data-stock-open]").click();
+  await tick();
+  assert.equal(get("[data-service-key]").value, "");
+  assert.deepEqual(requests, [
+    { host: "a", body: { services: { unsplash: { apiKey: "fixture-a", enabled: true } } } }
+  ]);
+});
 
 test("search settings retain A's draft while reopening, reading and saving B", async (t) => {
   const f = searchFixture(t);

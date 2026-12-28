@@ -1,3 +1,4 @@
+import { withFileLock } from "../dist/src/storage/file-lock.js";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { fixtureFetch } from "./fixtures/backend-credentials.mjs";
 import { assertPrivateFile } from "./fixtures/private-file.mjs";
@@ -9,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pkg from "../package.json" with { type: "json" };
 import { createModelSettings } from "../dist/src/dashboard/model-settings.js";
+import { designServices, imageCapabilities } from "../dist/src/workspace/design-providers.js";
+import { readDesignImageSettings } from "../dist/src/runtime/image-settings.js";
 import { readFormicandConfig } from "../dist/src/runtime/config.js";
 import { resolveModelRole } from "../dist/src/runtime/role-models.js";
 
@@ -419,4 +422,138 @@ test("model settings ignore the retired trim switch and no longer accept updates
     body: JSON.stringify({ enabled: false })
   });
   assert.equal(gone.status, 404);
+});
+
+test("image selection uses a saved provider, survives changes to the stock key and never publishes secrets", async (t) => {
+  const f = await fixture(t);
+  const settings = f.settings;
+  const created = await settings.saveProvider({
+    name: "Studio",
+    apiKey: "fixture-photos",
+    baseUrl: "https://studio.test/v1/"
+  });
+  const providerId = created.providers[0].id;
+  const status = await settings.saveModels({
+    providerId,
+    models: [{ id: "studio-image", supportsImages: false }]
+  });
+  const profileId = status.providers[0].models[0].profileId;
+  const fromDisk = () => readDesignImageSettings(f.root, {});
+  assert.equal((await fromDisk()).image, undefined);
+  await assert.rejects(settings.saveImage({ profileId: "missing#name" }), /不存在/);
+  await assert.rejects(settings.saveImage({ profileId, apiKey: "unexpected" }), /图片生成模型/);
+  await assert.rejects(settings.saveImage({ profileId: "local:codex#x" }), /API/);
+  await assert.rejects(settings.saveStock({ services: { pexels: { apiKey: "bad\nkey" } } }), /密钥/);
+  await settings.saveStock({ services: { pexels: { apiKey: "fixture-stock" } } });
+  const selected = await settings.saveImage({ profileId });
+  assert.equal(selected.imageModel, profileId);
+  assert.equal(selected.utilityModel, null);
+  assert.equal(
+    f
+      .reopen()
+      .stockStatus()
+      .services.find((s) => s.id === "pexels").active,
+    true
+  );
+  assert.deepEqual((await fromDisk()).image, {
+    baseUrl: "https://studio.test/v1",
+    model: "studio-image",
+    apiKey: "fixture-photos"
+  });
+  assert.equal((await fromDisk()).pexelsApiKey, "fixture-stock");
+  assert.doesNotMatch(
+    JSON.stringify(selected) + (await readFile(f.path, "utf8")),
+    /fixture-(?:stock|photos)/
+  );
+  await assertPrivateFile(f.credentials);
+  await assert.rejects(settings.saveProvider({ id: providerId, enabled: false }), /图片生成模型/);
+  await assert.rejects(settings.saveProvider({ id: providerId, api: "anthropic-messages" }), /图片生成模型/);
+  await assert.rejects(settings.saveModels({ providerId, remove: ["studio-image"] }), /图片生成模型/);
+  await assert.rejects(
+    settings.saveProvider({ id: providerId, baseUrl: "http://other.example.test/v1", apiKey: "rejected" }),
+    /HTTPS/
+  );
+  const interim = await readFile(f.credentials, "utf8");
+  let duringChange;
+  await withFileLock(f.path, async () => {
+    await writeFile(f.credentials, interim.replace("fixture-photos", "in-transition"));
+    duringChange = fromDisk();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await writeFile(f.credentials, interim);
+  });
+  assert.equal((await duringChange).image.apiKey, "fixture-photos");
+  await settings.saveProvider({ id: providerId, apiKey: "new-private-key" });
+  assert.equal((await fromDisk()).image.apiKey, "new-private-key");
+  await settings.saveStock({ services: { pexels: { clearApiKey: true } } });
+  assert.equal((await fromDisk()).pexelsApiKey, undefined);
+  assert.equal((await fromDisk()).image.apiKey, "new-private-key");
+  assert.equal((await settings.saveImage({ profileId: "" })).imageModel, null);
+  assert.equal((await fromDisk()).image, undefined);
+  await settings.deleteProvider({ id: providerId });
+});
+
+test("stock services keep keys private across host changes and reject unknown or ambiguous writes", async (t) => {
+  const f = await fixture(t);
+  const set = (id, change) => f.settings.saveStock({ services: { [id]: change } });
+  const enabled = () =>
+    f
+      .reopen()
+      .stockStatus()
+      .services.filter((s) => s.active)
+      .map((s) => s.id);
+  assert.deepEqual(enabled(), ["wikimedia"]);
+  const receipts = await Promise.all(
+    ["pexels", "pixabay", "unsplash"].map((id) => set(id, { apiKey: "private-" + id, enabled: true }))
+  );
+  assert.deepEqual(enabled().sort(), ["pexels", "pixabay", "unsplash", "wikimedia"]);
+  await set("unsplash", { enabled: false });
+  await set("wikimedia", { enabled: false });
+  assert.deepEqual(enabled().sort(), ["pexels", "pixabay"]);
+  assert.equal(
+    f
+      .reopen()
+      .stockStatus()
+      .services.find((s) => s.id === "unsplash").hasKey,
+    true
+  );
+  await set("pexels", { clearApiKey: true });
+  await set("unsplash", { enabled: true });
+  const other = await fixture(t);
+  assert.deepEqual(
+    other.settings
+      .stockStatus()
+      .services.filter((s) => s.active)
+      .map((s) => s.id),
+    ["wikimedia"]
+  );
+  const fromDisk = await readDesignImageSettings(f.root, {});
+  assert.equal(fromDisk.pexelsApiKey, undefined);
+  assert.equal(fromDisk.pixabayApiKey, "private-pixabay");
+  assert.equal(fromDisk.unsplashAccessKey, "private-unsplash");
+  assert.ok(fromDisk.disabledStock.includes("wikimedia"));
+  const independent = imageCapabilities(designServices(undefined, fromDisk));
+  assert.deepEqual(independent.stock, ["unsplash", "pixabay"]);
+  assert.equal(independent.https, false);
+  for (const name of ["FORMICAND_WEB_TOOLS", "FORMICAND_WEB_LOCAL_READ"]) {
+    const offline = await readDesignImageSettings(f.root, { [name]: "0" });
+    assert.deepEqual(imageCapabilities(designServices(undefined, offline)).stock, []);
+  }
+  assert.doesNotMatch(
+    JSON.stringify([f.reopen().stockStatus(), receipts, f.reopen().status()]) +
+      (await readFile(f.path, "utf8")),
+    /private-/
+  );
+  for (const [id, change] of [
+    ["bad", { apiKey: "private-key" }],
+    ["__proto__", { enabled: true }],
+    ["unsplash", { apiKey: "x\ny" }],
+    ["pixabay", { apiKey: "secret", clearApiKey: true }],
+    ["wikimedia", { apiKey: "xxx" }],
+    ["pexels", { enabled: true }],
+    ["unsplash", { enabled: "true" }],
+    ["unsplash", { baseUrl: "https://bad.example" }]
+  ])
+    await assert.rejects(set(id, change));
+  assert.deepEqual(enabled().sort(), ["pixabay", "unsplash"]);
+  await assertPrivateFile(f.credentials);
 });

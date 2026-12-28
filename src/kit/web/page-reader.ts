@@ -193,6 +193,11 @@ async function pageTransport(allowPrivate: boolean) {
   };
 }
 
+/** Share the proxy and address checks with remote design images. */
+export function publicPageTransport() {
+  return pageTransport(false);
+}
+
 type LookupCallback = (
   error: NodeJS.ErrnoException | null,
   address: string | LookupAddress[],

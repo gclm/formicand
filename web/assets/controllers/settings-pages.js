@@ -1,6 +1,3 @@
-import { icon } from "../ui/icons.js";
-import { escapeHtml as esc } from "../ui/html.js";
-
 /**
  * The settings surface: one page with a left navigation, replacing the old
  * overview dialog.
@@ -35,7 +32,7 @@ const COMPUTER_SECTIONS = new Set([
   "storage"
 ]);
 
-export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose } = {}) {
+export function createSettingsPages({ root, app, onClose } = {}) {
   let section = "general";
   let opened = false;
   let computerMarkup = "";
@@ -48,27 +45,6 @@ export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose
   const $ = (selector) => root.querySelector(selector);
   const sectionButtons = () => [...root.querySelectorAll("[data-settings-section]")];
   const panels = () => [...root.querySelectorAll("[data-settings-panel]")];
-
-  /* ---------------------------------------------------------------- tools */
-
-  function renderMcp() {
-    const list = Array.isArray(mcp()) ? mcp() : [];
-    $("#settings-mcp-group").hidden = !list.length;
-    $("#settings-mcp-add").hidden = !addMcp;
-    $("#settings-mcp-rows").innerHTML = list
-      .map(
-        (server) => `<div class="settings-row" data-mcp="${esc(server.name)}">
-        <span class="settings-icon-box">${icon("plug")}</span>
-        <span class="settings-row-text">
-          <span class="settings-row-name">${esc(server.name)}</span>
-          ${server.detail ? `<span class="settings-row-meta">${esc(server.detail)}</span>` : ""}
-        </span>
-        <span class="settings-row-spacer"></span>
-        <span class="settings-row-state ${server.failed ? "is-warn" : "is-ok"}">${esc(server.state)}</span>
-      </div>`
-      )
-      .join("");
-  }
 
   function paint() {
     const mark = $("#settings-computer");
@@ -89,7 +65,6 @@ export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose
 
   function runSection() {
     leaveSection();
-    if (section === "tools") renderMcp();
     for (const handler of handlers.get(section) ?? []) {
       const cleanup = handler();
       if (typeof cleanup === "function") cleanups.add(cleanup);
@@ -167,10 +142,6 @@ export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose
   });
   trigger?.addEventListener("click", () => open());
 
-  $("#settings-mcp-add").addEventListener("click", () => addMcp?.());
-
-  renderMcp();
-
   /** Whose settings these are, while there is more than one computer; empty with only this one. */
   function setComputer(markup) {
     if (computerMarkup === markup) return;
@@ -187,11 +158,6 @@ export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose
     if (opened) runSection();
   }
 
-  /** Re-render the open section after its data changed. */
-  function refresh() {
-    if (opened && section === "tools") renderMcp();
-  }
-
   /** A section may return a cleanup for a navigation, backend change or close. */
   function onSection(name, handler) {
     if (!handlers.has(name)) handlers.set(name, new Set());
@@ -202,7 +168,6 @@ export function createSettingsPages({ root, app, mcp = () => [], addMcp, onClose
   return {
     open,
     close,
-    refresh,
     setSection,
     setComputer,
     setBackend,

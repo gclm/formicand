@@ -10,7 +10,7 @@ function row(item, selected) {
   return `<button type="button" data-design-path="${esc(item.path)}" aria-current="${item.id === selected}">
     <span class="design-cover" aria-hidden="true">${studioMark}</span>
     <strong title="${esc(item.title)}">${esc(item.title)}</strong><time>${time}</time>
-    <small>V${item.version} · ${boardCount(item.count)}</small>${item.id === selected ? icon("check") : ""}</button>`;
+    <small>${boardCount(item.count)}</small>${item.id === selected ? icon("check") : ""}</button>`;
 }
 
 // The index is cheap. Fetch and render just the covers in the visible part of

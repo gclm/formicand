@@ -169,6 +169,14 @@ test("the settings sections and their dialogs read English", async ({ page }) =>
       await expectEnglish(page, `the ${name} settings section`);
     }
 
+    await page.locator("[data-stock-open]").click();
+    const stock = page.getByRole("dialog", { name: "Stock photos", exact: true });
+    await stock.getByRole("button", { name: "Set Unsplash key" }).click();
+    await expect(stock.getByLabel("Unsplash Access Key")).toBeVisible();
+    await expectEnglish(page, "the stock photo dialog");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-settings-section="general"]').click();
+
     // A host without the built native driver reports a Chinese reason; the panel
     // translates known reasons, so English never depends on what was built here.
     status = { ...status, reason: "未找到 Computer Use 原生驱动，请运行 npm run build:computer-use" };
@@ -178,6 +186,7 @@ test("the settings sections and their dialogs read English", async ({ page }) =>
     );
     await expectEnglish(page, "a host reason for window access");
 
+    await page.locator('[data-settings-section="tools"]').click();
     // The search status and its help text render after the dialog loads.
     await page.locator("[data-search-open]").click();
     const search = page.getByRole("dialog", { name: "Web search", exact: true });

@@ -12,22 +12,74 @@ function checks(passed, failed, pending) {
   return join(...labels);
 }
 
+const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+const size = (value) => (Array.isArray(value) ? value.length : 0);
+
+function routeSummary(routes) {
+  if (!routes) return "";
+  if (routes.status === "unavailable") return ui("不可用");
+  // Routes are click sequences. Each uncovered control can occur in several
+  // untried routes, so the two counts must not be added together.
+  const label = (n, zh, en) => (n ? (english ? `${n} ${en}` : `${zh} ${n}`) : "");
+  return join(
+    routes.status === "incomplete" ? ui("试用未完成") : "",
+    checks(size(routes.passed), size(routes.failed), 0),
+    label(count(routes.pendingCount), "待连接", "unlinked"),
+    label(count(routes.uncheckedCount), "未试控件", "untested controls"),
+    label(count(routes.remaining), "未试路径", "untested routes"),
+    label(count(routes.omittedViews), "未试视图", "untested views"),
+    label(size(routes.oneWay), "单向跳转", "one-way links"),
+    label(size(routes.partial), "部分遮挡", "partly covered"),
+    label(size(routes.emptyTargets), "待补页面", "unfinished destinations")
+  );
+}
+
+function obstruction(item) {
+  if (item.code !== "target_occluded") return "";
+  const target = firstString(item.target, item.at, item.id);
+  const cover = firstString(item.coveringAncestor, item.hit);
+  if (!target || !cover) return "";
+  return english ? `${target} is covered by ${cover}` : `${target} 被 ${cover} 遮挡`;
+}
+
 function inspection(data, shot, checking) {
   const sections = [];
-  const unavailable =
-    data.visualCheck === "unavailable" ||
-    /^(Image input unavailable|Screenshot (unavailable|cancelled))/.test(firstString(data.visualCheck));
+  const unavailable = data.visualCheck === "unavailable";
   if (unavailable) sections.push(note(ui("截图不可用"), "warning"));
-  // Old receipts omitted empty lists. No layout evidence means no verdict.
   // Both layout and icon diagnostics may be capped by the producer.
   const issues = strings(data.layoutIssues);
   if (issues.length) sections.push(...issues.map((text) => note(text, "warning")));
+  else if (checking && count(data.issueCount))
+    sections.push(
+      note(
+        english ? `${data.issueCount} layout issues remain` : `仍有 ${data.issueCount} 项布局问题`,
+        "warning"
+      )
+    );
   else if (
     checking &&
     (data.layoutChecked === true || (Array.isArray(data.layoutIssues) && !data.layoutIssues.length))
   )
     sections.push(note(ui("未检测到越界或文字截断"), "good"));
   const entries = [];
+  const blank = size(data.emptyBoards);
+  const pending = count(data.mediaPending);
+  const retained = size(data.failedReplacements);
+  if (blank)
+    sections.push(note(english ? `${blank} empty artboards` : `还有 ${blank} 个空白画板`, "warning"));
+  if (pending)
+    sections.push(
+      note(english ? `${pending} images unavailable` : `有 ${pending} 张图片尚未就绪`, "warning")
+    );
+  if (retained)
+    sections.push(
+      note(
+        english
+          ? `Kept ${retained} original images after failed replacements`
+          : `${retained} 张图片替换失败，已保留原图`,
+        "warning"
+      )
+    );
   if (shot) {
     const board = firstString(shot.boardName);
     const target = firstString(shot.nodeName, board ? "" : shot.nodeId);
@@ -38,23 +90,33 @@ function inspection(data, shot, checking) {
   const play = list(data.play);
   if (play.length) {
     const passed = play.filter((item) => item.status === "passed").length;
-    const failed = play.filter((item) => item.status === "failed").length;
-    if (passed || failed) entries.push([ui("交互回放"), checks(passed, failed, 0)]);
+    const failed = play.filter((item) => ["failed", "needs_changes"].includes(item.status)).length;
+    const pending = play.filter((item) => ["unavailable", "not_run"].includes(item.status)).length;
+    if (passed || failed || pending) entries.push([ui("交互回放"), checks(passed, failed, pending)]);
   }
+  const routes = routeSummary(data.routes);
+  if (routes) entries.push([ui("自动试用"), routes]);
   const direct = data.directChecks;
   if (direct?.status === "unavailable")
     entries.push([ui("直接交互"), firstString(direct.message) || ui("不可用")]);
+  else if (direct?.status === "not_run" && count(direct.total))
+    entries.push([ui("直接交互"), checks(0, 0, direct.total)]);
   else if (Array.isArray(direct?.passed) && Array.isArray(direct.failed)) {
     const label = checks(
       direct.passed.length,
       direct.failed.length,
-      Array.isArray(direct.notRun) ? direct.notRun.length : 0
+      size(direct.notRun) + count(direct.remaining)
     );
     if (label) entries.push([ui("直接交互"), label]);
   }
   if (entries.length) sections.push({ kind: "fields", entries });
   const warnings = [
     firstString(data.blocked),
+    ...new Set(
+      [...play.flatMap((item) => list(item.steps)), ...list(data.routes?.failed), ...list(direct?.failed)]
+        .map(obstruction)
+        .filter(Boolean)
+    ),
     ...strings(data.warnings),
     ...list(data.iconSubstitutions).map((item) =>
       join(
@@ -70,13 +132,19 @@ function inspection(data, shot, checking) {
 /** Enrich the action label with the immutable receipt from this call only. */
 export function prototypeContent({ name, args, result, hint, failed, includeDetails = true }, header) {
   const data = result.data;
-  const action = name === "design_prototype" ? args.action : "";
   const label = header.title || header.subject;
   const fallback = header.title ? header.subject : "";
-  if (action === "icons") return { title: label, sections: [] };
-  if (name === "design_help" || action === "guide")
-    return { title: label, subject: firstString(data.topic, fallback), sections: [article(data.usage)] };
-  if (name === "design_style" || action === "style")
+  if (name === "design_help") {
+    const examples = list(data.answers).map((item) =>
+      join(firstString(item.topic), firstString(item.usage, item.error))
+    );
+    return {
+      title: label,
+      subject: firstString(data.topic, fallback),
+      sections: examples.length ? [{ kind: "list", items: examples }] : [article(data.usage)]
+    };
+  }
+  if (name === "design_style")
     return {
       title: label,
       subject: firstString(data.name, hint?.designTitle, fallback),
@@ -86,10 +154,8 @@ export function prototypeContent({ name, args, result, hint, failed, includeDeta
   const status = firstString(data.status, hint?.designStatus);
   const shots = list(data.screenshots);
   const shot = shots.length === 1 ? shots[0] : undefined;
-  const checking = Boolean(
-    action === "screenshot" || shots.length || hint?.screenshot || data.visualCheck === "unavailable"
-  );
-  const viewing = name === "design_context" || ["inspect", "list"].includes(action) || status === "read";
+  const checking = Boolean(shots.length || hint?.screenshot || data.visualCheck === "unavailable");
+  const viewing = name === "design_context" || status === "read";
   const title = checking ? ui("检查原型截图") : viewing ? ui("查看原型") : label;
   const doc = firstString(data.displayName, data.title, shot?.documentTitle, hint?.designTitle, args.title);
   const board = firstString(shot?.boardName, hint?.designBoard, args.boardId);
@@ -111,15 +177,7 @@ export function prototypeContent({ name, args, result, hint, failed, includeDeta
       sections: [note(errors.join("\n") || ui("已回滚"), "warning")]
     };
   }
-  const version = data.version ?? hint?.designVersion;
-  const summary =
-    status === "draft"
-      ? ui("草稿")
-      : Number.isSafeInteger(version) && version > 0
-        ? english
-          ? `Version ${version}`
-          : `第 ${version} 版`
-        : "";
+  const summary = data.saved || status === "saved" ? ui("已保存") : "";
   const sections = inspection(data, shot, checking);
   if (viewing && !checking && Array.isArray(data.boards) && data.boards.length) {
     if (!includeDetails) return { title, subject, summary, sections, hasDetails: true };

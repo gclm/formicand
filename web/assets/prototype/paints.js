@@ -1,0 +1,278 @@
+import { isUnsplashImage } from "../../../src/kit/prototype/stock.ts";
+import { outlinePath, svgNode, tightBox, viewTransform } from "./geometry.js";
+
+let sequence = 0;
+const uid = () => "paint-" + ++sequence;
+const angle = (a) => (a * Math.PI) / 180;
+const blend = (mode) =>
+  ({ light: "lighten", linearBurn: "multiply", linearDodge: "plus-lighter" })[mode] ??
+  mode?.replace(/[A-Z]/g, (key) => "-" + key.toLowerCase()) ??
+  "normal";
+const shadows = (style, value) => {
+  style.boxShadow = [style.boxShadow, value].filter(Boolean).join(", ");
+};
+
+function effects(el, spec, vector) {
+  const { style } = el;
+  const foreground = [],
+    background = [];
+  for (const effect of spec.effects ?? []) {
+    if (effect.enabled === false) continue;
+    const { type, offset, blur = 0, color = "#000000", spread = 0 } = effect;
+    if (type === "shadow") {
+      const shift = `${offset?.x ?? 0}px ${offset?.y ?? 0}px`;
+      if (vector && effect.shadowType !== "inner")
+        foreground.push(`drop-shadow(${shift} ${blur / 2}px ${color})`);
+      else
+        shadows(
+          style,
+          `${effect.shadowType === "inner" ? "inset " : ""}${shift} ${blur}px ${spread}px ${color}`
+        );
+    }
+    if (type === "blur") foreground.push(`blur(${(effect.radius ?? 0) / 2}px)`);
+    if (type === "background_blur") background.push(`blur(${(effect.radius ?? 0) / 2}px)`);
+    if (type === "glass") {
+      background.push(`blur(${blur / 2}px) saturate(${1 + (effect.refraction ?? 0) / 100})`);
+      shadows(style, `inset 0 1px ${effect.depth ?? 0}px #ffffff99, inset 0 -1px 1px #00000018`);
+      if (effect.tint) style.backgroundColor = effect.tint;
+    }
+  }
+  if (foreground.length) style.filter = foreground.join(" ");
+  if (background.length) style.backdropFilter = background.join(" ");
+}
+
+const solid = (color) => (color ? [{ type: "color", color }] : []);
+const colorStops = (paint) => paint.colors.map((s) => s.color + " " + s.position * 100 + "%").join(",");
+function cssGradient(paint) {
+  const { rotation = 0, center: { x = 0.5, y = 0.5 } = {}, size: { width = 1, height = 1 } = {} } = paint;
+  const at = `at ${x * 100}% ${y * 100}%`;
+  const colors = colorStops(paint);
+  if (paint.gradientType === "angular") return `conic-gradient(from ${-rotation}deg ${at},${colors})`;
+  if (paint.gradientType === "radial")
+    return `radial-gradient(ellipse ${width * 50}% ${height * 50}% ${at},${colors})`;
+  return `linear-gradient(${-rotation}deg,${colors})`;
+}
+
+export function svgBrush(paint, defs, w, h, media) {
+  if (paint.type === "color") return paint.color;
+  const id = uid();
+  if (paint.type === "image") {
+    const data = media?.[paint.url];
+    if (!data?.startsWith("data:image/") && !isUnsplashImage(data)) {
+      const pattern = svgNode("pattern", { id, width: 24, height: 24, patternUnits: "userSpaceOnUse" }, [
+        svgNode("rect", { width: 24, height: 24, fill: "#EDF0F3" }),
+        svgNode("path", { d: "M0 24 L24 0", stroke: "#D7DCE3", "stroke-width": 1 })
+      ]);
+      defs.append(pattern);
+      return "url(#" + id + ")";
+    }
+    const fit =
+      paint.mode === "contain" ? "xMidYMid meet" : paint.mode === "stretch" ? "none" : "xMidYMid slice";
+    const image = svgNode("image", {
+      href: data,
+      width: w,
+      height: h,
+      preserveAspectRatio: fit,
+      ...(isUnsplashImage(data) ? { referrerpolicy: "no-referrer", crossorigin: "anonymous" } : {})
+    });
+    if (paint.transform) {
+      const [a, b, c, d, x, y] = paint.transform;
+      image.setAttribute("transform", `matrix(${a} ${(b * h) / w} ${(c * w) / h} ${d} ${x * w} ${y * h})`);
+    }
+    defs.append(svgNode("pattern", { id, patternUnits: "userSpaceOnUse", width: w, height: h }, [image]));
+  } else {
+    const { rotation = 0, center: { x = 0.5, y = 0.5 } = {}, size: { width = 1, height = 1 } = {} } = paint;
+    const colors = paint.colors.map((s) => svgNode("stop", { offset: s.position, "stop-color": s.color }));
+    if (paint.gradientType === "radial") {
+      const transform = `translate(${x * w} ${y * h}) rotate(${-rotation}) scale(${(w * width) / 2} ${(h * height) / 2})`;
+      defs.append(
+        svgNode(
+          "radialGradient",
+          { id, cx: 0, cy: 0, r: 1, gradientUnits: "userSpaceOnUse", gradientTransform: transform },
+          colors
+        )
+      );
+    } else if (paint.gradientType === "angular") {
+      // SVG has no conic gradient primitive. Sample only the paint; its
+      // enclosing shape, transforms, opacity and clips stay vector data.
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.min(1536, Math.ceil(w * 2)));
+      canvas.height = Math.max(1, Math.min(1536, Math.ceil(h * 2)));
+      const ctx = canvas.getContext("2d");
+      ctx.scale(canvas.width * width, canvas.height * height);
+      const gradient = ctx.createConicGradient(angle(-rotation - 90), x / width, y / height);
+      for (const stop of paint.colors) gradient.addColorStop(stop.position, stop.color);
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 1 / width, 1 / height);
+      const image = svgNode("image", {
+        href: canvas.toDataURL(),
+        width: w,
+        height: h,
+        preserveAspectRatio: "none"
+      });
+      defs.append(svgNode("pattern", { id, patternUnits: "userSpaceOnUse", width: w, height: h }, [image]));
+    } else {
+      const dx = (Math.sin(angle(rotation)) * height) / 2,
+        dy = (Math.cos(angle(rotation)) * height) / 2;
+      defs.append(
+        svgNode(
+          "linearGradient",
+          {
+            id,
+            x1: w * (x + dx),
+            x2: w * (x - dx),
+            y1: h * (y + dy),
+            y2: h * (y - dy),
+            gradientUnits: "userSpaceOnUse"
+          },
+          colors
+        )
+      );
+    }
+  }
+  return "url(#" + id + ")";
+}
+
+export function drawPaints(el, spec, media) {
+  const { type, width: w, height: h } = spec;
+  const { style } = el;
+  if (spec.corners) style.borderRadius = spec.corners.map((v) => v + "px").join(" ");
+  if (spec.fontStyle) style.fontStyle = spec.fontStyle;
+  if (spec.face) style.fontFamily = '"' + spec.face + '", ' + (style.fontFamily || "var(--ui-font)");
+  if (spec.underline || spec.strikethrough)
+    style.textDecorationLine = [spec.underline && "underline", spec.strikethrough && "line-through"]
+      .filter(Boolean)
+      .join(" ");
+  if (spec.textAlignVertical)
+    style.alignItems = { top: "flex-start", middle: "center", bottom: "flex-end" }[spec.textAlignVertical];
+  if (spec.align === "justify") style.textAlign = "justify";
+  const vector =
+    ["path", "polygon"].includes(type) ||
+    (type === "ellipse" && (spec.innerRadius !== undefined || spec.sweepAngle !== undefined));
+  if (vector || spec.strokeAlignment === "outer" || spec.strokeAlignment === "center")
+    style.overflow = "visible";
+  effects(el, spec, vector);
+  const defs = svgNode("defs");
+  if (spec.mask) {
+    if (spec.mask === "ellipse") style.clipPath = "ellipse(50% 50% at 50% 50%)";
+    else {
+      const id = uid();
+      const { geometry, viewBox, fillRule } = spec.mask;
+      const path = svgNode("path", {
+        d: geometry,
+        transform: viewTransform(viewBox ?? tightBox(geometry), 1, 1),
+        "clip-rule": fillRule
+      });
+      defs.append(svgNode("clipPath", { id, clipPathUnits: "objectBoundingBox" }, [path]));
+      style.clipPath = "url(#" + id + ")";
+    }
+  }
+  const text = type === "text" || type === "icon";
+  const fills = spec.paints ?? solid(spec.fill);
+  const strokes = spec.strokePaints ?? solid(spec.stroke);
+  if (text && spec.paints) {
+    const top = fills.filter((p) => p.enabled !== false).at(-1);
+    if (top?.type === "color") style.color = top.color;
+    if (type === "text" && top && top.type !== "color") {
+      const label = el.querySelector("span");
+      if (label) {
+        const image = media?.[top.url];
+        label.style.background =
+          top.type === "gradient"
+            ? cssGradient(top)
+            : image?.startsWith("data:image/") || isUnsplashImage(image)
+              ? `url("${image}") center/cover`
+              : "transparent";
+        label.style.backgroundClip = "text";
+        label.style.color = "transparent";
+      }
+    }
+  }
+  const drawFill = !text && (vector || spec.paints);
+  const drawStroke =
+    strokes.length &&
+    (vector || spec.paints || spec.strokePaints || spec.strokeDash || spec.edges || spec.strokeAlignment);
+  if (!drawFill && !drawStroke && !defs.childElementCount) return;
+  const svg = svgNode(
+    "svg",
+    { "aria-hidden": true, "data-paint": "", viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none" },
+    [defs]
+  );
+  svg.style.cssText =
+    "display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none";
+  if (!vector && spec.paints) style.backgroundColor = "transparent";
+  const shape = { d: outlinePath(spec), "fill-rule": spec.fillRule };
+  if (spec.viewBox || spec.fitPath)
+    shape.transform = viewTransform(spec.viewBox ?? tightBox(spec.path), w, h);
+  const render = (paint, stroke) => {
+    if (paint.enabled === false) return;
+    const color = svgBrush(paint, defs, w, h, media);
+    const path = svgNode("path", { ...shape, opacity: paint.opacity, fill: stroke ? "none" : color });
+    path.style.mixBlendMode = blend(paint.blendMode);
+    if (stroke) {
+      const alignment = spec.strokeAlignment ?? (vector ? "center" : "inner");
+      const width = spec.strokeWidth ?? 1;
+      if (spec.edges) {
+        const { top = 0, right = 0, bottom = 0, left = 0 } = spec.edges;
+        const shift = alignment === "inner" ? 0.5 : alignment === "outer" ? -0.5 : 0;
+        for (const [a, b, c, d, n] of [
+          [0, shift * top, w, shift * top, top],
+          [w - right * shift, 0, w - right * shift, h, right],
+          [0, h - bottom * shift, w, h - bottom * shift, bottom],
+          [shift * left, 0, shift * left, h, left]
+        ]) {
+          if (n)
+            svg.append(
+              svgNode("line", {
+                x1: a,
+                y1: b,
+                x2: c,
+                y2: d,
+                stroke: color,
+                "stroke-width": n,
+                "stroke-dasharray": spec.strokeDash?.join(" ")
+              })
+            );
+        }
+        return;
+      }
+      path.setAttribute("stroke", color);
+      path.setAttribute("stroke-width", width * (alignment === "center" ? 1 : 2));
+      path.setAttribute("stroke-linecap", spec.strokeLinecap ?? "butt");
+      path.setAttribute("stroke-linejoin", spec.strokeLinejoin ?? "miter");
+      if (spec.strokeDash) path.setAttribute("stroke-dasharray", spec.strokeDash.join(" "));
+      if (shape.transform) path.setAttribute("vector-effect", "non-scaling-stroke");
+      if (alignment !== "center") {
+        const id = uid();
+        const inverse = alignment === "outer";
+        const mask = svgNode("mask", {
+          id,
+          x: -2 * width,
+          y: -2 * width,
+          width: w + 4 * width,
+          height: h + 4 * width,
+          maskUnits: "userSpaceOnUse"
+        });
+        if (inverse)
+          mask.append(
+            svgNode("rect", {
+              x: -2 * width,
+              y: -2 * width,
+              width: w + 4 * width,
+              height: h + 4 * width,
+              fill: "white"
+            })
+          );
+        mask.append(svgNode("path", { ...shape, fill: inverse ? "black" : "white" }));
+        defs.append(mask);
+        svg.append(svgNode("g", { mask: "url(#" + id + ")" }, [path]));
+        return;
+      }
+    }
+    svg.append(path);
+  };
+  if (drawFill) for (const paint of fills) render(paint, false);
+  if (drawStroke) for (const paint of strokes) render(paint, true);
+  if (type === "input") el.append(svg);
+  else el.prepend(svg);
+}

@@ -1,13 +1,25 @@
-import type { DesignRequest } from "../kit/prototype/schema.js";
-
-type Topic = NonNullable<DesignRequest["topics"]>[number];
+export const guideTopics = [
+  "new-design",
+  "web-app",
+  "mobile-app",
+  "design-system",
+  "components",
+  "table",
+  "charts",
+  "landing-page",
+  "composition",
+  "logo",
+  "slides",
+  "responsive"
+] as const;
+export type Topic = (typeof guideTopics)[number];
 
 // Guides are requested per surface. Keep the common process in prototype-design
 // and the examples here executable with the layer vocabulary of this renderer.
 const guides: Record<Topic, string[]> = {
   "new-design": [
     "Name the audience, their immediate decision and one object they will examine or change. Use the supplied product, wording and brand as the source of truth. Compare different arrangements before choosing a focal region.",
-    "Choose a named style. Design the characteristic part first, then a subsequent state that uses it differently. For example a ruler for selecting a time window can become the time axis of the result. Align type, colours and navigation through the transition.",
+    "Follow the supplied style or choose a visual direction. Design the characteristic part first, then a subsequent state that uses it differently. For example a ruler for selecting a time window can become the time axis of the result. Align type, colours and navigation through the transition.",
     "Build complete content, real states and a working path. Check the full composition at 400 px and important frames at up to 1440 px, trace the path, repair and inspect again. Small edits inherit the design."
   ],
   "web-app": [
@@ -29,8 +41,8 @@ const guides: Record<Topic, string[]> = {
   ],
   components: [
     "Model each reusable unit as a layout frame with a content area and any stable controls. Put a flexible text column between fixed leading and trailing actions. Size labels to content, let descriptions wrap, and reserve space for long translated names.",
-    "For a button use a button layer, widthMode hug, height 40, padding {left:16,right:16} and align center. For icon + label use a centered row with gap 8 and a target on the frame. Use the same insets and baseline across states.",
-    "Use separate globally unique IDs for repeated instances. Keep reusable structure consistent across boards. Patch only the intended IDs. Toggle one frame to reveal grouped overlay content. Supply a clear way to dismiss it."
+    "For a button use a button layer, width:'fit_content', height 40, padding {left:16,right:16} and align center. Add icon:'arrow-right',iconPosition:'right' to pair an icon and label. Use the same insets and baseline across states.",
+    "Use Copy on a reusable frame to create linked instances. Keep reusable structure consistent across boards. Patch only the intended IDs. Toggle one frame to reveal grouped overlay content. Supply a clear way to dismiss it."
   ],
   table: [
     "Build a column frame containing row frames. Each row is a horizontal layout of cell frames, each containing its text or controls. Share column widths, insets and alignment between header and data rows. Let one descriptive column fill the remainder.",
@@ -64,7 +76,7 @@ const guides: Record<Topic, string[]> = {
   ],
   responsive: [
     "Build distinct boards for requested widths. Find the first region that stops working at the narrow width. Change its structure there. Preserve information priority and source order while moving filters to a sheet or turning columns into stacked sections.",
-    "Keep headings and main actions recognisable. Use widthMode fill on flexible groups and heightMode hug on wrapping content. Recompose dense plots, labels and navigation for the smaller space. Keep IDs distinct across boards.",
+    "Keep headings and main actions recognisable. Use width:'fill_container' on flexible groups and height:'fit_content' on wrapping content. Recompose dense plots, labels and navigation for the smaller space. Keep IDs distinct across boards.",
     "Compare both sizes with realistic long text. Check that the same action is reachable and that selected values match. These boards represent chosen widths; they do not imply runtime breakpoints."
   ]
 };

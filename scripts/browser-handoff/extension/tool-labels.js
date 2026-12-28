@@ -96,7 +96,6 @@ const labels = {
   web_search: ["搜索资料", "Search information"],
   web_fetch: ["读取网页", "Read web page"],
   fetch: ["读取网页", "Read web page"],
-  design_prototype: ["设计原型", "Design prototype"],
   design_execute: ["设计原型", "Design prototype"],
   design_context: ["查看原型", "View prototype"],
   design_help: ["查阅设计规范", "Read design guides"],

@@ -19,7 +19,7 @@ export function paintDesignSize(button, full) {
 export const boardCount = (count) =>
   language === "en" ? (count === 1 ? "1 board" : `${count} boards`) : `${count} 个画板`;
 
-// The conversation shows verified deliveries in receipt order once the round settles.
+// The conversation shows one link per document in receipt order.
 export function designCards(deliveries) {
   if (!deliveries?.size) return "";
   return Array.from(
@@ -30,45 +30,61 @@ export function designCards(deliveries) {
 }
 
 export function sessionDesigns(artifacts, taskId) {
-  const latest = new Map();
-  for (const item of artifacts ?? []) {
-    if (item.taskId !== taskId || item.producerAgentId !== "main") continue;
-    const ref = prototypeReference(item.relativePath);
-    if (!ref || latest.get(ref.id)?.version >= ref.version) continue;
-    latest.set(ref.id, { ...ref, time: Date.parse(item.createdAt) || 0 });
-  }
-  return [...latest.values()].sort((a, b) => b.time - a.time);
+  return (artifacts ?? [])
+    .flatMap((item) => {
+      if (item.taskId !== taskId || item.producerAgentId !== "main" || !Number.isInteger(item.boardCount))
+        return [];
+      const ref = prototypeReference(item.relativePath);
+      return ref
+        ? [
+            {
+              ...ref,
+              title: item.displayName,
+              count: item.boardCount,
+              time: item.mtimeMs || Date.parse(item.createdAt) || 0,
+              digest: item.sha256
+            }
+          ]
+        : [];
+    })
+    .sort((a, b) => b.time - a.time);
 }
 
 export function prototypeCard(link, hidden = false) {
   const ref = prototypeReference(link?.artifactPath);
-  if (!ref) return;
+  if (!ref || !Number.isInteger(link.boardCount)) return;
   if (hidden) return "";
   return `<a class="prototype-card" data-message-task="${esc(link.taskId)}" data-message-artifact="${esc(ref.path)}" href="${esc(link.href)}">
-    ${studioMark}<span class="prototype-card-info"><strong>${esc(ref.title)}</strong><small>${ui("交互原型")} · ${boardCount(ref.count)} · V${ref.version}</small></span>
+    ${studioMark}<span class="prototype-card-info"><strong>${esc(link.displayName)}</strong><small>${ui("交互原型")} · ${boardCount(link.boardCount)}</small></span>
     <span class="prototype-open">${ui("打开原型")}${icon("chevron-right")}</span><span class="prototype-current">${ui("预览中")}</span></a>`;
 }
 
-// The model may still be checking the screenshot when the file is ready.
-// The small publication event and final result identify the same artifact.
 export function prototypeReceipt(event) {
-  if (event?.toolName !== "design_prototype" || event.isError) return;
-  const receipt =
-    event.type === "tool_execution_end"
-      ? event.result?.details
-      : event.type === "tool_execution_update" && event.partialResult?.details?.published === true
-        ? event.partialResult.details
+  if (event?.toolName !== "design_execute") return;
+  const info =
+    event.type === "tool_execution_update"
+      ? event.partialResult?.details
+      : event.type === "tool_execution_end"
+        ? event.result?.details
         : undefined;
-  if (receipt?.artifactId && prototypeReference(receipt.artifactPath)) return receipt;
+  if (
+    info?.saved === true &&
+    info.artifactId &&
+    prototypeReference(info.artifactPath)?.id === info.doc &&
+    info.doc
+  )
+    return info;
 }
 
 // The model may see only an archive notice. The projected tool event keeps
-// the small publication receipt. Resolve it against this task's current index,
+// the small save receipt. Resolve it against this task's current index,
 // never a path in model output, an inspection result or a different round.
-export function publishedPrototypes(events, taskId, artifacts) {
+export function savedPrototypes(events, taskId, artifacts) {
   const links = new Map();
   if (!artifacts?.length) return links;
   for (const record of events ?? []) {
+    if ((record?.taskId && record.taskId !== taskId) || (record?.agentId && record.agentId !== "main"))
+      continue;
     const event = record?.type === "runtime_event" ? record.payload : record;
     const receipt = prototypeReceipt(event);
     if (!receipt) continue;
@@ -78,7 +94,7 @@ export function publishedPrototypes(events, taskId, artifacts) {
         item.producerAgentId === "main" &&
         item.artifactId === receipt.artifactId &&
         item.relativePath === receipt.artifactPath &&
-        item.sha256 === receipt.sha256
+        Number.isInteger(item.boardCount)
     );
     if (artifact && !links.has(artifact.relativePath))
       links.set(artifact.relativePath, indexedArtifactLink(artifact));
@@ -97,7 +113,9 @@ export function prototypeReply(markdown, text, deliveries) {
 
 export function reviewPrompt(ref, comments) {
   return (
-    reviewIntro[language] + "\n" + JSON.stringify({ artifactPath: ref.path, version: ref.version, comments })
+    reviewIntro[language] +
+    "\n" +
+    JSON.stringify({ artifactPath: ref.path, docId: ref.id, title: ref.title, comments })
   );
 }
 
@@ -108,7 +126,7 @@ export function reviewBubble(review, taskId) {
     const name = board ? note.target : note.board + " / " + note.target;
     return `<button type="button" data-message-artifact="${esc(ref.path)}" data-message-task="${esc(taskId)}" data-review-index="${i}" title="${esc(name)}"><span class="prototype-number">${i + 1}</span> <strong>${esc(name)}</strong> <span>${esc(note.text)}</span></button>`;
   });
-  return `<div class="prototype-review user-text" data-prototype-notes="${esc(JSON.stringify(comments))}"><div>${studioMark}${esc(ref.title)}${board ? " / " + esc(board) : ""} · V${ref.version}</div>\n${rows.join("\n")}</div>`;
+  return `<div class="prototype-review user-text" data-prototype-notes="${esc(JSON.stringify(comments))}"><div>${studioMark}${esc(ref.title)}${board ? " / " + esc(board) : ""}</div>\n${rows.join("\n")}</div>`;
 }
 
 export function reviewTarget(link) {

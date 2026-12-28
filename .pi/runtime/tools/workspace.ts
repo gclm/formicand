@@ -10,7 +10,7 @@ import { createLoadSkillTool, type SkillMetadata } from "../../../dist/src/kit/s
 import { bundledSkillRoot } from "../../../dist/src/runtime/skill-registry.js";
 import type { FormicandToolContext } from "../extension.ts";
 import type { RuntimeToolResult } from "../helpers.ts";
-import { registerPrototypeTool } from "./prototype.ts";
+import { registerDesignTools } from "./design.ts";
 import { browseWorkspaceParameters } from "./browse-workspace.ts";
 
 /**
@@ -83,7 +83,7 @@ export function registerLoadSkillTool(
 
 /** workspace tools depend only on explicit runtime ports. */
 export function registerWorkspaceTools(pi: ExtensionAPI, context: FormicandToolContext) {
-  registerPrototypeTool(pi, context);
+  registerDesignTools(pi, context);
   pi.registerTool({
     name: "read_browser_page",
     label: "Read Browser Page",

@@ -950,8 +950,8 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
           ])
         },
         {
-          name: "design_prototype",
-          arguments: { action: "screenshot", nodeIds: ["panel"] },
+          name: "design_execute",
+          arguments: { input: "TakeScreenshot([panel])" },
           rawResult: picture(
             {
               displayName: "月度报表",
@@ -959,6 +959,24 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
               layoutChecked: true,
               screenshots: [
                 { nodeId: "panel", boardName: "导出设置", nodeName: "导出设置面板", width: 414, height: 184 }
+              ]
+            },
+            [preview]
+          )
+        },
+        {
+          name: "design_execute",
+          arguments: { description: "试用作品集" },
+          rawResult: picture(
+            {
+              status: "needs_changes",
+              screenshots: [{ documentTitle: "作品集", boardName: "首页", width: 414, height: 184 }],
+              routes: { status: "incomplete", passed: [["a", "b"]], failed: [], pendingCount: 2 },
+              play: [
+                {
+                  status: "needs_changes",
+                  steps: [{ target: "contact", ok: false, code: "target_occluded", coveringAncestor: "grid" }]
+                }
               ]
             },
             [preview]
@@ -1037,6 +1055,14 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
       expect(layout.width).toBeLessThanOrEqual(414);
     }
     expect(requested).toHaveLength(5);
+    const design = steps.nth(4);
+    await expect(design.locator("summary")).toContainText("作品集 · 首页");
+    await design.locator("summary").click();
+    const inspection = design.locator(".tool-inspection");
+    await expect(inspection).toContainText("试用未完成");
+    await expect(inspection).toContainText("待连接 2");
+    await expect(inspection).toContainText("失败 1");
+    await expect(inspection).toContainText("contact 被 grid 遮挡");
   } finally {
     await dashboard.stop();
   }

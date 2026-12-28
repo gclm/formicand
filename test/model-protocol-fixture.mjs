@@ -106,7 +106,7 @@ export function protocolStream(api, reply) {
             index,
             id: call.callId ?? (index ? "call_protocol_" + index : "call_protocol"),
             type: "function",
-            function: { name: call.name, arguments: JSON.stringify(call.arguments) }
+            function: { name: call.name, arguments: call.rawArguments ?? JSON.stringify(call.arguments) }
           }))
         }
       : { content: reply.text };

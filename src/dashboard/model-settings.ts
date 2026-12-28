@@ -1,3 +1,4 @@
+import { changeStock, stockStatus } from "./stock-settings.js";
 import { parseLocalSelection, type LocalProgram } from "../local-agents/selection.js";
 import { parseLocalPrograms } from "../local-agents/settings.js";
 import { RequestInputError } from "../kit/request-input-error.js";
@@ -24,6 +25,7 @@ import {
   saveRoleSettings,
   type RoleSettings
 } from "../runtime/role-models.js";
+import { saveImageModel } from "../runtime/image-settings.js";
 import { saveUtilityModel } from "../runtime/utility-model.js";
 import {
   applyHostCredentials,
@@ -78,7 +80,8 @@ export function createModelSettings(
       ...(environmentError ? { environmentError } : {}),
       ...(error ? { credentialError: error } : {}),
       modelRoles: publicModelRoles(config),
-      utilityModel: config.utilityModel?.profileId ?? null
+      utilityModel: config.utilityModel?.profileId ?? null,
+      imageModel: config.imageModel?.profileId ?? null
     };
   };
   /**
@@ -107,6 +110,7 @@ export function createModelSettings(
     if (persisted.roleModels) config.roleModels = persisted.roleModels;
     else delete config.roleModels;
     if (!persisted.utilityModel) delete config.utilityModel;
+    if (!persisted.imageModel) delete config.imageModel;
     if (!persisted.localPrograms) delete config.localPrograms;
     applyHostCredentials(config, credentials);
   };
@@ -270,6 +274,24 @@ export function createModelSettings(
     async saveUtility(value: Record<string, unknown>) {
       await update((previous) => saveUtilityModel(previous, value));
       return status();
+    },
+    async saveImage(value: Record<string, unknown>) {
+      await update((previous) => saveImageModel(previous, value), false);
+      return status();
+    },
+    stockStatus() {
+      store.reload();
+      if (store.error) throw new RequestInputError("图库凭据无法读取");
+      return stockStatus(store.value);
+    },
+    async saveStock(value: Record<string, unknown>) {
+      return withFileLock(path, async () => {
+        store.reload();
+        if (store.error) throw new RequestInputError("图库凭据无法读取");
+        const next = changeStock(store.value, value);
+        await store.write(next);
+        return stockStatus(next);
+      });
     },
     /** The configuration this host runs with, for views that resolve built-in Agent settings. */
     config: () => config

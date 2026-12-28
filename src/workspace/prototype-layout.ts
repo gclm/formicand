@@ -3,7 +3,7 @@ import type { MeasureFunction, Style } from "@open-pencil/taffy";
 import { clipsFrame, insets, textStyle } from "../kit/prototype/layout.js";
 import type { Board, Layer } from "../kit/prototype/schema.js";
 
-type Font = NonNullable<Layer["fontFamily"]>;
+type Font = Exclude<NonNullable<Layer["fontFamily"]>, "serif">;
 const advances: Record<
   `${Font}${400 | 600}` | "han" | "full",
   Record<string, number | undefined>
@@ -13,16 +13,29 @@ const advances: Record<
 // together, allow breaks between ideographs and split overlong runs.
 function measureText(layer: Layer, checkFit = false): MeasureFunction {
   const { size, weight, leading, tracking } = textStyle(layer);
-  const family = layer.fontFamily ?? "sans";
+  // The platform serif face varies. Estimate its advances with the bundled
+  // reading face and the same full-width CJK fallback.
+  const family = layer.fontFamily === "serif" ? "text" : (layer.fontFamily ?? "sans");
   const table = advances[`${family}${weight}`];
+  const reserve = layer.fontFamily === "serif" ? 1.16 : 1;
   const ideographs = family === "sans" ? advances.han : advances.full;
   const tick = layer.type === "switch" ? 2.2 : ["radio", "checkbox"].includes(layer.type) ? 1.05 : 0;
   const tickHeight = tick === 2.2 ? size * 1.25 : tick * size;
-  const extra = tick ? (tick + (layer.text ? 0.65 : 0)) * size : layer.type === "input" ? 24 : 0;
+  const glyph = layer.type === "button" && layer.icon && layer.iconPosition ? size * 1.15 : 0;
+  const extra = glyph
+    ? glyph + (layer.text ? size * 0.5 : 0)
+    : tick
+      ? (tick + (layer.text ? 0.65 : 0)) * size
+      : layer.type === "input"
+        ? 24
+        : 0;
   const lines = (layer.text ?? "").split(/\r\n?|\n/).map((line) =>
     (line.match(/(?:[¥$€£]?[\p{Script=Latin}\p{Number}\p{Mark}_]+|.)[，。；：、！？）》】”’]*/gu) ?? []).map(
       (word) => {
-        const chars = Array.from(word, (c) => (table[c] ?? ideographs[c] ?? 1) * size + tracking);
+        const chars = Array.from(
+          word,
+          (c) => (table[c] === undefined ? (ideographs[c] ?? 1) : table[c] * reserve) * size + tracking
+        );
         return { chars, space: word === " ", width: chars.reduce((sum, x) => sum + x, 0) };
       }
     )
@@ -60,7 +73,7 @@ function measureText(layer: Layer, checkFit = false): MeasureFunction {
     }
     return {
       width: checkFit && max < width - extra ? widest + extra : width,
-      height: Math.max(layer.text ? rows * leading : 0, tickHeight)
+      height: Math.max(layer.text ? rows * leading : 0, tickHeight, glyph)
     };
   };
 }
@@ -68,6 +81,13 @@ function measureText(layer: Layer, checkFit = false): MeasureFunction {
 function container(layout: Board["layout"]): Style {
   if (!layout) return {};
   return {
+    ...(layout.columns
+      ? {
+          display: "grid",
+          gridTemplateColumns: Array<"1fr">(layout.columns).fill("1fr"),
+          justifyItems: "start"
+        }
+      : {}),
     flexDirection: layout.direction,
     flexWrap: layout.wrap ? "wrap" : "nowrap",
     padding: insets(layout.padding),
@@ -100,6 +120,12 @@ function itemStyle(layer: Layer, parent: Board["layout"]): Style {
     style.position = "absolute";
     style.inset = { left: layer.x, top: layer.y };
   }
+  if (parent?.columns) {
+    style.justifySelf = layer.widthMode === "fill" ? "stretch" : "start";
+    style.alignSelf = layer.heightMode === "fill" ? "stretch" : undefined;
+  }
+  if (layer.margin !== undefined && parent && layer.position !== "absolute")
+    style.margin = insets(layer.margin);
   if (layer.padding !== undefined) style.padding = insets(layer.padding);
   else if (["radio", "checkbox", "switch"].includes(layer.type)) {
     const side = (layer.fontSize ?? 14) * 0.85;
@@ -115,13 +141,44 @@ export async function layoutBoards(boards: Board[]) {
   for (const board of boards) layoutBoard(board, engine);
 }
 
-function layoutBoard(board: Board, { LayoutNode, computeLayout }: typeof import("@open-pencil/taffy")) {
-  const root = new LayoutNode({ width: board.width, height: board.height, ...container(board.layout) });
+export function layoutBoard(
+  board: Board,
+  { LayoutNode, computeLayout }: typeof import("@open-pencil/taffy"),
+  fit?: { width: boolean; height: boolean }
+) {
+  const root = new LayoutNode({
+    width: fit?.width ? "auto" : board.width,
+    height: fit?.height ? "auto" : board.height,
+    ...container(board.layout)
+  });
   const nodes = new Map([[board.id, root]]);
   const layouts = new Map([[board.id, board.layout]]);
   for (const layer of board.layers) {
     const parent = layer.parent ?? board.id;
-    const node = new LayoutNode(itemStyle(layer, layouts.get(parent)));
+    const style = itemStyle(layer, layouts.get(parent));
+    // Hidden views still need their own boxes for inspection and activation.
+    // Keep them out of the active flow without collapsing their descendants.
+    const containerLayout = layouts.get(parent);
+    if (board.reflow && layer.hidden && containerLayout && layer.position !== "absolute") {
+      style.position = "absolute";
+      const { left, right, top, bottom } = insets(containerLayout.padding);
+      style.inset = {
+        left,
+        top,
+        ...(layer.widthMode === "fill" ? { right } : {}),
+        ...(layer.heightMode === "fill" ? { bottom } : {})
+      };
+    }
+    const node = new LayoutNode(style);
+    if (layer.type === "text" && containerLayout?.align === "baseline") {
+      // A text leaf has no DOM here. Estimate the first baseline from the
+      // line box and the font ascent, including padding and vertical alignment.
+      const { size, leading } = textStyle(layer);
+      const { top, bottom } = insets(layer.padding);
+      const free = style.height === "auto" ? 0 : layer.height - top - bottom - leading;
+      const offset = layer.textAlignVertical === "top" ? 0 : layer.textAlignVertical === "bottom" ? 1 : 0.5;
+      node.baseline = top + Math.max(0, free) * offset + leading / 2 + size * 0.35;
+    }
     if (!layer.layout && (layer.widthMode === "hug" || layer.heightMode === "hug"))
       node.measure = measureText(layer);
     nodes.get(parent)?.append(node);
@@ -135,6 +192,8 @@ function layoutBoard(board: Board, { LayoutNode, computeLayout }: typeof import(
   } finally {
     for (const node of nodes.values()) node.measure = null;
   }
+  if (fit?.width) board.width = Math.max(1, root.layout.width);
+  if (fit?.height) board.height = Math.max(1, root.layout.height);
   for (const layer of board.layers) {
     const box = nodes.get(layer.id)?.layout;
     if (!box) throw new Error(`${layer.id}: provide a valid earlier parent frame.`);
@@ -143,8 +202,16 @@ function layoutBoard(board: Board, { LayoutNode, computeLayout }: typeof import(
       layer.x = box.left;
       layer.y = box.top;
     }
-    if (layer.widthMode && layer.widthMode !== "fixed") layer.width = box.width;
-    if (layer.heightMode && layer.heightMode !== "fixed") layer.height = box.height;
+    if (layer.widthMode && layer.widthMode !== "fixed")
+      layer.width =
+        board.reflow && layer.type === "frame" && layer.widthMode === "hug"
+          ? Math.max(1, box.width)
+          : box.width;
+    if (layer.heightMode && layer.heightMode !== "fixed")
+      layer.height =
+        board.reflow && layer.type === "frame" && layer.heightMode === "hug"
+          ? Math.max(1, box.height)
+          : box.height;
     for (const axis of ["width", "height"] as const) {
       if (!(layer[axis] > 0 && layer[axis] <= 16384))
         throw new Error(
@@ -181,17 +248,24 @@ function clippedText(layer: Layer, box: Bounds, clip: Bounds) {
   const align = layer.align ?? (layer.type === "button" ? "center" : "left");
   const left =
     box.left + padding.left + (width - line) * (align === "center" ? 0.5 : align === "right" ? 1 : 0);
-  const top = box.top + padding.top + (height - text.height) / 2;
+  const top =
+    box.top +
+    padding.top +
+    (height - text.height) *
+      (layer.textAlignVertical === "top" ? 0 : layer.textAlignVertical === "bottom" ? 1 : 0.5);
   return Boolean(overhang({ left, top, right: left + line, bottom: top + text.height }, clip));
 }
 
 // Layout diagnostics are returned to the designer, never stored as document
 // state. Report bounds, not paint extents: a shadow crossing a frame is fine.
-export function layoutIssues(boards: Board[]) {
+export function layoutIssues(boards: Board[], limit = 10) {
   const issues: string[] = [];
   for (const board of boards) {
     const root = { left: 0, top: 0, right: board.width, bottom: board.height };
     const parents = new Map([[board.id, { box: root, clip: root }]]);
+    // Only flag substantial overlap with earlier visible text in the same
+    // parent. Cropped decorative artwork is intentional in many designs.
+    const labels = new Map<string, Array<{ id: string; box: Bounds }>>();
     for (const layer of board.layers) {
       const id = layer.parent ?? board.id;
       const parent = parents.get(id);
@@ -216,11 +290,43 @@ export function layoutIssues(boards: Board[]) {
       const local = id !== board.id && overhang(box, parent.box);
       const outer = overhang(box, root);
       const messages = [];
-      if (local) messages.push(`超出父级 ${id} ${local}`);
-      if (outer) messages.push(`超出画板 ${board.id} ${outer}`);
+      const decorative =
+        box.left < clip.right &&
+        box.right > clip.left &&
+        box.top < clip.bottom &&
+        box.bottom > clip.top &&
+        !layer.text &&
+        !layer.toggle &&
+        !layer.focusBoard &&
+        ["ellipse", "path", "rect", "polygon"].includes(layer.type);
+      if (local && !decorative) messages.push(`超出父级 ${id} ${local}`);
+      if (outer && !decorative) messages.push(`超出画板 ${board.id} ${outer}`);
+      if (!layer.rotation && (layer.opacity ?? 1) > 0.9) {
+        const visibleText = layer.type === "text" && layer.text;
+        const solid =
+          ["rect", "frame"].includes(layer.type) && layer.fill && /^#[0-9a-f]{6}(?:ff)?$/i.test(layer.fill);
+        if (visibleText || solid) {
+          const earlier = labels.get(id) ?? [];
+          for (const prior of earlier) {
+            const overlapX = Math.min(prior.box.right, box.right) - Math.max(prior.box.left, box.left);
+            const overlapY = Math.min(prior.box.bottom, box.bottom) - Math.max(prior.box.top, box.top);
+            if (overlapX <= 0 || overlapY <= 0) continue;
+            const area = (prior.box.right - prior.box.left) * (prior.box.bottom - prior.box.top);
+            if (overlapX * overlapY > area * 0.7) {
+              messages.push("可能遮挡文字 " + prior.id);
+              break;
+            }
+          }
+          if (visibleText) {
+            earlier.push({ id: layer.id, box });
+            if (earlier.length > 64) earlier.shift();
+            labels.set(id, earlier);
+          }
+        }
+      }
       if (clippedText(layer, box, clip)) messages.push("文字被截断");
       if (messages.length) issues.push(layer.id + " " + messages.join("，"));
-      if (issues.length === 10) return issues;
+      if (issues.length >= limit) return issues;
     }
   }
   return issues;

@@ -495,11 +495,7 @@ const runControl = createRunControl({
   api,
   showToast,
   onChanged: () => refresh(),
-  interruptRun: (taskId) => {
-    if (state.selected === taskId && artifacts.designs.cancel() && state.detail?.task?.taskId === taskId)
-      conversationView.renderConversation(state.detail.messages || [], state.detail.task);
-    return delivery.stopRound(taskId);
-  },
+  interruptRun: (taskId) => delivery.stopRound(taskId),
   continueRun: (taskId) => delivery.continuePausedRun(taskId),
   isStopping: (taskId) => delivery.isTaskStopping(taskId),
   isContinuing: (taskId) => delivery.isContinuing(taskId)

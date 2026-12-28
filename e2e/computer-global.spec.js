@@ -4,8 +4,8 @@ import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
 async function openSettings(page) {
   await page.locator("#user-menu-button").click();
   await expect(page.locator("#settings-entry")).toBeVisible();
-  // Window access lives on the Tools section, so opening settings must also pick it.
-  await page.locator('[data-settings-section="tools"]').click();
+  // Window access is a local preference in General.
+  await page.locator('[data-settings-section="general"]').click();
   const section = page.locator('details[aria-label="窗口访问"]');
   if (!(await section.evaluate((element) => element.open))) await section.locator("summary").click();
 }
@@ -49,7 +49,7 @@ test("a host that asks for no system permissions shows no window access settings
   try {
     await page.goto(dashboard.base);
     await page.locator("#user-menu-button").click();
-    await page.locator('[data-settings-section="tools"]').click();
+    await page.locator('[data-settings-section="general"]').click();
     await expect.poll(() => host.operations.some((input) => input.operation === "status")).toBe(true);
     await expect(page.locator(".computer-setting")).toBeHidden();
     expect(host.operations.every((input) => input.operation === "status")).toBe(true);
@@ -75,15 +75,9 @@ test("two buttons grant each OS permission independently and then window access 
     const screen = page.locator('[data-computer-permission="screenRecording"]');
     const accessibility = page.locator('[data-computer-permission="accessibility"]');
     await expect(page.locator(".computer-setting button:visible")).toHaveCount(2);
-    const tools = page.locator("#profile-settings-tools");
-    const row = tools.locator(":scope > .profile-setting");
-    const access = tools.locator(".computer-setting summary");
-    for (const selector of [".settings-row-icon", "strong", ".app-button"]) {
-      const first = await row.locator(selector).boundingBox();
-      const second = await access.locator(selector).boundingBox();
-      expect(second.x).toBeCloseTo(first.x, 0);
-      expect(second.height).toBeCloseTo(first.height, 0);
-    }
+    const access = page.locator('[data-settings-panel="general"] .computer-setting summary');
+    await expect(access).toBeVisible();
+    await expect(page.locator("#profile-settings-tools .computer-setting")).toHaveCount(0);
     expect((await screen.boundingBox()).x).toBeCloseTo((await access.locator("strong").boundingBox()).x, 0);
     await expect(state).toHaveText("请先开启屏幕录制和辅助功能");
     await screen.click();

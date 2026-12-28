@@ -22,7 +22,10 @@ const optional = [
   "project_ledger",
   "read_attachment",
   "publish_artifact",
-  "design_prototype",
+  "design_execute",
+  "design_style",
+  "design_context",
+  "design_help",
   "start_job",
   "check_job",
   "kill_job",
@@ -105,7 +108,13 @@ test("optional groups are discoverable, explicitly loadable, and durable across 
   assert.equal(discovery.details.groups.design.enabled, false);
   assert.equal(discovery.details.groups.attachments.enabled, false);
   await main.enable(["delivery", "design"]);
-  assert.ok(main.pi.getActiveTools().includes("design_prototype"));
+  assert.deepEqual(
+    main.pi
+      .getActiveTools()
+      .filter((name) => name.startsWith("design_"))
+      .sort(),
+    ["design_context", "design_execute", "design_help", "design_style"]
+  );
   assert.ok(main.pi.getActiveTools().includes("publish_artifact"));
   assert.equal(main.pi.getActiveTools().includes("read_attachment"), false);
   const restarted = f.start();

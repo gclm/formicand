@@ -3,13 +3,11 @@ import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixt
 import { seedAssistantMessage } from "./p45-requirement-fixture.js";
 import { copyFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { designPrototype } from "../dist/src/workspace/prototype.js";
-import { overviewBoards, prototypeProvider } from "./prototype-fixture.js";
+import { drawBoards, overviewBoards, publishDesign, prototypeProvider } from "./prototype-fixture.js";
 
-test("从会话打开多画板原型，暂存元素与区域反馈，一起发送并回看旧版", async ({ page }, testInfo) => {
+test("从会话打开多画板原型，暂存元素与区域反馈，一起发送并在最新内容回看", async ({ page }, testInfo) => {
   test.setTimeout(110000);
-  // The first answer omits its link. The revision repeats the link in two paragraphs.
-  const provider = await prototypeProvider({ links: (ref) => (ref.version === 1 ? 0 : 2) });
+  const provider = await prototypeProvider();
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
   const errors = [],
     runs = [];
@@ -28,7 +26,7 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await page.locator("#send-button").click();
     const cards = page.locator("#conversation .prototype-card");
     await expect(cards.first()).toBeVisible({ timeout: 35000 });
-    await expect(cards.first()).toContainText("4 个画板 · V1");
+    await expect(cards.first()).toContainText("4 个画板");
     await expect(cards.first().locator(".prototype-mark")).toHaveJSProperty("complete", true);
     expect(
       await cards
@@ -138,7 +136,7 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await expect(tool("pending")).toBeHidden({ timeout: 15000 });
     await expect(composer).toHaveValue("另一个未发送的草稿");
     await expect(cards).toHaveCount(2, { timeout: 35000 });
-    await expect(cards.last()).toContainText("V2");
+    await expect(cards.last()).toContainText("4 个画板");
     expect(runs).toHaveLength(2);
     const sent = runs[1].prompt;
     const payload = JSON.parse(sent.slice(sent.indexOf("\n") + 1));
@@ -159,45 +157,36 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     ).toBeTruthy();
     await expect.poll(async () => (await detail()).runtime.active).toBe(false);
     await expect(cards).toHaveCount(2);
-    await expect(tool("versions")).toContainText("V2");
+    await expect(tool("versions")).toHaveCount(0);
     await expect(layer("reply")).toHaveCSS("left", "395px");
     await expect(layer("home")).toHaveCSS("outline-width", "2px");
     await expect(layer("home")).toHaveCSS("outline-color", "rgb(54, 95, 224)");
     expect(await world.evaluate((node) => node.style.transform)).toBe(camera);
     await expect(tool("zoom")).toHaveText(magnification);
-    await expect(drawer.locator(".prototype-update")).toContainText("已更新至 V2");
-    await expect(tool("previous")).toBeVisible();
+    await expect(drawer.locator(".prototype-update")).toHaveCount(0);
     await expect(tool("comment")).toHaveAttribute("aria-pressed", "true");
-    await shot("07-v2");
-    await tool("previous").click();
-    await expect(tool("versions")).toContainText("V1");
-    await expect(layer("reply")).toHaveCSS("left", "608px");
-    await expect(tool("latest")).toContainText("查看新版 V2");
-    expect(await world.evaluate((node) => node.style.transform)).toBe(camera);
-    await tool("latest").click();
-    await expect(tool("versions")).toContainText("V2");
+    await shot("07-updated");
+    expect(await cards.first().getAttribute("data-message-artifact")).toBe(
+      await cards.last().getAttribute("data-message-artifact")
+    );
+    expect(payload.docId).toMatch(/^[a-f0-9]{20}$/);
     await page.reload();
     await expect(cards).toHaveCount(2);
-    await expect(cards.first()).toContainText("V1");
+    await expect(cards.first()).toContainText("4 个画板");
     const review = page.locator("#conversation .prototype-review");
     await expect(review).toHaveCount(1);
     await expect(review.locator("button")).toHaveCount(2);
     await review.locator("button").first().click();
     await expect(editor).toContainText("已发送");
     await expect(review.locator("button").first()).toHaveAttribute("aria-pressed", "true");
-    await expect(layer("reply")).toHaveCSS("left", "608px");
-    await expect(tool("versions")).toContainText("V1");
+    await expect(layer("reply")).toHaveCSS("left", "395px");
     await shot("08-revisit");
     await review.locator("button").last().click();
     await expect(editor).toContainText("把「回复」按钮移到两个选项旁边。");
     await expect(review.locator("button").last()).toHaveAttribute("aria-pressed", "true");
-    await tool("latest").click();
-    await expect(tool("versions")).toContainText("V2");
+    await tool("history").click();
     await expect(drawer.locator(".prototype-pin")).toHaveCount(0);
-    await tool("versions").click();
-    await expect(drawer.locator("[data-version]")).toHaveCount(2);
-    await drawer.locator('[data-version="1"]').click();
-    await expect(tool("versions")).toContainText("V1");
+    await expect(drawer.locator("[data-version]")).toHaveCount(0);
     await expect(tool("pending")).toBeHidden();
     await page.setViewportSize({ width: 390, height: 780 });
     await tool("fit").click();
@@ -224,14 +213,18 @@ test("聊天框改稿跟随未操作的体验画布，切换评论目标只暂�
       await page.locator("#send-button").click();
     };
     await send("设计一版观测首页");
-    await page.locator("#conversation .prototype-card").first().click({ timeout: 25000 });
+    await expect(page.locator("#conversation .prototype-card").first()).toContainText("4 个画板", {
+      timeout: 25000
+    });
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await page.locator("#conversation .prototype-card").first().click();
     const drawer = page.locator("#artifact-drawer");
     const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
     await tool("boards").click();
     await drawer.locator('[data-board="home"]').click();
     await expect(drawer.locator('[data-layer="reply"]')).toBeInViewport();
     await send("把回复按钮移到选项旁边");
-    await expect(tool("versions")).toHaveText("V2", { timeout: 20000 });
+    await expect(page.locator("#conversation .prototype-card")).toHaveCount(2, { timeout: 20000 });
     await expect(tool("play")).toHaveAttribute("aria-pressed", "true");
     await expect(drawer.locator('[data-layer="reply"]')).toHaveCSS("left", "395px");
     await tool("comment").click();
@@ -258,7 +251,7 @@ test("聊天框改稿跟随未操作的体验画布，切换评论目标只暂�
 });
 
 for (const scenario of ["editing", "playing", "draft", "loading"]) {
-  test(`a new prototype leaves the current view intact while ${scenario}`, async ({ page }, testInfo) => {
+  test(`saving preserves user input while ${scenario}`, async ({ page }, testInfo) => {
     const publish = Promise.withResolvers();
     const requested = Promise.withResolvers();
     const loaded = Promise.withResolvers();
@@ -269,7 +262,9 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       await page.locator("#composer-input").fill("设计一个观测首页");
       await page.locator("#send-button").click();
       const cards = page.locator("#conversation .prototype-card");
-      await cards.first().click({ timeout: 25000 });
+      await expect(cards.first()).toContainText("4 个画板", { timeout: 25000 });
+      await expect(page.locator("#stop-button")).toBeHidden();
+      await cards.first().click();
       const drawer = page.locator("#artifact-drawer");
       const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
       const note = (id) => drawer.locator(`[data-note="${id}"]`).first();
@@ -290,7 +285,8 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       await expect(tool("pending")).toBeHidden();
       if (scenario === "loading") {
         await page.route(
-          (url) => url.pathname.endsWith("/artifact") && url.searchParams.get("path")?.includes("/v2-"),
+          (url) =>
+            url.pathname.endsWith("/artifact") && url.searchParams.get("path")?.includes(".prototype.json"),
           async (route) => {
             requested.resolve();
             await loaded.promise;
@@ -309,14 +305,13 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       }
       const ready =
         scenario === "loading"
-          ? page.waitForResponse((res) => decodeURIComponent(res.url()).includes("/v2-"))
+          ? page.waitForResponse((res) => decodeURIComponent(res.url()).includes(".prototype.json"))
           : undefined;
       publish.resolve();
       loaded.resolve();
       await ready;
       await expect(cards).toHaveCount(2);
-      await expect(tool("latest")).toContainText("查看新版 V2");
-      await expect(tool("versions")).toHaveText("V1");
+      await expect(tool("versions")).toHaveCount(0);
       await expect(cards.first().locator(".prototype-current")).toBeVisible();
       if (scenario === "playing") {
         await expect(layer("answer0")).toHaveAttribute("aria-checked", "true");
@@ -327,14 +322,13 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       }
       await page.screenshot({ path: testInfo.outputPath(scenario + ".png"), animations: "disabled" });
       if (scenario === "editing" || scenario === "loading") await note("cancel").click();
-      await expect(tool("versions")).toHaveText("V1");
-      await tool("latest").click();
-      await expect(tool("versions")).toHaveText("V2");
-      await expect(tool("pending")).toBeHidden();
+      if (scenario === "playing") await tool("restart").click();
+      await expect(layer("reply")).toHaveCSS("left", "395px");
       if (scenario === "draft") {
-        await cards.first().click();
         await expect(tool("pending")).toContainText("1");
-      }
+        await tool("pending").click();
+        await expect(drawer.locator(".prototype-menu")).toContainText("还在写的第二条意见");
+      } else await expect(tool("pending")).toBeHidden();
     } finally {
       publish.resolve();
       loaded.resolve();
@@ -344,7 +338,7 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
   });
 }
 
-test("drafts stay with their task and version, survive a rejected batch, and retry without unrelated uploads", async ({
+test("comments stay with their task and document, survive a rejected batch, and retry without unrelated uploads", async ({
   page
 }, testInfo) => {
   const dashboard = await startConfiguredDashboard();
@@ -358,16 +352,8 @@ test("drafts stay with their task and version, survive a rejected batch, and ret
       });
     }
     const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "prototype-seed" };
-    const first = await designPrototype(task, {
-      action: "create",
-      title: "观测首页",
-      boards: overviewBoards()
-    });
-    const second = await designPrototype(task, {
-      action: "revise",
-      artifactPath: first.artifactPath,
-      changes: [{ id: "heading", text: "工作概览 V2" }]
-    });
+    const first = await publishDesign(task, drawBoards());
+    const second = await publishDesign(task, drawBoards(overviewBoards(), "独立稿"), "new");
     const link = (ref) => `[${ref.displayName}](<${ref.absolutePath}>)`;
     await seedAssistantMessage(page, dashboard, taskId, link(first) + "\n\n" + link(second));
     // Even a copy of the same artifact in another task gets a separate draft.
@@ -411,11 +397,11 @@ test("drafts stay with their task and version, survive a rejected batch, and ret
     await page.keyboard.press("Escape");
     await expect(drawer.locator(".prototype-menu")).toBeHidden();
     await cards.last().click();
-    await expect(tool("versions")).toContainText("V2");
+    await expect(drawer.locator(".prototype-head strong")).toHaveText("独立稿");
     await expect(tool("pending")).toBeHidden();
     await page.goto(dashboard.base + "/?task=review-b");
     await cards.first().click();
-    await expect(tool("versions")).toContainText("V1");
+    await expect(drawer.locator(".prototype-head strong")).toHaveText("观测首页");
     await expect(tool("pending")).toBeHidden();
     await page.goto(dashboard.base + "/?task=" + taskId);
     await cards.first().click();
@@ -484,12 +470,10 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
       control("radio", 166, "每周", { text: "每周", group: "period" }),
       control("icon", 216, "已启用", { icon: "check", width: 36, hidden: true })
     ];
-    const ref = await designPrototype(
+    const ref = await publishDesign(
       { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "design-settings" },
-      {
-        action: "create",
-        title: "通知",
-        boards: [
+      drawBoards(
+        [
           { id: "settings", name: "设置", width: 300, height: 290, layers },
           ...Array.from({ length: 10 }, (_, i) => ({
             id: "extra" + i,
@@ -498,8 +482,9 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
             height: 290,
             layers: []
           }))
-        ]
-      }
+        ],
+        "通知"
+      )
     );
     await seedAssistantMessage(page, dashboard, taskId, `[通知](<${ref.absolutePath}>)`);
     const original = await (await fixtureRequest(page, "get", endpoint)).json();
@@ -598,7 +583,7 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
   }
 });
 
-test("右上角直接打开当前会话的设计页，按设计切换并保留版本菜单", async ({ page }, testInfo) => {
+test("右上角直接打开当前会话的设计页，按文件切换并保留各自视口", async ({ page }, testInfo) => {
   const dashboard = await startConfiguredDashboard();
   const taskId = "design-library";
   const errors = [];
@@ -610,25 +595,10 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
       });
     }
     const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "library-seed" };
-    await designPrototype(
-      { ...task, taskId: "other-designs" },
-      {
-        action: "create",
-        title: "另一会话",
-        boards: overviewBoards()
-      }
-    );
-    const first = await designPrototype(task, {
-      action: "create",
-      title: "观测首页",
-      boards: overviewBoards()
-    });
-    await designPrototype(task, {
-      action: "revise",
-      artifactPath: first.artifactPath,
-      changes: [{ id: "heading", text: "工作概览 V2" }]
-    });
-    await designPrototype(task, { action: "create", title: "独立方案", boards: overviewBoards() });
+    await publishDesign({ ...task, taskId: "other-designs" }, drawBoards(overviewBoards(), "另一会话"));
+    await publishDesign(task, drawBoards());
+    await publishDesign(task, "Update('heading',{content:'新版工作概览'})");
+    await publishDesign(task, drawBoards(overviewBoards(), "独立方案"), "new");
     await seedAssistantMessage(page, dashboard, taskId, "两份原型已经完成。");
     await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -670,11 +640,12 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     expect(await canvas.boundingBox()).toEqual(before);
     await expect(entries).toHaveCount(2);
     await expect(entries.first()).toHaveAttribute("aria-current", "true");
-    await expect(entries.last()).toContainText("V2 · 4 个画板");
+    await expect(entries.last()).toContainText("4 个画板");
     await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
     await entries.last().click();
     await expect(title).toHaveText("观测首页");
-    await expect(page.locator('[data-studio="versions"]')).toHaveText("V2");
+    await expect(page.locator('[data-studio="versions"]')).toHaveCount(0);
+    await expect(page.locator('.prototype-world [data-layer="heading"]')).toHaveText("新版工作概览");
     const start = await transform();
     await page.locator('[data-studio="plus"]').click();
     await expect.poll(transform).not.toBe(start);

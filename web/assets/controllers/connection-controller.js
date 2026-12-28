@@ -130,11 +130,7 @@ export function createConnectionController({
       if (record.eventId && seenKeys.has(key)) return;
       if (state.detail && key && !seenKeys.has(key)) {
         seenKeys.add(key);
-        const design = designs?.receive(record);
-        if (design) {
-          if (design === "card") scheduleStreamRender(taskId);
-          return;
-        }
+        designs?.receive(record);
         // Appended in place. Copying the whole array per event made this
         // quadratic over a run — by ten thousand events one token cost ~33ms of
         // copying plus the garbage it left for the collector, which is the

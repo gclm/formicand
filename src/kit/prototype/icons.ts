@@ -1,4 +1,4 @@
-import { iconLibraries, type DesignRequest, type IconCatalog, type IconLibrary } from "./schema.js";
+import { iconLibraries, type IconCatalog, type IconLibrary } from "./schema.js";
 
 const rounded = iconLibraries[0];
 // Material's three styles share ligature names. Search each name only once.
@@ -8,8 +8,6 @@ function family(library: IconLibrary) {
   return library === "lucide" || library === "feather" || library === "phosphor" ? library : "material";
 }
 
-// Both the streamed draft and the backend resolve the same catalog. A layer
-// published before libraries existed never enters this lookup unless edited.
 export function prototypeIcons(names: IconCatalog) {
   const indexes = new Map<keyof IconCatalog, Map<string, number>>();
   function index(library: IconLibrary, name: string) {
@@ -32,7 +30,10 @@ export function prototypeIcons(names: IconCatalog) {
   return { index, resolve };
 }
 
-export function searchIcons(names: IconCatalog, request: DesignRequest) {
+export function searchIcons(
+  names: IconCatalog,
+  request: { library?: IconLibrary; query?: string; offset?: number; limit?: number }
+) {
   const { library, query = "", offset = 0, limit = 32 } = request;
   const words = query
     .toLowerCase()

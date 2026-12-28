@@ -1,5 +1,4 @@
-import type { DesignRequest } from "../kit/prototype/schema.js";
-import { designGuides } from "./prototype-guides.js";
+import { designGuides, type Topic } from "./prototype-guides.js";
 
 // Keep the Pen style and palette names as lookup keys. The compositions below
 // describe how to realise them with Formicand's editable shapes and type.
@@ -577,35 +576,28 @@ function colors(name: keyof typeof palettes) {
   };
 }
 
-export function prototypeStyle(request: DesignRequest) {
-  const { style, topics, fonts } = request;
+export function prototypeStyle(request: { style?: string; topics?: Topic[]; palette?: string }) {
+  const { style, topics } = request;
   if (!style) {
-    const query = request.query?.toLowerCase().trim().split(/\s+/) ?? [];
-    const styles = Object.entries(directions)
-      .filter(([name, entry]) =>
-        query.every((term) =>
-          [name, entry.family, entry.composition, entry.execution].join(" ").toLowerCase().includes(term)
-        )
-      )
-      .map(([name, entry]) => ({ name, composition: entry.composition }));
+    const styles = Object.entries(directions).map(([name, entry]) => ({
+      name,
+      composition: entry.composition
+    }));
     return {
       styles,
       palettes: Object.keys(palettes),
       elevations: Object.keys(elevations),
       ...(topics ? { guides: designGuides(topics) } : {}),
-      next: styles.length
-        ? "Select one by audience and task. Call style with its name and relevant topics. Palette, elevation and font overrides apply only to a named style. Existing brand wins."
-        : "Try fewer English keywords or omit query for the full index."
+      next: "Use design_style({name, palette, topics}) for a visual direction."
     };
   }
   const name = lookup(directions, style);
-  if (!name)
-    throw new Error(`Unknown style "${style}". Call action style without a name to list directions.`);
+  if (!name) throw new Error(`Unknown style "${style}". Call design_style({}) to list directions.`);
   const entry = directions[name];
   const palette = request.palette === undefined ? entry.palette : lookup(palettes, request.palette);
   if (!palette) throw new Error(`Unknown palette. Choose from ${Object.keys(palettes).join(", ")}.`);
   const scale = families[entry.family];
-  const elevation = request.elevation ?? scale.elevation;
+  const elevation = scale.elevation;
   const mobile = topics?.includes("mobile-app");
   const display = mobile ? Math.min(36, scale.display) : scale.display;
   const voice = entry.family === "editorial" ? "text" : "sans";
@@ -618,21 +610,21 @@ export function prototypeStyle(request: DesignRequest) {
     colors: colors(palette),
     typography: {
       heading: {
-        fontFamily: fonts?.headings ?? voice,
+        fontFamily: voice,
         fontSize: display,
         lineHeight: Math.ceil(display * 1.16),
         fontWeight: 600
       },
-      section: { fontFamily: fonts?.headings ?? voice, fontSize: 20, lineHeight: 28, fontWeight: 600 },
+      section: { fontFamily: voice, fontSize: 20, lineHeight: 28, fontWeight: 600 },
       body: {
-        fontFamily: fonts?.body ?? voice,
+        fontFamily: voice,
         fontSize: mobile ? 16 : 14,
         lineHeight: mobile ? 24 : 22,
         fontWeight: 400
       },
-      caption: { fontFamily: fonts?.captions ?? "sans", fontSize: 12, lineHeight: 18, fontWeight: 400 },
+      caption: { fontFamily: "sans", fontSize: 12, lineHeight: 18, fontWeight: 400 },
       data: {
-        fontFamily: fonts?.data ?? (compact ? "mono" : "sans"),
+        fontFamily: compact ? "mono" : "sans",
         fontSize: compact ? 14 : 16,
         lineHeight: 22,
         fontWeight: 600
