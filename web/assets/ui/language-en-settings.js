@@ -524,6 +524,8 @@ export default {
   "删除：": "Delete: ",
   // Settings → Storage
   存储空间: "Storage",
+  此电脑的文件缓存: "File cache on this computer",
+  清除缓存: "Clear cache",
   工作文件: "Work files",
   "Agent 干活时下载、安装和生成的文件。清理后聊天和交付的文件都在，接着做时可能要重新下载。":
     "Files Agents downloaded, installed or generated while working. Clearing keeps your conversations and delivered files; continuing the work may download some again.",

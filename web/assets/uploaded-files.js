@@ -1,7 +1,7 @@
 /** Both the file reader and the image viewer use the bound backend's display format. */
-export function uploadUrls(id, name, revision) {
+export function uploadUrls(id, name, revision, sent = false) {
   const base = `/api/uploads/${encodeURIComponent(id)}`;
-  const version = revision ? "?v=" + encodeURIComponent(revision) : "";
+  const version = revision ? "?v=" + encodeURIComponent(revision) : sent ? "?sent=1" : "";
   const convert = /\.(heic|heif|avif)$/i.test(name);
   return {
     downloadUrl: base,

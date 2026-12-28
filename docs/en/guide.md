@@ -106,6 +106,10 @@ Open `benchmark.html` under **Attachments** in the progress panel. While reading
   </picture>
 </p>
 
+The window keeps recently viewed images, documents and PDF pages in memory until it closes or needs the space. When you reopen a cached conversation file, Queen checks its version where supported and sends the content again only if it changed. References to originals are checked again on each open. If an image fails to load, select **Retry**.
+
+On desktop, supported sources stream audio and video as you seek. Closing the preview stops the transfer. Older sources send the whole file first. Downloads always save the complete original. When you pause on a PDF page in a task output, a sent upload or a Queen delivery, Formicand loads the next page in advance.
+
 Drag the divider to resize the reader, or double-click to reset it. Use `⌘F` or `Ctrl+F` to find text. Returning to a file restores your reading position. In narrow windows, press `Esc` to return to the conversation.
 
 <details>
@@ -647,6 +651,8 @@ For multi-computer setups, update Queen and Formicand on each computer. If you i
 <summary>Free up space</summary>
 
 **Settings → Storage** shows how much space your data takes and lists each conversation's work files by size. Work files are what Agents downloaded, installed or generated while working. **Clear** checks them first and asks you to confirm. Deleted files cannot be restored.
+
+On desktop, **File cache on this computer** shows the space used locally by previews and copies of remote files. After a restart, Formicand reuses a copy once the source confirms access and the current version. Unsent attachments, references to local originals and temporary tool images stay out of this disk cache. **Clear cache** frees space immediately. Open files stay visible, and your conversations, drafts, originals and downloads are preserved.
 
 - Messages, run records, attachments and delivered files stay. Links in messages that point straight to work files stop working, and continuing the work may download some files again.
 - You are warned if a code checkout among them has unsaved changes. Your project folder and its branches are not touched.

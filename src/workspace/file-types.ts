@@ -38,6 +38,9 @@ const TYPES: Record<string, string> = {
   ".zip": "application/zip",
   ".tgz": "application/gzip",
   ".gz": "application/gzip",
+  ".m4a": "audio/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
   ".mp4": "video/mp4",
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav"
@@ -93,9 +96,11 @@ export function mimeTypeOf(path: string): string {
  * How a preview shows a file of this type. `unknown` means the name says
  * nothing, so the bytes decide between text and a download.
  */
-export type PreviewKind = "text" | "office" | "pdf" | "image" | "download";
+export type PreviewKind = "text" | "office" | "pdf" | "image" | "audio" | "video" | "download";
 export function previewKindOf(mimeType: string): PreviewKind | "unknown" {
   if (mimeType === "application/pdf") return "pdf";
+  if (mimeType.startsWith("audio/")) return "audio";
+  if (mimeType.startsWith("video/")) return "video";
   if (mimeType.startsWith("image/")) return "image";
   if (mimeType.startsWith("text/") || TEXTUAL.has(mimeType)) return "text";
   if (OFFICE.has(mimeType)) return "office";

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Stats } from "node:fs";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
@@ -22,6 +23,13 @@ export interface ServedFile {
   endpoint: string;
 }
 
+// A project file has no content index. This revision is only usable during
+// a single playback, never for persistent reuse.
+function mediaRevision(stat: Stats) {
+  const identity = [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs, stat.birthtimeMs].join("/");
+  return "stat-" + createHash("sha256").update(identity).digest("hex");
+}
+
 /** The request's PDF page, when it asks for one. */
 function requestedPage(url: URL): number | undefined {
   const value = url.searchParams.get("page");
@@ -43,7 +51,8 @@ export async function serveFile(
 ): Promise<void> {
   const { absolutePath, stat } = file;
   const mimeType = file.mimeType ?? mimeTypeOf(file.path);
-  const version = file.version;
+  const media = /^(audio|video)\//.test(mimeType);
+  const version = media && !/^[a-f0-9]{64}$/.test(file.version) ? mediaRevision(stat) : file.version;
   const raw = url.searchParams.get("raw") === "1";
   const download = url.searchParams.get("download") === "1";
   const separator = file.endpoint.includes("?") ? "&" : "?";
@@ -53,8 +62,10 @@ export async function serveFile(
       name: file.path,
       size: stat.size,
       mimeType,
+      version,
       page: requestedPage(url)
     });
+    if (preview.notice) response.removeHeader("x-formicand-file-version");
     response.writeHead(200, {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-cache"
@@ -132,6 +143,24 @@ export async function serveFile(
       headers["content-range"] = `bytes ${start}-${end}/${stat.size}`;
     }
     headers["content-length"] = Math.max(0, end - start + 1);
+    // Index lookup and opening a path are separate operations. Only send
+    // a bounded media block after confirming it still belongs to this file.
+    if (media && status === 206 && !download && end - start + 1 <= 256 * 1024) {
+      const bytes = Buffer.alloc(end - start + 1);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, start + offset);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+      if (offset !== bytes.length || mediaRevision(await handle.stat()) !== mediaRevision(stat)) {
+        response.removeHeader("x-formicand-file-version");
+        throw new HttpError(409, "读取期间文件发生变化，请重试");
+      }
+      response.writeHead(status, headers);
+      response.end(bytes);
+      return;
+    }
     response.writeHead(status, headers);
     if (stat.size === 0) {
       response.end();

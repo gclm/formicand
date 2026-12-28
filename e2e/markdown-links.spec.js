@@ -12,9 +12,13 @@ test("reply images use the current task's indexed artifact and its reader", asyn
   const taskId = "markdown_image";
   const path = "Outputs/mountain lake.png";
   const requests = [];
+  const originals = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.endsWith("/artifact")) requests.push(url.searchParams.get("path"));
+    if (url.pathname.endsWith("/artifact")) {
+      requests.push(url.searchParams.get("path"));
+      if (url.searchParams.has("raw")) originals.push(url.href);
+    }
   });
   try {
     await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
@@ -56,6 +60,11 @@ test("reply images use the current task's indexed artifact and its reader", asyn
     expect(requests).toEqual([path]);
     await image.click();
     await expect(page.locator("#artifact-drawer")).toContainText("mountain lake.png");
+    await expect(page.locator("#artifact-drawer img").first()).toHaveAttribute(
+      "src",
+      await image.getAttribute("src")
+    );
+    expect(originals).toHaveLength(1);
   } finally {
     await dashboard.stop();
   }

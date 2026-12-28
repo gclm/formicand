@@ -1,3 +1,4 @@
+import { playbackAddress } from "./media-playback.js";
 /**
  * The shared client for one backend's management protocol.
  *
@@ -621,7 +622,8 @@ export function createManagementClient({
   }
 
   /** Fetch one backend file as bytes; downloads and previews share this path. */
-  async function blob(path, { signal } = {}) {
+  async function blob(path, { signal, playback = false } = {}) {
+    const nonce = transportHeaders["x-formicand-desktop-nonce"];
     requireHostSession();
     const requestToken = token;
     const at = epoch;
@@ -632,7 +634,10 @@ export function createManagementClient({
     try {
       const response = await fetchImpl(absoluteUrl(path), {
         method: "GET",
-        headers: authHeaders({ accept: "*/*" }),
+        headers: authHeaders({
+          accept: "*/*",
+          ...(playback && nonce ? { "x-formicand-playback": "1" } : {})
+        }),
         signal: controller.signal,
         cache: "no-store"
       });
@@ -657,6 +662,10 @@ export function createManagementClient({
         });
         if (response.status === 401) rejectCurrentSession(requestToken, error);
         throw error;
+      }
+      if (playback) {
+        const href = playbackAddress(response, signal, fetchImpl, nonce);
+        if (href) return { href };
       }
       const disposition = response.headers.get("content-disposition") || "";
       const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];

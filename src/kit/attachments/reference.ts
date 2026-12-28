@@ -1,3 +1,4 @@
+import { mediaSnapshot } from "./media-range.js";
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
@@ -65,7 +66,8 @@ export async function readLocalReference(
   path: string,
   kind: string,
   maxBytes: number,
-  originalName?: string
+  originalName?: string,
+  ranged = false
 ) {
   const current = await describe(path, maxBytes, originalName);
   if (current.path !== path || current.kind !== kind)
@@ -85,8 +87,9 @@ export async function readLocalReference(
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > maxBytes) throw new RequestInputError("引用目标不合法或超过大小限制");
-    const bytes = Buffer.alloc(info.size);
-    let total = 0;
+    const snapshot = ranged && (kind === "audio" || kind === "video");
+    const bytes = snapshot ? await mediaSnapshot(handle, path, info.size) : Buffer.alloc(info.size);
+    let total = snapshot ? info.size : 0;
     while (total < info.size) {
       const { bytesRead } = await handle.read(bytes, total, info.size - total, total);
       if (!bytesRead) throw new RequestInputError("读取期间文件发生变化，请重试");

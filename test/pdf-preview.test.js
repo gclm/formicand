@@ -44,6 +44,8 @@ test("PDF previews render the selected page locally and use checked attachment b
   assert.equal(metadata.previewKind, "pdf");
   assert.equal(metadata.image, undefined);
   await writeFile(file.absolutePath, bytes);
+  const changed = await readFilePreview({ ...file, page: 1, version: "0".repeat(64) });
+  assert.match(changed.notice, /文件发生变化/);
   const first = await readFilePreview({ ...file, page: 1 });
   assert.equal(first.pages, 2);
   assert.equal(first.page, 1);

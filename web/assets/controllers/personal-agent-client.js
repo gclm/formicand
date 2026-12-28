@@ -1,3 +1,6 @@
+import { playbackAddress } from "./media-playback.js";
+import { createFileCache } from "./file-cache.js";
+
 /**
  * The page's way to the paired personal Agent. Pairing and the device key
  * stay with the desktop host behind `formicandDesktop.personalAgent`; the
@@ -86,6 +89,41 @@ export function createPersonalAgentClient({
     ...(target ? { "x-formicand-agent": target } : {}),
     ...extra
   });
+
+  // The path includes the topic (or the immutable work/file pair). A file
+  // under work/ can change without another turn, so validate again on open.
+  const files = createFileCache();
+  function preview(path, signal, binary = false) {
+    const url = PERSONAL_AGENT_PREFIX + scope(path);
+    const delivery = path.startsWith("/works/");
+    return files.read(
+      url,
+      async (shared, previous) => {
+        const check = previous ? "&ifVersion=" + previous.version : "";
+        const response = await fetchImpl(url + check, {
+          headers: headers(),
+          signal: shared,
+          cache: "no-store"
+        });
+        if (response.status === 304 && previous) return previous;
+        if (!response.ok) await refused(response);
+        const version = /^"([a-f0-9]{64})"$/.exec(response.headers.get("etag"))?.[1];
+        const value = binary ? await response.blob() : await response.json();
+        return { value, version, retain: delivery || Boolean(version) };
+      },
+      { signal, validate: !delivery }
+    );
+  }
+
+  async function downloadBlob(path, signal) {
+    const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(path), {
+      headers: headers({ "x-formicand-download": "1" }),
+      signal,
+      cache: "no-store"
+    });
+    if (!response.ok) await refused(response);
+    return response.blob();
+  }
 
   async function request(path, { method = "GET", body, signal, target = fingerprint } = {}) {
     // A settings form may outlive the pairing it was opened for. The host checks this same key.
@@ -188,24 +226,35 @@ export function createPersonalAgentClient({
       if (!response.ok) await refused(response);
       return { blob: await response.blob() };
     },
-    async workMedia(id, file, signal) {
-      const path = "/works/" + encodeURIComponent(id) + "/files/" + encodeURIComponent(file) + "?raw=1";
-      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + path, { headers: headers(), signal });
-      if (!response.ok) await refused(response);
-      return response.blob();
-    },
-    async media(path, signal, { download = false } = {}) {
-      const query = new URLSearchParams({ path, raw: "1" });
-      if (download) query.set("download", "1");
-      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope("/brain/preview?") + query, {
-        headers: headers(),
-        signal
+    preview,
+    async playback(path, signal, workId, sent) {
+      const resource = workId
+        ? "/works/" + encodeURIComponent(workId) + "/files/" + encodeURIComponent(path) + "?raw=1"
+        : "/brain/preview?" + new URLSearchParams({ path, raw: "1", ...(sent ? { sent: "1" } : {}) });
+      const response = await fetchImpl(PERSONAL_AGENT_PREFIX + scope(resource), {
+        headers: headers({ "x-formicand-playback": "1" }),
+        signal,
+        cache: "no-store"
       });
       if (!response.ok) await refused(response);
-      return response.blob();
+      return playbackAddress(response, signal, fetchImpl, nonce) ?? response.blob();
+    },
+    workMedia(id, file, signal, download = false) {
+      const path = "/works/" + encodeURIComponent(id) + "/files/" + encodeURIComponent(file) + "?raw=1";
+      return download ? downloadBlob(path, signal) : preview(path, signal, true);
+    },
+    media(path, signal, { download = false, sent = false, archive = false } = {}) {
+      const query = new URLSearchParams({ path, raw: "1" });
+      if (download) query.set("download", "1");
+      if (download || archive) return downloadBlob("/brain/preview?" + query, signal);
+      if (sent) query.set("sent", "1");
+      return preview("/brain/preview?" + query, signal, true);
     },
     bindAgent: (next) => {
-      if (fingerprint !== next) conversation = undefined;
+      if (fingerprint !== next) {
+        files.clear();
+        conversation = undefined;
+      }
       fingerprint = next;
     },
     bindConversation: (id) => {

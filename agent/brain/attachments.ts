@@ -148,14 +148,18 @@ async function listPaths(home: string, query: string, conversationId?: string) {
   return result;
 }
 
-export async function queenAttachment(home: string, path: string, conversationId?: string) {
+export async function queenAttachment(home: string, path: string, conversationId?: string, ranged = false) {
   const { file, absolutePath } = await resolveFile(home, path, conversationId).catch(fileError);
   const format =
     file.kind === "directory" ? { kind: "directory", mimeType: "text/plain" } : attachmentFormat(file.name);
   if (!format) throw new RequestInputError("该格式暂不支持预览，原件已保留");
-  const bytes = await readLocalReference(absolutePath, format.kind, MAX_UPLOAD_BYTES, file.name).catch(
-    fileError
-  );
+  const bytes = await readLocalReference(
+    absolutePath,
+    format.kind,
+    MAX_UPLOAD_BYTES,
+    file.name,
+    ranged
+  ).catch(fileError);
   return { file: { ...file, kind: format.kind, mimeType: format.mimeType }, bytes, absolutePath };
 }
 

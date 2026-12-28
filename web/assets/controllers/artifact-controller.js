@@ -28,7 +28,7 @@ import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { createOpenWith } from "./open-with.js";
 import { createArtifactCatalog } from "./artifact-catalog.js";
-import { sessionUploads } from "./session-files.js";
+import { sessionUploads, messageUploads } from "./session-files.js";
 import { uploadUrls } from "../uploaded-files.js";
 import { createReaderTools } from "./reader-tools.js";
 import { isPrimaryModifier } from "../ui/keyboard-shortcuts.js";
@@ -48,6 +48,7 @@ export function createArtifactController({
   renderRightPanel,
   mediaUrl,
   hasMedia,
+  previews,
   getBackend,
   previewImage,
   readFile,
@@ -68,7 +69,24 @@ export function createArtifactController({
   const artifactCache = new Map();
   /** Previews of project files, by session and path. */
   const projectCache = new Map();
-  const requests = createPreviewRequests({ api, render: renderArtifactDrawer });
+  // URLs for copies and indexed artifacts carry their immutable ID or revision.
+  // Project files and local references must go back to their source on reopen.
+  function readPreview(url, { signal, reusable }) {
+    const read = (signal) => api(url, { cache: "no-store", signal });
+    if (!previews || !reusable) return read(signal);
+    return previews.read(
+      url,
+      async (shared) => {
+        const value = await read(shared);
+        const expected = new URL(url, "http://artifact.local").searchParams.get("v");
+        if (expected && /^[a-f0-9]{64}$/.test(expected) && value.version !== expected)
+          throw new Error(ui("读取期间文件发生变化，请重试"));
+        return { value, retain: !value.notice };
+      },
+      { signal }
+    );
+  }
+  const requests = createPreviewRequests({ api: readPreview, render: renderArtifactDrawer });
   /** A file reference that matched several project files, waiting for a choice. */
   let choosing = null;
   const attachResize = createDrawerResize(() => reader.anchorConversation());
@@ -274,11 +292,11 @@ export function createArtifactController({
       if (designSession.unread.delete(ref.path)) paintDesignStatus();
     },
     async readDesign(path, signal) {
-      const { cached, urls } = fileEntry({ kind: "attachment", path });
+      const { cached, urls, reusable } = fileEntry({ kind: "attachment", path });
       const preview =
         cached?.status === "ready"
           ? cached
-          : normalizeArtifactPreview(await api(urls.previewUrl, { signal, cache: "no-store" }));
+          : normalizeArtifactPreview(await readPreview(urls.previewUrl, { signal, reusable }));
       if (!preview.truncated && preview.previewKind === "text") return preview.content;
     },
     sendPrototypeComments,
@@ -497,20 +515,25 @@ export function createArtifactController({
     });
   }
 
-  /**
-   * Binary previews are fetched through the bound backend, which may be another
-   * local origin the page's own URL cannot reach. The bytes become one object
-   * URL per versioned request; a version change asks for a new URL.
-   */
+  // Hold the active media URL through drawer re-renders, including during playback.
+  let activeMedia;
+  function releaseMediaUnless(path) {
+    if (!activeMedia || activeMedia.path === path) return;
+    activeMedia.owner.abort();
+    activeMedia = undefined;
+  }
   function loadMedia({ cache, key, urls, media, signal }) {
     const entry = cache.get(key);
     if ((!mediaUrl && !media) || !entry || entry.status !== "ready") return;
     if (!["image", "audio", "video"].includes(entry.previewKind) || entry.mediaPending || entry.mediaError)
       return;
-    if (entry.mediaHref && (media || !hasMedia || hasMedia(urls.rawUrl))) return;
+    const playable = entry.previewKind !== "image";
+    if (entry.mediaHref && (media || (activeMedia && (playable || !hasMedia || hasMedia(urls.rawUrl)))))
+      return;
+    if (!media) activeMedia ??= { path: urls.rawUrl, owner: new AbortController() };
     entry.mediaHref = undefined;
     entry.mediaPending = true;
-    const loading = media ? media(signal) : mediaUrl(urls.rawUrl);
+    const loading = media ? media(signal) : mediaUrl(urls.rawUrl, activeMedia.owner.signal, playable);
     void loading.then(
       (value) => {
         if (cache.get(key) !== entry) return;
@@ -573,7 +596,15 @@ export function createArtifactController({
     if (!file) return;
     drawerLine = null;
     if (file.reference) uploadCache.delete(id);
-    uploads.set(id, { ...file, name: file.name || name, revision: file.reference ? ++referenceVersion : 0 });
+    const confirmed = state.detail?.messages?.some((message) =>
+      messageUploads(message).some((item) => item.uploadId === id)
+    );
+    uploads.set(id, {
+      ...file,
+      confirmed,
+      name: file.name || name,
+      revision: file.reference ? ++referenceVersion : 0
+    });
     showTab("upload:" + id);
   }
 
@@ -697,10 +728,12 @@ export function createArtifactController({
       const upload = uploads.get(tab.path);
       return {
         cache: uploadCache,
+        reusable: Boolean(upload && !upload.reference),
+        prefetch: Boolean(upload?.confirmed && !upload.reference),
         key: tab.path,
         cached: uploadCache.get(tab.path),
         size: upload?.kind === "directory" ? undefined : (uploadCache.get(tab.path)?.size ?? upload?.size),
-        urls: uploadUrls(tab.path, upload?.name, upload?.revision)
+        urls: uploadUrls(tab.path, upload?.name, upload?.revision, upload?.confirmed)
       };
     }
     if (tab.kind === "attachment") {
@@ -708,6 +741,8 @@ export function createArtifactController({
       const cached = artifactCache.get(tab.path);
       return {
         cache: artifactCache,
+        reusable: Boolean(artifact.sha256),
+        prefetch: Boolean(artifact.sha256),
         key: tab.path,
         signature: artifactVersion(artifact),
         cached,
@@ -715,7 +750,7 @@ export function createArtifactController({
         urls: artifactRequestUrls(
           state.selected,
           tab.path,
-          cached?.version || artifactVersion(artifact),
+          cached?.version || artifact.sha256 || artifactVersion(artifact),
           cached
         )
       };
@@ -928,15 +963,19 @@ export function createArtifactController({
     if (inspector)
       unmountInspector = mountInspector(inspector, {
         kind: cached.inspector ?? cached.previewKind,
+        analysis: Boolean(file?.read || file?.cache === uploadCache),
         initial: cached,
         source: cached.mediaHref || (mediaUrl ? "" : urls.rawUrl),
         read:
           file?.read ??
           ((params, signal) =>
-            api(urls.previewUrl + (urls.previewUrl.includes("?") ? "&" : "?") + new URLSearchParams(params), {
-              signal,
-              cache: "no-store"
-            }))
+            readPreview(
+              urls.previewUrl + (urls.previewUrl.includes("?") ? "&" : "?") + new URLSearchParams(params),
+              {
+                signal,
+                reusable: file.reusable
+              }
+            ))
       });
     const officeSlot = drawer.querySelector("[data-office-view]");
     return officeSlot ? office?.mount(officeSlot, { key: urls.rawUrl ?? file.key, path }) : undefined;
@@ -945,6 +984,7 @@ export function createArtifactController({
   function renderArtifactDrawer({ afterClose } = {}) {
     const drawer = $("#artifact-drawer");
     if (!drawer) return;
+    if (!drawerOpen || browsing || drawerTab === "designs") releaseMediaUnless();
     if (drawerOpen && !browsing && !linked && drawerTab === "designs") {
       const loading = state.detail?.task?.taskId !== state.selected || state.detail.loading;
       if (!loading) {
@@ -1020,6 +1060,7 @@ export function createArtifactController({
     // Project files can also change outside the session.
     if (tab.kind === "project" && drawer.dataset.tab !== tab.id) projectCache.delete(projectKey(tab.path));
     const file = isFile ? fileEntry(tab) : undefined;
+    releaseMediaUnless(file?.urls.rawUrl);
     const cached = requests.preview(file);
     const intent = prototypeIntent?.path === path ? prototypeIntent : undefined;
     prototypeIntent = undefined;
@@ -1160,6 +1201,7 @@ export function createArtifactController({
   }
 
   function resetTask(taskId = null, keepDesign = false) {
+    releaseMediaUnless();
     releaseLinkedFile();
     viewerTaskId = taskId;
     prototype.leave();

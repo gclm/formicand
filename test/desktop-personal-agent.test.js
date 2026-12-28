@@ -16,6 +16,8 @@ import { keyPair, queenSide, seedConversations } from "./fixtures/queen.mjs";
 
 const require = createRequire(import.meta.url);
 const { createPersonalAgentHost, personalAgentRoute } = require("../desktop/personal-agent.cjs");
+const { createPreviewStore } = require("../desktop/preview-store.cjs");
+const { createPreviewRoute } = require("../desktop/preview-route.cjs");
 const { createSessionTransport } = require("../desktop/session-transport.cjs");
 const { createBundledWebHandler } = require("../desktop/bundled-web.cjs");
 
@@ -280,12 +282,14 @@ test(
     const first = await localAgent(root, "one");
     const second = await localAgent(root, "two");
     const storage = fakeStorage();
+    const previewStore = createPreviewStore(join(root, "cached"));
     const host = (agent) =>
       createPersonalAgentHost({
         userData,
         appRoot: process.cwd(),
         storage,
         hostname: () => "Test Mac",
+        previewStore,
         agentHome: agent.home
       });
     const leaving = async () =>
@@ -328,8 +332,13 @@ test(
       // Pairing with another Agent leaves the one before it.
       desktop.close();
       await second.start();
+      const remote = previewStore.begin("old", true);
+      await remote.write("a".repeat(64), "text/plain", Buffer.from("old"));
+      assert.ok((await previewStore.usage()).bytes > 0);
       desktop = host(second);
       await desktop.pairLocal();
+      assert.equal((await previewStore.usage()).bytes, 0);
+      assert.equal(remote.current(), false);
       await waitFor(async () => !(await first.devices()).length && !(await leaving()));
       assert.deepEqual(await second.devices(), [fingerprint]);
 
@@ -370,6 +379,25 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
   assert.deepEqual(await desktop.local(), { running: false });
   await assert.rejects(desktop.pairLocal(), /没有在运行的 Queen/);
   const [conversationId] = await seedConversations(home, [{ title: "Telegram私聊" }]);
+  const picture = join(home, "brain", "work", "mountain-lake.png");
+  const image = await readFile("web/assets/brand/queen-icon.png");
+  await mkdir(join(home, "brain", "work"), { recursive: true });
+  await writeFile(picture, image);
+  await writeFile(
+    join(home, "outputs.json"),
+    JSON.stringify({
+      outputs: [
+        {
+          file: picture,
+          path: "work/mountain-lake.png",
+          name: "mountain-lake.png",
+          size: image.length,
+          turn: "picture",
+          at: new Date().toISOString()
+        }
+      ]
+    })
+  );
   const service = await startService(env);
   try {
     const found = await desktop.local();
@@ -435,6 +463,20 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     assert.equal(originalFile.headers.get("content-type"), "application/octet-stream");
     assert.equal(await originalFile.text(), "new text");
     assert.equal((await desktop.forward(...page(download))).status, 400);
+    // Validation runs after the topic and original have been checked, before parsing.
+    const tag = originalFile.headers.get("etag");
+    assert.match(tag, /^"[a-f0-9]{64}"$/);
+    const conditional = download + "&ifVersion=" + tag.slice(1, -1);
+    const kept = await desktop.forward(...page(topic + conditional));
+    assert.equal(kept.status, 304);
+    assert.equal(await kept.text(), "");
+    assert.equal((await desktop.forward(...page(conditional))).status, 400);
+    await writeFile(note, "new data");
+    const changed = await desktop.forward(...page(topic + conditional));
+    assert.equal(changed.status, 200);
+    assert.notEqual(changed.headers.get("etag"), tag);
+    assert.equal(await changed.text(), "new data");
+    await writeFile(note, "new text");
     const namedMain = await desktop.reference({ ...local, path: other, conversationId: "main" });
     assert.equal((await (await readFileAt("", namedMain)).json()).text, "only in main");
     assert.equal((await readFileAt(topic, namedMain)).status, 400);
@@ -479,10 +521,58 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     assert.match(copy.path, /^uploads\//);
     const read = await desktop.forward(...page("/brain/preview?" + new URLSearchParams({ path: copy.path })));
     assert.equal((await read.json()).text, "FROM scratch");
+    assert.equal(read.headers.get("x-formicand-file-version"), null);
+    assert.equal(originalFile.headers.get("x-formicand-file-version"), null);
+    const sent = "/brain/preview?" + new URLSearchParams({ path: copy.path, sent: "1" });
+    const sentFile = await desktop.forward(...page(sent));
+    const version = sentFile.headers.get("x-formicand-file-version");
+    assert.match(version, /^[a-f0-9]{64}$/);
+    assert.equal((await sentFile.json()).text, "FROM scratch");
+    const check = await desktop.forward(...page(sent + "&fileVersion=" + version));
+    assert.equal(check.status, 304);
+    assert.equal(check.headers.get("x-formicand-file-version"), version);
+    assert.equal(await check.text(), "");
     assert.equal(status.agent.connected, true);
     assert.equal((await desktop.forward(...page("/status"))).status, 200);
     // A device cannot add another one over its link.
     assert.equal((await desktop.forward(...page("/devices", { method: "POST", body: "{}" }))).status, 404);
+
+    const wav = join(home, "brain", "work", "silence.wav");
+    await writeFile(wav, "RIFF1234WAVEfirst");
+    const chunk = () =>
+      desktop.forward(
+        ...page("/brain/preview?path=work%2Fsilence.wav&raw=1", {
+          headers: { "x-formicand-agent": result.fingerprint, range: "bytes=12-16" }
+        })
+      );
+    const audio = await chunk();
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("content-range"), "bytes 12-16/17");
+    assert.equal(audio.headers.get("x-formicand-file-version"), null);
+    assert.equal(await audio.text(), "first");
+    await writeFile(wav, "RIFF1234WAVElater");
+    const changedAudio = await chunk();
+    assert.notEqual(changedAudio.headers.get("etag"), audio.headers.get("etag"));
+    assert.equal(await changedAudio.text(), "later");
+    const view = () => {
+      const store = createPreviewStore(join(root, "previews"));
+      const route = createPreviewRoute({
+        store,
+        verify: () => true,
+        forward: (request, url) => desktop.forward(request, url)
+      });
+      const open = () =>
+        route(
+          ...page("/brain/preview?path=work%2Fmountain-lake.png&raw=1", {
+            headers: { "x-formicand-agent": result.fingerprint }
+          })
+        );
+      return { open, store };
+    };
+    const before = view();
+    const initial = await before.open();
+    assert.deepEqual(Buffer.from(await initial.arrayBuffer()), image);
+    assert.ok((await before.store.usage()).bytes > 0);
 
     // Joining again keeps the one device, and a restarted desktop dials loopback with what it kept.
     await desktop.pairLocal();
@@ -490,6 +580,20 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     desktop.close();
     desktop = host();
     assert.equal((await desktop.forward(...page("/status"))).status, 200);
+
+    const after = view();
+    const reused = await after.open();
+    assert.equal(reused.headers.get("x-formicand-cache"), "hit");
+    assert.deepEqual(Buffer.from(await reused.arrayBuffer()), image);
+    const replaced = Buffer.from(image);
+    replaced[replaced.length - 1] ^= 1;
+    await writeFile(picture, replaced);
+    const latest = await after.open();
+    assert.equal(latest.headers.get("x-formicand-cache"), null);
+    assert.deepEqual(Buffer.from(await latest.arrayBuffer()), replaced);
+    await rm(picture);
+    assert.equal((await after.open()).status, 400);
+    assert.equal((await after.store.usage()).bytes, 0);
 
     // The route checks what it is given.
     const refuse = async (body, pattern) => {

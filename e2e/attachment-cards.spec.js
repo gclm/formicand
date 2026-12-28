@@ -279,3 +279,42 @@ test("archive cards download the original without exposing an entry browser", as
     await provider.close();
   }
 });
+
+test("a pending message rejected by the backend keeps its previews out of disk storage", async ({ page }) => {
+  const provider = await modelProtocolFixture("openai-completions");
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const gate = Promise.withResolvers();
+  try {
+    await page.goto(dashboard.base);
+    const seen = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.startsWith("/api/uploads/")) seen.push(url);
+    });
+    await page.route("**/api/tasks/*/run", async (route) => {
+      await gate.promise;
+      await route.fulfill({ status: 400, json: { error: "fixture refused" } });
+    });
+    const buffer = await readFile("web/assets/brand/queen-icon.png");
+    await page
+      .locator("#file-input")
+      .setInputFiles([{ name: "draft.png", mimeType: "image/png", buffer }, textFile("unsent.txt")]);
+    await expect(page.locator("#attachment-strip [data-upload-preview]")).toHaveCount(2);
+    await page.locator("#send-button").click();
+    const group = page.locator(".chat-message.user .att-message");
+    await expect(group).toBeVisible();
+    await group.locator('[title="draft.png"]').click();
+    await expect(page.locator(".attachment-preview img")).toHaveAttribute("src", /^blob:/);
+    await page.keyboard.press("Escape");
+    await group.locator('[title="unsent.txt"]').click();
+    await expect(page.locator("#artifact-drawer .drawer-content")).toContainText("unsent.txt");
+    gate.resolve();
+    await expect(group).toHaveCount(0);
+    expect(seen.some((url) => url.pathname.endsWith("/preview"))).toBe(true);
+    expect(seen.filter((url) => url.searchParams.has("sent"))).toEqual([]);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});

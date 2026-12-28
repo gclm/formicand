@@ -1,3 +1,5 @@
+import { sendMediaRange } from "../src/kit/attachments/media-range.js";
+import { confirmPreview } from "../src/kit/attachments/preview-version.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { parseToolImageQuery, sendToolImage } from "../src/kit/tool-image.js";
 import { attachmentPreview } from "../src/kit/attachments/preview.js";
@@ -280,13 +282,17 @@ const reachComputer: Route = async ({ devices, link }, { sender, body, reply }) 
   reply(200, {});
 };
 
-const previewDelivery: Route = async ({ status, conversations }, { id, query, response, reply }) => {
+const previewDelivery: Route = async ({ status, conversations }, { id, query, response, reply, request }) => {
   const [workId, , key] = id.split("/");
   const work = conversations.workCard(workId);
   const item = work?.versions.flatMap((v) => v.files).find((f) => f.id === key);
   if (!item) throw new RequestInputError("找不到这一版交付的文件");
-  const input = await deliveryFile(status.home, workId, item);
+  const range = query.get("raw") === "1" && !query.has("download") && request.headers.range;
+  const input = await deliveryFile(status.home, workId, item, Boolean(range));
   const { file, bytes } = input;
+  if (range && ["audio", "video"].includes(file.kind))
+    return sendMediaRange(response, range, file.mimeType, bytes, true);
+  if (confirmPreview(response, query, bytes)) return;
   if (query.get("raw") !== "1") return reply(200, { file, ...(await attachmentPreview(input, query)) });
   const inline = ["audio", "video", "image"].includes(file.kind) && file.mimeType !== "image/svg+xml";
   response.writeHead(200, {
@@ -301,11 +307,21 @@ const previewDelivery: Route = async ({ status, conversations }, { id, query, re
   response.end(bytes);
 };
 
-const previewFile: Route = async ({ status, conversationId }, { query, response, reply }) => {
-  const input = await queenAttachment(status.home, query.get("path") ?? "", conversationId);
+const previewFile: Route = async (
+  { status, conversationId, outputs },
+  { query, response, reply, request }
+) => {
+  const range = query.get("raw") === "1" && !query.has("download") && request.headers.range;
+  const input = await queenAttachment(status.home, query.get("path") ?? "", conversationId, Boolean(range));
   const { file, bytes } = input;
   const download = query.get("download") === "1";
   if (download && file.kind === "directory") throw new RequestInputError("不能下载文件夹");
+  const disk = file.path.startsWith("work/")
+    ? outputs.list().some((output) => output.path === file.path)
+    : file.path.startsWith("uploads/") && query.get("sent") === "1";
+  if (range && ["audio", "video"].includes(file.kind))
+    return sendMediaRange(response, range, file.mimeType, bytes, disk);
+  if (file.kind !== "directory" && confirmPreview(response, query, bytes, { memory: true, disk })) return;
   if (query.get("raw") !== "1" || (!download && !["audio", "video", "image", "archive"].includes(file.kind)))
     return reply(200, { file, ...(await attachmentPreview(input, query)) });
   response.writeHead(200, {

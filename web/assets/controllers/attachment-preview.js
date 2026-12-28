@@ -84,7 +84,8 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
   function showFailure(current, message) {
     if (current.aborted) return;
     setKind("file");
-    body.innerHTML = `<p class="attachment-preview-message" role="alert">${esc(message)}${link.hidden ? "" : ui` <span>可下载原文件查看。</span>`}</p>`;
+    body.innerHTML = `<p class="attachment-preview-message" role="alert">${esc(message)}${link.hidden ? "" : ui` <span>可下载原文件查看。</span>`}</p><button type="button" class="app-button is-secondary">${ui("重试")}</button>`;
+    body.querySelector("button").onclick = () => openImage(gallery[position], gallery);
   }
   function watchImage(current) {
     body
@@ -92,7 +93,7 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
       ?.addEventListener("error", () => showFailure(current, ui("图片预览失败")), { once: true });
   }
   /** A paired source can show its existing thumbnail while the original travels over the link. */
-  function openImage(item, group = []) {
+  function openImage(item, group = [item]) {
     release();
     request = new AbortController();
     const { signal } = request;
@@ -128,16 +129,20 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
     modal.open();
     if (inline) watchImage(signal);
     else
-      void (load ? load(signal) : mediaUrl(source))
-        .then((value) => {
+      void (load ? load(signal) : mediaUrl(source, signal))
+        .then(async (value) => {
           if (signal.aborted) return;
           if (value instanceof Blob) objectUrl = URL.createObjectURL(value);
+          const ready = new Image();
+          ready.src = objectUrl ?? value;
+          await ready.decode();
+          if (signal.aborted) return;
           if (!image.isConnected) {
             body.replaceChildren(image);
             viewer.paint();
           }
           watchImage(signal);
-          image.src = objectUrl ?? value;
+          image.src = ready.src;
         })
         .catch((error) => showFailure(signal, error?.message || ui("图片预览失败")));
     return () => {
@@ -179,7 +184,8 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
       const { rawUrl, downloadUrl } = uploadUrls(
         file.uploadId,
         file.name,
-        file.reference ? crypto.randomUUID() : undefined
+        file.reference ? crypto.randomUUID() : undefined,
+        group?.hasAttribute("data-sent-uploads")
       );
       return { name: file.name, source: rawUrl, download: downloadUrl };
     });

@@ -75,3 +75,24 @@ test("a late successful read from backend A cannot replace backend B's pending r
   assert.equal(requests, 2);
   assert.equal(created, 1);
 });
+
+test("an image used by two viewers stays live until both leave and pressure evicts it", async () => {
+  const revoked = [];
+  const media = createManagedMedia({
+    limit: 1,
+    read: async (path) => ({ blob: new Blob([path]) }),
+    createObjectURL: (blob) => "blob:" + blob.size,
+    revokeObjectURL: (href) => revoked.push(href)
+  });
+  const a = new AbortController(),
+    b = new AbortController();
+  const image = await media.get("A", a.signal);
+  assert.equal(await media.get("A", b.signal), image);
+  a.abort();
+  await media.get("BB");
+  assert.ok(!revoked.includes(image));
+  b.abort();
+  await media.get("CCC");
+  assert.equal(revoked.filter((url) => url === image).length, 1);
+  media.clear();
+});

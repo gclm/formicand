@@ -341,7 +341,7 @@ const composerAttachments = createComposerAttachments({
   hydrate: (root) => backendFiles.hydrateImages(root),
   // Only the backend on this computer can read a file where it is; another one is sent a copy.
   getBackendId: () => (computers.isLocal() ? management.state().backendId : null),
-  mediaUrl: (path) => backendFiles.mediaUrl(path),
+  mediaUrl: backendFiles.mediaUrl,
   session: () => composerSession,
   beginNextDraft: () => delivery.beginNextDraft(),
   updateSendButton,
@@ -432,13 +432,14 @@ const computerUse = installComputerUse(window.formicandDesktop.computerUse);
 const artifacts = createArtifactController({
   sendPrototypeComments: (taskId, text) => delivery.sendPrototypeComments(taskId, text),
   hasMedia: backendFiles.hasMedia,
+  previews: backendFiles.previews,
   getBackend: () => management.state().backendId,
   state,
   $,
   api,
   showToast,
   renderRightPanel: () => workView.renderRightPanel(),
-  mediaUrl: (path) => backendFiles.mediaUrl(path),
+  mediaUrl: backendFiles.mediaUrl,
   previewImage: (image) => composerAttachments.previewImage(image),
   readFile: async (path) => (await management.blob(path)).blob,
   getDelivery: () => requirementPanel?.records()

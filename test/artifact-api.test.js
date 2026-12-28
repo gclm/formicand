@@ -102,13 +102,32 @@ test(
         detail.artifacts.some((entry) => entry.relativePath === "result.json"),
         "final JSON files must not be filtered as logs"
       );
-      let preview = await (await fixtureFetch(fileUrl("报告 说明.md"))).json();
+      const wav = Buffer.from("RIFF1234WAVEaudio");
+      const upload = await fixtureFetch(base + "/api/uploads?name=test.wav", { method: "POST", body: wav });
+      assert.equal(upload.status, 201);
+      const audio = base + "/api/uploads/" + (await upload.json()).uploadId;
+      const part = await fixtureFetch(audio + "?sent=1", { headers: { range: "bytes=12-" } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get("content-range"), "bytes 12-16/17");
+      assert.match(part.headers.get("x-formicand-file-version"), /^[a-f0-9]{64}$/);
+      assert.equal(await part.text(), "audio");
+      const draft = await fixtureFetch(audio, { headers: { range: "bytes=-3" } });
+      assert.equal(draft.headers.get("x-formicand-file-version"), null);
+      assert.equal(await draft.text(), "dio");
+      assert.equal((await fixtureFetch(audio, { headers: { range: "bytes=22-" } })).status, 416);
+      assert.deepEqual(Buffer.from(await (await fixtureFetch(audio)).arrayBuffer()), wav);
+      const first = await fixtureFetch(fileUrl("报告 说明.md"));
+      const version = first.headers.get("x-formicand-file-version");
+      assert.match(version, /^[a-f0-9]{64}$/);
+      const conditional = fileUrl("报告 说明.md", "&fileVersion=" + version);
+      assert.equal((await fixtureFetch(conditional)).status, 304);
+      let preview = await first.json();
       assert.equal(preview.previewKind, "text");
       assert.equal(preview.content, "# 已验收\n");
       const oldVersion = preview.version;
       await writeFile(join(artifacts, "报告 说明.md"), "# 新版\n");
       detail = await (await fixtureFetch(`${base}/api/tasks/task`)).json();
-      preview = await (await fixtureFetch(fileUrl("报告 说明.md"))).json();
+      preview = await (await fixtureFetch(conditional)).json();
       assert.notEqual(preview.version, oldVersion);
       assert.equal(preview.content, "# 新版\n");
       const long = await (await fixtureFetch(fileUrl("long.txt"))).json();
@@ -123,6 +142,9 @@ test(
       assert.deepEqual(Buffer.from(await download.arrayBuffer()), binary);
       assert.equal((await (await fixtureFetch(fileUrl("preview.pdf"))).json()).previewKind, "pdf");
       assert.equal((await (await fixtureFetch(fileUrl("preview.png"))).json()).previewKind, "image");
+      const failedPage = await fixtureFetch(fileUrl("preview.pdf", "&page=1"));
+      assert.ok((await failedPage.json()).notice);
+      assert.equal(failedPage.headers.get("x-formicand-file-version"), null);
       const range = await fixtureFetch(fileUrl("演示 文稿.pptx", "&raw=1"), {
         headers: { range: "bytes=2-5" }
       });
@@ -271,6 +293,18 @@ test(
         (await artifactLocation.json()).absolutePath,
         join(await realpath(artifacts), "报告 说明.md")
       );
+      await writeFile(join(projectDirectory, "audio.wav"), wav);
+      const projectRange = () =>
+        fixtureFetch(projectUrl("audio.wav", "&raw=1"), { headers: { range: "bytes=12-" } });
+      const originalAudio = await projectRange();
+      assert.equal(originalAudio.status, 206);
+      assert.equal(originalAudio.headers.get("x-formicand-file-version"), null);
+      assert.match(originalAudio.headers.get("etag"), /^"stat-/);
+      assert.equal(await originalAudio.text(), "audio");
+      await writeFile(join(projectDirectory, "audio.wav"), "RIFF1234WAVEother");
+      const newAudio = await projectRange();
+      assert.notEqual(newAudio.headers.get("etag"), originalAudio.headers.get("etag"));
+      assert.equal(await newAudio.text(), "other");
     } finally {
       if (child && child.exitCode === null) {
         child.kill("SIGTERM");

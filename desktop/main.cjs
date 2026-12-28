@@ -49,6 +49,8 @@ const { installedPaths, prepareInstalledData } = require("../scripts/data-home.c
 const { createRetryableStorage } = require("./retryable-storage.cjs");
 const { createSessionCredentialStore } = require("./session-credentials.cjs");
 const { createPersonalAgentHost, personalAgentRoute } = require("./personal-agent.cjs");
+const { createPreviewStore, previewFolder } = require("./preview-store.cjs");
+const { createPreviewRoute } = require("./preview-route.cjs");
 const { createSessionTransport } = require("./session-transport.cjs");
 const { createDesktopNotifications } = require("./notifications.cjs");
 const { createAttentionBadge } = require("./attention-badge.cjs");
@@ -891,7 +893,9 @@ if (owner)
       language.register();
       paths = installedPaths(profile.appRoot, userData);
       await prepareInstalledData(paths, app.getVersion());
+      const previewStore = createPreviewStore(previewFolder(userData));
       personalAgent = createPersonalAgentHost({
+        previewStore,
         userData,
         appRoot: paths.appRoot,
         storage: credentialStorage,
@@ -906,17 +910,24 @@ if (owner)
             mainWindow.webContents.send("formicand:personal-agent-computers", value);
         }
       });
+      const verify = (request) => sessionTransport.verify(request);
+      const forward = (request, url) => personalAgent.forward(request, url);
+      const pairedRoute = personalAgentRoute({ verify, forward });
+      const previewRoute = createPreviewRoute({
+        store: previewStore,
+        verify,
+        forward,
+        backend: () => selectedBackend?.backendId,
+        local: (request) =>
+          net.fetch(sessionTransport.authorize(request), { bypassCustomProtocolHandlers: true })
+      });
       await installBundledWeb({
         session: session.defaultSession,
         net,
         root: path.join(paths.appRoot, "web"),
         getOrigin: () => selectedBackend?.url || backend?.url,
         authorizeRequest: (request) => sessionTransport.authorize(request),
-        // Only the main window holds the capability, so only it reaches the personal Agent.
-        route: personalAgentRoute({
-          verify: (request) => sessionTransport.verify(request),
-          forward: (request, url) => personalAgent.forward(request, url)
-        })
+        route: (request, url) => previewRoute(request, url) ?? pairedRoute(request, url)
       });
       composerDrafts = createComposerDraftStore(userData);
       await composerDrafts.load();

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readSource, SourceError } from "./source.js";
 import { readFile } from "node:fs/promises";
 import { parentPort, workerData } from "node:worker_threads";
@@ -74,6 +75,13 @@ async function parse(request: PdfRequest): Promise<PdfPage | PdfText | Notice> {
   if (page !== undefined && (!Number.isSafeInteger(page) || page < 1))
     return { notice: "PDF 页码超出范围。" };
   const bytes = await readSource(source, "PDF");
+  // The worker may have waited for another document while the file changed.
+  if (
+    request.target === "preview" &&
+    request.version &&
+    createHash("sha256").update(bytes).digest("hex") !== request.version
+  )
+    return { notice: "读取期间文件发生变化，请重试" };
   if (bytes.length === 0) return { notice: INVALID };
   const library = await initPdfium();
   try {

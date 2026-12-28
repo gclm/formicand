@@ -1102,10 +1102,13 @@ html[data-theme="light"] :is(.ansi-cyan, .ansi-bright-cyan) {
     object-fit: contain;
     border-radius: inherit;
   }
+  &:has(img:not([src])) {
+    background: var(--ui-hover);
+  }
   & img:not([src]) {
+    visibility: hidden;
     width: 256px;
     height: 168px;
-    background: var(--ui-hover);
   }
 }
 

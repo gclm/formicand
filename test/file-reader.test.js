@@ -103,3 +103,78 @@ test("late file results cannot replace a newer preview and a long PDF does not r
   assert.equal(reads.at(-1).signal.aborted, true);
   assert.equal(paints, 21);
 });
+
+test("closing the drawer releases pinned data and retries a failed page on reopen", async () => {
+  let attempts = 0;
+  const cache = new Map();
+  const file = () => ({
+    cache,
+    key: "report",
+    reusable: true,
+    urls: { previewUrl: "/report" },
+    cached: cache.get("report")
+  });
+  let paint = Promise.withResolvers();
+  const requests = createPreviewRequests({
+    async api(url) {
+      if (!url.includes("page")) return { previewKind: "pdf" };
+      return ++attempts === 1 ? { notice: "timeout" } : { image: "success", pages: 1 };
+    },
+    render: () => paint.resolve()
+  });
+  for (const attempt of [1, 2]) {
+    paint = Promise.withResolvers();
+    requests.preview(file());
+    await paint.promise;
+    paint = Promise.withResolvers();
+    requests.page(file(), 1);
+    await paint.promise;
+    const response = requests.page(file(), 1);
+    if (attempt === 1) assert.equal(response.notice, "timeout");
+    else assert.equal(response.image, "success");
+    requests.cancel();
+    assert.equal(cache.size, 0);
+  }
+});
+
+test("PDF prefetch cannot follow a replacement at the same path or outlive its drawer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const cache = new Map();
+  const calls = [];
+  const requests = createPreviewRequests({
+    async api(url, { signal }) {
+      calls.push({ url, signal });
+      return url.includes("page=") ? { image: url, pages: 4 } : { previewKind: "pdf" };
+    },
+    render() {}
+  });
+  const file = (signature) => ({
+    cache,
+    key: "book",
+    signature,
+    urls: { previewUrl: "/book?v=" + signature },
+    cached: cache.get("book"),
+    prefetch: true,
+    reusable: true
+  });
+  for (const signature of ["A", "B"]) {
+    requests.preview(file(signature));
+    await Promise.resolve();
+    requests.page(file(signature), 1);
+    await Promise.resolve();
+    requests.page(file(signature), 1);
+    if (signature === "A") {
+      t.mock.timers.tick(400);
+      await Promise.resolve();
+      assert.equal(calls.at(-1).url, "/book?v=A&page=2");
+      cache.clear();
+    }
+  }
+  requests.page(file("B"), 2);
+  await Promise.resolve();
+  assert.equal(requests.page(file("B"), 2).image, "/book?v=B&page=2");
+  t.mock.timers.tick(400);
+  assert.equal(calls.at(-1).url, "/book?v=B&page=3");
+  requests.cancel();
+  assert.ok(calls.at(-1).signal.aborted);
+});

@@ -1,3 +1,4 @@
+import { mediaSnapshot, mediaDigest } from "../kit/attachments/media-range.js";
 import { RequestInputError } from "../kit/request-input-error.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -66,8 +67,8 @@ async function metadata(root: string, uploadId: string): Promise<InputFile> {
     await handle.close();
   }
 }
-async function readReference(file: InputFile, path: string) {
-  const bytes = await readLocalReference(path, file.kind, MAX_UPLOAD_BYTES);
+async function readReference(file: InputFile, path: string, ranged = false) {
+  const bytes = await readLocalReference(path, file.kind, MAX_UPLOAD_BYTES, undefined, ranged);
   return { file: { ...file, size: file.kind === "directory" ? 0 : bytes.length }, bytes, absolutePath: path };
 }
 
@@ -151,13 +152,16 @@ export class InputStore {
       throw error;
     }
   }
-  async read(uploadId: string) {
+  async read(uploadId: string, ranged = false) {
     const file = await metadata(this.root, uploadId);
-    if (file.reference !== undefined) return readReference(file, file.reference);
+    if (file.reference !== undefined) return readReference(file, file.reference, ranged);
     const handle = await regular(join(this.root, file.uploadId, file.relativePath));
     try {
-      const bytes = await handle.readFile();
-      if (bytes.length !== file.size || createHash("sha256").update(bytes).digest("hex") !== file.sha256)
+      const bytes =
+        ranged && (file.kind === "audio" || file.kind === "video")
+          ? await mediaSnapshot(handle, join(this.root, file.uploadId, file.relativePath), file.size)
+          : await handle.readFile();
+      if (bytes.length !== file.size || mediaDigest(bytes) !== file.sha256)
         throw new RequestInputError("原始附件已发生变化，请重新添加");
       return { file, bytes, absolutePath: join(this.root, file.uploadId, file.relativePath) };
     } finally {

@@ -1,3 +1,5 @@
+import { sendMediaRange } from "../kit/attachments/media-range.js";
+import { confirmPreview } from "../kit/attachments/preview-version.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { sendJson } from "./http.js";
 import { InputStore, MAX_UPLOAD_BYTES } from "../workspace/input-store.js";
@@ -22,6 +24,13 @@ export async function handleUploadRequest(
   if (preview && request.method === "GET") {
     const input = await store.read(preview[1]);
     const { file, absolutePath, bytes } = input;
+    if (
+      file.sha256 &&
+      !file.reference &&
+      url.searchParams.get("sent") === "1" &&
+      confirmPreview(response, url.searchParams, file.sha256)
+    )
+      return true;
     const page = url.searchParams.get("page");
     const raw = `/api/uploads/${file.uploadId}`;
     const notebook = file.kind === "text" && /\.ipynb$/i.test(file.name);
@@ -37,6 +46,7 @@ export async function handleUploadRequest(
                 return { notice: (error as Error).message };
               }))
             };
+      if ("notice" in result) response.removeHeader("x-formicand-file-version");
       sendJson(response, 200, {
         file,
         path: file.name,
@@ -49,17 +59,19 @@ export async function handleUploadRequest(
       });
       return true;
     }
+    const result = await readFilePreview({
+      absolutePath,
+      bytes,
+      name: file.name,
+      size: file.size,
+      mimeType: file.mimeType,
+      ...(page === null ? {} : { page: Math.max(1, Math.floor(Number(page)) || 1) })
+    });
+    if (result.notice) response.removeHeader("x-formicand-file-version");
     sendJson(response, 200, {
       file,
       path: file.name,
-      ...(await readFilePreview({
-        absolutePath,
-        bytes,
-        name: file.name,
-        size: file.size,
-        mimeType: file.mimeType,
-        ...(page === null ? {} : { page: Math.max(1, Math.floor(Number(page)) || 1) })
-      })),
+      ...result,
       version: file.sha256,
       rawUrl: raw,
       downloadUrl: raw
@@ -68,8 +80,26 @@ export async function handleUploadRequest(
   }
   const match = url.pathname.match(/^\/api\/uploads\/(upload-[a-f0-9-]{36})$/);
   if (match && request.method === "GET") {
-    const input = await store.read(match[1]);
+    const range = !url.searchParams.has("download") && request.headers.range;
+    const input = await store.read(match[1], Boolean(range));
     const { file } = input;
+    if (range && ["audio", "video"].includes(file.kind)) {
+      sendMediaRange(
+        response,
+        range,
+        file.mimeType,
+        input.bytes,
+        Boolean(file.sha256 && !file.reference && url.searchParams.get("sent") === "1")
+      );
+      return true;
+    }
+    if (
+      file.sha256 &&
+      !file.reference &&
+      url.searchParams.get("sent") === "1" &&
+      confirmPreview(response, url.searchParams, file.sha256)
+    )
+      return true;
     const converted =
       file.kind === "image" &&
       /^image\/(heic|heif|avif)$/.test(file.mimeType) &&

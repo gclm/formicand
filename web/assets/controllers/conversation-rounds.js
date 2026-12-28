@@ -66,7 +66,7 @@ function renderUserText(source, markdown, key, localUploads) {
     return {
       hasText: Boolean(uploaded.text.trim()),
       body: typedText(uploaded.text),
-      uploads: sentAttachments(uploaded.files),
+      uploads: sentAttachments(uploaded.files, false, !localUploads?.length),
       uploadKey: uploaded.files.map((file) => file.uploadId).join(",")
     };
 

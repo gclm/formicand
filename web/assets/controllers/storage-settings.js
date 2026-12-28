@@ -5,6 +5,7 @@ import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
 import { formatStamp } from "../ui/time-format.js";
 import { createVisiblePoll } from "../ui/visible-poll.js";
+import { fileBudget } from "./file-cache.js";
 import { LOCAL } from "./computers.js";
 import { truncate } from "./work-title.js";
 
@@ -45,6 +46,9 @@ export function createStorageSettings({ panel, api, identity, computer, onSectio
     <div class="settings-panel-body">
       <div class="settings-group"><div class="settings-rows"><div class="space-total" data-space-total></div>
         <div class="settings-row space-place" data-space-place hidden><span class="settings-row-text"><span class="settings-row-name">数据位置</span><span class="settings-row-meta" data-space-path></span></span><button class="settings-outline-button" type="button" data-space-move aria-label="更改数据位置">更改</button></div></div></div>
+      <div class="settings-group" data-file-cache hidden><div class="settings-rows">
+        <div class="settings-row"><span class="settings-row-text"><span class="settings-row-name">此电脑的文件缓存</span><span class="settings-row-meta" data-cache-usage></span></span><button class="settings-outline-button" type="button" data-cache-clear>清除缓存</button></div>
+      </div></div>
       <div class="settings-group" data-space-work hidden>
         <div class="settings-group-head"><h2 class="settings-group-title space-head">工作文件<span class="model-info" role="img" aria-label="${esc(hint)}" title="${esc(hint)}">${icon("info")}</span></h2></div>
         <div class="settings-rows" data-space-list></div>
@@ -66,6 +70,34 @@ export function createStorageSettings({ panel, api, identity, computer, onSectio
   /** What was agreed to be deleted, by conversation, until it is said how that ended. */
   const agreedBytes = new Map();
   const painted = new Map();
+
+  let measuringCache = false;
+  async function refreshCache(clear = false) {
+    const nonce = window.formicandDesktop?.transportNonce;
+    if (!nonce || measuringCache) return;
+    measuringCache = true;
+    const button = $("[data-cache-clear]");
+    button.disabled = true;
+    try {
+      const response = await fetch("/desktop/file-cache", {
+        method: clear ? "DELETE" : "GET",
+        headers: { "x-formicand-desktop-nonce": nonce },
+        cache: "no-store"
+      });
+      if (!response.ok) throw new Error(String(response.status));
+      const { bytes } = await response.json();
+      if (clear) fileBudget.clear();
+      $("[data-cache-usage]").textContent = size(bytes);
+      $("[data-file-cache]").hidden = false;
+    } catch (error) {
+      console.warn("File cache unavailable", error);
+      if (clear) showToast(ui("清理失败"));
+    } finally {
+      measuringCache = false;
+      button.disabled = false;
+    }
+  }
+  $("[data-cache-clear]").addEventListener("click", () => void refreshCache(true));
 
   const titleOf = (session) => truncate(session.title, 48) || ui("新的对话");
   const path = (taskId = "") => `/api/storage-space${taskId && `/${encodeURIComponent(taskId)}`}`;
@@ -325,6 +357,7 @@ export function createStorageSettings({ panel, api, identity, computer, onSectio
       void clear(event.target.closest("[data-space-task]").dataset.spaceTask);
   });
   onSection("storage", () => {
+    void refreshCache();
     follow();
     expanded = false;
     render();

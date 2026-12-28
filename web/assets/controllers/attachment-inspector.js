@@ -51,7 +51,7 @@ function renderSection(result, params, markdown) {
 }
 
 /** Shared by the Main drawer and Queen preview. Keep the player mounted while another section loads. */
-export function mountInspector(node, { initial, query = {}, read, source, kind }) {
+export function mountInspector(node, { initial, query = {}, read, source, kind, analysis = true }) {
   let result = initial;
   let params = query;
   let controller;
@@ -70,9 +70,10 @@ export function mountInspector(node, { initial, query = {}, read, source, kind }
   node.classList.add("att-inspector");
   const player =
     playable && source ? `<${kind} controls preload="metadata" src="${esc(source)}"></${kind}>` : "";
-  const actions = playable
-    ? `<div class="att-section-tools">${kind === "video" ? button("frame", ui("查看当前帧")) : ""}${initial.audio !== false ? button("transcript", ui("从此处转写")) : ""}</div>`
-    : "";
+  const actions =
+    playable && analysis
+      ? `<div class="att-section-tools">${kind === "video" ? button("frame", ui("查看当前帧")) : ""}${initial.audio !== false ? button("transcript", ui("从此处转写")) : ""}</div>`
+      : "";
   node.innerHTML =
     player +
     actions +
@@ -152,6 +153,10 @@ export function mountInspector(node, { initial, query = {}, read, source, kind }
   });
   return () => {
     controller?.abort();
-    media?.pause();
+    if (media) {
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
+    }
   };
 }

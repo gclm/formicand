@@ -93,8 +93,8 @@ export function replyImage(label, artifact, output) {
   let attrs, source, key;
   if (artifact) {
     const { taskId, relativePath } = artifact;
-    key = artifactRequestUrls(taskId, relativePath, artifactVersion(artifact)).rawUrl;
-    attrs = `type="button" data-message-task="${esc(taskId)}" data-message-artifact="${esc(relativePath)}"`;
+    key = artifactRequestUrls(taskId, relativePath, artifact.sha256 || artifactVersion(artifact)).rawUrl;
+    attrs = `type="button" aria-label="${esc(label || name)}" data-message-task="${esc(taskId)}" data-message-artifact="${esc(relativePath)}"`;
     source = `data-artifact-src="${esc(key)}"`;
   } else {
     attrs = cardAction(output, true).attrs;
@@ -151,7 +151,7 @@ function sentCard(file, queen, images, extra = 0) {
     : `${details(file, queen, false)}${action ? icon(action, "att-open-icon") : ""}`;
   return `<${tag} class="upload-card att-row${images ? " is-image" : ""}" title="${esc(file.name)}" ${attrs}>${content}</${tag}>`;
 }
-export function sentAttachments(files, queen = false) {
+export function sentAttachments(files, queen = false, confirmed = true) {
   if (!files?.length) return "";
   const images = files.every(
     (f) => (queen ? attachmentType(f).kind === "image" : f.kind === "image") && !f.reference
@@ -160,10 +160,11 @@ export function sentAttachments(files, queen = false) {
   const rows = files
     .map((file, i) => sentCard(file, queen, images, images && i === 2 ? files.length - 3 : 0))
     .join("");
+  // Confirmation changes disk eligibility, not the reader's expanded state.
+  const owned = esc(JSON.stringify(files.map((f) => [f.uploadId ?? f.path, f.name, f.size, f.kind])));
   const toggle =
     fold && !images
-      ? `<button class="att-toggle" type="button" aria-expanded="false"><span class="att-expand">${ui("还有 {n} 个文件").replace("{n}", String(files.length - 2))}</span><span class="att-collapse">${ui("共 {n} 个文件").replace("{n}", String(files.length))} · ${ui("收起")}</span>${icon("chevron-down")}</button>`
+      ? `<button class="att-toggle" data-ui-owned="fold:${owned}" type="button" aria-expanded="false"><span class="att-expand">${ui("还有 {n} 个文件").replace("{n}", String(files.length - 2))}</span><span class="att-collapse">${ui("共 {n} 个文件").replace("{n}", String(files.length))} · ${ui("收起")}</span>${icon("chevron-down")}</button>`
       : "";
-  const owned = esc(JSON.stringify(files.map((f) => [f.uploadId ?? f.path, f.name, f.size, f.kind])));
-  return `<div data-ui-owned="attachments:${owned}" class="message-attachments message-uploads att-message${queen ? " pa-files" : ""}${images ? " att-pictures" : files.length > 1 ? " att-list" : ""}"><div class="att-rows">${rows}</div>${toggle}</div>`;
+  return `<div data-ui-owned="attachments:${confirmed}:${owned}"${confirmed ? " data-sent-uploads" : ""} class="message-attachments message-uploads att-message${queen ? " pa-files" : ""}${images ? " att-pictures" : files.length > 1 ? " att-list" : ""}"><div class="att-rows">${rows}</div>${toggle}</div>`;
 }

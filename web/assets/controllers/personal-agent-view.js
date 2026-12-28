@@ -227,7 +227,7 @@ export function createTurns() {
   };
 }
 
-const filesMarkup = (files) => sentAttachments(files, true);
+const filesMarkup = (message) => sentAttachments(message.files, true, !message.pending);
 
 /**
  * Why a turn did not finish, told as Formicand's card tells a failed request:
@@ -336,7 +336,7 @@ export function createTurnView({
     if (message && message.via !== "confirmation" && message.from !== "node" && message.from !== "external") {
       const text = message.text.replace(/\s+$/, "");
       parts.push(
-        `<article class="chat-message user${message.pending ? " is-pending" : ""}" data-view-key="${esc(`${key}:user`)}"><div class="message-copy">${filesMarkup(message.files)}${text ? `<div class="user-message-bubble"><div class="markdown-body">${userText(esc(text))}</div></div>` : ""}</div></article>`
+        `<article class="chat-message user${message.pending ? " is-pending" : ""}" data-view-key="${esc(`${key}:user`)}"><div class="message-copy">${filesMarkup(message)}${text ? `<div class="user-message-bubble"><div class="markdown-body">${userText(esc(text))}</div></div>` : ""}</div></article>`
       );
     }
     if (turn.notice) {

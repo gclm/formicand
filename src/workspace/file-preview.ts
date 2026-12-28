@@ -37,6 +37,7 @@ export async function readFilePreview(input: {
   mimeType?: string;
   /** A PDF page to render; without it a PDF preview carries no page. */
   page?: number;
+  version?: string;
   harnessRoot?: string;
   /** Already checked bytes for a user attachment, including a live reference. */
   bytes?: Buffer;
@@ -46,14 +47,18 @@ export async function readFilePreview(input: {
   const base = { mimeType, size: input.size, truncated: false };
   if (kind === "pdf") {
     if (input.page === undefined) return { ...base, previewKind: "pdf" };
-    const rendered = await renderPdfPage({
-      source: input.bytes ?? input.absolutePath,
-      page: input.page,
-      target: "preview"
-    });
+    const rendered = await renderPdfPage(
+      {
+        source: input.bytes ?? input.absolutePath,
+        page: input.page,
+        target: "preview"
+      },
+      input.version
+    );
     return { ...base, previewKind: "pdf", ...rendered };
   }
-  if (kind === "image" || kind === "download") return { ...base, previewKind: kind };
+  if (kind === "audio" || kind === "video" || kind === "image" || kind === "download")
+    return { ...base, previewKind: kind };
   if (kind === "office") {
     try {
       const extracted = await extractDocument(

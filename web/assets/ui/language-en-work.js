@@ -161,6 +161,7 @@ export default {
   关闭图片预览: "Close image preview",
   "可下载原文件查看。": "Download the original file to view it.",
   页: "Page",
+  "读取期间文件发生变化，请重试": "The file changed while it was being read. Please try again.",
   图片预览失败: "The image could not be displayed.",
   预览失败: "Preview failed.",
   "正在生成预览…": "Generating preview…",

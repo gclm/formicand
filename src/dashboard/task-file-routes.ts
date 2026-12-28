@@ -1,3 +1,4 @@
+import { confirmPreview } from "../kit/attachments/preview-version.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolveTaskArtifact } from "../workspace/artifact-store.js";
 import { pathParts, UnsafePath } from "../workspace/contained-path.js";
@@ -71,6 +72,14 @@ export async function handleTaskFileRequest(
   if (route === "artifact") {
     const relativePath = url.searchParams.get("path") ?? "";
     const { absolutePath, stat, artifact } = await artifactFile(location, taskId, relativePath);
+    if (request.headers.range && url.searchParams.get("raw") === "1" && !url.searchParams.has("download"))
+      response.setHeader("x-formicand-file-version", artifact.sha256);
+    if (
+      !request.headers.range &&
+      !url.searchParams.has("download") &&
+      confirmPreview(response, url.searchParams, artifact.sha256)
+    )
+      return true;
     await serveFile(request, response, url, {
       absolutePath,
       stat,

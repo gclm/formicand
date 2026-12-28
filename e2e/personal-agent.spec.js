@@ -1444,6 +1444,11 @@ test("Queen drafts follow the paired device, including local originals and remot
     await expect(preview.locator("img")).toBeInViewport();
     await page.setViewportSize(viewport);
     await page.keyboard.press("Escape");
+    const pageCheck = page.waitForResponse(/\/brain\/preview\?.*page=1/);
+    await files.locator("[data-queen-preview]").click();
+    await expect(preview).toContainText("1 / 2");
+    expect((await pageCheck).status()).toBe(304);
+    await page.keyboard.press("Escape");
     await files.locator("[data-pa-file-remove]").click();
     const slides = new JSZip();
     slides.file(
@@ -1878,6 +1883,15 @@ test("Queen reply images and files open from the live answer and its history", a
     async ({ home, request }) => {
       work = join(home, "brain", "work");
       const input = page.locator("#personal-agent-input");
+      const thumb = Promise.withResolvers();
+      await page.route(
+        /\/brain\/preview\?.*thumbnail=1/,
+        async (route) => {
+          await thumb.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
       await input.fill("生成图片和观测记录");
       await page.locator("[data-pa-send]").click();
       const body = page
@@ -1918,12 +1932,21 @@ test("Queen reply images and files open from the live answer and its history", a
         expect(await readFile(await file.path())).toEqual(bytes);
         await page.keyboard.press("Escape");
       };
+      try {
+        const placeholder = body.locator(".reply-image");
+        await expect(placeholder).toBeVisible({ timeout: 15000 });
+        await expect(placeholder.locator("img")).toHaveCSS("visibility", "hidden", { timeout: 2000 });
+        await expect(placeholder).toHaveAccessibleName(/山间湖泊日落|mountain-lake/);
+      } finally {
+        thumb.resolve();
+      }
       await checkReply();
       await page.screenshot({ path: info.outputPath("shared-drawer.png"), animations: "disabled" });
       await checkDownload(drawer, "my day.txt", Buffer.from(text));
       await page.screenshot({ path: info.outputPath("reply-files.png"), animations: "disabled" });
       const pending = Promise.withResolvers();
       const original = page.waitForRequest(/\/brain\/preview\?.*raw=1/);
+      const validated = page.waitForResponse(/\/brain\/preview\?.*raw=1/);
       await page.route(
         /\/brain\/preview\?.*raw=1/,
         async (route) => {
@@ -1943,8 +1966,20 @@ test("Queen reply images and files open from the live answer and its history", a
         pending.resolve();
       }
       await expect(full).toHaveAttribute("src", /^blob:/);
+      expect((await validated).status()).toBe(304);
       await page.screenshot({ path: info.outputPath("shared-viewer.png"), animations: "disabled" });
       await checkDownload(viewer, "mountain-lake.png", png);
+
+      await page.route(
+        /\/brain\/preview\?.*raw=1/,
+        (route) => route.fulfill({ status: 503, json: { error: "temporarily unavailable" } }),
+        { times: 1 }
+      );
+      await image.click();
+      await expect(viewer.getByRole("alert")).toContainText("temporarily unavailable");
+      await viewer.getByRole("button", { name: "重试" }).click();
+      await expect.poll(() => full.evaluate((el) => el.naturalWidth)).toBeGreaterThan(256);
+      await page.keyboard.press("Escape");
 
       // An older Queen can still read the history but would send a JSON preview for a text download.
       const status = await request("/status");

@@ -1,3 +1,4 @@
+import { mediaDigest } from "../src/kit/attachments/media-range.js";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
@@ -192,14 +193,14 @@ export async function filesInReply(home: string, id: string, reply: string, sinc
   return result;
 }
 
-export async function deliveryFile(home: string, workId: string, item: WorkFile) {
+export async function deliveryFile(home: string, workId: string, item: WorkFile, ranged = false) {
   const format = attachmentFormat(item.name);
   if (!z.uuid().safeParse(workId).success || !format || !fileRecord.safeParse(item).success) throw missing();
   const absolutePath = join(await realpath(home), "deliveries", workId, item.id);
   try {
     if ((await realpath(absolutePath)) !== absolutePath) throw missing();
-    const bytes = await readLocalReference(absolutePath, format.kind, MAX_UPLOAD_BYTES, item.name);
-    if (bytes.length !== item.size || digest(bytes) !== item.sha256) throw missing();
+    const bytes = await readLocalReference(absolutePath, format.kind, MAX_UPLOAD_BYTES, item.name, ranged);
+    if (bytes.length !== item.size || mediaDigest(bytes) !== item.sha256) throw missing();
     return {
       file: { name: item.name, path: item.id, size: item.size, kind: format.kind, mimeType: format.mimeType },
       bytes,

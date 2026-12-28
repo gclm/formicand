@@ -624,7 +624,13 @@ test("PDF 按需读页，重新打开回到原页，下载保持原文件", asyn
     await page.setContent('<p style="break-after:page">First page</p><p>Second page</p>');
     const bytes = await page.pdf();
     await seed("手册.pdf", bytes);
-    const raw = [];
+    const raw = [],
+      pages = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith("/artifact") && url.searchParams.has("page"))
+        pages.push(url.searchParams.get("page"));
+    });
     page.on("request", (request) => {
       const url = new URL(request.url());
       if (url.pathname.endsWith("/artifact") && url.searchParams.has("raw")) raw.push(url.pathname);
@@ -634,6 +640,8 @@ test("PDF 按需读页，重新打开回到原页，下载保持原文件", asyn
     await drawer.locator('[data-artifact="手册.pdf"]').click();
     const image = drawer.locator(".drawer-pdf-page img");
     await expect(image).toHaveAttribute("alt", "1 / 2");
+    await expect.poll(() => pages).toEqual(["1", "2"]);
+    await expect(image).toHaveAttribute("alt", "1 / 2");
     await drawer.locator('[data-pdf-page="2"]').click();
     await expect(image).toHaveAttribute("alt", "2 / 2");
     await expect.poll(() => image.evaluate((node) => node.naturalWidth)).toBeGreaterThan(100);
@@ -642,6 +650,7 @@ test("PDF 按需读页，重新打开回到原页，下载保持原文件", asyn
     await drawer.locator('[data-artifact="手册.pdf"]').click();
     await expect(image).toHaveAttribute("alt", "2 / 2");
     expect(raw).toEqual([]);
+    expect(pages).toEqual(["1", "2"]);
     const download = page.waitForEvent("download");
     await drawer.locator("a[download]").click();
     expect(await readFile(await (await download).path())).toEqual(bytes);

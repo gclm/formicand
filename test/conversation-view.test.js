@@ -1843,6 +1843,7 @@ test("an attachment-only send keeps the open list when history confirms it, inde
   state.localMessages = [{ taskId: state.selected, role: "user", content: "", localUploads: files }];
   render([]);
   const group = document.querySelector(".att-message");
+  assert.equal(group.hasAttribute("data-sent-uploads"), false);
   assert.equal(group.querySelectorAll("[data-upload-preview]").length, 3);
   assert.equal(document.querySelector(".user-message-bubble"), null);
   group.querySelector(".att-toggle").setAttribute("aria-expanded", "true");
@@ -1857,6 +1858,7 @@ test("an attachment-only send keeps the open list when history confirms it, inde
     }
   ]);
   assert.equal(document.querySelectorAll(".chat-message.user").length, 1);
+  assert.equal(document.querySelector(".att-message").hasAttribute("data-sent-uploads"), true);
   assert.equal(document.querySelector(".att-toggle").getAttribute("aria-expanded"), "true");
   assert.doesNotMatch(
     document.querySelector("#conversation").textContent,

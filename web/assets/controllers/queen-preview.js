@@ -18,8 +18,12 @@ export function createQueenPreview({
   showToast
 }) {
   let closeImage, closeFile, draftPath;
-  const read = (path, params, signal) =>
-    client.request("/brain/preview?" + new URLSearchParams({ path, ...params }), { signal });
+  const sent = (trigger) => Boolean(trigger?.closest("[data-sent-uploads]"));
+  const read = (path, params, signal, trigger) =>
+    client.preview(
+      "/brain/preview?" + new URLSearchParams({ path, ...params, ...(sent(trigger) ? { sent: 1 } : {}) }),
+      signal
+    );
 
   function fileOf(button) {
     const { queenPreview: path, workFile: workId, workVersion: version } = button.dataset;
@@ -27,8 +31,16 @@ export function createQueenPreview({
   }
 
   function originalOf({ workId, path }) {
-    if (workId) return (signal) => client.workMedia(workId, path, signal);
-    if (canDownloadFile()) return (signal) => client.media(path, signal, { download: true });
+    const allowed = () => canRead() && (workId || canDownloadFile());
+    if (!allowed()) return;
+    return async (signal) => {
+      if (!allowed()) throw new Error(ui("当前 Queen 不支持附件预览，请升级后重试"));
+      const blob = workId
+        ? await client.workMedia(workId, path, signal, true)
+        : await client.media(path, signal, { download: true });
+      if (!allowed()) throw new Error(ui("当前 Queen 不支持附件预览，请升级后重试"));
+      return blob;
+    };
   }
 
   function download(name, original) {
@@ -52,8 +64,8 @@ export function createQueenPreview({
       thumbnail: thumb?.src,
       save: download(name, originalOf(item)),
       async load(signal) {
-        if (/\.(heic|heif|avif)$/i.test(name)) return imageSource(await read(path, {}, signal));
-        const blob = await client.media(path, signal);
+        if (/\.(heic|heif|avif)$/i.test(name)) return imageSource(await read(path, {}, signal, trigger));
+        const blob = await client.media(path, signal, { sent: sent(trigger) });
         // Early readers returned the JSON representation even for a raw request.
         if (blob.type.startsWith("application/json")) return imageSource(JSON.parse(await blob.text()));
         if (!/^image\/(png|jpeg|webp|gif|avif)$/.test(blob.type)) throw new Error(ui("图片预览失败"));
@@ -97,12 +109,12 @@ export function createQueenPreview({
     const original = originalOf(item);
     const readFile = (params, signal) =>
       workId
-        ? client.request(
+        ? client.preview(
             `/works/${encodeURIComponent(workId)}/files/${encodeURIComponent(path)}?` +
               new URLSearchParams(params),
-            { signal }
+            signal
           )
-        : read(path, params, signal);
+        : read(path, params, signal, trigger);
     draftPath = trigger.closest(".att-drafts") ? path : undefined;
     closeFile = previews.file({
       name,
@@ -111,10 +123,14 @@ export function createQueenPreview({
       context: workContext(item),
       save: download(name, original),
       original,
+      prefetch: Boolean(workId),
       async media(signal) {
+        if (kind === "audio" || kind === "video") return client.playback(path, signal, workId, sent(trigger));
         if (kind === "image" && /\.(heic|heif|avif)$/i.test(name))
           return imageSource(await readFile({}, signal));
-        return workId ? client.workMedia(workId, path, signal) : client.media(path, signal);
+        return workId
+          ? client.workMedia(workId, path, signal)
+          : client.media(path, signal, { sent: sent(trigger) });
       },
       async read(params, signal) {
         if (kind === "pdf")
@@ -134,8 +150,8 @@ export function createQueenPreview({
   }
 
   async function downloadArchive(button, signal) {
-    const blob = await client.media(button.dataset.queenDownload, signal);
-    if (signal.aborted) return;
+    const blob = await client.media(button.dataset.queenDownload, signal, { archive: true });
+    if (signal.aborted || !canDownload()) return;
     // Older Queen versions send the listing as JSON even for a raw request.
     if (!["application/zip", "application/gzip"].includes(blob.type))
       throw new Error(ui("当前 Queen 不支持下载压缩包，请升级后重试"));
@@ -194,10 +210,14 @@ export function createQueenPreview({
       const { signal } = generation;
       active++;
       try {
-        const result = await read(path, { thumbnail: 1 }, signal);
-        if (!signal.aborted && image.dataset.queenThumb === path) image.src = imageSource(result);
+        const result = await read(path, { thumbnail: 1 }, signal, image);
+        if (signal.aborted || image.dataset.queenThumb !== path) continue;
+        const ready = new Image();
+        ready.src = imageSource(result);
+        await ready.decode();
+        if (!signal.aborted && image.dataset.queenThumb === path) image.src = ready.src;
       } catch (error) {
-        if (!signal.aborted) {
+        if (!signal.aborted && image.dataset.queenThumb === path) {
           console.warn("Queen 附件缩略图读取失败", error);
           image.outerHTML = fileSymbol({ name: "image.png" });
         }

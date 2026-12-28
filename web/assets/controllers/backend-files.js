@@ -1,3 +1,4 @@
+import { createFileCache } from "./file-cache.js";
 import { hydrateToolImage } from "./tool-images.js";
 import { fileSymbol } from "../ui/attachment-cards.js";
 import { createManagedMedia } from "./managed-media.js";
@@ -15,12 +16,22 @@ export function createBackendFiles(management, showToast) {
     createObjectURL: (blob) => URL.createObjectURL(blob),
     revokeObjectURL: (url) => URL.revokeObjectURL(url)
   });
-  function mediaObjectUrl(path) {
-    return managedMedia.get(path);
+  const previews = createFileCache();
+  function mediaObjectUrl(path, signal, playable = false) {
+    if (playable)
+      return management.blob(path, { signal, playback: true }).then(({ href, blob }) => {
+        signal.throwIfAborted();
+        if (href) return href;
+        const url = URL.createObjectURL(blob);
+        signal.addEventListener("abort", () => URL.revokeObjectURL(url), { once: true });
+        return url;
+      });
+    return managedMedia.get(path, signal);
   }
   function clear() {
     visibleArtifacts?.disconnect();
     managedMedia.clear();
+    previews.clear();
   }
 
   function taskToolImagePath(image) {
@@ -46,11 +57,20 @@ export function createBackendFiles(management, showToast) {
     const id = artifactSrc || uploadSrc;
     if (!id || image.dataset.uploadLoaded === id) return;
     image.dataset.uploadLoaded = id;
+    const params = new URLSearchParams();
+    if (image.closest("[data-sent-uploads]")) params.set("sent", "1");
+    if (image.hasAttribute("data-convert")) params.set("display", "1");
     const path =
-      artifactSrc ||
-      `/api/uploads/${encodeURIComponent(uploadSrc)}${image.hasAttribute("data-convert") ? "?display=1" : ""}`;
-    void mediaObjectUrl(path)
-      .then((href) => {
+      artifactSrc || `/api/uploads/${encodeURIComponent(uploadSrc)}${params.size ? "?" + params : ""}`;
+    const owner = new AbortController();
+    void mediaObjectUrl(path, owner.signal)
+      .then(async (href) => {
+        if (image.dataset.uploadLoaded !== id) return;
+        if (image.decode) {
+          const ready = new Image();
+          ready.src = href;
+          await ready.decode();
+        }
         if (image.dataset.uploadLoaded === id) image.src = href;
       })
       .catch((error) => {
@@ -60,7 +80,8 @@ export function createBackendFiles(management, showToast) {
           image.outerHTML = fileSymbol({ name: button.title });
           button.setAttribute("aria-description", error.message);
         }
-      });
+      })
+      .finally(() => owner.abort());
   }
 
   function hydrateImages(root, toolImagePath = taskToolImagePath) {
@@ -127,5 +148,5 @@ export function createBackendFiles(management, showToast) {
   document.addEventListener("click", keepInPage, true);
   document.addEventListener("auxclick", keepInPage, true);
 
-  return { mediaUrl: mediaObjectUrl, hasMedia: managedMedia.has, clear, hydrateImages };
+  return { previews, mediaUrl: mediaObjectUrl, hasMedia: managedMedia.has, clear, hydrateImages };
 }

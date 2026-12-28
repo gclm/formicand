@@ -16,7 +16,14 @@ const REQUEST_HEADERS = [
   "x-formicand-detail-revision",
   "x-formicand-read-only"
 ];
-const RESPONSE_HEADERS = ["content-type", "cache-control", "content-disposition", "content-range", "etag"];
+const RESPONSE_HEADERS = [
+  "content-type",
+  "cache-control",
+  "content-disposition",
+  "content-range",
+  "etag",
+  "x-formicand-file-version"
+];
 function json(status, error, code) {
   return new Response(JSON.stringify({ error, code }), {
     status,
@@ -85,7 +92,8 @@ function createPersonalAgentHost({
   /** Hears how the owner's other computers stand, whenever that may have changed. */
   onComputers = () => {},
   listen,
-  agentHome
+  agentHome,
+  previewStore
 }) {
   const load = (name) => import(pathToFileURL(path.join(appRoot, "dist/src/kit/link", name)).href);
   let paired;
@@ -116,17 +124,33 @@ function createPersonalAgentHost({
     async (...args) =>
       (await device())[name](...args);
 
+  // Pairing directly with another Queen may replace the previous one
+  // without a separate forget action.
+  const changePairing =
+    (name) =>
+    async (...args) => {
+      const owner = await device();
+      const pairing = name === "pair" || name === "pairLocal";
+      const before = pairing && previewStore ? (await owner.status()).agent?.fingerprint : undefined;
+      const result = await owner[name](...args);
+      if (previewStore && (!pairing || (before && before !== result.fingerprint))) {
+        await previewStore
+          .clear(true)
+          .catch((error) => console.warn("Could not clear paired previews", error.code));
+      }
+      return result;
+    };
   return {
     start: passed("start"),
     status: passed("status"),
     reference: passed("reference"),
     identity: passed("identity"),
-    pair: passed("pair"),
+    pair: changePairing("pair"),
     local: passed("local"),
-    pairLocal: passed("pairLocal"),
+    pairLocal: changePairing("pairLocal"),
     cancelPairing: passed("cancelPairing"),
-    forget: passed("forget"),
-    reset: passed("reset"),
+    forget: changePairing("forget"),
+    reset: changePairing("reset"),
     computers: passed("computers"),
 
     /** Pass one request from the main window to the Agent or another computer, streaming the answer back. */
