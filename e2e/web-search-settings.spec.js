@@ -8,6 +8,62 @@ import { mockSourcePreviews, siteIcon } from "./source-preview-helper.js";
 async function openSearch(page) {
   return openWebSearchSettings(page);
 }
+test("an inherited key leaves search editable and can be overridden and restored", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard({ env: { EXA_API_KEY: "fixture-exa-key" } });
+  try {
+    await page.goto(dashboard.base);
+    const dialog = await openSearch(page);
+    const exa = dialog.locator('[data-service="exa"]');
+    const master = dialog.locator("[data-search-enabled]");
+    await expect(exa.locator("[data-service-state]")).toHaveText("密钥来自环境变量");
+    await expect(dialog.locator("[data-search-error]")).toBeEmpty();
+    await master.click();
+    await expect(dialog.locator("[data-search-count]")).toHaveText("搜索服务 · 开启 0 家");
+    await master.click();
+    await exa.getByRole("switch").click();
+    await expect(dialog.locator("[data-search-count]")).toHaveText("搜索服务 · 开启 4 家");
+    const tavily = dialog.locator('[data-service="tavily"]');
+    await tavily.locator("[data-service-expand]").click();
+    await tavily.locator("[data-service-key]").fill("fixture-tavily-key");
+    await tavily.locator("[data-service-save]").click();
+    await expect(tavily.locator("[data-service-state]")).toHaveText("已填密钥");
+    await exa.locator("[data-service-expand]").click();
+    await expect(exa.locator("[data-service-clear]")).toBeHidden();
+    await exa.locator("[data-service-key]").fill("fixture-new-key");
+    await exa.locator("[data-service-save]").click();
+    await expect(exa.locator("[data-service-state]")).toHaveText("已填密钥");
+    await page.reload();
+    await openSearch(page);
+    await expect(exa.getByRole("switch")).not.toBeChecked();
+    await exa.locator("[data-service-expand]").click();
+    await exa.getByRole("button", { name: "恢复使用环境密钥" }).click();
+    await expect(exa.locator("[data-service-state]")).toHaveText("密钥来自环境变量");
+    await expect(tavily.locator("[data-service-state]")).toHaveText("已填密钥");
+    await expect(dialog.locator("[data-search-error]")).toBeEmpty();
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("a service list set at launch still allows entering a DeepSeek key", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard({ env: { FORMICAND_WEB_SEARCH_SERVICES: "deepseek" } });
+  try {
+    await page.goto(dashboard.base);
+    const dialog = await openSearch(page);
+    const deepseek = dialog.locator('[data-service="deepseek"]');
+    await deepseek.locator("[data-service-expand]").click();
+    await deepseek.locator("[data-service-key]").fill("fixture-deepseek-key");
+    await deepseek.locator("[data-service-save]").click();
+    await expect(dialog.locator("[data-search-count]")).toHaveText("搜索服务 · 开启 1 家");
+    await expect(dialog.locator("[data-search-enabled]")).toBeEnabled();
+    await expect(deepseek.getByRole("switch")).toBeChecked();
+    await expect(deepseek.getByRole("switch")).toBeDisabled();
+    await expect(dialog.locator("[data-search-error]")).toBeEmpty();
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("search starts with the five services that need no key, turns off, takes and clears keys", async ({
   page
 }) => {

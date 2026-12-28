@@ -86,7 +86,7 @@ test("DeepSeek joins only with a key, its own or the model connection's", () => 
   assert.equal(ids(off).includes("deepseek"), false, "reusing the model key is off by default");
 });
 
-test("environment settings choose services, keys and test endpoints", () => {
+test("environment settings choose services, fallback keys and test endpoints", () => {
   const web = configuredWebTools(
     { webSearch: { tavilyApiKey: "saved" } },
     {
@@ -100,11 +100,11 @@ test("environment settings choose services, keys and test endpoints", () => {
     }
   );
   assert.deepEqual(web.services, [
-    { id: "tavily", apiKey: "from-env", endpoint: "http://127.0.0.1:9/tavily" },
+    { id: "tavily", apiKey: "saved", endpoint: "http://127.0.0.1:9/tavily" },
     { id: "keenable", apiKey: "keen-env", endpoint: "http://127.0.0.1:9/keenable" },
     { id: "deepseek", apiKey: "ds-env" }
   ]);
-  assert.deepEqual(webToolSecrets(web), ["from-env", "keen-env", "ds-env"]);
+  assert.deepEqual(webToolSecrets(web), ["saved", "keen-env", "ds-env"]);
   assert.throws(
     () => configuredWebTools({}, { FORMICAND_WEB_SEARCH_SERVICES: "bing" }),
     /unknown service: bing/
@@ -154,7 +154,7 @@ test("status names every service and never a key", () => {
   assert.doesNotMatch(JSON.stringify(status), /tv-secret|model-secret/);
   assert.equal(
     publicWebSearchStatus({}, { ...HOME, FORMICAND_TAVILY_API_KEY: "x" }).managedByEnvironment,
-    true
+    false
   );
   // A blank key, in the environment or saved by hand, is no key: the page says what search uses.
   const blank = publicWebSearchStatus(

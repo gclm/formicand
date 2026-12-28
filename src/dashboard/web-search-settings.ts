@@ -41,8 +41,6 @@ export function createWebSearchSettings(
       // Only a turn that is producing an answer holds the provider; a resident
       // Main between turns reads the next search configuration when it starts.
       if (await active()) throw new RequestInputError("请先停止运行中的任务，再修改联网搜索设置");
-      if (status().managedByEnvironment)
-        throw new RequestInputError("联网搜索由启动环境管理，请在启动配置中修改");
       await withFileLock(path, async () => {
         store.reload();
         if (store.error) throw new Error(store.error);

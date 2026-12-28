@@ -22,6 +22,7 @@ export function serviceState(service) {
       warn: true
     };
   if (service.resting) return { text: ui("请求太频繁，稍后再试"), warn: true };
+  if (service.keyFromEnvironment) return { text: ui("密钥来自环境变量") };
   if (service.hasKey) return { text: ui("已填密钥") };
   if (service.reuseModelKey && service.modelKeyAvailable) return { text: ui("沿用模型密钥") };
   return { text: service.keyless ? ui("免注册") : ui("需要密钥") };
@@ -102,12 +103,18 @@ export function showServices(list, status, { locked = false } = {}) {
     const off = locked || !status.enabled;
     const toggle = item.querySelector("[data-service-enabled]");
     toggle.setAttribute("aria-checked", String(service.enabled && usable(service)));
-    toggle.disabled = off || !usable(service);
+    toggle.disabled = off || status.servicesManagedByEnvironment || !usable(service);
     item.classList.toggle("is-off", !status.enabled);
     item.querySelector("[data-service-expand]").disabled = !status.enabled;
     const key = item.querySelector("[data-service-key]");
-    key.placeholder = service.hasKey ? ui("已保存，留空保留原密钥") : ui("粘贴 API 密钥");
-    item.querySelector("[data-service-clear]").hidden = !service.hasKey;
+    key.placeholder = service.keyFromEnvironment
+      ? ui("保存后优先使用新密钥")
+      : service.hasKey
+        ? ui("已保存，留空保留原密钥")
+        : ui("粘贴 API 密钥");
+    const clear = item.querySelector("[data-service-clear]");
+    clear.hidden = !service.hasKey || Boolean(service.keyFromEnvironment);
+    clear.textContent = service.hasEnvironmentKey ? ui("恢复使用环境密钥") : ui("清除密钥");
     for (const control of item.querySelectorAll(
       "[data-service-key], [data-service-save], [data-service-clear]"
     ))
@@ -155,9 +162,13 @@ export function bindServiceList(root, { save, status, onKeySaved = () => {} }) {
       input.focus();
       return;
     }
-    const service = status()?.services.find((entry) => entry.id === id);
+    const current = status();
+    const service = current?.services.find((entry) => entry.id === id);
     // A key is what a service that needs one was waiting for, so saving one turns it on.
-    const change = { apiKey: key, ...(service?.keyless ? {} : { enabled: true }) };
+    const change = {
+      apiKey: key,
+      ...(service?.keyless || current?.servicesManagedByEnvironment ? {} : { enabled: true })
+    };
     save({ services: { [id]: change } }, () => {
       input.value = "";
       expandService(root, id, false);
@@ -189,6 +200,13 @@ export function bindServiceList(root, { save, status, onKeySaved = () => {} }) {
   root.addEventListener("change", (event) => {
     if (!event.target.matches("[data-service-reuse]")) return;
     const reuse = event.target.checked;
-    save({ services: { deepseek: { reuseModelKey: reuse, ...(reuse ? { enabled: true } : {}) } } });
+    save({
+      services: {
+        deepseek: {
+          reuseModelKey: reuse,
+          ...(reuse && !status()?.servicesManagedByEnvironment ? { enabled: true } : {})
+        }
+      }
+    });
   });
 }

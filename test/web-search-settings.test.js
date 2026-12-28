@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { createWebSearchSettings } from "../dist/src/dashboard/web-search-settings.js";
+import { configuredWebTools } from "../dist/src/runtime/web-search-config.js";
 import { restBook } from "../dist/src/kit/web/service-rest.js";
 const require = createRequire(import.meta.url);
 
@@ -126,4 +127,46 @@ test("each service's key is kept in the credential store, cleared alone, and a n
   });
   assert.equal(settings.status().services[1].hasKey, false);
   await assertPrivateFile(credentialsPath);
+});
+
+test("an inherited Exa key allows edits and is used again after clearing the saved key", async (t) => {
+  const { root, paths } = await fixture(t);
+  process.env.EXA_API_KEY = "inherited-secret";
+  const credentialsPath = join(root, "credentials.json");
+  const config = {};
+  const settings = createWebSearchSettings(root, config, () => false, { credentialsPath });
+  const exa = () => configuredWebTools(config)?.services.find((service) => service.id === "exa");
+  assert.equal(exa().apiKey, "inherited-secret");
+  assert.equal((await settings.save({ enabled: false })).enabled, false);
+  assert.equal(exa(), undefined);
+  await settings.save({
+    enabled: true,
+    services: { exa: { enabled: false }, tavily: { apiKey: "tv-secret" } }
+  });
+  assert.equal(exa(), undefined);
+  assert.doesNotMatch(await readFile(credentialsPath, "utf8"), /inherited-secret/);
+  await settings.save({ services: { exa: { enabled: true, apiKey: "saved-secret" } } });
+  assert.equal(exa().apiKey, "saved-secret");
+  const status = await settings.save({ services: { exa: { clearApiKey: true } } });
+  assert.equal(exa().apiKey, "inherited-secret");
+  assert.equal(status.services[0].keyFromEnvironment, true);
+  assert.equal(status.services[1].hasKey, true);
+  assert.doesNotMatch(JSON.stringify(status) + (await readFile(paths.configPath, "utf8")), /secret/);
+  assert.deepEqual(JSON.parse(await readFile(credentialsPath, "utf8")).webSearch, {
+    tavilyApiKey: "tv-secret"
+  });
+});
+
+test("an explicit service list fixes only the service switches", async (t) => {
+  const { root } = await fixture(t);
+  process.env.FORMICAND_WEB_SEARCH_SERVICES = "deepseek";
+  process.env.FORMICAND_WEB_TOOLS = "1";
+  const settings = createWebSearchSettings(root, {}, () => false);
+  await settings.save({ enabled: false });
+  const status = await settings.save({ enabled: true, services: { deepseek: { apiKey: "ds-key" } } });
+  assert.deepEqual(
+    status.services.filter((service) => service.active).map((service) => service.id),
+    ["deepseek"]
+  );
+  await assert.rejects(settings.save({ services: { exa: { enabled: true } } }), /启动环境/);
 });

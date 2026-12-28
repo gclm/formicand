@@ -58,7 +58,6 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
     loading = false,
     loaded = false,
     revision = 0,
-    managed = false,
     target,
     lastStatus;
   const drafts = new Map();
@@ -68,7 +67,7 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
       /^Error invoking remote method '[^']+': (?:Error: )?/,
       ""
     );
-  const locked = () => busy || !loaded || managed;
+  const locked = () => busy || !loaded || Boolean(lastStatus?.managedByEnvironment);
   const lock = () => {
     master.disabled = locked();
     if (lastStatus) showServices(list, lastStatus, { locked: locked() });
@@ -82,14 +81,18 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
       restoreKeys(list, keys);
     }
     row.querySelector("[data-search-status]").textContent = searchSummary(value);
-    stateLine.textContent = "";
+    stateLine.textContent = value.managedByEnvironment
+      ? ui("搜索设置由启动环境管理，请在启动配置中修改。")
+      : value.servicesManagedByEnvironment
+        ? ui("启动时已指定使用哪些搜索服务。")
+        : "";
     panel.querySelector("[data-search-count]").textContent = servicesHeading(value);
     master.setAttribute("aria-checked", String(value.enabled));
     lock();
   };
   /** One save; a failure shows on this page and the controls return to the last saved state. */
   const save = async (input, done) => {
-    if (busy || !loaded || managed) return;
+    if (locked()) return;
     busy = true;
     const current = revision;
     lock();
@@ -148,13 +151,12 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
     if (!dialog.open()) return;
     const next = identity();
     if (target !== next) {
-      if (target && dirty()) drafts.set(target, { keys: typedKeys(list), managed, lastStatus });
+      if (target && dirty()) drafts.set(target, { keys: typedKeys(list), lastStatus });
       target = next;
       revision++;
       busy = false;
       loading = false;
       loaded = false;
-      managed = false;
       lastStatus = undefined;
       list.innerHTML = "";
       errorLine.textContent = "";
@@ -163,7 +165,6 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
       const draft = next && drafts.get(next);
       if (draft) {
         settingsBackend.bind();
-        managed = draft.managed;
         loaded = true;
         if (draft.lastStatus) display(draft.lastStatus);
         restoreKeys(list, draft.keys);
@@ -182,10 +183,9 @@ export function installWebSearchSettings({ showToast, host, api, identity = () =
       settingsBackend.bind();
       const value = await request("GET");
       if (current !== revision || busy || dirty()) return;
-      managed = value.managedByEnvironment;
       loaded = true;
       display(value);
-      errorLine.textContent = managed ? ui("搜索设置由启动环境管理，请在启动配置中修改。") : "";
+      errorLine.textContent = "";
     } catch (error) {
       if (current !== revision) return;
       errorLine.textContent = message(error);

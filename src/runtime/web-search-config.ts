@@ -61,12 +61,6 @@ const ENV_ENDPOINTS: Record<SearchServiceId, string> = {
   keenable: "FORMICAND_KEENABLE_ENDPOINT",
   deepseek: "FORMICAND_DEEPSEEK_SEARCH_ENDPOINT"
 };
-/** Environment settings that decide search instead of the settings page. */
-const MANAGING_ENV = [
-  "FORMICAND_WEB_TOOLS",
-  "FORMICAND_WEB_SEARCH_SERVICES",
-  ...Object.values(ENV_KEYS).flat()
-];
 
 export function validateWebSearchConfig(config: WebSearchConfig): void {
   const search = config.webSearch;
@@ -112,10 +106,15 @@ export function deepseekModelKey(config: {
   return isDeepSeekApi(config.baseUrl ?? config.apiBase) ? config.apiKey : undefined;
 }
 
-/** The service's own key: from the launch environment, else saved; blank counts as none. */
-function ownKey(config: WebSearchConfig, id: SearchServiceId, env: NodeJS.ProcessEnv): string | undefined {
-  const fromEnv = ENV_KEYS[id].map((name) => env[name]?.trim()).find(Boolean);
-  return fromEnv || config.webSearch?.[keyField(id)]?.trim() || undefined;
+/** A saved key overrides the launch default. Never copy that default into the credential store. */
+function ownKey(config: WebSearchConfig, id: SearchServiceId, env: NodeJS.ProcessEnv) {
+  const saved = config.webSearch?.[keyField(id)]?.trim();
+  const inherited = ENV_KEYS[id].map((name) => env[name]?.trim()).find(Boolean);
+  return {
+    apiKey: saved || inherited,
+    hasEnvironmentKey: Boolean(inherited),
+    keyFromEnvironment: !saved && Boolean(inherited)
+  };
 }
 
 function serviceKey(
@@ -123,7 +122,7 @@ function serviceKey(
   id: SearchServiceId,
   env: NodeJS.ProcessEnv
 ): string | undefined {
-  const own = ownKey(config, id, env);
+  const own = ownKey(config, id, env).apiKey;
   if (own) return own;
   if (id === "deepseek" && config.webSearch?.services?.deepseek?.reuseModelKey)
     return deepseekModelKey(config);
@@ -177,14 +176,18 @@ export function publicWebSearchStatus(
   const chosen = chosenServices(config, env);
   return {
     enabled: searchEnabled(config) && env.FORMICAND_WEB_TOOLS !== "0",
-    managedByEnvironment: MANAGING_ENV.some((key) => env[key] !== undefined),
+    managedByEnvironment: env.FORMICAND_WEB_TOOLS === "0",
+    servicesManagedByEnvironment: env.FORMICAND_WEB_SEARCH_SERVICES !== undefined,
     services: serviceStatusList({
       chosen,
-      hasKey: (id) => ownKey(config, id, env) !== undefined,
+      hasKey: (id) => ownKey(config, id, env).apiKey !== undefined,
       reuseModelKey: config.webSearch?.services?.deepseek?.reuseModelKey === true,
       modelKeyAvailable: Boolean(deepseekModelKey(config)),
       active: web?.services ?? [],
       rests: restBook(webSearchRestFile(env)).read()
+    }).map((service) => {
+      const { hasEnvironmentKey, keyFromEnvironment } = ownKey(config, service.id, env);
+      return { ...service, hasEnvironmentKey, keyFromEnvironment };
     }),
     /** Version 1 fields, read by a settings page from before the service list. */
     provider: web ? ("exa" as const) : ("off" as const),
@@ -201,12 +204,19 @@ export function publicWebSearchStatus(
  */
 export function saveWebSearchConfig(
   config: WebSearchConfig,
-  rawInput: Record<string, unknown>
+  rawInput: Record<string, unknown>,
+  env: NodeJS.ProcessEnv = process.env
 ): WebSearchConfig {
+  if (env.FORMICAND_WEB_TOOLS === "0") throw new RequestInputError("启动环境已关闭联网搜索");
   const input = fromVersionOne(rawInput);
   if (input.enabled !== undefined && typeof input.enabled !== "boolean")
     throw new RequestInputError("enabled 必须为布尔值");
   const changes = parseServiceChanges(input.services);
+  if (
+    env.FORMICAND_WEB_SEARCH_SERVICES !== undefined &&
+    Object.values(changes).some((change) => change.enabled !== undefined)
+  )
+    throw new RequestInputError("启动环境已指定要使用的搜索服务");
   const previous = config.webSearch ?? {};
   const enabled = input.enabled ?? searchEnabled(config);
   const next: NonNullable<WebSearchConfig["webSearch"]> = {
