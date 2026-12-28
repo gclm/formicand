@@ -375,6 +375,35 @@ test(
 );
 
 test(
+  "Maestro can correct a rejected project path without rediscovering tools",
+  { timeout: 180_000 },
+  async (t) => {
+    const lookup = (path) => ({
+      name: "project_read",
+      arguments: { action: "lookup", paths: ["README.md", path] }
+    });
+    const { dashboard, requests } = await mainWith(t, [
+      { name: "load_skill", arguments: { name: "requirement-delivery", mode: "development" } },
+      { name: "project_development", arguments: { action: "query" } },
+      lookup("./src/private-name.tsx"),
+      lookup(".\\src\\private-name.tsx"),
+      lookup("src/private-name.tsx"),
+      { text: "DONE" }
+    ]);
+    await turn(dashboard, "看看有没有关联的开发和合入记录。");
+    const [, , available, rejected, windows, corrected] = requests();
+    const error = withoutMainState(rejected.messages.at(-1).content);
+    assert.match(error, /第 2 个路径无效.*src\/dialog\.tsx/);
+    assert.doesNotMatch(error, /private-name/);
+    assert.match(withoutMainState(windows.messages.at(-1).content), /第 2 个路径无效.*以 \/ 分隔/);
+    assert.deepEqual(rejected.tools, available.tools);
+    assert.deepEqual(windows.tools, available.tools);
+    assert.ok(rejected.tools.some((tool) => tool.function.name === "project_read"));
+    assert.deepEqual(JSON.parse(withoutMainState(corrected.messages.at(-1).content)).lookup.candidates, []);
+  }
+);
+
+test(
   "Without a work item Maestro switches project tools by purpose and forgets temporary choices",
   { timeout: 180_000 },
   async (t) => {
@@ -492,7 +521,22 @@ test(
     assert.equal(sent.length, 2);
     const prompt = system(sent[0]);
     assert.match(prompt, /^# Formicand Maestro\n/);
-    assert.match(prompt, /proactively use `call_subagent`/i);
+    assert.match(prompt, /question, diagnosis or review.*unchanged/);
+    assert.match(prompt, /action request.*verify the result/);
+    assert.match(prompt, /Approval of the wording.*does not authorize sending/);
+    assert.match(prompt, /exact IDs from the user, current state or results/);
+    assert.match(prompt, /For data, reconcile totals, formulas and missing values/);
+    assert.match(prompt, /Call tools already declared .* directly/);
+    assert.match(prompt, /`tool_search` only to discover deferred MCP tools/);
+    const discovery = sent[0].tools.find((tool) => tool.function.name === "tool_search").function;
+    assert.match(discovery.description, /deferred MCP tools.*enable_tools/);
+    const general = prompt.split("## Web research")[0];
+    assert.doesNotMatch(general, /requirement-delivery|project_read|prototype-design|computer-use/);
+    assert.match(general, /Use `call_subagent` when independent work/);
+    assert.match(general, /read the relevant entry before relying on it/);
+    assert.match(general, /Never move a project memory to user scope/);
+    const memory = sent[0].tools.find((tool) => tool.function.name === "memory").function;
+    assert.match(memory.description, /Write replaces the whole entry at the same scope and name/);
     assert.match(prompt, /session_notes.*search phrase or known result ID/);
     assert.match(prompt, /missing output.*read_history.*search_history.*unverified/);
     assert.match(prompt, /no-network and source limits across all tools and delegates/);
@@ -554,6 +598,7 @@ test(
       );
     }
     const after = system(sent[3]);
+    assert.doesNotMatch(after, /The user asked for tables/);
     assert.match(after, /<memory>\n[^]*MEMORY_LINE[^]*<\/memory>$/);
     assert.equal(
       after.slice(0, after.indexOf("<memory>")),

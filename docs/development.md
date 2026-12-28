@@ -160,6 +160,10 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 - 任务的 `model` 记录模型名，`mainSelection` 记录供应商配置和推理强度。重试先核对[请求快照](../src/storage/main-request-store.ts)和 [Pi 兼容性](../src/runtime/main-request-retry.ts)。同版本按原字节重放，遇到上述 OpenAI 工具兼容问题时，按需修正旧工具定义，或从快照中的原对话和工具重新序列化为同一服务器的 Responses 请求。[请求记录](../src/runtime/model-request-recording.ts)保存实际发送的协议和正文。Pi 版本变化时重新装配上下文。回归见[模型请求测试](../test/main-request-retry-pi.test.js)。
 - [系统提示词](../.pi/runtime/main-prompt-sources.ts)按会话装配，[工作目录](../.pi/runtime/main-context-prompt.ts)随请求更新。`/reload` 让下一轮重读配置和项目说明。`/compact`、自动换窗和请求超限的进度记在 Run 的 `main.window_*` 事件中。
+- Maestro、Executor 和 Reviewer 的固定提示词按职责检查内容，不设字节上限。[分层检查](../test/prompt-budget.test.js)保留工作区说明、内置技能和单个工具说明的长度限制。
+- [Maestro 的通用提示词](../.pi/prompts/formicand-main.md)负责意图、判断、执行、授权、协作和验收。按任务加载专业流程，例如项目台账和交付用 [requirement-delivery](../.pi/skills/requirement-delivery/SKILL.md)，交互原型用 [prototype-design](../.pi/skills/prototype-design/SKILL.md)，操作网页和窗口用 [computer-use](../.pi/skills/computer-use/SKILL.md)。参数格式和纠错示例放在工具说明或错误反馈里。
+- [长期记忆](../src/runtime/memory-tool.ts)按范围和名称读取，提示词中的索引只提供摘要。更新前读原文，项目记忆不可用时不改存到用户范围。当前任务的进度记入 `session_notes`，原始证据通过历史工具回读。
+- Maestro 直接调用当前请求已声明的工具。内置技能可为下一次请求启用工具。`enable_tools` 管理 [Formicand 工具组](../.pi/runtime/tools/capabilities.ts)，`tool_search` 搜索延迟加载的 MCP 工具。
 - [换窗交接](adr/0002-window-handoff-keeps-summary-and-records.md)保留总结、用户原话、当前工作、待办和笔记。超限时可直接从持久记录重建。[工作归属](../src/runtime/session-work.ts)跟随当前 Pi 分支。
 - [自动清理](../src/kit/session/context-windows.ts)按 Pi 对当前模型生效的预留量算换窗前的空间。关闭自动压缩时按整个窗口算。近期输入增长只能提高工作缓冲。批量清理兼顾最低收益和目标水位。最近五条和最近三步的结果先保留，高压时其他结果不够清，才动这三步里模型已经看过的。刚返回、还没随请求发给模型的，只有清完其他结果后下一次请求仍放不下时才清，补足缺口就停。为了放下这次请求，可以低于最低收益清理。清完仍免不了换窗时，这些结果原样留给换窗摘要。普通压力下才比较同优先级候选的缓存重建量。每批的估算及后续回执见[离线统计](../scripts/eval/README.md)。模型摘要仍由换窗流程生成。
 - [工具结果归档](../src/kit/session/tool-results.ts)的单条上限是 2 万字符，占用超过七成后再收紧。同一步的总量只受换窗前剩余空间限制，结果按返回顺序占用，不按并行数量平分。平分会让每份都被截断，模型随之越读越碎。新文本按 UTF-8 字节估算，清理已入窗的结果按 Pi 的消息估算。归档保留原文位置，清理只替换选中结果的正文，保留原调用和条目 ID，不依赖笔记。`read_history` 按剩余额度分页，用返回的结束位置续读，原文偏移按 UTF-16 码元计。最近回读的来源和分页临时保留。

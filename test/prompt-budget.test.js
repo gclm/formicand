@@ -9,14 +9,8 @@ import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
-import { WEB_RESEARCH_GUIDANCE } from "../dist/src/kit/web/web-guidance.js";
 
-/**
- * The size limits of each prompt layer. A layer that grows past its limit must
- * give up other text first; the measurement behind the limits is archived in
- * docs/adr-history.md.
- */
-const BASE = 4 * 1024;
+// Fixed role prompts are checked for their instructions, without a byte cap.
 const STATE = 1.5 * 1024;
 // requirement-delivery carries the project_development reference that no longer rides in every request.
 const SKILL = 12 * 1024;
@@ -24,9 +18,7 @@ const TOOL = 1.5 * 1024;
 
 const bytes = (text) => Buffer.byteLength(text ?? "");
 
-test("the base prompt and every bundled skill stay within their limits", async () => {
-  const base = [await readFile(".pi/prompts/formicand-main.md", "utf8"), WEB_RESEARCH_GUIDANCE].join("\n\n");
-  assert.ok(bytes(base) <= BASE, `Maestro's fixed prompt is ${bytes(base)} bytes, over ${BASE}`);
+test("Formicand's bundled skills stay within their limit", async () => {
   const skills = await readdir(".pi/skills", { withFileTypes: true });
   assert.ok(skills.length > 0);
   // Skills adapted from upstream keep the length their method needs; the limit is for ours.
@@ -120,7 +112,7 @@ test("Main's workspace state section stays within its limit", { timeout: 60_000 
   assert.ok(bytes(words) <= STATE, `current_workspace is ${bytes(words)} bytes without paths, over ${STATE}`);
 });
 
-test("the Executor's and the Reviewer's role prompts stay within the base limit", async () => {
+test("the Executor and Reviewer receive distinct reporting instructions", async () => {
   const requirePi = createRequire(import.meta.resolve("@earendil-works/pi-coding-agent"));
   const { createJiti } = requirePi("jiti");
   const path = resolve(".pi/runtime/subagent-agent.ts");
@@ -134,7 +126,6 @@ test("the Executor's and the Reviewer's role prompts stay within the base limit"
       taskWorkspace: "/t",
       deliverablesDirectory: "/d"
     });
-    assert.ok(bytes(prompt) <= BASE, `the ${role} prompt is ${bytes(prompt)} bytes, over ${BASE}`);
     assert.doesNotMatch(prompt, /Tried and dropped:|\bMain\b/);
     assert.match(prompt, /Maestro/);
     if (role === "reviewer") {

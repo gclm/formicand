@@ -1,6 +1,6 @@
 ---
 name: computer-use
-description: Operate signed-in browser tabs, isolated webpages and authorized desktop windows. Observe the target, act and verify the result, and confirm only the risky steps.
+description: Operate browser tabs, web forms and desktop windows. Use to inspect a live page, fill fields, download files or interact with an app. Observe the target and verify the result.
 metadata:
   summary-zh: 操作已登录的浏览器标签页、网页和本机窗口
   summary-en: Operate signed-in browser tabs, webpages and desktop windows
@@ -9,6 +9,8 @@ metadata:
 # Computer Use
 
 ## Choose the target
+
+Locate windows, tabs and controls through UI tools, never shell or file probes. After a screen change, use the returned observation or observe again before the next input.
 
 Use `enable_tools` with `browser` for isolated tabs. Mix groups as needed, e.g. `["chrome","browser"]` on macOS.
 

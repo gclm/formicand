@@ -520,6 +520,10 @@ Without a model assignment, Maestro uses the first model of the first enabled pr
 
 Maestro starts with all skills and enabled MCP services. The built-in subagents start with the `domain-modeling`, `codebase-design` and `computer-use` skills and no MCP services. In the workspace, only Maestro can operate the browser and desktop.
 
+Describe the outcome you want. For example, “Give me two homepage prototypes” calls for the prototype design skill. “Put the numbers below in a table” can be answered directly in chat.
+
+Use “Always lead with the conclusion” for a preference across projects, or “In this project only, group weekly reports by module” for a project convention. When project memory is off, Maestro keeps project conventions out of user memory. “Use a table this time” applies only to the current task.
+
 Manage [Queen’s skills and MCP servers](#manage-queens-skills-and-mcp-servers) separately. In a workspace, ask Maestro to add or remove skills and MCP services. Check the source and action in the approval card, and enter secrets in the dedicated fields. After changing skills, MCP, memory, web search settings (including keys) or the project's AGENTS.md, send `/reload` on its own in an existing workspace conversation. The changes take effect on the next turn.
 
 </details>

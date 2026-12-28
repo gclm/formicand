@@ -533,6 +533,10 @@ irm https://raw.githubusercontent.com/suntianc/formicand/main/scripts/server-ins
 
 Maestro 默认使用全部技能和已启用的 MCP 服务。内置子 Agent 默认配有 `domain-modeling`、`codebase-design` 和 `computer-use` 技能，默认不连接 MCP。桌面和浏览器操作工具由 Maestro 使用。
 
+直接说明想要的结果即可。比如「给我两版首页原型」会用到原型设计技能，「把下面的数字整理成表格」可以直接在对话里完成。
+
+用「以后都先给结论」表达跨项目偏好，用「只在这个项目里，周报按模块分组」限定项目范围。项目记忆关闭时，Maestro 不会把项目约定转存为用户偏好。「这次用表格」只对当前任务生效。
+
 [Queen 的技能和 MCP](#管理-queen-的技能和-mcp) 单独管理。工作区里可以直接告诉 Maestro 要添加或移除的技能和 MCP 服务。在审批卡片里核对来源和操作，密钥填入专用字段。改了技能、MCP、记忆、联网搜索设置（含密钥）或项目的 AGENTS.md 后，在已有工作区会话中单独发送 `/reload`，从下一轮生效。
 
 </details>

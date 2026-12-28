@@ -159,7 +159,17 @@ export function createProjectLedgerTool(options: ProjectLedgerToolOptions) {
           ...(input.q === undefined ? {} : { q: input.q }),
           ...(input.status === undefined ? {} : { status: input.status })
         });
-      if (action === "lookup") return request({ action, request: input.request, paths: input.paths });
+      if (action === "lookup") {
+        // Tool input uses repository paths. Keep stored Git paths untouched.
+        if (Array.isArray(input.paths)) {
+          const index = input.paths.findIndex((path) => typeof path === "string" && path.includes("\\"));
+          if (index >= 0)
+            throw new Error(
+              `第 ${index + 1} 个路径无效。请使用项目内相对文件路径，以 / 分隔，如 src/dialog.tsx。不要使用反斜杠、./ 或 ..。`
+            );
+        }
+        return request({ action, request: input.request, paths: input.paths });
+      }
       if (action === "context") return request({ action, requirementId: input.requirementId });
       if (action === "get") return request({ action, requirementId: input.requirementId });
       // Main names what each feature is, so a later lookup or tidy can tell features apart.

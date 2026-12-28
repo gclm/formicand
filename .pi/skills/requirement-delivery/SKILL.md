@@ -1,6 +1,6 @@
 ---
 name: requirement-delivery
-description: "Read project history, try a Direct draft, register a feature or deliver a change. Load before changing project code. Choose the mode from the user's intended outcome."
+description: "Load before changing a managed project's code or consulting its ledger. Use read for history or feature registration, preview for trial edits and development for implementation or delivery. Skip standalone files and one-off analysis scripts."
 metadata:
   summary-zh: 查项目历史、试改预览、登记功能或交付改动
   summary-en: Inspect history, preview a draft, register a feature or deliver a change
@@ -8,13 +8,20 @@ metadata:
 
 # Project work
 
-Follow the current request, existing work and earlier limits, including the chosen directory, commit, merge and publication scope. Size and file count do not decide the workflow. A question pauses new changes without discarding the checkout. Keep unrelated goals separate. Edit standalone files in place.
+Follow the current request, existing work and earlier limits, including the chosen directory, commit, merge and publication scope. Size and file count do not decide the workflow. If the user pauses implementation, keep the checkout intact. Keep unrelated goals separate. Edit standalone files in place.
 
-Use `enable_tools` to restore a known group when needed. Load this skill with the new mode for different instructions. A commit request by itself means check and commit the agreed changes on the current working branch, then stop.
+Loading this skill activates the tools for the selected mode. Use them directly. Reload with the new mode when the goal changes. Restore a missing group with `enable_tools` if needed.
+
+Read relevant files, follow project conventions, keep changes focused and preserve unrelated work. A commit-only request means check and commit the agreed changes on the current working branch, then stop before merging or pushing.
 
 ## Reading the project
 
-Use `project_read` to investigate. `lookup` accepts the user's words in `request` or changed `paths`. Read the owning feature's `context` and use `development_query` or `development_get` for status. Stop after answering a question.
+Use `project_read` to investigate. Choose the input that answers the current question.
+
+- For feature ownership, use the user's words, e.g. `{"action":"lookup","request":"修复窄屏弹窗底部按钮被遮挡的问题"}`.
+- To check earlier merges for known files, use `{"action":"lookup","paths":["src/dialog.tsx"]}`. Paths start at the repository root without `./` and take precedence over `request`. If paths are unknown, omit the field.
+
+Call `project_read` with action `context` and the exact `requirementId` from a matching record. For status use the same tool with action `development_query` or `development_get`. For a read-only request, stop after answering.
 
 For registration alone, check existing titles, aliases, rules, history and misc first. Only for a distinct missing long-lived feature, enable `project_create` and register a concise title and description. Aliases are alternative feature names. A failed search or a weak match needs investigation. Stop after registration without starting development. For requested ledger or board maintenance enable `project_admin`.
 
@@ -24,7 +31,7 @@ Use `project_preview` with `direct` to open or continue the selected draft. Give
 
 ## Delivering a requirement
 
-1. Check for the current draft or an open development for this goal. For an implementation request go straight to delivery. Use `project_read lookup` with the user's words.
+1. Check for the current draft or an open development for this goal. For an implementation request go straight to delivery. Use `project_read` with action `lookup` and the user's words.
 2. Investigate read-only until you know the cause or shape of the change. Reproduce bugs. Look up the affected paths to find previous merges. Shared files are clues. Check feature meaning, aliases, history and `context` even when titles differ.
 3. Reuse the owner, including `misc` for unowned changes. Register a feature as above only when genuinely missing, then read its context. Resolve ambiguity from evidence and ask only if it changes ownership.
 4. Use `project_development` with the selected `requirementId`. Continue the same open development or `resume` a paused one when requested. Hand off a Direct draft with `promote_direct`, keeping its base, edits and commits. If a development already exists, compare both checkouts before integrating the draft. After an interrupted handoff inspect the record and both directories first. With no draft or open work use `create` to start one development.
@@ -37,7 +44,7 @@ A requirement is done only when merged. Report what changed, the evidence and wh
 
 ## Independent review
 
-Respect a user request for independent review. The program also requires it for paths listed under independent review in the project's baseline `AGENTS.md`. Once a review has started, keep that route.
+Respect a user request for independent review. The program also requires it for paths listed under independent review in the project's baseline `AGENTS.md`. Once a review has started, keep that route. If delegation is forbidden, complete independent work and explain the conflict before the required review. An ordinary request for your own assessment does not start this workflow.
 
 Use `freeze_candidate`, then `call_subagent` with `role=reviewer` and the `reviewId`. Fix confirmed defects in the checkout, commit, `freeze_candidate` with `previousReviewId` and send the new candidate for review. Explain disputed findings in the re-review brief. If the Reviewer still disagrees, ask the user. Once approved, use `request_merge` with `mergeChecks` and omit `selfCheck` and `checks`.
 

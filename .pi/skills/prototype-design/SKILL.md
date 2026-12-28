@@ -1,12 +1,14 @@
 ---
 name: prototype-design
-description: Design or revise interactive UI prototypes in Formicand, including multi-screen flows, redesigns and batches of pinned comments. Use for visual drafts, not implementation-only requests.
+description: Design or revise interactive UI prototypes in Formicand. Use for visual drafts, screen layouts, style exploration, redesigns, multi-screen flows and pinned comments. Skip implementation-only requests.
 metadata:
   summary-zh: 为交互原型选择设计方向，编排画板和交互，检查成稿截图并按评论改稿
   summary-en: Plan interactive screens, choose a visual direction, inspect renders and revise from comments
 ---
 
 # Interactive design
+
+For a new direction, start with the audience, real content and any supplied references. Explore different layouts or visual hierarchies using the design tool's built-in styles. When the user wants options, show distinct approaches and explain the tradeoff. For a focused edit, keep the existing style and change only what serves the request.
 
 Work on the actual prototype in the current task. Maestro uses `design_prototype`. If the tool is missing, load `enable_tools({"groups":["design"]})`. A delegated specialist without this tool can supply a composition or critique to Maestro. Use the audience's language for the interface.
 

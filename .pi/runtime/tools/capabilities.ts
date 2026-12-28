@@ -317,8 +317,14 @@ export function registerCapabilityTools(
     name: "enable_tools",
     executionMode: "sequential",
     label: "Load Task Tools",
+    prepareLoadout: () => ({
+      descriptions: {
+        tool_search:
+          "Search deferred MCP tools by keyword and load matches for the next request. Call declared tools directly. Use enable_tools for Formicand groups."
+      }
+    }),
     description:
-      "Omit groups to discover tools. Use jobs for background commands, images for pictures, design for interactive UI prototypes and comment batches (load prototype-design when available), agents for reusable definitions. For project work load requirement-delivery with a mode, then switch groups here. project_create registers one new feature only after checking ownership. For signed-in tabs and favourites (cua.chrome) use chrome on macOS, attached_browser on Windows. For isolated Chromium (cua.browser) use browser. For native windows use computer. Each includes scripts. cua alone loads scripts with the registered browser extension. setup manages skills and MCP. Desktop grants still apply.",
+      "Omit groups to list optional Formicand tool groups. Use jobs for background commands, images for pictures, design for interactive UI prototypes and comment batches (load prototype-design when available), agents for reusable definitions. For project work load requirement-delivery with a mode. Switch groups here only when needed. project_create registers one new feature only after checking ownership. For signed-in tabs and favourites (cua.chrome) use chrome on macOS, attached_browser on Windows. For isolated Chromium (cua.browser) use browser. For native windows use computer. Each includes scripts. cua alone loads scripts with the registered browser extension. setup manages skills and MCP. Desktop grants still apply.",
     parameters: Type.Object({
       groups: Type.Optional(Type.Array(Type.Union(Object.keys(groups).map((name) => Type.Literal(name)))))
     }),

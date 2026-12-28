@@ -22,8 +22,11 @@ export function createMemoryTool(options: MemoryToolOptions) {
     name: "memory",
     label: "Memory",
     description: options.readOnly
-      ? "Read-only memory for this external job. List the memory index or read a user or project memory by name. A read without a scope looks in project, then user."
-      : `Your memory across sessions. Scope user follows the user across projects; scope project is this project only. Save, without asking, what will still help in a later session: the user's role and habits (type user); a correction they gave or an approach they confirmed, with the reason (feedback); work, decisions or deadlines the code, ledger and development records do not show (project); where outside information lives (reference). Do not save what the code, AGENTS.md, the ledger or a development record already holds, or what only matters to this conversation. Update an existing memory instead of adding a near-duplicate, and delete one that proved wrong. Your system prompt lists the index; read a memory before relying on it.`,
+      ? "Read-only memory for this external job. List the memory index or read by scope and name. Specify scope to distinguish same-name entries. An unscoped read returns the project match first, then falls back to user."
+      : "Use for lasting information across sessions. Skip one-off instructions, praise and approval of a draft. The memory index contains summaries. Read a matching entry by scope and name before using or updating it. List when the index is stale or incomplete. " +
+        "If a requested scope is disabled, say the change was not saved and stop that operation. Do not look for another store, create a topic or change settings unless asked. " +
+        "Write requires scope, name, type, description and body. Scope user applies across projects. Scope project stays here. Choose type user for habits, feedback for corrections or confirmed methods, project for undocumented decisions or deadlines, reference for where to find information. " +
+        "Write replaces the whole entry at the same scope and name. To forget part of an entry, read it and write back only what should remain. To forget the entire entry, delete by scope and name and check deleted. Deleting memory leaves conversation history intact.",
     parameters: {
       type: "object",
       properties: options.readOnly

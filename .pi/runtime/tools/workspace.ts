@@ -33,7 +33,7 @@ export function registerLoadSkillTool(
     description:
       "Load a matching skill by catalog name, with instructions, directory and script paths." +
       (project
-        ? " For built-in requirement-delivery select read (default), preview (Direct draft) or development (delivery). The corresponding tools load with the instructions."
+        ? " For built-in requirement-delivery use read (default) for ledger history or registration, preview for a Direct draft, or development to implement and deliver project changes. The corresponding tools load with the instructions."
         : ""),
     promptSnippet: "Load specialized instructions and resolve their bundled script paths",
     promptGuidelines: [

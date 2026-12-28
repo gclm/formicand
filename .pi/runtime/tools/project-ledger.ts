@@ -52,7 +52,7 @@ export function registerProjectTools(
     name: "project_read",
     label: "Project History",
     description:
-      "Read formal project history, rules, board and development status. For trial edits and draft selection skip this tool and enable project_preview. For feature ownership use lookup with the user's words, then paths and context. development_get takes developmentId and optional full.",
+      "Read formal project history, rules, board and development status. For trial edits and draft selection use project_preview. For feature ownership use lookup with request alone. For past merges use paths like src/dialog.tsx without ./ or a leading slash. For context copy the exact requirementId from a matching record. For status use action development_query or development_get. The latter takes developmentId and optional full.",
     ...actions(
       ["lookup", "context", "query", "get", "board", "development_get", "development_query"],
       { request, paths, q, status, requirementId, developmentId, full },

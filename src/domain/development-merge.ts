@@ -316,7 +316,7 @@ export function mergePaths(value: unknown): string[] {
   if (!Array.isArray(value)) throw new ProjectDataInvalidError("文件路径须为数组");
   return [
     ...new Set(
-      value.map((path: unknown) => {
+      value.map((path: unknown, index) => {
         if (
           typeof path !== "string" ||
           !path ||
@@ -325,7 +325,9 @@ export function mergePaths(value: unknown): string[] {
           /^[a-z]:[\\/]/iu.test(path) ||
           path.split("/").some((part) => !part || part === "." || part === "..")
         )
-          throw new ProjectDataInvalidError("请使用项目内相对文件路径");
+          throw new ProjectDataInvalidError(
+            `第 ${index + 1} 个路径无效。请使用项目内相对文件路径，如 src/dialog.tsx。去掉开头的 ./，不要使用绝对路径、空路径段或 ..。`
+          );
         return path;
       })
     )
