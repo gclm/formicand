@@ -11,6 +11,7 @@ import { stopNativeBackend } from "../test/native-backend-fixture.mjs";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
 import { seedChannelBindings } from "../test/fixtures/queen-channels.mjs";
 import { dashboardWindow, launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
+import { closeSettings, openSettings } from "./settings-helper.js";
 
 /** What Queen's own tools get from her local channel. */
 function nodes(home) {
@@ -223,6 +224,11 @@ test("one desktop app works in another that joined the same Queen, also once she
       timeout: 15000
     });
 
+    // Keep the settings page open across disconnection, without reloading it.
+    await openSettings(there, "personal-agent");
+    const statusDot = there.locator(".pa-identity").getByRole("img");
+    await expect(statusDot).toHaveAccessibleName("已连接");
+    const onlineColor = await statusDot.evaluate((el) => getComputedStyle(el).backgroundColor);
     // The two are linked to each other: without her the work goes on.
     await queen.leave();
     await expect
@@ -230,6 +236,9 @@ test("one desktop app works in another that joined the same Queen, also once she
         here.evaluate(async () => (await window.formicandDesktop.personalAgent.status()).agent.connected)
       )
       .toBe(false);
+    await expect(statusDot).toHaveAccessibleName("未连接", { timeout: 15000 });
+    await expect(statusDot).not.toHaveCSS("background-color", onlineColor);
+    await closeSettings(there);
     await addProject(here, "Queen 不在时加的项目", join(queen.root, "without-her"));
     await expect(there.locator(".project-name", { hasText: "Queen 不在时加的项目" })).toBeVisible({
       timeout: 15000

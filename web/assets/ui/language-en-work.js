@@ -474,8 +474,6 @@ export default {
   " 的密钥已保存": " key saved",
   "搜索设置暂时不可用，请稍后重试": "Search settings are unavailable. Try again later.",
   暂时读不到状态: "Status unavailable",
-  "网页搜索会同时查询已开启的服务。搜图只用 DeepSeek，指定区域时仍会发送整张图片。读网页时先在本机读取，失败后再交给搜索服务。改动在当前一轮结束后生效。":
-    "Web queries go to all enabled services. Image searches use only DeepSeek, which receives the entire image even with a region selected. Pages are read locally first, then by a service if needed. Changes apply after this turn.",
   "没能读取 Queen 的搜索设置。": "Could not read Queen's search settings.",
   "搜索服务由 Queen 的启动环境指定，请在那里修改。":
     "Queen's launch environment chooses the search services; change them there.",

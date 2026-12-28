@@ -741,25 +741,17 @@ html[data-theme] .pa-avatar.is-unlinked .pa-link-mark .ui-icon {
   width: 42px;
   height: 42px;
 }
-.pa-identity > div {
-  display: grid;
-  gap: 2px;
-  margin-inline-start: 8px;
+.pa-identity .pa-presence {
   min-width: 0;
+  font-size: 13px;
 }
-.pa-identity strong {
-  color: var(--color-text);
-  font-size: 16px;
-  font-weight: 600;
+.pa-identity .pa-dot:not(.is-online) {
+  background: var(--color-danger);
+}
+.pa-identity .pa-host {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  line-height: 21px;
-}
-.pa-identity small {
-  color: var(--color-text-3);
-  font-size: 13px;
-  line-height: 18px;
 }
 .pa-menu-row {
   position: relative;

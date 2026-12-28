@@ -2961,6 +2961,14 @@ test("Queen settings keep the host and tabs in place as the details scroll", asy
       await menu.locator('[data-pa-section="search"]').click();
       await panel.getByRole("button", { name: "设置 Tavily 的密钥" }).click();
       await page.evaluate(() => document.fonts.ready);
+      await expect(panel.getByRole("switch", { name: "联网搜索" })).toBeVisible();
+      const switches = await panel
+        .getByRole("switch")
+        .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().right));
+      expect(switches.length).toBeGreaterThan(1);
+      expect(new Set(switches).size).toBe(1);
+      await expect(panel.locator(".pa-detail-head").getByRole("img")).toHaveCount(0);
+      await expect(panel.getByRole("img", { name: "已连接", exact: true })).toBeVisible();
       const tabs = await menu.boundingBox();
       const address = await host.boundingBox();
       const search = panel.getByRole("heading", { name: "联网搜索" });
@@ -2973,6 +2981,7 @@ test("Queen settings keep the host and tabs in place as the details scroll", asy
       const avatar = await panel.locator(".pa-settings-avatar").boundingBox();
       expect(avatar.x + avatar.width).toBeLessThanOrEqual(heading.x);
       expect(heading.x + heading.width).toBeLessThanOrEqual(address.x);
+      expect(Math.abs(address.y + address.height / 2 - (heading.y + heading.height / 2))).toBeLessThan(1);
       expect(address.y + address.height).toBeLessThan(tabs.y);
       await menu.locator('[data-pa-section="channels"]').click();
       await expect(panel.locator("[data-pa-channels]")).toBeInViewport();

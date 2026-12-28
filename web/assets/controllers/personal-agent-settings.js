@@ -298,10 +298,7 @@ export function installPersonalAgentSettings({
     if (search === undefined)
       return `${detailHead("search", "")}<div class="fetch-loading" role="status"><formicand-spinner class="ui-spinner" aria-hidden="true"></formicand-spinner>${esc(ui("正在读取搜索设置…"))}</div>`;
     if (!search) return `${detailHead("search")}${muted(ui("没能读取 Queen 的搜索设置。"))}`;
-    const hint = ui(
-      "网页搜索会同时查询已开启的服务。搜图只用 DeepSeek，指定区域时仍会发送整张图片。读网页时先在本机读取，失败后再交给搜索服务。改动在当前一轮结束后生效。"
-    );
-    const master = `<span class="model-info" role="img" aria-label="${esc(hint)}" title="${esc(hint)}">${icon("info")}</span><button type="button" class="ui-switch" role="switch" data-pa-search-enabled aria-checked="${search.enabled}" aria-label="${esc(ui("联网搜索"))}"${search.managedByEnvironment ? " disabled" : ""}></button>`;
+    const master = `<button type="button" class="ui-switch" role="switch" data-pa-search-enabled aria-checked="${search.enabled}" aria-label="${esc(ui("联网搜索"))}"${search.managedByEnvironment ? " disabled" : ""}></button>`;
     const note = search.managedByEnvironment
       ? muted(ui("搜索服务由 Queen 的启动环境指定，请在那里修改。"))
       : "";
@@ -406,13 +403,18 @@ export function installPersonalAgentSettings({
 
   /* ---------------------------------------------------------------- paint */
 
+  function connectionDot(connected) {
+    const label = esc(ui(connected ? "已连接" : "未连接"));
+    return `<span class="pa-dot${connected ? " is-online" : ""}" role="img" aria-label="${label}" title="${label}"></span>`;
+  }
+
   function head(agent) {
     const title = '<h1 class="settings-page-title">Queen</h1>';
     if (!agent) return title;
-    const name = agent.host || ui("本机");
+    const name = esc(agent.host || ui("本机"));
     return `<div class="settings-title-row pa-identity">
       ${avatarMarkup(avatarSources(profile), "pa-settings-avatar")}${title}
-      <div><strong title="${esc(name)}">${esc(name)}</strong><small>Queen · ${esc(agent.connected ? ui("已连接") : ui("未连接"))}</small></div>
+      <span class="pa-presence">${connectionDot(agent.connected)}<span class="pa-host" title="${name}">${name}</span></span>
     </div>`;
   }
 
@@ -725,6 +727,17 @@ export function installPersonalAgentSettings({
     }
   }
 
+  /** Follow the sidebar's connection without reloading the form being edited. */
+  function setConnection(agent, connected) {
+    if (!visible || !status?.agent || status.agent.fingerprint !== agent.fingerprint) return;
+    if (status.agent.connected === connected && status.agent.closed === agent.closed) return;
+    status.agent = { ...agent, connected };
+    const dot = panel.querySelector(".pa-identity .pa-dot");
+    if (dot) dot.outerHTML = connectionDot(connected);
+    paintMenu();
+    if (current().id === "connection") paintDetail();
+  }
+
   /** Repaint what follows the version as updates move: the menu's line and the version page. */
   function refreshVersion() {
     if (panel.hidden || !status?.agent) return;
@@ -990,6 +1003,7 @@ export function installPersonalAgentSettings({
       if (!panel.hidden) void render();
     },
     refreshVersion,
+    setConnection,
     setDevices,
     computersChanged
   };

@@ -425,6 +425,7 @@ export function createPersonalAgentView({
   onOpen = () => {},
   onClose = () => {},
   onVersion = () => {},
+  onConnection = () => {},
   onDevices = () => {},
   playSound = () => {},
   claimJobSound = () => true,
@@ -643,6 +644,7 @@ export function createPersonalAgentView({
     topbar.querySelector("[data-pa-host]").textContent = agentName(status?.agent);
     const online = Boolean(status?.agent?.connected && !offline);
     hostMenu.update(agentName(status?.agent), online);
+    if (status?.agent) onConnection(status.agent, online);
     const dot = topbar.querySelector(".pa-dot");
     dot.classList.toggle("is-online", online);
     dot.setAttribute("aria-label", online ? ui("在线") : ui("未连接"));

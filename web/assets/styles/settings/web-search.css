@@ -86,6 +86,10 @@
   cursor: pointer;
 }
 /* Queen's search page: the list sits under the page's title row. */
+[data-pa-search-enabled] {
+  /* Match the service row's 14px padding and the list's 1px border. */
+  margin-inline-end: 15px;
+}
 .pa-search {
   padding-top: 16px;
 }
