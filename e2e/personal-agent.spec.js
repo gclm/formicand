@@ -951,6 +951,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
       "style",
       /agents\/03-ember\.webp/
     );
+    await expect(settings.locator(".pa-settings-avatar")).toHaveCSS("background-image", /03-ember\.webp/);
 
     // Search: the services Queen asks, a switch that saves at once and a key kept by Queen alone.
     await expect(menu.getByRole("button").nth(1)).toHaveAccessibleName(/^搜索/);
@@ -2940,6 +2941,44 @@ test("Queen settings manage channels on the paired computer and explain older ho
       await expect(menu.locator('[data-pa-section="version"]')).toHaveAttribute("aria-current", "true");
     },
     { remoteHost: "windows.test" }
+  );
+});
+
+test("Queen settings keep the host and tabs in place as the details scroll", async ({ page }) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  await page.setViewportSize({ width: 752, height: 700 });
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async () => {
+      await openSettings(page, "personal-agent");
+      const panel = page.locator('[data-settings-panel="personal-agent"]');
+      const menu = panel.getByRole("navigation", { name: "Queen 设置" });
+      const title = panel.getByRole("heading", { name: "Queen", level: 1 });
+      const host = panel.getByText("queen.test", { exact: true });
+      const scroll = () => panel.locator(".pa-settings-body").evaluate((el) => el.scrollTop);
+      await expect(panel.locator("[data-pa-model]")).toBeVisible();
+      await menu.locator('[data-pa-section="search"]').click();
+      await panel.getByRole("button", { name: "设置 Tavily 的密钥" }).click();
+      await page.evaluate(() => document.fonts.ready);
+      const tabs = await menu.boundingBox();
+      const address = await host.boundingBox();
+      const search = panel.getByRole("heading", { name: "联网搜索" });
+      await search.hover();
+      await page.mouse.wheel(0, 900);
+      await expect.poll(scroll).toBeGreaterThan(0);
+      expect(await menu.boundingBox()).toEqual(tabs);
+      expect(await host.boundingBox()).toEqual(address);
+      const heading = await title.boundingBox();
+      const avatar = await panel.locator(".pa-settings-avatar").boundingBox();
+      expect(avatar.x + avatar.width).toBeLessThanOrEqual(heading.x);
+      expect(heading.x + heading.width).toBeLessThanOrEqual(address.x);
+      expect(address.y + address.height).toBeLessThan(tabs.y);
+      await menu.locator('[data-pa-section="channels"]').click();
+      await expect(panel.locator("[data-pa-channels]")).toBeInViewport();
+      await expect.poll(scroll).toBe(0);
+    },
+    { remoteHost: "queen.test" }
   );
 });
 

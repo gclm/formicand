@@ -33,7 +33,7 @@ import {
 const row = (label, value) =>
   `<div class="settings-row"><span class="settings-row-label">${label}</span><span class="pa-settings-value">${value}</span></div>`;
 
-/** The pages of the menu, top to bottom; a page needs its feature on the Agent, when it names one. */
+/** Tabs in display order. A tab that names a feature needs it on the Agent. */
 const SECTIONS = [
   { id: "model", feature: "model", icon: "cpu", name: "模型" },
   { id: "search", feature: "search", icon: "search", name: "搜索" },
@@ -83,8 +83,8 @@ async function avatarImage(file) {
 }
 
 /**
- * The personal Agent's settings page: a menu of its pages on the left and the
- * chosen one filling the rest. Its avatar and instructions, its memories, its
+ * The personal Agent's settings page keeps its identity and tabs above the
+ * scrolling detail. Its avatar and instructions, its memories, its
  * model, the devices paired with it, how this desktop reaches it and its
  * version are read from and written to the Agent over the link; its API key
  * is only ever sent, never shown.
@@ -406,18 +406,20 @@ export function installPersonalAgentSettings({
 
   /* ---------------------------------------------------------------- paint */
 
-  function head() {
-    return '<h1 class="settings-page-title pa-settings-head">Queen</h1>';
-  }
-
-  function connection() {
-    const agent = status.agent;
+  function head(agent) {
+    const title = '<h1 class="settings-page-title">Queen</h1>';
+    if (!agent) return title;
     const name = agent.host || ui("本机");
-    return `<div class="pa-identity">${avatarMarkup(avatarSources(profile), "pa-settings-avatar")}<div><strong>${esc(name)}</strong><small>Queen · ${esc(agent.connected ? ui("已连接") : ui("未连接"))}</small></div></div>`;
+    return `<div class="settings-title-row pa-identity">
+      ${avatarMarkup(avatarSources(profile), "pa-settings-avatar")}${title}
+      <div><strong title="${esc(name)}">${esc(name)}</strong><small>Queen · ${esc(agent.connected ? ui("已连接") : ui("未连接"))}</small></div>
+    </div>`;
   }
 
   function paint() {
-    panel.innerHTML = `${head()}<div class="pa-settings-body"><nav aria-label="${esc(ui("Queen 设置"))}"><ul data-pa-menu>${menuMarkup()}</ul></nav>${connection()}<div class="pa-detail" data-pa-detail>${DETAILS[current().id]()}</div></div>`;
+    panel.innerHTML = `${head(status.agent)}
+      <nav aria-label="${esc(ui("Queen 设置"))}"><ul data-pa-menu>${menuMarkup()}</ul></nav>
+      <div class="pa-settings-body"><div class="pa-detail" data-pa-detail>${DETAILS[current().id]()}</div></div>`;
     showDetail();
   }
 
@@ -477,7 +479,6 @@ export function installPersonalAgentSettings({
     const detail = panel.querySelector("[data-pa-detail]");
     if (!detail) return;
     detail.innerHTML = DETAILS[current().id]();
-    panel.querySelector(".pa-identity").outerHTML = connection();
     showDetail();
   }
 
@@ -653,11 +654,13 @@ export function installPersonalAgentSettings({
       return;
     }
     // Don't replace an active form when an unrelated settings read finishes.
-    if (mounted && mounted.target === status.agent.fingerprint) {
+    if (
+      (mounted && mounted.target === status.agent.fingerprint) ||
+      (current().id === "model" && panel.querySelector("[data-pa-model]"))
+    ) {
       paintMenu();
-      panel.querySelector(".pa-identity").outerHTML = connection();
-    } else if (current().id === "model" && panel.querySelector("[data-pa-model]")) paintMenu();
-    else paint();
+      panel.querySelector(".pa-identity").outerHTML = head(status.agent);
+    } else paint();
     const failed = results.find((result) => result.status === "rejected");
     if (failed) showToast(failed.reason.message);
   }
@@ -822,6 +825,7 @@ export function installPersonalAgentSettings({
       if (section === "model") void loadModel({ repaint: true });
       if (section === "search" && search !== undefined) void refreshSearch();
       selectListRow(page.closest("[data-pa-menu]"), page);
+      panel.querySelector(".pa-settings-body").scrollTop = 0;
       paintDetail();
       return;
     }
