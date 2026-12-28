@@ -402,6 +402,9 @@ export function createViewport(
   );
   if (camera) {
     ({ x, y, k } = camera);
+    // Another conversation may have changed the split or window size.
+    x += (width - camera.width) / 2;
+    y += (height - camera.height) / 2;
     autoFit = undefined;
     paint();
   } else fit();
@@ -414,7 +417,7 @@ export function createViewport(
       if (follow && !userMoved && autoFit === all && !drag) fit(all, hadBoards);
       else invalidate();
     },
-    snapshot: () => ({ x, y, k }),
+    snapshot: () => ({ x, y, k, width, height }),
     get moving() {
       return Boolean(drag) || touches.size > 0;
     },

@@ -530,7 +530,7 @@ test("画布打开有过渡，分隔线可拖动，图标从草稿沿用到发�
     await expect(card).toContainText("V1", { timeout: 15000 });
     expect(await symbols()).toEqual(expected);
     expect(await width()).toBe(initial + 56);
-    await drawer.locator("[data-close-drawer]").click();
+    await page.locator("#designs-pane-toggle").click();
     await expect(drawer).toBeHidden();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await card.click();
@@ -571,7 +571,7 @@ for (const scenario of ["关闭画布", "浏览文件", "在窄窗口打字"]) {
       if (scenario === "在窄窗口打字") await page.keyboard.type("再加一页设置");
       else if (scenario === "关闭画布") {
         await expect(world.locator('[data-layer="heading"]')).toBeVisible();
-        await drawer.locator("[data-close-drawer]").click();
+        await page.locator("#designs-pane-toggle").click();
       } else {
         await page.locator("#files-pane-toggle").click();
         await expect(drawer.locator(".catalog-search")).toBeVisible();
@@ -631,7 +631,7 @@ test("回复逐段写出原型链接时不显示卡片，结束后只显示一�
   }
 });
 
-test("切换会话只关闭画布，回到会话可继续预览和接收交付", async ({ page }) => {
+test("新建会话关闭画布，回到原会话可继续预览和接收交付", async ({ page }) => {
   const gate = Promise.withResolvers();
   const provider = await prototypeProvider({
     stream(args, id) {
@@ -953,7 +953,7 @@ test("评论只改标注的画板，回看旧卡不跟稿，下一句聊天可�
     await expect(cards.first().locator(".prototype-current")).toBeVisible();
     await expect(page.locator(".prototype-space")).not.toHaveAttribute("data-designing", "");
     const reopen = async () => {
-      await page.locator(".prototype-head [data-close-drawer]").click();
+      await page.locator("#designs-pane-toggle").click();
       await page.locator("#designs-pane-toggle").click();
       await page.locator('[data-studio="expand"]').click();
     };
@@ -974,7 +974,7 @@ test("评论只改标注的画板，回看旧卡不跟稿，下一句聊天可�
     await page.locator("#designs-pane-toggle").click();
     await expect(layer("home")).toHaveText("青花瓷");
     await expect(layer("info")).toHaveText("器物介绍");
-    await page.locator(".prototype-head [data-close-drawer]").click();
+    await page.locator("#designs-pane-toggle").click();
     await cards.first().click();
     await expect(layer("home")).toHaveText("陶器首页");
     release.resolve();

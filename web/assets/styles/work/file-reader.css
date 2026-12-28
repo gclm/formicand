@@ -51,6 +51,11 @@ html[data-theme] .app-layout[data-reader="full"] #work-entry > .chat-body {
   visibility: hidden;
   inset: 0;
 }
+html[data-theme] .app-layout[data-reader][data-design-reveal] #work-entry > .chat-body {
+  visibility: visible;
+  pointer-events: none;
+  isolation: isolate;
+}
 html[data-theme] .app-layout[data-reader="full"] #artifact-drawer {
   width: 100%;
 }
@@ -81,7 +86,7 @@ html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="tr
   }
 }
 @media (max-width: 1279px) {
-  html[data-theme] body .app-layout[data-entry="work"][data-reader] #work-entry {
+  html[data-theme] body .app-layout[data-entry="work"][data-reader]:not([data-design-page]) #work-entry {
     --rail-inset: 0px;
     grid-column: 1 / -1;
     margin-left: 10px;
@@ -89,7 +94,9 @@ html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="tr
 }
 /* Smaller windows already use the shell's full-screen sidebar drawer. */
 @media (min-width: 640px) and (max-width: 1279px) {
-  html[data-theme] .app-layout[data-entry="work"][data-reader] :is(.conversation-sidebar, .sidebar-divider) {
+  html[data-theme]
+    .app-layout[data-entry="work"][data-reader]:not([data-design-page])
+    :is(.conversation-sidebar, .sidebar-divider) {
     display: none;
   }
 }
@@ -109,6 +116,7 @@ html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="tr
 }
 @media (max-width: 639px) {
   html[data-theme] body .app-layout[data-entry="work"][data-reader] #work-entry {
+    grid-column: 1 / -1;
     margin-left: 0;
   }
   html[data-theme]

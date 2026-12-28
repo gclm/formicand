@@ -43,7 +43,7 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await expect(cards).toHaveCount(1);
     const drawer = page.locator("#artifact-drawer");
     await expect(drawer.locator(".prototype-space")).toBeVisible();
-    await drawer.locator("[data-close-drawer]").click();
+    await page.locator("#designs-pane-toggle").click();
     await expect(page.locator(".prototype-space")).toHaveCount(0);
     await shot("01-delivery");
     await cards.first().click();
@@ -115,7 +115,7 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await tool("boards").click();
     await expect(drawer.locator('[data-board="home"] .prototype-number')).toHaveText("2");
     await drawer.locator('[data-board="home"]').click();
-    await drawer.locator("[data-close-drawer]").click();
+    await page.locator("#designs-pane-toggle").click();
     await expect(drawer).toBeHidden();
     await cards.first().click();
     await expect(tool("pending")).toContainText("2");
@@ -514,11 +514,13 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
       await route.fulfill({ json: { messageId: "accepted-review" } });
     });
     await page.goto(dashboard.base + "/?task=" + taskId);
-    const card = page.locator(".prototype-card");
+    const designs = page.locator("#designs-pane-toggle");
+    await expect(page.locator(".prototype-card")).toHaveCount(0);
     const drawer = page.locator("#artifact-drawer");
     const tool = (id) => drawer.locator(`[data-studio="${id}"]`).first();
     const layer = (id) => drawer.locator(`.prototype-world [data-layer="${id}"]`);
-    await card.click();
+    await designs.click();
+    await tool("expand").click();
     const focus = async (id) => {
       await tool("boards").click();
       await drawer.locator(`[data-board="${id}"]`).click();
@@ -571,8 +573,10 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
     const send = drawer.locator('[data-note="send"]');
     await send.click();
     await expect.poll(() => posts.length).toBe(1);
-    await drawer.locator("[data-close-drawer]").click();
-    await card.click();
+    await designs.click();
+    await expect(drawer).toBeHidden();
+    await designs.click();
+    await tool("expand").click();
     await tool("pending").click();
     await expect(send).toBeDisabled();
     gate.resolve();
@@ -600,12 +604,20 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   try {
-    for (const id of [taskId, "empty-designs"]) {
+    for (const id of [taskId, "empty-designs", "other-designs"]) {
       await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
         data: { taskId: id, goal: "观测首页改版 " + id }
       });
     }
     const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "library-seed" };
+    await designPrototype(
+      { ...task, taskId: "other-designs" },
+      {
+        action: "create",
+        title: "另一会话",
+        boards: overviewBoards()
+      }
+    );
     const first = await designPrototype(task, {
       action: "create",
       title: "观测首页",
@@ -622,16 +634,37 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(dashboard.base + "/?task=" + taskId);
     const toggle = page.locator("#designs-pane-toggle");
-    const close = page.locator("#artifact-drawer [data-close-drawer]");
+    const sidebar = page.locator("#conversation-sidebar");
+    const select = (id) => sidebar.locator(`.conversation-item[data-task="${id}"]`).click();
+    const canvas = page.locator(".prototype-canvas");
+    const transform = () => page.locator(".prototype-world").evaluate((el) => el.style.transform);
+    const layout = page.locator(".app-layout");
     const title = page.locator(".prototype-head strong");
     const entries = page.locator(".design-list [data-design-path]");
     const show = page.locator('[data-studio="designs"]');
     await expect(toggle).toHaveAccessibleName("设计稿");
     await expect(toggle).toHaveText("");
-    await toggle.click();
+    const bounds = await sidebar.boundingBox();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const reveal = await toggle.evaluate((node) => {
+      node.click();
+      return document
+        .querySelector("#artifact-drawer")
+        .getAnimations()
+        .flatMap((animation) => animation.effect.getKeyframes().map((frame) => frame.clipPath));
+    });
+    expect(reveal[0]).toContain("100%");
+    expect(reveal.at(-1)).not.toContain("100%");
     await expect(page.locator(".app-layout")).toHaveAttribute("data-reader", "full");
     await expect(title).toHaveText("独立方案");
-    await expect(page.locator("#conversation-sidebar")).toBeHidden();
+    await expect(sidebar).toBeVisible();
+    expect(await sidebar.boundingBox()).toEqual(bounds);
+    await expect(page.locator("#artifact-drawer [data-close-drawer]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "缩小画布" })).toBeVisible();
+    await expect(entries).toHaveCount(0);
+    const before = await canvas.boundingBox();
+    await show.click();
+    expect(await canvas.boundingBox()).toEqual(before);
     await expect(entries).toHaveCount(2);
     await expect(entries.first()).toHaveAttribute("aria-current", "true");
     await expect(entries.last()).toContainText("V2 · 4 个画板");
@@ -639,6 +672,25 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     await entries.last().click();
     await expect(title).toHaveText("观测首页");
     await expect(page.locator('[data-studio="versions"]')).toHaveText("V2");
+    const start = await transform();
+    await page.locator('[data-studio="plus"]').click();
+    await expect.poll(transform).not.toBe(start);
+    const zoomed = await transform();
+    await canvas.hover({ position: { x: 8, y: 8 } });
+    await page.mouse.wheel(45, 28);
+    await expect.poll(transform).not.toBe(zoomed);
+    const camera = await transform();
+    expect(camera).toContain("scale");
+    await select("other-designs");
+    await expect(title).toHaveText("另一会话");
+    await expect(layout).toHaveAttribute("data-reader", "full");
+    await select("empty-designs");
+    await expect(page.locator(".design-empty")).toBeVisible();
+    await expect(layout).toHaveAttribute("data-reader", "full");
+    await select(taskId);
+    await expect(title).toHaveText("观测首页");
+    await expect.poll(transform).toBe(camera);
+    await show.click();
     await expect(entries.last()).toHaveAttribute("aria-current", "true");
     await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath("designs.png"), animations: "disabled" });
@@ -647,28 +699,39 @@ test("右上角直接打开当前会话的设计页，按设计切换并保留�
     await expect(page.locator("#conversation-sidebar")).toBeVisible();
     await expect(page.locator("#conversation")).toBeVisible();
     await expect(entries.first()).toBeHidden();
+    await select("empty-designs");
+    await expect(page.locator(".design-empty")).toBeVisible();
+    await expect(layout).toHaveAttribute("data-reader", "design");
+    await select(taskId);
+    await expect(title).toHaveText("观测首页");
+    await expect(layout).toHaveAttribute("data-reader", "design");
     await page.screenshot({ path: testInfo.outputPath("split.png"), animations: "disabled" });
     await page.locator("#files-pane-toggle").click();
     await expect(page.locator(".catalog-search")).toBeVisible();
     await toggle.click();
     await expect(title).toHaveText("观测首页");
-    await expect(entries.first()).toBeVisible();
-    await close.click();
+    await expect(entries).toHaveCount(0);
+    await toggle.click();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
     await page.setViewportSize({ width: 752, height: 700 });
     await toggle.click();
     await expect(show).toBeVisible();
     await show.click();
     await expect(entries.first()).toBeVisible();
     await expect(entries.locator(".design-cover [data-shape=board]")).toHaveCount(2);
+    await expect(page.locator("#composer-input")).toBeHidden();
     await page.screenshot({ path: testInfo.outputPath("narrow.png"), animations: "disabled" });
-    await page.getByRole("button", { name: "收起设计稿列表" }).click();
+    await page.keyboard.press("Escape");
+    await expect(entries).toHaveCount(0);
     await expect(show).toBeVisible();
-    await close.click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
     await page.goto(dashboard.base + "/?task=empty-designs");
     await toggle.click();
     await expect(page.locator(".design-empty")).toContainText("当前会话还没有设计稿");
+    await expect(page.locator('[data-studio="expand"]')).toBeHidden();
     await expect(entries).toHaveCount(0);
-    await close.click();
+    await toggle.click();
     await expect(page.locator("#artifact-drawer")).toBeHidden();
     expect(errors).toEqual([]);
   } finally {

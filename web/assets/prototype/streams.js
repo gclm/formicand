@@ -212,6 +212,9 @@ export function createDesignStreams({ progress, finish, open, begin }) {
       reset();
       taskId = task.taskId;
     }
+    // The navigation placeholder has no artifact index. Treating it as a
+    // baseline would reopen historical deliveries as soon as the task loads.
+    if (detail.loading) return;
     // A file can precede its receipt. Keep the run's baseline until both arrive.
     // On navigation, the initial detail is history. On a new run in the same
     // conversation, use the previous detail so even an instant V1 is eligible.

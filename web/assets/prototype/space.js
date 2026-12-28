@@ -6,7 +6,7 @@ import { icon } from "../ui/icons.js";
 import { playMotion } from "../ui/motion.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { placePopover } from "../ui/popover-place.js";
-import { studioMark, boardCount } from "./messages.js";
+import { studioMark, boardCount, paintDesignSize } from "./messages.js";
 import { createViewport } from "./viewport.js";
 import { mountScene } from "./scene-view.js";
 import { createComments } from "./comments.js";
@@ -17,7 +17,9 @@ function tool(name, glyph, label, caption = "") {
 function shell({ title, version, boards }) {
   const history = language === "en" ? `Viewing V${version} comments` : `正在查看 V${version} 的评论`;
   return `<header class="prototype-head">
-    ${studioMark}<strong title="${esc(title)}">${esc(title)}</strong>
+    <button type="button" data-studio="designs" aria-haspopup="true" aria-expanded="false" title="${ui("切换设计稿")}">
+      ${studioMark}<strong title="${esc(title)}">${esc(title)}</strong>${icon("chevron-down")}
+    </button>
     <button type="button" class="prototype-version" data-studio="versions" aria-label="${ui("原型版本")}" aria-haspopup="true" aria-expanded="false">V${version} ${icon("chevron-down")}</button>
     <span class="prototype-status" role="status" hidden>${ui("正在设计")}</span>
     <i></i>
@@ -30,7 +32,6 @@ function shell({ title, version, boards }) {
     <button type="button" data-studio="latest" hidden></button>
     <button type="button" data-studio="pending" aria-expanded="false" aria-haspopup="true" hidden><span>${ui("待发送")}</span><b class="prototype-number"></b>${icon("chevron-down")}</button>
     <button type="button" data-studio="expand"></button>
-    <button type="button" data-close-drawer aria-label="${ui("关闭预览")}" title="${ui("关闭预览")}">${icon("close")}</button>
     </header>
     <div class="prototype-stage">
       <div class="prototype-canvas" tabindex="0" aria-label="${ui("无限画布")}">
@@ -107,7 +108,21 @@ export function mountSpace(root, options) {
   const title = root.querySelector(".prototype-head strong");
   const version = button("versions");
   const drawing = mountScene(world, scene, (id) => view.focus(id), signal);
-  const library = mountLibrary(root, options, signal);
+  let designs = options.items;
+  const currentDesign = () => (ref.version ? ref.id : options.draft?.scriptId);
+  function updateLibrary(items) {
+    const changed = items.length !== designs.length || items.some((item, i) => item.path !== designs[i].path);
+    designs = items;
+    button("designs").disabled = !items.some((item) => item.id !== currentDesign());
+    if (changed && opened === "designs") {
+      if (button("designs").disabled) closeMenu();
+      else {
+        thumbnails.disconnect();
+        paintMenu();
+      }
+    }
+  }
+  updateLibrary(designs);
   const view = createViewport(root, scene, {
     signal,
     camera: options.camera,
@@ -132,13 +147,7 @@ export function mountSpace(root, options) {
     comments?.paint();
   }
   function paintFull() {
-    const full = expanded();
-    const node = button("expand");
-    const label = full ? ui("分栏查看") : ui("放大画布");
-    node.innerHTML = full ? `${icon("panel-right")}<span>${label}</span>` : icon("expand");
-    node.title = label;
-    node.setAttribute("aria-label", label);
-    node.setAttribute("aria-pressed", String(full));
+    paintDesignSize(button("expand"), expanded());
   }
   function canFollow() {
     return (
@@ -309,6 +318,8 @@ export function mountSpace(root, options) {
     if (opened === "pending") {
       menu.innerHTML = comments.listMarkup();
       menu.querySelector("ol").inert = comments.busy;
+    } else if (opened === "designs") {
+      thumbnails = mountLibrary(menu, designs, currentDesign(), options.readDesign);
     } else if (opened === "boards") {
       const counts = new Map();
       for (const note of comments.pending) counts.set(note.boardId, (counts.get(note.boardId) ?? 0) + 1);
@@ -352,24 +363,19 @@ export function mountSpace(root, options) {
     { capture: true, signal }
   );
 
-  // The reader can finish sliding in before the lazy canvas is ready. Move
-  // only the stage, never the world transform used for zoom and hit testing.
+  // The drawer owns the downward reveal. A late-loading stage only fades in.
   let arrival;
-  function revealStage(offset, opacity) {
+  function revealStage(opacity) {
     arrival?.cancel();
-    arrival = playMotion(root.querySelector(".prototype-stage"), "panelIn", {
-      frames: [
-        { opacity, transform: `translateX(${offset}px)` },
-        { opacity: 1, transform: "none" }
-      ]
+    arrival = playMotion(root.querySelector(".prototype-stage"), "fade", {
+      frames: [{ opacity }, { opacity: 1 }]
     });
   }
   signal.addEventListener("abort", () => arrival?.cancel(), { once: true });
   function expand() {
     toggleFull();
-    library.update(ref, undefined, expanded());
     paintFull();
-    revealStage(expanded() ? 24 : -24, 0.65);
+    revealStage(0.65);
   }
   root.addEventListener(
     "click",
@@ -382,7 +388,7 @@ export function mountSpace(root, options) {
         comments.action(note, Number(index));
         return;
       }
-      if (["pending", "versions", "boards"].includes(studio)) return toggleMenu(studio);
+      if (["pending", "versions", "boards", "designs"].includes(studio)) return toggleMenu(studio);
       closeMenu();
       if (board) return view.focus(board);
       if (control.dataset.designPath || version || studio === "latest" || studio === "previous") {
@@ -468,10 +474,6 @@ export function mountSpace(root, options) {
       updateHeader();
       return true;
     }
-    if (expanded()) {
-      expand();
-      return true;
-    }
     return false;
   }
   paintFull();
@@ -482,11 +484,9 @@ export function mountSpace(root, options) {
   if (options.draft) button("boards").disabled = true;
   progress(options.draft ?? options.revision);
   updateHeader();
-  if (!options.camera) revealStage(18, 0);
+  if (!options.camera) revealStage(0);
   return {
-    library(items) {
-      if (library.update(ref, items, expanded())) paintFull();
-    },
+    library: updateLibrary,
     update,
     progress,
     rollback,

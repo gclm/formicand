@@ -33,7 +33,7 @@ export function createWorkSessions({
     if (state.selected === taskId && state.detail?.task?.taskId === taskId && !state.detail.loading) return;
     state.selected = taskId;
     state.composingNew = false;
-    resetArtifactTask();
+    // loadDetail adopts the new task and resets the reader once, preserving an open design.
     state.localMessages = [];
     resetRequirements();
     resetRunControl();

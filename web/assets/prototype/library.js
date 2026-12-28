@@ -10,7 +10,7 @@ function row(item, selected) {
   return `<button type="button" data-design-path="${esc(item.path)}" aria-current="${item.id === selected}">
     <span class="design-cover" aria-hidden="true">${studioMark}</span>
     <strong title="${esc(item.title)}">${esc(item.title)}</strong><time>${time}</time>
-    <small>V${item.version} · ${boardCount(item.count)}</small></button>`;
+    <small>V${item.version} · ${boardCount(item.count)}</small>${item.id === selected ? icon("check") : ""}</button>`;
 }
 
 // The index is cheap. Fetch and render just the covers in the visible part of
@@ -28,7 +28,7 @@ async function cover(slot, readDesign, signal) {
       const replica = drawing.thumbnail(board);
       const resize = new ResizeObserver(([entry]) => {
         const { width, height } = entry.contentRect;
-        if (width && height) sizeThumbnail(replica, board, width - 20, height - 18);
+        if (width && height) sizeThumbnail(replica, board, width - 8, height - 8);
       });
       resize.observe(slot);
       signal.addEventListener("abort", () => resize.disconnect());
@@ -42,114 +42,32 @@ async function cover(slot, readDesign, signal) {
   }
 }
 
-export function mountLibrary(root, options, signal) {
-  const { navigation, readDesign } = options;
-  const narrow = window.matchMedia("(max-width: 900px)");
-  const head = root.querySelector(".prototype-head");
-  head.insertAdjacentHTML(
-    "afterbegin",
-    `<button type="button" data-studio="designs" aria-label="${ui("设计稿")}" aria-expanded="false" title="${ui("展开设计稿列表")}">
-    ${icon("panel-left")}<span>${ui("设计稿")}</span></button>`
-  );
-  const show = head.firstElementChild;
-  const nav = document.createElement("nav");
-  nav.className = "design-library";
-  nav.setAttribute("aria-label", ui("设计稿"));
-  nav.innerHTML = `<header><strong>${ui("设计稿")}</strong><small></small>
-    <button type="button" title="${ui("收起设计稿列表")}" aria-label="${ui("收起设计稿列表")}">${icon("panel-left")}</button></header>
-    <div class="design-list"></div>`;
-  root.prepend(nav);
-  const list = nav.lastElementChild;
-  const hide = nav.querySelector("button");
-  let current, items, covers;
-  function paint() {
-    const visible = navigation.visible ?? (navigation.full && !narrow.matches);
-    show.hidden = visible;
-    nav.hidden = !visible;
-    root.classList.toggle("has-library", visible);
-    if (!visible || covers) return;
-    const visibleCovers = new Map();
-    covers = new AbortController();
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const { target, isIntersecting } of entries) {
-          if (!target.isConnected) continue;
-          if (isIntersecting) {
-            const controller = new AbortController();
-            visibleCovers.set(target, controller);
-            void cover(target, readDesign, controller.signal);
-          } else if (visibleCovers.has(target)) {
-            visibleCovers.get(target).abort();
-            visibleCovers.delete(target);
-            target.innerHTML = studioMark;
-          }
+export function mountLibrary(menu, items, current, readDesign) {
+  menu.innerHTML = `<header>${ui("会话设计稿")}</header><div class="design-list">${items.map((item) => row(item, current)).join("")}</div>`;
+  const list = menu.lastElementChild;
+  const visibleCovers = new Map();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const { target, isIntersecting } of entries) {
+        if (!target.isConnected) continue;
+        if (isIntersecting) {
+          const controller = new AbortController();
+          visibleCovers.set(target, controller);
+          void cover(target, readDesign, controller.signal);
+        } else if (visibleCovers.has(target)) {
+          visibleCovers.get(target).abort();
+          visibleCovers.delete(target);
+          target.innerHTML = studioMark;
         }
-      },
-      { root: list }
-    );
-    covers.signal.addEventListener("abort", () => {
+      }
+    },
+    { root: list }
+  );
+  list.querySelectorAll(".design-cover").forEach((slot) => observer.observe(slot));
+  return {
+    disconnect() {
       observer.disconnect();
       for (const controller of visibleCovers.values()) controller.abort();
-    });
-    nav.querySelector("small").textContent = String(items.length);
-    list.innerHTML = items.map((item) => row(item, current)).join("");
-    list.scrollTop = navigation.scroll ?? 0;
-    list.querySelectorAll(".design-cover").forEach((slot) => observer.observe(slot));
-  }
-  function update(ref, next = items, full) {
-    const changed = navigation.full !== full;
-    if (changed) {
-      navigation.full = full;
-      navigation.visible = undefined;
     }
-    const id = ref.version ? ref.id : options.draft?.scriptId;
-    if (
-      current !== id ||
-      items?.length !== next.length ||
-      items.some((item, i) => item.path !== next[i].path)
-    ) {
-      covers?.abort();
-      covers = undefined;
-      items = next;
-      current = id;
-    } else if (!changed) return false;
-    paint();
-    return changed;
-  }
-  list.addEventListener(
-    "scroll",
-    () => {
-      navigation.scroll = list.scrollTop;
-    },
-    { signal }
-  );
-  show.addEventListener(
-    "click",
-    () => {
-      navigation.visible = true;
-      paint();
-      hide.focus({ preventScroll: true });
-    },
-    { signal }
-  );
-  hide.addEventListener(
-    "click",
-    () => {
-      navigation.visible = false;
-      paint();
-      show.focus({ preventScroll: true });
-    },
-    { signal }
-  );
-  narrow.addEventListener(
-    "change",
-    () => {
-      navigation.visible = undefined;
-      paint();
-    },
-    { signal }
-  );
-  signal.addEventListener("abort", () => covers?.abort());
-  update(options.ref, options.items, options.expanded());
-  return { update };
+  };
 }

@@ -155,20 +155,6 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
   padding: 10px 15px;
 }
 
-/* Give the design list the full left edge without changing sidebar preferences. */
-@media (min-width: 1280px) {
-  html[data-theme] body .app-layout[data-entry="work"][data-reader="full"][data-design-page] {
-    & #work-entry {
-      --rail-inset: 0px;
-      grid-column: 1 / -1;
-      margin-left: 10px;
-    }
-    & :is(.conversation-sidebar, .sidebar-divider, #sidebar-toggle) {
-      display: none;
-    }
-  }
-}
-
 /* A prototype can give more room to the canvas while keeping the composer
    usable. The grab area spans the gap and both panel edges. */
 html[data-theme] #work-entry:has(> #artifact-drawer > .prototype-space) {
@@ -291,7 +277,22 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
   min-height: 56px;
   padding: 8px 12px 8px 16px;
   border-bottom: 1px solid var(--edge);
-  & > strong {
+  & .prototype-mark {
+    width: 25px;
+    height: 25px;
+  }
+  & [data-studio="designs"] {
+    min-width: 0;
+    flex: 0 1 auto;
+    padding: 4px 8px;
+    margin-left: -8px;
+    gap: 8px;
+    color: var(--ink);
+    &:disabled > .ui-icon {
+      display: none;
+    }
+  }
+  & strong {
     font-size: 15px;
   }
   & .prototype-status {
@@ -346,13 +347,18 @@ html[data-theme] #artifact-drawer:has(> .prototype-space) {
     background: #365fe0;
     color: white;
   }
-  & [data-close-drawer],
   & [data-studio="expand"] {
     padding-inline: 5px;
     & .ui-icon {
       width: 18px;
       height: 18px;
     }
+  }
+}
+
+@media (max-width: 900px) {
+  #artifact-drawer .prototype-head [data-studio="expand"] {
+    display: none;
   }
 }
 

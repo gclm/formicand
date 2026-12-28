@@ -242,6 +242,9 @@ test("a fast V1 with settled deltas opens once, but history and previously offer
   streams.sync(settled);
   streams.sync({ ...settled, artifacts: [artifact] });
   make().sync(settled);
+  const returning = make();
+  returning.sync({ task: { taskId: task.taskId }, loading: true, messages: [] });
+  returning.sync({ ...settled, runtime: { active: false } });
   assert.deepEqual(opened, [path]);
   const live = make();
   live.sync(empty);

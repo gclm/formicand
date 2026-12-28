@@ -1,5 +1,4 @@
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
-import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { studioMark, sessionDesigns } from "./messages.js";
@@ -16,9 +15,12 @@ export function createPrototypePreview({
   showToast
 }) {
   let active;
-  let navigation = {};
-  function leave(switching = false) {
-    if (!switching) navigation = {};
+  // Keep only the last camera per conversation, never a live scene or draft.
+  const cameras = new Map();
+  const key = ({ backend, taskId }) => JSON.stringify([backend, taskId]);
+  function leave() {
+    if (active?.view && active.ref.version)
+      cameras.set(key(active), { id: active.ref.id, camera: active.view.snapshot() });
     active?.view?.destroy();
     active?.styles?.remove();
     active = undefined;
@@ -143,7 +145,7 @@ export function createPrototypePreview({
     const previous = transition?.automatic ? active.ref.path : undefined;
     const reuse = transition && { styles: active.styles, mountSpace: active.mountSpace };
     if (reuse) active.styles = undefined;
-    leave(true);
+    leave();
     reader.leave(true);
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
@@ -151,7 +153,7 @@ export function createPrototypePreview({
     root.className = "prototype-space";
     root.setAttribute("aria-label", ui("交互原型"));
     const placeholder = (message) =>
-      `<header class="prototype-head">${studioMark}<strong>${esc(ref.title)}</strong><span class="prototype-spacer"></span><button type="button" data-close-drawer aria-label="${ui("关闭预览")}">${icon("close")}</button></header><div class="drawer-state" role="status">${message}</div>`;
+      `<header class="prototype-head">${studioMark}<strong>${esc(ref.title)}</strong><span class="prototype-spacer"></span></header><div class="drawer-state" role="status">${message}</div>`;
     root.innerHTML = placeholder(ui("正在加载原型…"));
     drawer.replaceChildren(root);
     bindDrawer(drawer, { tab, file, cached });
@@ -164,6 +166,7 @@ export function createPrototypePreview({
         if (!draft && (cached.truncated || cached.previewKind !== "text"))
           throw new Error(ui("原型文件过大或格式有误"));
         session.mountSpace = mountSpace;
+        const saved = session.intent?.live && cameras.get(key(session));
         session.view = mountSpace(root, {
           json: cached.content,
           draft,
@@ -172,9 +175,8 @@ export function createPrototypePreview({
           markRevision: reader.markRevision,
           taskId,
           backend,
-          camera,
+          camera: camera ?? (saved?.id === ref.id ? saved.camera : undefined),
           previous,
-          navigation,
           items: session.items,
           readDesign,
           selectDesign(path) {

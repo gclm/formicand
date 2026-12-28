@@ -97,21 +97,30 @@ export function createReaderTools({
     flight?.animation.cancel();
     flight?.observer?.disconnect();
     flight = undefined;
+    layout.removeAttribute("data-design-reveal");
     drawer.inert = false;
   }
   function moveDrawer(opening, change, restore, onFinish) {
     const overlay = full || window.matchMedia("(max-width: 900px)").matches;
     const start = flight && getComputedStyle(drawer);
     const opacity = start ? Number(start.opacity) : opening ? 0 : 1;
+    const design = layout.hasAttribute("data-design-page");
     const outside = "translateX(100%)";
     const transform = start ? start.transform : opening ? outside : "none";
+    const clip = start?.clipPath;
     stopMotion();
     const frames = [{ opacity }, { opacity: opening ? 1 : 0 }];
-    if (overlay) {
+    if (design) {
+      const closed = "inset(0 0 100% 0 round var(--radius-panel))";
+      const open = "inset(0 0 0% 0 round var(--radius-panel))";
+      frames[0].clipPath = clip && clip !== "none" ? clip : opening ? closed : open;
+      frames[1].clipPath = opening ? open : closed;
+    } else if (overlay) {
       frames[0].transform = transform;
       frames[1].transform = opening ? "none" : outside;
     }
-    const animation = playMotion(drawer, opening ? "panelIn" : "panelOut", { frames });
+    const effect = design ? (opening ? "designIn" : "designOut") : opening ? "panelIn" : "panelOut";
+    const animation = playMotion(drawer, effect, { frames });
     let observer;
     if (!overlay && restore) {
       const scroll = $("#conversation");
@@ -127,7 +136,11 @@ export function createReaderTools({
     flight = { animation, observer };
     // Read the timings and scroll position before changing the grid. The first
     // resize notification restores the anchor once the contents are mounted.
-    animateLayout(change, { part: "reader" });
+    if (design) {
+      // The design page reveals vertically, without animating the sidebar columns.
+      if (overlay) layout.setAttribute("data-design-reveal", "");
+      change();
+    } else animateLayout(change, { part: "reader" });
     const done = () => {
       if (flight?.animation !== animation) return;
       stopMotion();
@@ -150,16 +163,18 @@ export function createReaderTools({
   function layoutMode(mode, tab) {
     markActive(tab);
     if (!mode) full = false;
+    const enteringDesign = mode === "design" && !layout.hasAttribute("data-design-page");
     layout.toggleAttribute("data-design-page", mode === "design");
     const next = full ? "full" : mode;
-    if (next !== layout.dataset.reader || drawer.inert) {
+    if (next !== layout.dataset.reader || drawer.inert || enteringDesign) {
       const restore = resumeConversation ?? anchorConversation();
       const change = () => {
         drawer.hidden = !mode;
         if (next) layout.dataset.reader = next;
         else layout.removeAttribute("data-reader");
       };
-      const opening = mode && (drawer.hidden || drawer.inert) && !reducedMotion() && !document.hidden;
+      const opening =
+        mode && (drawer.hidden || drawer.inert || enteringDesign) && !reducedMotion() && !document.hidden;
       if (opening) moveDrawer(true, change, restore);
       else {
         if (!mode || full || drawer.inert) stopMotion();
@@ -184,7 +199,9 @@ export function createReaderTools({
     const designs = $("#designs-pane-toggle");
     if (designs) {
       designs.hidden = !state.selected || Boolean(state.subagent);
-      designs.disabled = state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading);
+      designs.disabled =
+        mode !== "design" &&
+        (state.detail?.task?.taskId !== state.selected || Boolean(state.detail?.loading));
       designs.setAttribute("aria-expanded", String(mode === "design"));
     }
     files.setAttribute("aria-expanded", String(Boolean(mode) && mode !== "design"));
@@ -395,6 +412,10 @@ export function createReaderTools({
   });
   return {
     layoutMode,
+    resetSession(keepDesign) {
+      resumeConversation = undefined;
+      if (!keepDesign) layoutMode();
+    },
     markRevision(path, card) {
       revision = card;
       markActive({ kind: "attachment", id: "attachment:" + path, path });

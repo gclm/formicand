@@ -125,9 +125,11 @@ Ask Maestro to design an interactive dashboard with an overview, a reply form an
 
 **When the reply is complete**, each delivered prototype appears as a card below the text. Select **Open prototype** to view that version. Drafts and interrupted attempts stay out of the conversation.
 
-Select the **Designs** icon to the left of **Files** at the top right to open the canvas directly. It opens the most recent delivery on your first visit, then returns to the last design you viewed. The list on the left shows the latest version of each design in this conversation. Select a thumbnail to switch designs or use the version menu to open an earlier version. In split view or a narrow window, select **Designs** at the top left of the canvas to show the list.
+Select **Designs** to the left of **Files** at the top right. The canvas opens from the top of the main pane. Select the icon again to close it. Select the design title at the top left to switch between designs in this conversation. The thumbnails show the latest version of each design. Use the version menu for earlier versions.
 
-Use the thumbnails at the top to focus a board, or drag empty space to pan. Hold Space and drag to pan over controls. In split view, drag the divider between the conversation and the canvas to resize them. Double-click the divider to restore the default width. Select **Expand canvas** for more room and **Split view** to bring back the conversation. If the canvas stylesheet fails to load, select the same card to retry.
+When you switch conversations in the sidebar, the canvas follows your selection and stays expanded or in split view. On your first visit, it shows the latest delivery or an empty state if there are no designs. Returning to a conversation restores the last design, canvas position and zoom.
+
+Use the thumbnails at the top to focus a board, or drag empty space to pan. Hold Space and drag to pan over controls. In split view, drag the divider between the conversation and the canvas to resize them. Double-click the divider to restore the default width. Select the outward arrows to expand the canvas or the inward arrows to return to split view. If the canvas stylesheet fails to load, select the same card to retry.
 
 1. Use **Try** to interact with buttons, inputs and options. **Restart** resets the controls and returns to the first board.
 2. In **Comment**, click an element or drag a rectangle. Write a suggestion and choose **Save draft**. Selecting another element automatically saves a non-empty draft. You can collect comments across boards. Open **Drafts** to locate, edit or delete a comment.

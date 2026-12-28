@@ -9,6 +9,13 @@ export { readReview, validComments };
 
 export const studioMark =
   '<img class="prototype-mark" src="/assets/prototype/studio-mark.svg" alt="" draggable="false">';
+export function paintDesignSize(button, full) {
+  button.innerHTML = icon(full ? "shrink" : "expand");
+  button.title = full ? ui("缩小画布") : ui("放大画布");
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-pressed", String(full));
+}
+
 export const boardCount = (count) =>
   language === "en" ? (count === 1 ? "1 board" : `${count} boards`) : `${count} 个画板`;
 

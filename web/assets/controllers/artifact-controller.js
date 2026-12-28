@@ -1,5 +1,5 @@
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
-import { sessionDesigns, studioMark } from "../prototype/messages.js";
+import { paintDesignSize, sessionDesigns, studioMark } from "../prototype/messages.js";
 import { createDesignStreams } from "../prototype/streams.js";
 import { createPrototypePreview } from "../prototype/preview.js";
 import { mountInspector } from "./attachment-inspector.js";
@@ -143,14 +143,8 @@ export function createArtifactController({
 
   function openDesigns() {
     if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
-    if (designTab() && reader.isExpanded()) return closeArtifactDrawer({ restoreFocus: true });
+    if (designTab()) return closeArtifactDrawer({ restoreFocus: true });
     reader.setExpanded(true);
-    if (designTab()) return renderArtifactDrawer();
-    const items = sessionDesigns(state.detail.artifacts, state.selected);
-    const selected = items.find((entry) => entry.id === lastDesign.get(designKey())) ?? items[0];
-    if (selected) return openArtifact(selected.path, { live: true });
-    const current = designs.current();
-    if (current?.taskId === state.selected) return designs.open(current.key);
     navigation++;
     rememberDrawerTrigger();
     drawerOpen = true;
@@ -860,24 +854,41 @@ export function createArtifactController({
     const drawer = $("#artifact-drawer");
     if (!drawer) return;
     if (drawerOpen && !browsing && drawerTab === "designs") {
-      const [first] = sessionDesigns(state.detail?.artifacts, state.selected);
-      if (first) return openArtifact(first.path);
-      if (drawer.dataset.tab === "designs") return;
+      const loading = state.detail?.task?.taskId !== state.selected || state.detail.loading;
+      if (!loading) {
+        const items = sessionDesigns(state.detail.artifacts, state.selected);
+        const selected = items.find((entry) => entry.id === lastDesign.get(designKey())) ?? items[0];
+        if (selected) return openArtifact(selected.path, { live: true });
+        const current = designs.current();
+        if (current?.taskId === state.selected) return designs.open(current.key);
+      }
+      reader.layoutMode("design");
+      const tab = loading ? "designs-loading" : "designs";
+      if (drawer.dataset.tab === tab) return;
       prototype.leave();
       unmountInspector?.();
       unmountInspector = undefined;
       catalog.leave();
       requests.cancel();
       reader.leave();
-      reader.setExpanded(true);
-      reader.layoutMode("design");
       delete drawer.dataset.signature;
-      drawer.dataset.tab = "designs";
+      drawer.dataset.tab = tab;
       drawer.innerHTML = `<section class="prototype-space">
         <header class="prototype-head"><strong>${ui("设计稿")}</strong><span class="prototype-spacer"></span>
-          <button type="button" data-close-drawer aria-label="${ui("关闭预览")}">${icon("close")}</button></header>
-        <div class="design-empty">${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong>
-          <span>${ui("回复完成后，已交付的设计稿会出现在这里。")}</span></div></section>`;
+        <button type="button" data-studio="expand"></button></header>
+        <div class="design-empty" role="status">${
+          loading
+            ? ui("正在加载原型…")
+            : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong>
+          <span>${ui("回复完成后，已交付的设计稿会出现在这里。")}</span>`
+        }</div></section>`;
+      const expand = drawer.querySelector('[data-studio="expand"]');
+      paintDesignSize(expand, reader.isExpanded());
+      expand.onclick = () => {
+        reader.togglePrototype();
+        paintDesignSize(expand, reader.isExpanded());
+      };
+      attachResize(drawer);
       bindDrawer(drawer, {});
       return;
     }
@@ -1057,20 +1068,22 @@ export function createArtifactController({
     if (view === "content" || isFile) revealLine();
   }
 
-  function resetTask(taskId = null) {
+  function resetTask(taskId = null, keepDesign = false) {
     viewerTaskId = taskId;
     prototype.leave();
     designs.reset();
     prototypeIntent = undefined;
     navigation++;
-    drawerOpen = browsing = false;
+    drawerOpen = keepDesign;
+    browsing = false;
     reader.leave();
-    reader.layoutMode();
+    reader.resetSession(keepDesign);
     catalog.reset();
     uploads.clear();
     uploadCache.clear();
     drawerFile = undefined;
-    drawerTab = drawerLine = drawerTrigger = null;
+    drawerTab = keepDesign ? "designs" : null;
+    drawerLine = drawerTrigger = null;
     openFiles = [];
     artifactCache.clear();
     choosing = null;
@@ -1094,7 +1107,7 @@ export function createArtifactController({
     resetTask,
     adoptTask(taskId) {
       if (viewerTaskId === taskId) return false;
-      resetTask(taskId);
+      resetTask(taskId, designTab());
       return true;
     },
     isOpen: () => drawerOpen,

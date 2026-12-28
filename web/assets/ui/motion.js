@@ -170,6 +170,8 @@ const effects = {
   },
   entry: { duration: "base", easing: "out", fill: "backwards" },
   move: { duration: "layout" },
+  designIn: { duration: "arrival" },
+  designOut: { duration: "arrival", easing: "exit", fill: "forwards" },
   panelIn: { duration: "layout" },
   panelOut: { duration: "layout", easing: "exit", fill: "forwards" },
   selection: { duration: "glide", easing: "glide", fill: "both" },
