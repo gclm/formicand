@@ -417,6 +417,12 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
       align-items: baseline;
       max-width: 100%;
       white-space: pre;
+
+      /* A percentage in the chip's cap makes this wrapper reserve the full
+         path width. Flex shrinking already fits the chip beside punctuation. */
+      & > .file-chip[data-code-reference] {
+        max-width: 22em;
+      }
     }
     & :is(.file-chip, .link-chip) {
       min-width: 0;

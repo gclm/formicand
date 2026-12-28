@@ -118,6 +118,8 @@ test("mixed prose keeps inline references together and standalone files in rows"
       "- 读取 `task_id`",
       "- 核对（[an-extra-long-source-file-name-for-a-narrow-column.ts](src/long.ts:218)）。",
       "",
+      "见（`backend/src/domain/change/verification_reporting.py` 的 `_during_faces`）。",
+      "",
       "[entry.ts](src/entry.ts)",
       "[test.ts](src/test.ts)",
       "",
@@ -151,12 +153,19 @@ test("mixed prose keeps inline references together and standalone files in rows"
     await expect(inline.locator(".file-chip-name")).toHaveCSS("text-decoration-line", "none");
     await expect(inline.locator(".file-chip-line")).toHaveText("L12");
 
-    const geometry = await body.evaluate(async (root) => {
+    const { textGap, ...geometry } = await body.evaluate(async (root) => {
       await document.fonts.ready;
+      // A clipped path must leave only the space before the next word.
+      root.style.width = "600px";
+      const path = root.querySelector('button[data-file-ref$="verification_reporting.py"]');
+      const range = document.createRange();
+      const following = path.closest(".inline-citation").nextSibling;
+      range.setStart(following, 1);
+      range.setEnd(following, 2);
+      const textGap = range.getBoundingClientRect().left - path.getBoundingClientRect().right;
       // The text before the opening parenthesis fits. The filename needs a new line.
       root.style.width = "224px";
       const paragraph = root.querySelector("p");
-      const range = document.createRange();
       const [first, second] = root.querySelectorAll("li");
       const lines = [];
       const top = paragraph.getBoundingClientRect().top;
@@ -172,12 +181,15 @@ test("mixed prose keeps inline references together and standalone files in rows"
         }
       }
       return {
+        textGap,
         lines,
         longFileLines: second.getBoundingClientRect().height / 26,
         gap: second.getBoundingClientRect().top - first.getBoundingClientRect().bottom,
         overflow: root.scrollWidth - root.clientWidth
       };
     });
+    expect(textGap).toBeGreaterThan(0);
+    expect(textGap).toBeLessThan(8);
     expect(geometry).toEqual({
       lines: ["查看这次修改的具体位置", "（entry.tsL12）。"],
       longFileLines: 2,
