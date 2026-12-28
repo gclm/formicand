@@ -784,7 +784,9 @@ test(
   async (t) => {
     const { task, run } = await fixture(t);
     const red = {
-      ...board("red", [box("nested", "frame", { fill: "#eebb44", focusBoard: "blue" })]),
+      ...board("red", [
+        box("nested", "frame", { name: "Order details", fill: "#eebb44", focusBoard: "blue" })
+      ]),
       x: -200,
       y: 32,
       fill: "#ff0000"
@@ -815,6 +817,10 @@ test(
       shot.screenshots.map((s) => s.nodeId),
       ["blue", "nested", "red"]
     );
+    assert.equal(shot.layoutChecked, true);
+    assert.equal(shot.screenshots[1].documentTitle, "订单 详情");
+    assert.equal(shot.screenshots[1].boardName, "red");
+    assert.equal(shot.screenshots[1].nodeName, "Order details");
     assert.deepEqual([at(2, 170, 125), at(3, 71, 23), at(4, 170, 125)], ["0000ff", "eebb44", "ff0000"]);
     const crop = await designPrototype(
       task,

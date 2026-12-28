@@ -375,21 +375,25 @@ html[data-theme] .tool-step .activity-status {
   gap: 0;
   font-size: 0;
 }
-html[data-theme] .tool-step.is-failed .activity-status {
-  order: 0;
-  display: inline-flex;
-  width: auto;
-  flex-basis: auto;
-  gap: 5px;
-  font-size: 12px;
+html[data-theme] .tool-step .tool-status-dot {
+  width: 14px;
+  height: 14px;
+  flex-basis: 14px;
+  border-radius: 0;
+  background: none;
+  color: var(--ui-warning);
 }
 html[data-theme] .tool-step.is-done .tool-status-dot {
-  width: 12px;
-  height: 12px;
-  flex-basis: 12px;
-  border-radius: 0;
   color: var(--mark-done);
-  background: none;
+}
+html[data-theme] .tool-step.is-failed .tool-status-dot {
+  color: var(--mark-failed);
+}
+html[data-theme] .tool-step.is-stopped .tool-status-dot {
+  color: var(--ui-muted);
+}
+html[data-theme] .tool-step .activity-status .tool-status-dot.is-recorded {
+  color: var(--color-review);
 }
 html[data-theme] .tool-step .tool-action strong {
   color: var(--color-text-2);
@@ -405,24 +409,12 @@ html[data-theme] .tool-step .tool-duration {
   color: var(--color-text-3);
   font-variant-numeric: tabular-nums;
 }
-/* A folded batch and a failed call keep the mark column too: a quiet dot for
-   the batch, a red one for the failure, and the batch opens onto a guide. */
-html[data-theme] .tool-group-details > summary::before,
-html[data-theme] .tool-step.is-failed .activity-step-head::before {
+/* Folded batches keep the same mark column as individual tools. */
+html[data-theme] .tool-group-details > summary::before {
   content: "";
   flex: 0 0 16px;
   height: 16px;
-  background: radial-gradient(circle closest-side, var(--dot, var(--mark-batch)) 2.5px, transparent 3.2px);
-}
-html[data-theme] .tool-step.is-failed .activity-step-head::before {
-  --dot: var(--mark-failed);
-  order: -2;
-}
-html[data-theme] .tool-step.is-failed .tool-status-dot {
-  display: none;
-}
-html[data-theme] .tool-step.is-stopped .tool-status-dot {
-  background: var(--mark-stopped);
+  background: radial-gradient(circle closest-side, var(--mark-batch) 2.5px, transparent 3.2px);
 }
 /* A thought renders directly as muted narrative prose inside the workflow rail
    without a secondary fold, behind the thought mark in the same column as a

@@ -4,6 +4,7 @@ import { activityLabels, toolCategory } from "../../../scripts/browser-handoff/e
 import { language, ui } from "../ui/language.js";
 import { outstandingWork } from "../tool-lifecycle.js";
 import { questionActivity } from "../human-question-view.js";
+import { pathParts } from "../ui/file-path.js";
 import { toolDetailsBody } from "../ui/tool-details.js";
 import { presentToolCall } from "../tool-presentation.js";
 import {
@@ -554,24 +555,53 @@ export function createConversationActivityView({
     const subject = presentation.subject;
     const failed = presentation.status === "failed";
     const reason = presentation.failureReason;
-    const context = failed ? (reason === ui("执行未成功，展开查看详情") ? "" : reason) : presentation.summary;
-    const label = [subject, context !== subject && context].filter(Boolean).join(" · ");
-    const indicator =
-      statusClass === "done"
-        ? icon("check", "tool-status-dot")
-        : '<span class="tool-status-dot" aria-hidden="true"></span>';
+    const context = failed
+      ? reason === ui("执行未成功，展开查看详情")
+        ? status
+        : reason
+      : presentation.summary;
+    const recorded = presentation.status === "recorded" || presentation.tone === "recorded";
+    const glyph = recorded
+      ? "history"
+      : {
+          done: "check",
+          failed: "circle-alert",
+          waiting: "clock",
+          running: "loader-circle",
+          stopped: "ban"
+        }[statusClass];
+    const indicator = icon(glyph, recorded ? "tool-status-dot is-recorded" : "tool-status-dot");
     const raw = open && Boolean(preferences?.raw);
     const pages = open && !raw ? toolControls?.prepare(key, presentation.detailSections) : undefined;
     const body = open ? toolDetailsBody(presentation, resolved, preferences, pages) : "";
-    const tooltip = [label || presentation.title, presentation.durationLabel].filter(Boolean).join(" · ");
-    const action = `<span class="tool-action" title="${esc(tooltip)}"><strong>${esc(presentation.title)}</strong>${label ? `<span class="tool-conclusion">${subject ? `<span class="tool-subject">${esc(subject)}</span>` : ""}${context && context !== subject ? `${subject ? " · " : ""}<span class="tool-context">${esc(context)}</span>` : ""}</span>` : ""}</span>`;
+    const mcp = call.name?.startsWith("mcp__") && /^(.+?) · (.+)$/.exec(presentation.title);
+    const title = presentation.title;
+    const tooltip = [
+      mcp ? call.name.replace(/^mcp__(.+?)__/, "$1 · ") : title,
+      presentation.subjectPath || subject,
+      context !== subject && context,
+      presentation.durationLabel
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const heading = mcp
+      ? `<strong class="tool-method"><span>${esc(mcp[1])}</span> · <span>${esc(mcp[2])}</span></strong>`
+      : `<strong>${esc(title)}</strong>`;
+    const object = subject
+      ? `<span class="tool-subject">${presentation.subjectPath ? pathParts(subject) : esc(subject)}</span>`
+      : "";
+    const result =
+      context && context !== subject
+        ? `<span class="tool-context${presentation.tone ? " is-" + esc(presentation.tone) : ""}">${esc(context)}</span>`
+        : "";
+    const action = `<span class="tool-action" title="${esc(tooltip)}">${heading}${object || result ? `<span class="tool-conclusion">${object}${object && result ? '<span class="tool-separator"> · </span>' : ""}${result}</span>` : ""}</span>`;
     const head = `${action}<span class="activity-status ${statusClass}">${indicator}${esc(status)}</span>${presentation.durationLabel ? `<span class="tool-duration">${esc(presentation.durationLabel)}</span>` : ""}`;
     const row = canExpand
       ? `<details class="tool-details" data-activity-key="${esc(key)}"${open ? " open" : ""}><summary class="activity-step-head">${head}<span class="tool-chevron" aria-hidden="true">${icon("chevron-right")}</span></summary>${body}</details>`
       : `<div class="activity-step-head">${head}</div>${body}`;
     const offset = Number.isSafeInteger(call.toolOffset) ? ` data-tool-offset="${call.toolOffset}"` : "";
     return `<div class="activity-step tool-step is-${statusClass}${canExpand ? "" : " is-flat"}" data-view-key="${esc(key)}"${offset}>
-    <div class="activity-step-content">${row}<button type="button" class="tool-raw" data-view-key="raw" data-tool-raw aria-pressed="${raw}" title="${ui("原始记录")}" aria-label="${ui("原始记录")}">${icon("code")}</button></div>
+    <div class="activity-step-content">${row}<button type="button" class="tool-raw" data-view-key="raw" data-tool-raw aria-pressed="${raw}"${canExpand ? "" : ` aria-description="${esc(tooltip)}"`} title="${ui("原始记录")}" aria-label="${ui("原始记录")}">${icon("code")}</button></div>
   </div>`;
   }
 

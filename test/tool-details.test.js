@@ -408,3 +408,371 @@ test("tool pictures keep captions and an ordinal, never tool-supplied URLs or bi
   assert.match(mixed.read().textContent, /Chart generated/);
   assert.equal(mixed.read().querySelectorAll("img").length, 1);
 });
+
+test("one patch keeps each file's path, complete source, counts and expansion separate", () => {
+  const first = [
+    "--- a/abc one.ts\t2026-12-01",
+    "+++ b/abc one.ts\t2026-12-02",
+    "@@ -9,1 +9,2 @@",
+    "--- banner",
+    "+++ heading",
+    "+last",
+    "\\ No newline at end of file",
+    ""
+  ].join("\r\n");
+  const second = "--- a/old.ts\n+++ /dev/null\n@@ -1,19 +0,0 @@\n" + "-remove\n".repeat(19);
+  const patch = first + second;
+  const call = view("apply_patch", { patch }, text("ok"));
+  assert.equal(call.summary.summary, "+2 −20");
+  assert.equal(call.summary.subject, "2 个文件");
+  const shown = presentToolCall({
+    name: "edit",
+    arguments: { path: "fallback" },
+    rawResult: json({ patch }),
+    completed: true
+  });
+  assert.deepEqual(
+    shown.detailSections.map((s) => s.text),
+    [first, second]
+  );
+  const blocks = call.read().querySelectorAll(".diff-block");
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(
+    [...blocks].map((b) => b.querySelector(".diff-path").textContent),
+    ["abc one.ts", "old.ts"]
+  );
+  assert.equal(blocks[0].querySelector(".diff-count.is-add").textContent, "+2");
+  assert.equal(blocks[0].querySelector(".diff-count.is-remove").textContent, "-1");
+  assert.equal(blocks[0].querySelector(".is-remove .diff-text").textContent, "-- banner");
+  assert.equal(blocks[1].querySelectorAll(".diff-row").length, 14);
+  assert.equal(call.read([1]).querySelectorAll(".diff-block")[1].querySelectorAll(".diff-row").length, 20);
+  assert.equal(
+    JSON.parse(call.read([], true).querySelector('[data-reading-key="参数"]').textContent).patch,
+    patch
+  );
+});
+
+test("a project preview splits git metadata and starts each file with its own line numbers", () => {
+  const a =
+    "diff --git a/one.ts b/one.ts\nnew file mode 100644\n--- /dev/null\n+++ b/one.ts\n@@ -0,0 +1 @@\n+one\n";
+  const b =
+    "diff --git a/two.ts b/new.ts\nsimilarity index 95%\nrename from two.ts\nrename to new.ts\n--- a/two.ts\n+++ b/new.ts\n@@ -15 +16 @@\n-two\n+new";
+  const out = view(
+    "project_preview",
+    {},
+    json({ direct: { files: [{ path: "one.ts" }, { path: "new.ts" }], patch: a + b } })
+  );
+  const files = out.read().querySelectorAll(".diff-block");
+  assert.equal(files.length, 2);
+  assert.equal(files[1].querySelector(".diff-path").textContent, "new.ts");
+  assert.equal(files[1].querySelectorAll(".diff-row.is-add .diff-number")[1].textContent, "16");
+  assert.equal(files[0].querySelector(".diff-count.is-remove").textContent, "-0");
+});
+
+test("a local edit with just counts retains the result without a blank diff", () => {
+  const { summary, read } = view(
+    "edit",
+    { path: "src/export.ts", additions: 17, deletions: 0 },
+    text("src/export.ts +17 -0", { path: "src/export.ts", additions: 17, deletions: 0 })
+  );
+  assert.equal(summary.summary, "+17 −0");
+  assert.equal(summary.hasDetails, false);
+  assert.equal(read().querySelector(".diff-block"), null);
+  assert.match(read([], true).textContent, /additions/);
+});
+
+test("browser results describe the actual action even when every observation includes pages", () => {
+  const pages = [{ title: "Help", url: "https://example.test/help" }];
+  const close = view("browser_close", { pageId: "tab2" }, json({ closed: "tab2", pages }));
+  assert.equal(close.summary.title, "关闭网页");
+  assert.equal(close.summary.subject, "tab2");
+  assert.equal(close.summary.summary, "还剩 1 个标签页");
+  assert.equal(close.read().querySelector("a").textContent, "Help");
+  const all = view("browser_close", {}, json({ closed: "all", pages: [] }));
+  assert.equal(all.summary.summary, "已全部关闭");
+  assert.equal(all.summary.hasDetails, false);
+  assert.equal(view("browser_observe", { list: true }, json({ pages })).summary.title, "查看浏览器标签页");
+  const capture = {
+    pages,
+    title: "Report",
+    ariaSnapshot: "Monthly report",
+    url: "https://example.test/report"
+  };
+  const page = view("browser_open", { url: capture.url }, json(capture));
+  assert.equal(page.summary.title, "打开网页");
+  assert.match(page.read().textContent, /Monthly report/);
+  const act = view(
+    "browser_act",
+    { action: { type: "click", target: { name: "下载" } } },
+    json({ observation: capture, dispatchStatus: "sent" })
+  );
+  assert.equal(act.summary.title, "点击");
+  assert.equal(act.summary.subject, "下载");
+  const failed = view(
+    "browser_act",
+    { action: { type: "click", target: { name: "下载" } } },
+    json({ error: "Wait timed out", dispatchStatus: "unknown", requiresObservation: true }),
+    { isError: true }
+  );
+  assert.equal(failed.summary.status, "failed");
+  assert.equal(failed.summary.title, "点击");
+  assert.match(failed.read().textContent, /Wait timed out/);
+  assert.doesNotMatch(failed.read().textContent, /dispatchStatus|requiresObservation/);
+  const idle = view("computer_status", {}, json({ state: "idle" }));
+  assert.equal(idle.summary.subject, "未选择窗口");
+  assert.equal(idle.summary.hasDetails, false);
+});
+
+test("MCP resource receipts keep identifiers as text, deduplicate payloads and separate partial failures", () => {
+  const resource = (value) => ({
+    ...text(JSON.stringify(value), { server: "docs", tool: "bridge" }),
+    structuredContent: value
+  });
+  const listing = view(
+    "list_mcp_resources",
+    {},
+    resource({
+      resources: [{ server: "docs", name: "手册", uri: "docs://guide", mimeType: "text/markdown" }],
+      errors: [{ server: "media", error: "timed out" }]
+    })
+  );
+  assert.equal(listing.summary.title, "列出资源");
+  assert.match(listing.summary.summary, /1.*1/);
+  assert.match(listing.read().textContent, /手册.*docs:\/\/guide.*Markdown.*media.*timed out/);
+  const templates = view(
+    "list_mcp_resource_templates",
+    { server: "docs" },
+    resource({
+      resourceTemplates: [{ name: "订单", uriTemplate: "https://example.test/orders/{id}{?lang,page}" }]
+    })
+  );
+  assert.equal(templates.read().querySelector("a"), null);
+  assert.equal(templates.read().querySelector("td:last-child").textContent, "id, lang, page");
+  const url = "https://example.test/guide";
+  const contents = [
+    { uri: url, text: "## 导出指南", mimeType: "text/markdown" },
+    { uri: "docs://bytes", mimeType: "application/pdf", blob: "hugebinary" }
+  ];
+  const read = view(
+    "read_mcp_resource",
+    { server: "docs", uri: url },
+    resource({ server: "docs", uri: url, contents })
+  );
+  assert.equal(read.summary.title, "读取资源");
+  assert.equal(read.read().querySelectorAll("h2").length, 1);
+  assert.equal(read.read().querySelector("a"), null);
+  assert.doesNotMatch(read.read().textContent, /hugebinary|structuredContent/);
+  assert.equal(read.read().textContent.split(url).length, 2);
+  assert.match(read.read().textContent, /docs:\/\/bytes/);
+  const empty = view("tool_search", { query: "no-such" }, json({ tools: [] }));
+  assert.equal(empty.summary.summary, "没有匹配的工具");
+  assert.equal(empty.summary.hasDetails, false);
+});
+
+test("local steps and scheduled commands keep their own states", () => {
+  const steps = view(
+    "update_steps",
+    {
+      steps: [
+        { description: "抽查", status: "completed" },
+        { description: "对比", status: "in_progress" }
+      ]
+    },
+    json({ success: true })
+  );
+  assert.equal(steps.summary.title, "更新步骤");
+  assert.equal(steps.summary.subject, "1 / 2");
+  assert.equal(steps.read().querySelectorAll("li").length, 2);
+  assert.match(steps.read().textContent, /抽查.*已完成.*对比.*进行中/);
+  const planned = view("schedule", { command: "npm run report" }, json({ status: "queued" }));
+  assert.equal(planned.summary.summary, "已排队");
+  assert.equal(planned.summary.subject, "npm run report");
+  assert.equal(view("tool", { title: "导出数据" }, json({ success: true })).summary.summary, "没有输出");
+});
+
+test("worker receipts distinguish accepted progress, questions and file names from actual delivery", () => {
+  const accept = json({ accepted: true });
+  const progress = view("work_progress", { text: "核对安装说明", completed: 0, total: 3 }, accept);
+  assert.equal(progress.summary.subject, "核对安装说明");
+  assert.equal(progress.summary.summary, "0 / 3");
+  assert.equal(progress.read().querySelector("progress").getAttribute("value"), "0");
+  for (const args of [{ text: "继续" }, { completed: 2, total: 1 }, { completed: 1, total: 0 }]) {
+    const step = view("work_progress", args, accept);
+    assert.equal(step.summary.summary, "已记录");
+    assert.equal(step.read().querySelector("progress"), null);
+  }
+  const question = view("ask_owner", { question: "哪种格式？", options: ["CSV", "Excel"] }, accept);
+  assert.equal(question.summary.subject, "哪种格式？");
+  assert.equal(question.read().querySelectorAll("li").length, 2);
+  assert.equal(question.read().querySelector("button"), null);
+  const delivery = view("deliver_work", { summary: "整理完成", files: ["report.csv", "report.pdf"] }, accept);
+  assert.equal(delivery.summary.subject, "整理完成");
+  assert.equal(delivery.summary.summary, "已记录 2 个文件");
+  assert.equal(delivery.read().querySelectorAll("li").length, 2);
+  assert.equal(delivery.read().querySelector("[data-queen-preview]"), null);
+  assert.match(delivery.read([], true).textContent, /accepted/);
+  const refusal = view("deliver_work", { summary: "草稿" }, json({ error: "stopped" }), { isError: true });
+  assert.doesNotMatch(refusal.summary.summary, /已记录/);
+});
+
+test("work file previews are resolved against the exact recorded work, version and file", () => {
+  const file = { id: "f1", name: "report.csv", size: 4096 };
+  const compact = { id: "work1", compact: true, versions: [{ number: 3, files: [file] }] };
+  const history = (version, work = compact, fileId = file.id) => {
+    const call = {
+      name: "read_work",
+      arguments: { work: "work1", file: fileId, version },
+      completed: true,
+      rawResult: json({ path: "inputs/dir/report.csv", input: "work/inputs/dir/report.csv" })
+    };
+    const presentation = presentToolCall(call, {
+      detail: { workFor: (id) => (id === work.id ? work : undefined) }
+    });
+    const body = toolDetailsBody(presentation, { state: "inline" });
+    return { presentation, doc: parseHTML("<main>" + body + "</main>").document };
+  };
+  const { presentation, doc } = history(3);
+  assert.equal(presentation.subject, "report.csv");
+  assert.equal(presentation.summary, "第 3 版");
+  const open = doc.querySelector('[data-queen-preview="f1"]');
+  assert.equal(open.dataset.workFile, "work1");
+  assert.equal(open.dataset.workVersion, "3");
+  assert.match(open.textContent, /report.csv.*4 KB/);
+  assert.equal(history(2).doc.querySelector("button"), null);
+  assert.equal(history(3, { ...compact, id: "work2" }).doc.querySelector("button"), null);
+  assert.equal(history(3, compact, "other").doc.querySelector("button"), null);
+  assert.equal(
+    history(1, { id: "work1", versions: [{ files: [file] }] }).doc.querySelectorAll("[data-queen-preview]")
+      .length,
+    1
+  );
+});
+
+test("prototype screenshots pair the actual image with its scope and bounded layout checks", () => {
+  const shot = {
+    nodeId: "panel",
+    boardName: "导出设置",
+    nodeName: "导出设置面板",
+    documentTitle: "月度报表",
+    detail: true,
+    width: 414,
+    height: 184
+  };
+  const image = { type: "image", mimeType: "image/png", data: "png" };
+  const check = (details, extra = {}) =>
+    view(
+      "design_execute",
+      { description: "导出设置" },
+      { details, content: [image] },
+      { id: "call", runId: "run", ...extra }
+    );
+  const clean = check({
+    status: "read",
+    revision: 42,
+    screenshots: [shot],
+    layoutIssues: [],
+    visualCheck: "rendered",
+    warnings: []
+  });
+  assert.equal(clean.summary.title, "检查原型截图");
+  assert.equal(clean.summary.subject, "月度报表 · 导出设置");
+  assert.doesNotMatch(clean.summary.summary, /42/);
+  const panel = clean.read().querySelector(".tool-illustrated");
+  assert.match(panel.querySelector("figcaption").textContent, /414 × 184/);
+  assert.match(panel.querySelector(".tool-inspection").textContent, /未检测到越界或文字截断/);
+  assert.match(panel.textContent, /导出设置面板/);
+  assert.doesNotMatch(panel.textContent, /替代图标|未发现布局问题|0 个/);
+  const legacy = view(
+    "design_prototype",
+    { action: "screenshot" },
+    {
+      details: { version: 2, displayName: "月度报表", layoutChecked: true, screenshots: [shot] },
+      content: [image]
+    }
+  );
+  assert.equal(legacy.summary.summary, "第 2 版");
+  assert.match(legacy.read().textContent, /未检测到越界或文字截断/);
+  assert.doesNotMatch(check({ screenshots: [shot] }).read().textContent, /未检测到|通过/);
+  const trouble = check({
+    status: "draft",
+    screenshots: [shot],
+    layoutIssues: ["n3 超出画板 8px"],
+    warnings: ["<img> → square"],
+    directChecks: { passed: ["ok"], failed: [], notRun: [], remaining: 0 }
+  });
+  assert.equal(trouble.summary.summary, "草稿");
+  assert.match(trouble.read().textContent, /n3 超出画板 8px/);
+  assert.match(trouble.read().textContent, /直接交互.*1/);
+  assert.match(trouble.read().textContent, /<img> → square/);
+  assert.equal(trouble.read().querySelectorAll("img").length, 1);
+  assert.doesNotMatch(trouble.read().textContent, /未检测到/);
+});
+
+test("prototype records distinguish unavailable images, drafts, rollback and playback", () => {
+  const unavailable = view(
+    "design_execute",
+    {},
+    json({
+      status: "read",
+      visualCheck: "unavailable",
+      layoutIssues: ["n1 超出父级"],
+      screenshots: [{ nodeId: "x" }]
+    })
+  );
+  assert.equal(unavailable.read().querySelector("img"), null);
+  assert.match(unavailable.read().textContent, /截图不可用/);
+  assert.match(unavailable.read().textContent, /超出父级/);
+  const rolled = view(
+    "design_execute",
+    {},
+    json({ status: "rolled_back", revision: 3, errors: [{ line: 7, message: "unknown variable" }] }),
+    { isError: true }
+  );
+  assert.match(rolled.summary.failureReason, /已回滚/);
+  assert.match(rolled.read().textContent, /7.*unknown variable/);
+  assert.doesNotMatch(rolled.read().textContent, /未检测到|第 3 版/);
+  const played = view(
+    "design_execute",
+    {},
+    json({ status: "read", play: [{ status: "passed" }, { status: "failed" }], visualCheck: "not_run" })
+  );
+  assert.match(played.read().textContent, /交互回放.*通过 1.*失败 1/);
+  assert.doesNotMatch(played.read().textContent, /截图不可用|未检测到/);
+  const context = view(
+    "design_context",
+    {},
+    json({ title: "月度报表", version: 2, boards: [{ name: "导出设置", width: 460, height: 226 }] })
+  );
+  assert.equal(context.summary.title, "查看原型");
+  assert.match(context.read().textContent, /导出设置.*460 × 226/);
+  assert.match(
+    view("design_help", { topic: "screenshot" }, json({ usage: "Use a frame." })).read().textContent,
+    /Use a frame/
+  );
+  assert.equal(view("design_style", {}, json({ name: "Tablet" })).summary.subject, "Tablet");
+});
+
+test("local creations with counts and resources without a structured listing retain the actual result", () => {
+  const data = { path: "src/start.ts", additions: 28, deletions: 0 };
+  const created = view("write", data, text("src/start.ts +28 -0", data));
+  assert.equal(created.summary.summary, "+28 −0");
+  assert.equal(created.summary.hasDetails, false);
+  const raw = view("list_mcp_resources", { server: "docs" }, text("Document provider offline"));
+  assert.match(raw.read().textContent, /Document provider offline/);
+  assert.doesNotMatch(raw.summary.summary, /没有结果/);
+  assert.equal(presentToolCall({ name: "list_mcp_resources", arguments: { server: "docs" } }).summary, "");
+  const onlyUri = view(
+    "read_mcp_resource",
+    { uri: "abc://guide" },
+    json({ contents: [{ uri: "abc://guide", text: "Guide", mimeType: "text/plain" }] })
+  );
+  assert.equal(onlyUri.summary.subject, "abc://guide");
+  assert.equal(onlyUri.read().textContent, "Guide");
+  const paged = view(
+    "list_mcp_resources",
+    {},
+    json({ resources: [{ name: "Guide", uri: "abc://guide" }], nextCursor: "private-cursor" })
+  );
+  assert.match(paged.read().textContent, /列表已截断/);
+  assert.doesNotMatch(paged.read().textContent, /private-cursor/);
+});

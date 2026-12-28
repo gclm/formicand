@@ -18,7 +18,8 @@ test("the server edition carries what the desktop's backend and its Agents read"
   const { files } = createRequire(import.meta.url)("../electron-builder.base.cjs");
   // The window: its host, its pages, and what the archive says about itself, which stage-app.mjs writes.
   // Nothing is in licenses/ here; a desktop build may add some.
-  const window = ["desktop/**/*.cjs", "web/**/*", "package.json", "licenses/**/*"];
+  // Standalone Markdown imports the parser directly. The backend already has it under dist/src.
+  const window = ["desktop/**/*.cjs", "web/**/*", "src/kit/tool-text.js", "package.json", "licenses/**/*"];
   const listed = files
     .filter((entry) => !entry.startsWith("!") && !window.includes(entry))
     .map((entry) => (entry.startsWith("docs/") ? entry : entry.replace(/\/\*\*\/\*$/, "")));

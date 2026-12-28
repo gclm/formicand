@@ -41,14 +41,18 @@ function caption(ctx, entry, index, amount, page) {
   }
   const label = name.startsWith("browser_")
     ? page
-    : imageName(
-        entry?.path,
-        entry?.source?.label,
-        data.file?.name,
-        args.images?.[index]?.path,
-        args.paths?.[index],
-        args.path
-      );
+    : name.startsWith("design_")
+      ? amount > 1
+        ? firstString(entry?.nodeName, entry?.boardName, entry?.nodeId)
+        : ""
+      : imageName(
+          entry?.path,
+          entry?.source?.label,
+          data.file?.name,
+          args.images?.[index]?.path,
+          args.paths?.[index],
+          args.path
+        );
   const w = entry?.width,
     h = entry?.height;
   const size = Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0 ? `${w} × ${h}` : "";
@@ -62,7 +66,9 @@ function caption(ctx, entry, index, amount, page) {
 export function withToolPictures(ctx, content) {
   const { name, args, result, hint, callId, runId, taskId, includeDetails } = ctx;
   const { raw, data } = result;
-  const entries = Array.isArray(data.images) ? data.images : [];
+  const prototype = name === "design_prototype" || name === "design_execute";
+  const images = prototype ? data.screenshots : data.images;
+  const entries = Array.isArray(images) ? images : [];
   const observed = record(data.observation) ? data.observation : data;
   const parts = Array.isArray(raw?.content) ? raw.content.filter((part) => part?.type === "image") : [];
   const registered = screenshot.has(name) && observed.imageRef && observed.imageHash;
@@ -82,6 +88,7 @@ export function withToolPictures(ctx, content) {
   const page = pageLabel(url);
   const pictures = includeDetails && {
     kind: "pictures",
+    alongside: count === 1 && (prototype || name === "browser_observe" || name === "computer_observe"),
     taskId,
     runId,
     callId,

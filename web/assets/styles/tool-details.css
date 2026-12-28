@@ -1,20 +1,46 @@
 /* A single summary row, including tools with no second level. */
 .tool-step .activity-step-content {
+  container: tool-row / inline-size;
+  flex: 1 1 0;
   position: relative;
 }
 .tool-step .activity-step-head {
+  position: relative;
   min-width: 0;
   padding-right: 34px;
 }
 .tool-step .activity-step-head > span.tool-chevron {
   order: 1;
 }
+.tool-step .activity-step-content:focus-within {
+  z-index: 1;
+}
+.tool-step .activity-step-head:focus-visible .tool-action::after,
+.tool-step.is-flat .activity-step-content:has(.tool-raw:focus-visible) .tool-action::after {
+  content: attr(title);
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  max-width: min(100%, 48em);
+  z-index: 1;
+  pointer-events: none;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font: var(--ui-type-caption)/1.5 var(--ui-font);
+}
 .tool-step .activity-step-head > span.tool-duration {
   order: 2;
   margin-left: auto;
 }
 .tool-step .tool-action strong,
-.tool-conclusion {
+.tool-conclusion,
+.tool-context,
+.tool-method > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -23,9 +49,45 @@
 .tool-step .tool-action strong {
   max-width: 100%;
 }
+.tool-step .tool-action .tool-method {
+  display: inline-flex;
+  gap: 5px;
+  /* The action itself shrinks to its contents. Budget both labels against the row. */
+  max-width: min(48cqi, 100%);
+}
+.tool-method > span:last-child {
+  flex: none;
+  max-width: 34cqi;
+}
 .tool-conclusion {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   color: var(--ui-muted);
   font-size: 12.5px;
+}
+.tool-subject {
+  display: block;
+  flex: 0 1 auto;
+}
+.tool-context {
+  flex: 0 0 auto;
+  max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.tool-step.is-failed .tool-context,
+.tool-context.is-bad {
+  color: var(--ui-danger);
+}
+.tool-context.is-good {
+  color: var(--ui-success);
+}
+.tool-context.is-waiting {
+  color: var(--mark-stopped);
+}
+.tool-context.is-recorded,
+.tool-context.is-live {
+  color: var(--color-review);
 }
 .tool-raw {
   position: absolute;
@@ -58,6 +120,10 @@
     opacity: 1;
   }
 }
+.tool-raw:focus-visible {
+  outline: 1px solid var(--ui-accent);
+  outline-offset: 1px;
+}
 .tool-raw:is(:hover, [aria-pressed="true"]) {
   color: var(--ui-text);
   background: var(--ui-hover);
@@ -72,8 +138,8 @@
   padding-left: 12px;
   border-left: 1px solid var(--ui-border);
 }
-@container conversation-pane (max-width: 440px) {
-  /* Keep a result such as “17 个文件 67 处” visible before the duration. */
+/* Use the width of this row, including inside Queen and read-only sidebars. */
+@container tool-row (max-width: 580px) {
   .tool-step .activity-step-head > span.tool-duration {
     position: absolute;
     width: 1px;
@@ -82,22 +148,46 @@
     clip-path: inset(50%);
   }
 }
-@container conversation-pane (max-width: 380px) {
+@container tool-row (max-width: 480px) {
+  html[data-theme] .tool-step .activity-step-head {
+    align-items: flex-start;
+  }
   .tool-step .activity-step-head > span.tool-action {
+    flex: 1 1 0;
+    flex-direction: column;
     align-items: stretch;
+    gap: 0;
+    line-height: 24px;
+  }
+  .tool-step .tool-action strong {
+    line-height: 24px;
+  }
+  .tool-step .tool-action .tool-method {
+    max-width: 100%;
+    align-self: flex-start;
+  }
+  .tool-method > span:last-child {
+    max-width: 52cqi;
   }
   .tool-step .tool-conclusion {
+    justify-content: space-between;
     max-width: 100%;
+    line-height: 1.6;
   }
-  html[data-theme] .tool-step.is-failed .activity-status {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .tool-separator {
+    display: none;
+  }
+  .tool-step .activity-status,
+  .tool-step .activity-step-head > span.tool-chevron {
+    align-content: center;
+    height: 24px;
+  }
+  .tool-step .activity-step-head > span.tool-chevron {
+    display: grid;
+    place-items: center;
   }
 }
-@container conversation-pane (max-width: 520px) {
+@container tool-row (max-width: 520px) {
   .tool-step .tool-details-body {
     margin-left: 0;
   }
@@ -475,7 +565,8 @@
 }
 .tool-view .tool-pictures.is-one img {
   height: auto;
-  width: 420px;
+  width: auto;
+  max-width: min(100%, 420px);
   max-height: min(420px, 50vh);
 }
 .tool-view .tool-pictures span,
@@ -484,4 +575,71 @@
   color: var(--ui-muted);
   margin-top: 4px;
   overflow-wrap: anywhere;
+}
+
+.tool-progress,
+.tool-view .tool-note:is(.is-good, .is-warning) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ui-secondary);
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.tool-progress progress {
+  appearance: none;
+  accent-color: var(--ui-warning);
+  flex: 1;
+  min-width: 40px;
+  height: 5px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--ui-hover);
+  overflow: hidden;
+}
+.tool-progress progress::-webkit-progress-bar {
+  background: var(--ui-hover);
+}
+.tool-progress progress::-webkit-progress-value {
+  background: var(--ui-warning);
+  border-radius: 4px;
+}
+.tool-view .tool-note:is(.is-good, .is-warning) {
+  align-items: flex-start;
+  color: var(--ui-text);
+  white-space: pre-wrap;
+}
+.tool-note .ui-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--ui-warning);
+}
+.tool-note.is-good .ui-icon {
+  color: var(--ui-success);
+}
+.tool-illustrated {
+  display: grid;
+  grid-template-columns: minmax(0, 420px) minmax(220px, 1fr);
+  align-items: center;
+  gap: 20px;
+}
+.tool-inspection {
+  min-width: 0;
+}
+.tool-inspection .tool-fields {
+  gap: 7px 20px;
+  color: var(--ui-secondary);
+}
+@container tool-row (max-width: 680px) {
+  .tool-illustrated {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+.tool-view .diff-block .diff-body {
+  max-height: min(420px, 50vh);
+  overflow: auto;
+  overscroll-behavior: contain;
 }

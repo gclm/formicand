@@ -58,7 +58,7 @@ export function prototypeCard(link) {
     <span class="prototype-open">${ui("打开原型")}${icon("chevron-right")}</span><span class="prototype-current">${ui("预览中")}</span></a>`;
 }
 
-// A vision model can still be checking the pixels when the file is ready.
+// The model may still be checking the screenshot when the file is ready.
 // The small publication event and final result identify the same artifact.
 export function prototypeReceipt(event) {
   if (event?.toolName !== "design_prototype" || event.isError) return;

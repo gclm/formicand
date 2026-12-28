@@ -115,57 +115,136 @@ function computer({ name, args, result, hint }) {
       : "";
   const subject = key ? join(key, target?.application) : label || firstString(args.app, args.application);
   const text = firstString(observed.accessibility?.text, observed.text, data.reason, data.observationError);
-  if (name === "computer_status" && data.controlAvailable !== undefined)
-    return { subject: data.controlAvailable ? ui("可以操作") : ui("不能操作"), sections: [article(text)] };
+  if (name === "computer_status") {
+    const available = data.availability?.canControl ?? data.controlAvailable;
+    const idle = !label && (data.state === "idle" || data.currentTarget === null || data.session === null);
+    const state = available === true ? ui("可以操作") : available === false ? ui("不能操作") : "";
+    if (subject || state || idle)
+      return {
+        subject: subject || (idle ? ui("未选择窗口") : state),
+        summary: subject || idle ? state : "",
+        sections: [article(firstString(text, data.availability?.reason))]
+      };
+  }
+  if (name === "computer_release" && data.session?.state === "released")
+    return { subject, summary: ui("已停止"), sections: [] };
   if (!subject && !title && !text) return;
   return { title, subject, sections: [article(text)] };
 }
 
-function browser({ name, args, result, hint }) {
+function controlFailure(data, result) {
+  const message = firstString(data.error?.message, data.error, data.message, result.text);
+  const timeout = data.errorCode === "wait_timeout" || /timed? ?out|超时/i.test(message);
+  const observe = data.requiresObservation || data.next === "observe" || data.dispatchStatus === "unknown";
+  const reason = timeout ? ui("等待超时") : observe ? ui("需要重新观察") : undefined;
+  return {
+    failureReason: reason,
+    sections: [
+      article(message === reason ? firstString(data.content, data.reason) : message),
+      observe && { kind: "note", text: ui("请重新观察，确认操作结果") }
+    ]
+  };
+}
+
+function browser({ name, args, result, hint, failed }) {
   const data = result.data;
-  const pages = list(data.pages);
-  if (Array.isArray(data.pages) || hint?.pages != null)
-    return {
-      title: ui("查看浏览器标签页"),
-      subject: countText(hint?.pages ?? pages.length, "个", "tab"),
-      sections: [
-        rows(
-          pages.map((page) => ({
-            icon: "globe",
-            url: page.url,
-            title: firstString(page.title, page.url, ui("网页"))
-          })),
-          { compact: true }
-        )
-      ]
-    };
-  const operation = firstString(args.operation, args.action?.type);
+  const action = args.action;
+  const operation = firstString(args.operation, action?.type);
   const title = actionTitle(operation);
   const snapshot = data.snapshot ?? data.observation;
   const url = firstString(data.url, data.page?.url, snapshot?.url, args.url);
-  const subject = firstString(data.title, data.page?.title, snapshot?.title, hint?.pageTitle, url);
+  const target = action?.target ?? args.target;
+  const subject = firstString(
+    target?.name,
+    target?.text,
+    action?.label,
+    data.title,
+    data.page?.title,
+    snapshot?.title,
+    hint?.pageTitle,
+    url
+  );
+  if (failed) return { title, subject, ...controlFailure(data, result) };
+
+  const closing = name === "browser_close" || operation === "close";
+  const listing = operation === "list" || (name === "browser_observe" && args.list === true);
+  if (closing || listing) {
+    const pages = list(data.pages);
+    const count = hint?.pages ?? (Array.isArray(data.pages) ? pages.length : undefined);
+    const sections = [
+      rows(
+        pages.map((page) => ({
+          icon: "globe",
+          url: page.url,
+          title: firstString(page.title, page.url, ui("网页"))
+        })),
+        { compact: true }
+      )
+    ];
+    if (listing)
+      return {
+        title: ui("查看浏览器标签页"),
+        subject: count != null ? countText(count, "个", "tab") : "",
+        sections
+      };
+    const closed = data.closed ?? hint?.closed;
+    const all = closed === "all";
+    return {
+      title: ui("关闭网页"),
+      subject: all ? ui("所有标签页") : firstString(data.closedTitle, subject, closed, args.pageId),
+      summary: all
+        ? ui("已全部关闭")
+        : count != null
+          ? english
+            ? `${countText(count, "", "tab")} remaining`
+            : `还剩 ${count} 个标签页`
+          : closed
+            ? ui("已关闭")
+            : "",
+      sections
+    };
+  }
   const text = firstString(
     snapshot?.text,
+    snapshot?.ariaSnapshot,
     snapshot?.aria,
+    data.ariaSnapshot,
     data.aria,
     data.content,
-    !data.snapshot && data.text,
-    result.text
+    !data.snapshot && result.text
   );
-  if (!subject && !title && !text) return;
-  const sections = [
-    url && subject !== url && { kind: "link", url },
-    article(text),
-    fields(data.snapshot, ["title", "url", "text", "aria"])
-  ];
-  return { title, subject, sections };
+  const observe = data.requiresObservation || data.observationStatus === "failed";
+  if (!subject && !title && !text && !observe) return;
+  return {
+    title,
+    subject,
+    summary: observe
+      ? ui("需要重新观察")
+      : data.download?.filename || (data.unchanged === true ? ui("与上次相同") : ""),
+    tone: observe ? "waiting" : "",
+    sections: [
+      url && subject !== url && { kind: "link", url },
+      article(text),
+      fields(data.snapshot, ["title", "url", "text", "aria", "ariaSnapshot"]),
+      observe && article(firstString(data.observationError, data.nextStep)),
+      (snapshot?.accessibilityTruncated || data.accessibilityTruncated) && {
+        kind: "note",
+        text: ui("内容已截断")
+      }
+    ]
+  };
 }
 
 export function controlContent(ctx) {
   if (ctx.name === "cua_script") return scriptContent(ctx);
-  if (ctx.failed || !ctx.completed) return;
+  if (!ctx.completed) return;
+  if (ctx.name.startsWith("browser_")) return browser(ctx);
+  if (ctx.failed) {
+    if (ctx.name.startsWith("computer_"))
+      return { ...computer(ctx), ...controlFailure(ctx.result.data, ctx.result) };
+    return;
+  }
   if (ctx.name === "cua_reset" && ctx.result.data.vmReset)
     return { subject: ui("已重置"), sections: [], flat: true };
   if (ctx.name.startsWith("computer_")) return computer(ctx);
-  if (ctx.name.startsWith("browser_")) return browser(ctx);
 }

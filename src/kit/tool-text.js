@@ -66,3 +66,94 @@ export function noteHeading(text) {
     .trim();
   return { title, body: end === -1 ? "" : content.slice(end).replace(/^[\r\n]+/, "") };
 }
+
+/**
+ * Split unified diffs without normalising the source used for copy. Models and
+ * older tools sometimes omit git headers, hunk ranges or both. Respect declared
+ * ranges so a removed "-- title" followed by an added "++ title" stays content.
+ * The event summary only needs counts, not an object for each line.
+ * @param {string} text
+ * @param {boolean} [withRows]
+ */
+export function readPatch(text, withRows = false) {
+  const files = [];
+  let start = 0;
+  let path = "";
+  let rows = [];
+  let added = 0;
+  let removed = 0;
+  let oldLine = 1;
+  let newLine = 1;
+  let before = 0;
+  let after = 0;
+  let header = false;
+  let body = false;
+  /** @param {number} end */
+  function finish(end) {
+    files.push({ path, text: text.slice(start, end), added, removed, rows });
+    start = end;
+    path = "";
+    rows = [];
+    added = removed = before = after = 0;
+    oldLine = newLine = 1;
+    header = body = false;
+  }
+  const lines = text.matchAll(/([^\n]*)\n|([^\n]+)$/g);
+  for (const match of lines) {
+    const raw = (match[1] ?? match[2]).replace(/\r$/, "");
+    if (raw.startsWith("diff --git ")) {
+      if (match.index) finish(match.index);
+      path = /^diff --git a\/(.+) b\/(.+)$/.exec(raw)?.[2] ?? "";
+      continue;
+    }
+    if (!body && /^(index |new file mode |deleted file mode |similarity index |rename (from|to) )/.test(raw))
+      continue;
+    const from = raw.startsWith("--- ");
+    if (before <= 0 && after <= 0 && (from || raw.startsWith("+++ "))) {
+      if (from && (header || body)) finish(match.index);
+      header = true;
+      const target = raw
+        .slice(4)
+        .split("\t", 1)[0]
+        .trim()
+        .replace(/^[ab]\//, "");
+      if (target && target !== "/dev/null" && (!from || !path)) path = target;
+      continue;
+    }
+    body = true;
+    const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+    if (hunk) {
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[3]);
+      before = Number(hunk[2] ?? 1);
+      after = Number(hunk[4] ?? 1);
+      if (withRows) rows.push({ kind: "hunk", text: raw });
+    } else if (raw.startsWith("\\")) {
+      if (withRows) rows.push({ kind: "note", text: raw });
+    } else if (raw.startsWith("+")) {
+      added++;
+      after--;
+      if (withRows) rows.push({ kind: "add", text: raw.slice(1), newNumber: newLine++ });
+    } else if (raw.startsWith("-")) {
+      removed++;
+      before--;
+      if (withRows) rows.push({ kind: "remove", text: raw.slice(1), oldNumber: oldLine++ });
+    } else {
+      before--;
+      after--;
+      if (withRows)
+        rows.push({
+          kind: "context",
+          text: raw.startsWith(" ") ? raw.slice(1) : raw,
+          oldNumber: oldLine++,
+          newNumber: newLine++
+        });
+    }
+  }
+  finish(text.length);
+  return {
+    files,
+    added: files.reduce((sum, file) => sum + file.added, 0),
+    removed: files.reduce((sum, file) => sum + file.removed, 0)
+  };
+}

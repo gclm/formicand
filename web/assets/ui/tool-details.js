@@ -4,6 +4,7 @@ import { colourLines } from "./highlight.js";
 import { letterMark } from "./letter-mark.js";
 import { agentAvatar } from "../agent-names.js";
 import { fileIcon } from "./file-icons.js";
+import { workFiles } from "./queen-work.js";
 import { ui } from "./language.js";
 import { renderMarkdown } from "../markdown.js";
 import { copyAction, diffBlock, terminalBlock } from "../rich-blocks.js";
@@ -80,12 +81,12 @@ function hitsMarkup({ query, total, groups }, expanded, more) {
   return `<div class="tool-hits">${html}</div>${remaining ? more(remaining, "处", "match") : ""}`;
 }
 
-function tableMarkup(headers, items) {
+function tableMarkup({ headers, plain }, items) {
   const header = headers.map((title) => `<th scope="col">${esc(title)}</th>`).join("");
   const body = items
     .map(
       (item) =>
-        `<tr>${headers.map((key, i) => `<td>${valueMarkup(Array.isArray(item) ? item[i] : Object.hasOwn(item, key) ? item[key] : null)}</td>`).join("")}</tr>`
+        `<tr>${headers.map((key, i) => `<td>${plain ? esc(item[i]) : valueMarkup(Array.isArray(item) ? item[i] : Object.hasOwn(item, key) ? item[key] : null)}</td>`).join("")}</tr>`
     )
     .join("");
   return `<div class="tool-table"><table><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table></div>`;
@@ -180,9 +181,13 @@ function sectionMarkup(section, index, expanded, renderPages) {
   };
   const content = () => {
     switch (section.kind) {
+      case "progress":
+        return `<div class="tool-progress"><progress max="${section.total}" value="${section.completed}" aria-label="${ui("工作进度")}"></progress>${section.compact ? "" : `<span>${section.completed} / ${section.total}</span>`}</div>`;
       case "hits":
         return hitsMarkup(section, expanded, more);
       case "note":
+        if (section.tone === "good" || section.tone === "warning")
+          return `<p class="tool-note is-${section.tone}">${icon(section.tone === "good" ? "check" : "triangle-alert")}<span>${esc(section.text)}</span></p>`;
         return `<p class="tool-note">${esc(section.text)}</p>`;
       case "link": {
         const url = webUrl(section.url);
@@ -199,7 +204,7 @@ function sectionMarkup(section, index, expanded, renderPages) {
           exitCode: section.exitCode
         });
       case "diff":
-        return diffBlock(section.text, section.path, { expanded, more });
+        return diffBlock(section.text, section.path, { expanded, more, label: section.label });
       case "code":
         return codeMarkup(section, expanded, more, pages);
       case "article":
@@ -220,9 +225,13 @@ function sectionMarkup(section, index, expanded, renderPages) {
                   : (section.noun ?? "item")
             )
           : "";
+        if (section.kind === "deliveries")
+          return (
+            `<div class="qw-chat-files">${workFiles(section.work, section.version, items)}</div>` + button
+          );
         if (section.kind === "pictures") return pictureMarkup(section, items) + button;
         if (section.kind === "fields") return fieldMarkup(items) + button;
-        if (section.kind === "table") return tableMarkup(section.headers, items) + button;
+        if (section.kind === "table") return tableMarkup(section, items) + button;
         if (section.kind === "list")
           return `<ul class="tool-list">${items.map((item) => `<li>${valueMarkup(item)}</li>`).join("")}</ul>${button}`;
         if (pages && section.compact && items.length > 48 && items.every((item) => item.file)) {
@@ -263,8 +272,12 @@ export function toolDetailsBody(presentation, { state, detailKey }, preferences,
       .join("");
     return body(raw || esc(ui("没有记录")), "is-raw");
   }
-  const content = presentation.detailSections
-    .map((section, i) => sectionMarkup(section, i, Boolean(preferences?.expanded.has(i)), renderPages))
-    .join("");
+  const parts = presentation.detailSections.map((section, i) =>
+    sectionMarkup(section, i, Boolean(preferences?.expanded.has(i)), renderPages)
+  );
+  const content =
+    parts.length > 1 && presentation.detailSections[0].alongside
+      ? `<div class="tool-illustrated">${parts[0]}<div class="tool-inspection">${parts.slice(1).join("")}</div></div>`
+      : parts.join("");
   return body(content || esc(ui("没有输出")), "markdown-body tool-view");
 }

@@ -178,7 +178,9 @@ export async function previewPrototype(
   const plans = views.map((view) => plan(scene, view, bounds));
   const boards = selectedBoards(scene, plans);
   const issues = request ? (await import("./prototype-layout.js")).layoutIssues(boards) : [];
-  const diagnostics = issues.length ? { layoutIssues: issues } : {};
+  const diagnostics = request
+    ? { layoutChecked: true, ...(issues.length ? { layoutIssues: issues } : {}) }
+    : {};
   if (!output.onImage)
     return {
       ...diagnostics,
@@ -193,7 +195,15 @@ export async function previewPrototype(
     images.forEach(output.onImage);
     return {
       ...diagnostics,
-      screenshots: plans.map(({ nodeId, detail, width, height }) => ({ nodeId, detail, width, height })),
+      screenshots: plans.map(({ nodeId, boardId, detail, width, height }) => ({
+        nodeId,
+        detail,
+        width,
+        height,
+        documentTitle: scene.doc.title,
+        ...(boardId ? { boardName: scene.specs.get(boardId)?.name } : {}),
+        ...(nodeId && nodeId !== boardId ? { nodeName: scene.layers.get(nodeId)?.name ?? nodeId } : {})
+      })),
       visualCheck:
         "Inspect the attached renders in order. Check hierarchy, alignment, clipping, contrast and data labels. Trace the main action to its visible result. Fix concrete defects and recheck."
     };

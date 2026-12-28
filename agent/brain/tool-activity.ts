@@ -109,7 +109,26 @@ function structuredResult(name: unknown, details: Record<string, unknown>) {
       name === "read_work" && Array.isArray(details.steps) ? details.steps.at(-1) : undefined;
     const text = isRecord(last) && typeof last.text === "string" ? last.text : "";
     const latest = clipLabel(text, 600);
-    return { details: { title, state, id, latest }, clipped: title !== details.title || text !== latest };
+    // Bind a completion to its own run. A continuation can already have a
+    // different latest version by the time someone reopens this tool.
+    const versions = name === "read_work" && Array.isArray(details.versions) ? details.versions : [];
+    const delivery: unknown = versions.at(-1);
+    const version =
+      state === "done" && details.runId && isRecord(delivery) && delivery.runId === details.runId
+        ? versions.length
+        : undefined;
+    const progress =
+      state !== "done" &&
+      isRecord(last) &&
+      last.runId === details.runId &&
+      typeof last.completed === "number" &&
+      typeof last.total === "number"
+        ? { completed: last.completed, total: last.total }
+        : undefined;
+    return {
+      details: { title, state, id, latest, version, progress },
+      clipped: title !== details.title || text !== latest
+    };
   }
   if (name === "search" || name === "web_search") {
     const sources = details.sources ?? details.results;

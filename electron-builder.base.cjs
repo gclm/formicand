@@ -24,6 +24,8 @@ module.exports = {
     "dist/scripts/data-home.cjs",
     "dist/web/assets/agent-names.js",
     "web/**/*",
+    // The standalone Markdown renderer imports the same diff parser as tool details.
+    "src/kit/tool-text.js",
     ".pi/extensions/**/*",
     ".pi/runtime/**/*",
     ".pi/prompts/**/*",

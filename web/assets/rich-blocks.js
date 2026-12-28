@@ -4,7 +4,8 @@ import { ui } from "./ui/language.js";
 import { highlightCode } from "./ui/highlight.js";
 import { cardAction } from "./ui/attachment-cards.js";
 import { fileIcon, fileKind } from "./ui/file-icons.js";
-import { isDrivePath, normalizeDrivePath } from "./ui/file-path.js";
+import { readPatch } from "../../src/kit/tool-text.js";
+import { isDrivePath, normalizeDrivePath, pathParts } from "./ui/file-path.js";
 import { formatArtifactSize } from "./artifacts.js";
 import { linkPreview } from "./link-previews.js";
 import { previewUiSource } from "./genui/spec.js";
@@ -253,54 +254,10 @@ export function terminalBlock(code, title = "", tool) {
 
 /* Diffs ------------------------------------------------------------------ */
 
-/**
- * Reads a unified diff a model wrote. Unlike `git diff` output it may lack the
- * `diff --git` line, its file headers or even its hunk headers, so each part
- * is optional and lines without a hunk count from 1.
- */
+/** Split view is built lazily from the source of a single file. */
 export function parseDiffText(text, fallbackPath = "") {
-  const rows = [];
-  let path = fallbackPath;
-  let oldLine = 1;
-  let newLine = 1;
-  for (const raw of String(text).replace(/\n$/, "").split("\n")) {
-    if (raw.startsWith("diff --git ")) {
-      path = /^diff --git a\/(.+) b\/(.+)$/.exec(raw)?.[2] || path;
-      continue;
-    }
-    if (/^(index |new file mode |deleted file mode |similarity index |rename (from|to) )/.test(raw)) continue;
-    if (raw.startsWith("--- ") || raw.startsWith("+++ ")) {
-      const target = raw
-        .slice(4)
-        .trim()
-        .replace(/^[ab]\//, "");
-      if (target && target !== "/dev/null" && (raw.startsWith("+++ ") || !path)) path = target;
-      continue;
-    }
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      rows.push({ kind: "hunk", text: raw });
-      continue;
-    }
-    if (raw.startsWith("+")) rows.push({ kind: "add", text: raw.slice(1), newNumber: newLine++ });
-    else if (raw.startsWith("-")) rows.push({ kind: "remove", text: raw.slice(1), oldNumber: oldLine++ });
-    else if (raw.startsWith("\\")) rows.push({ kind: "note", text: raw });
-    else
-      rows.push({
-        kind: "context",
-        text: raw.startsWith(" ") ? raw.slice(1) : raw,
-        oldNumber: oldLine++,
-        newNumber: newLine++
-      });
-  }
-  return {
-    path,
-    rows,
-    added: rows.filter((row) => row.kind === "add").length,
-    removed: rows.filter((row) => row.kind === "remove").length
-  };
+  const [file] = readPatch(String(text), true).files;
+  return { ...file, path: file.path || fallbackPath };
 }
 
 /** Side by side: each run of removals pairs with the additions that follow it. */
@@ -344,7 +301,13 @@ export function renderDiffSplit(code, title = "", limit) {
 }
 
 export function diffBlock(code, title = "", tool) {
-  const diff = parseDiffText(code, title);
+  return readPatch(String(code), true)
+    .files.map((file) => diffFile(file, title, tool))
+    .join("");
+}
+
+function diffFile(diff, title, tool) {
+  const code = diff.text;
   const sign = { add: "+", remove: "-", context: " " };
   const hidden = tool ? Math.max(0, diff.rows.length - 14) : 0;
   const limit = hidden && !tool.expanded ? 14 : undefined;
@@ -355,8 +318,17 @@ export function diffBlock(code, title = "", tool) {
         : `<span class="diff-row is-${row.kind}"><span class="diff-number">${row.oldNumber ?? ""}</span><span class="diff-number">${row.newNumber ?? ""}</span><span class="diff-sign">${sign[row.kind]}</span><span class="diff-text">${esc(row.text) || " "}</span></span>`
     )
     .join("");
-  const name = diff.path || ui("改动");
-  return `<figure class="code-block diff-block" data-ui-owned="${sourceKey(`diff${limit || ""}:${title}\n${code}`)}" data-diff-view="inline"><figcaption class="code-block-head"><button type="button" class="diff-collapse" data-diff-collapse aria-expanded="true" title="${ui("折叠改动")}">${icon("chevron-down")}</button>${icon("file-code")}<span class="code-block-language diff-path" title="${esc(name)}">${esc(name)}</span><span class="diff-count is-add">+${diff.added}</span><span class="diff-count is-remove">-${diff.removed}</span><span class="diff-views" role="group" aria-label="${ui("改动视图")}"><button type="button" class="code-block-action" data-diff-view="inline" aria-pressed="true">${icon("square")}<span>${ui("内联")}</span></button><button type="button" class="code-block-action" data-diff-view="split" aria-pressed="false">${icon("panel-right")}<span>${ui("并排")}</span></button></span><button type="button" class="code-block-action is-icon" data-code-copy title="${ui("复制改动")}" aria-label="${ui("复制改动")}">${icon("copy")}</button></figcaption><div class="diff-body"><pre class="diff-inline"><code ${tool ? `data-diff-limit="${limit || ""}"` : `data-copy-text="${esc(code)}"`}>${inline}</code></pre><div class="diff-split" hidden></div></div>${hidden ? tool.more(hidden) : ""}</figure>`;
+  const name = diff.path || title || ui("改动");
+  const label = tool?.label || name;
+  const view = (id, symbol, caption) =>
+    `<button type="button" class="code-block-action" data-diff-view="${id}" aria-pressed="${id === "inline"}" title="${caption}" aria-label="${caption}">${icon(symbol)}<span>${caption}</span></button>`;
+  const key = sourceKey(`diff${limit || ""}:${label}\n${code}`);
+  const source = tool ? `data-diff-limit="${limit || ""}"` : `data-copy-text="${esc(code)}"`;
+  return `<figure class="code-block diff-block" data-ui-owned="${key}" data-diff-view="inline"><figcaption class="code-block-head">
+    <span class="diff-file"><button type="button" class="diff-collapse" data-diff-collapse aria-expanded="true" title="${ui("折叠改动")}">${icon("chevron-down")}</button>${icon("file-code")}<span class="code-block-language diff-path" tabindex="0" title="${esc(name)}">${pathParts(label)}</span></span>
+    <span class="diff-tools"><span class="diff-counts"><span class="diff-count is-add">+${diff.added}</span><span class="diff-count is-remove">-${diff.removed}</span></span><span class="diff-views" role="group" aria-label="${ui("改动视图")}">${view("inline", "square", ui("内联"))}${view("split", "panel-right", ui("并排"))}</span></span>
+    <button type="button" class="code-block-action is-icon" data-code-copy title="${ui("复制改动")}" aria-label="${ui("复制改动")}">${icon("copy")}</button>
+  </figcaption><div class="diff-feedback" role="status"></div><div class="diff-body"><pre class="diff-inline"><code ${source}>${inline}</code></pre><div class="diff-split" hidden></div></div>${hidden ? tool.more(hidden) : ""}</figure>`;
 }
 
 /* Diagrams --------------------------------------------------------------- */
