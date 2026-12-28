@@ -6,7 +6,7 @@ import { reconcileMarkup } from "../ui/reconcile.js";
 import { icon } from "../ui/icons.js";
 import { browserGroup, browserMark } from "../ui/browser-session.js";
 import { createModal } from "../ui/modal.js";
-import { createMotionGroup, playMotion, reducedMotion } from "../ui/motion.js";
+import { createMotionGroup, createSidebarFolds, playMotion, reducedMotion } from "../ui/motion.js";
 import { mountProjectDirectory } from "./project-directory.js";
 import { createMenu } from "../ui/menu.js";
 import { escapeHtml as esc } from "../ui/html.js";
@@ -199,78 +199,13 @@ export function createProjectController({
         .filter(([id]) => id)
     );
 
-  const foldAnimations = new Map();
-  const closingFolds = new Set();
+  const { captureFold, playFold, closingFolds, cancelFolds } = createSidebarFolds({
+    disabled: () => iconRail.matches,
+    afterClose: () => render({ skipRowAnimation: true })
+  });
   let switchingCatalog = false;
   const directoryMotions = createMotionGroup();
 
-  /** Read a live fold before canceling, including a reversal partway through. */
-  function captureFold(key, element) {
-    if (typeof element?.animate !== "function" || reducedMotion() || iconRail.matches) return null;
-    const fromHeight = element.offsetHeight;
-    const style = getComputedStyle(element);
-    const start = fromHeight
-      ? { transform: style.transform, opacity: Number(style.opacity) }
-      : { transform: "translateY(-6px)", opacity: 0 };
-    const section = element.closest(".pinned-section, .browser-section") || element.parentElement;
-    const following = new Map();
-    for (let next = section.nextElementSibling; next; next = next.nextElementSibling) {
-      const box = next.getBoundingClientRect();
-      // Include rows about to enter the viewport, but don't walk the rest of a long list.
-      if (box.top > window.innerHeight + fromHeight) break;
-      if (box.height) following.set(next, box.top);
-    }
-    foldAnimations.get(key)?.cancel();
-    foldAnimations.delete(key);
-    return { key, fromHeight, start, following };
-  }
-
-  /** Lay out the destination once. Let rows fade past the heading without stretching the text. */
-  function playFold({ key, fromHeight, start, following, collapsed, findTarget, folder }) {
-    if (reducedMotion() || iconRail.matches) {
-      if (closingFolds.delete(key)) render({ skipRowAnimation: true });
-      return;
-    }
-    const target = findTarget?.();
-    if (!target || (collapsed ? !fromHeight : !target.offsetHeight)) {
-      if (closingFolds.delete(key)) render({ skipRowAnimation: true });
-      return;
-    }
-    if (collapsed) {
-      // Keep the outgoing rows visible without reserving space for them.
-      target.style.display = "flex";
-      target.style.marginBottom = `-${fromHeight}px`;
-      target.inert = true;
-    }
-    const shifts = [...following].map(([node, top]) => [node, top - node.getBoundingClientRect().top]);
-    const motions = createMotionGroup();
-    const end = collapsed ? { transform: "translateY(-6px)", opacity: 0 } : { transform: "none", opacity: 1 };
-    // Clear the space before the next heading passes, in either direction.
-    const frames = [start, end];
-    if (shifts.length) {
-      frames.splice(1, 0, collapsed ? { ...end, offset: 0.55 } : { ...start, offset: 0.75 });
-    }
-    const list = motions.play(target, "fold", { frames });
-    if (folder) motions.play(folder, collapsed ? "folderClose" : "folderOpen");
-    for (const [node, dy] of shifts) {
-      if (Math.abs(dy) < 1) continue;
-      const shift = { transform: `translateY(${dy}px)` };
-      motions.play(node, "fold", {
-        frames: [shift, { ...shift, offset: collapsed ? 0.45 : 0 }, { transform: "none" }]
-      });
-    }
-    foldAnimations.set(key, motions);
-    const clear = () => {
-      if (foldAnimations.get(key) !== motions) return;
-      foldAnimations.delete(key);
-      if (!collapsed) return;
-      target.style.removeProperty("display");
-      target.style.removeProperty("margin-bottom");
-      target.inert = false;
-      if (closingFolds.delete(key)) render({ skipRowAnimation: true });
-    };
-    list.finished.then(clear, clear);
-  }
   /**
    * A conversation that joins the list grows into place and one that leaves
    * (archived, deleted) shrinks away, as a still copy of its row, instead of
@@ -469,14 +404,7 @@ export function createProjectController({
       const collapsed = state.collapsedProjects.has(id);
       if (collapsed && snapshot) closingFolds.add(key);
       else closingFolds.delete(key);
-      render({
-        fold: snapshot && {
-          ...snapshot,
-          collapsed,
-          findTarget,
-          folder: node.querySelector(".project-folder")
-        }
-      });
+      render({ fold: snapshot && { ...snapshot, collapsed, findTarget } });
     });
   }
 
@@ -1001,8 +929,7 @@ export function createProjectController({
       // the incoming directory once, rather than each disappearing/arriving row.
       switchingCatalog ||= Boolean($("#project-list")?.conversationMarkup);
       directoryMotions.cancel();
-      for (const motions of foldAnimations.values()) motions.cancel();
-      closingFolds.clear();
+      cancelFolds();
       localProjects.clear();
       localTasks.clear();
       projectLimits.clear();

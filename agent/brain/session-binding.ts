@@ -16,7 +16,7 @@ const state = z.object({
 
 export class SessionProblem extends Error {
   constructor() {
-    super("无法恢复这段对话的 Pi 会话。请恢复原会话文件后重启 Queen，或新建对话。");
+    super("无法恢复这段对话的 Pi 会话。请恢复原会话文件后重启 Queen。");
   }
 }
 

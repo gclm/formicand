@@ -180,6 +180,9 @@ html[data-theme] .preview-tools button {
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
+html[data-theme] .preview-tools button[hidden] {
+  display: none;
+}
 html[data-theme] .preview-tools button:hover {
   background: #ffffff1a;
 }

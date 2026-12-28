@@ -130,7 +130,7 @@ function hint(item) {
 }
 
 /** Mount one page for one Queen. Never reuse fields or a confirmation across identities. */
-export function installChannelSettings(root, { client, agent, version, openVersion }) {
+export function installChannelSettings(root, { client, agent, version, openVersion, onChannels }) {
   const target = agent.fingerprint;
   const abort = new AbortController();
   const confirm = createConfirm();
@@ -238,6 +238,7 @@ export function installChannelSettings(root, { client, agent, version, openVersi
       list.innerHTML = next.map(rowMarkup).join("");
     }
     items = next;
+    onChannels?.(target, items);
     const count = items.filter(bound).length;
     const label = count
       ? language === "en"

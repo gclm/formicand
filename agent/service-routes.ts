@@ -106,7 +106,6 @@ const MCP_CHANGE = /^\/mcp\/(save|import|test|check|enabled|exposure|remove)$/;
  */
 const DEVICE_ROUTES: [string, RegExp][] = [
   ["GET", /^\/conversations$/],
-  ["POST", /^\/conversations$/],
   ["PUT", CONVERSATION],
   ["GET", /^\/status$/],
   ["GET", /^\/model$/],
@@ -553,12 +552,6 @@ const ROUTES: [string, string | RegExp, Route][] = [
     "GET",
     "/conversations",
     ({ conversations }, { reply }) => reply(200, { conversations: conversations.list() })
-  ],
-  [
-    "POST",
-    "/conversations",
-    async ({ conversations }, { body, reply }) =>
-      reply(200, { conversation: await conversations.create(await body()) })
   ],
   [
     "PUT",

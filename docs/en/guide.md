@@ -46,7 +46,7 @@ In **Settings → General → Appearance**, follow the system or choose Light, D
 - Select the little ant at the top right of the message box. **Polish prompt** puts the revision back in the draft for you to send. Choose **Undo polish** before editing again to restore the original.
 - Scroll up to read earlier messages. Collapsing or expanding the left sidebar keeps your place in the conversation. Scroll back to the bottom to follow Maestro’s reply as it arrives.
 - Long messages you send to Maestro or Queen show the first five lines. Code blocks longer than 15 lines in replies also fold. Select **Expand** to see the rest. Copying includes the full text.
-- Select a generated image in a Maestro or Queen reply to see it at a larger size. In Queen, select a file link in the reply to preview it, then choose **Download** to save the original. Archive links download the file directly.
+- Maestro and Queen share the image viewer and file preview panel. Open an image to zoom in or out. Use the arrow keys to move between images attached to the same message. Documents open beside the conversation or fill the work area in a narrow window. Press `Esc` to close the preview. When Queen supports downloads, select **Download** to save the original. Archives download directly.
 - Open the activity in a Maestro or Queen conversation to see each command, file name and result. Select a row with an arrow for a preview. Failed commands show the last 12 lines first. Expand a long result to scroll inside it, then select **Collapse** to return to the preview.
 - A file read shows the line count for a whole file or the line range for a partial read. Expand the row to see how many lines remain. Hover over the code and select **Copy** to copy all retained lines from this read, without line numbers or the continuation notice.
 - Expand file changes to see additions and deletions for each file. Hover over a path or focus it with the keyboard to see it in full. Switch between **Inline** and **Side by side**, collapse a file, or select **Copy change** to copy all retained changes for that file.
@@ -163,15 +163,19 @@ Move the slider to update the threshold and the line on the chart together. Use 
 
 ### Chat about separate topics
 
-Click **Queen** in the sidebar. Your existing history stays in **Main conversation**. Click the `+` beside it to start another conversation. Its first message supplies the title. Select a title to switch conversations. With the sidebar collapsed or the window narrow, click the conversation title at the top to open the list.
+Click **Queen** in the sidebar to open the main conversation. Queen creates a conversation automatically when you link a channel such as Weixin Bot or Telegram.
 
-- **Work in parallel**. Ask Queen to analyze a report in the main conversation and start another conversation to plan your week. Each conversation has its own queue. Switching leaves the others running. With the composer and attachment tray empty, click Stop or press `Esc` to stop the current turn in the selected conversation.
+The sidebar shows linked channels with at least one unarchived conversation. Hover over **Queen** and click the arrow on the right to hide or show the entire channel list. Click a channel’s logo or name to expand or collapse that channel, then choose a conversation. Hiding the list keeps your current conversation, draft and expanded channels in place. With the sidebar collapsed or the window narrow, click the conversation title at the top to open the list.
+
+When you unlink a channel, the channel and its conversations disappear from the list. If you were viewing one of them, Queen takes you back to the main conversation. Linking the channel again starts a new conversation.
+
+- **Work in parallel**. Ask Queen to analyze a report in the main conversation while you plan your week in your Weixin Bot chat. Each conversation has its own queue. Switching leaves the others running. With the composer and attachment tray empty, click Stop or press `Esc` to stop the current turn in the selected conversation.
 - **Resume after a restart**. Queen picks up each conversation’s queued messages in order. If a turn was interrupted while running, check which steps completed before retrying it.
 - **What stays separate**. Each conversation has its own history, working folder, attachments, approval requests and files. Drafts stay on the current computer. You can switch conversations without changing what another computer displays.
 - **What’s shared**. All conversations use the same personal memory, custom instructions, model settings, skills and MCP servers. If you change the reasoning effort in one conversation, each other topic uses the new setting from its next turn.
 - **Organize conversations**. Hover over a topic and click the pencil to rename it or the archive icon to hide it. Archiving keeps the history and leaves ongoing work running. Expand **Archived conversations** and click the restore icon to return a topic to the list.
 
-The `queen chat` command and older clients use the main conversation. If the new conversation button is missing, update both Formicand and Queen.
+The `queen chat` command and older clients use the main conversation. When Queen starts after an upgrade, it automatically deletes empty, untitled conversations created manually in older versions, including archived ones. Queen keeps the main conversation and any conversations with a channel binding, messages, files or work.
 
 ### Manage Queen’s skills and MCP servers
 

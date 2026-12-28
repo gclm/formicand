@@ -1,9 +1,51 @@
 import { fixtureRequest, test, expect } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
+import { pairComputers } from "./computers-fixture.js";
 
 // Include real scrollbar gutters when a short conversation grows beyond the viewport.
 test.use({
   launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-features=OverlayScrollbar"] }
+});
+
+test("closing a Queen channel keeps the hovered row flush with Queen through every frame", async ({
+  page
+}) => {
+  const dashboard = await startConfiguredDashboard();
+  const queen = await pairComputers(page, { others: [], channels: ["weixin", "telegram"] });
+  try {
+    await page.goto(dashboard.base);
+    await page.evaluate(() => {
+      document.documentElement.dataset.scrollbarStyle = "webkit";
+    });
+    const sidebar = page.locator("#personal-agent-sidebar");
+    const heading = sidebar.locator("[data-pa-open]");
+    await heading.hover();
+    // The directory also works before opening Queen, without replacing the current view.
+    await sidebar.locator("[data-pa-channels-toggle]").click();
+    await expect(page.locator("#personal-agent-pane")).toBeHidden();
+    const channel = sidebar.locator('[data-pa-channel="weixin"]');
+    await channel.click();
+    await expect(sidebar.locator(".pa-topic-select")).toBeVisible();
+    await channel.hover();
+    const edges = await channel.evaluate(async (button) => {
+      const directory = button.closest(".pa-topics");
+      const settle = () => Promise.all(directory.getAnimations({ subtree: true }).map((a) => a.finished));
+      await settle();
+      const right = () => button.getBoundingClientRect().right;
+      const before = right();
+      button.click();
+      const values = [before, right()];
+      while (directory.getAnimations({ subtree: true }).length) {
+        await new Promise(requestAnimationFrame);
+        values.push(right());
+      }
+      return [...new Set(values)];
+    });
+    expect(edges).toEqual([await heading.evaluate((button) => button.getBoundingClientRect().right)]);
+  } finally {
+    queen.close();
+    await dashboard.stop();
+  }
 });
 
 async function seed(page, dashboard, { failed = false, archive = false } = {}) {

@@ -55,6 +55,7 @@ export function createArtifactController({
   getDelivery = () => undefined
 }) {
   let drawerOpen = false;
+  let linked;
   let browsing = false;
   let navigation = 0;
   let unmountInspector;
@@ -71,7 +72,11 @@ export function createArtifactController({
   /** A file reference that matched several project files, waiting for a choice. */
   let choosing = null;
   const attachResize = createDrawerResize(() => reader.anchorConversation());
-  const office = readFile ? createOfficePreview({ read: readFile }) : undefined;
+  const office = readFile
+    ? createOfficePreview({
+        read: (key) => (linked?.key === key ? linked.original(linked.signal) : readFile(key))
+      })
+    : undefined;
   const openWith = createOpenWith({
     bridge: globalThis.window?.formicandDesktop?.files,
     fileOpenWith: globalThis.window?.formicandDesktop?.capabilities?.fileOpenWith,
@@ -145,6 +150,7 @@ export function createArtifactController({
     if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
     if (designTab()) return closeArtifactDrawer({ restoreFocus: true });
     reader.setExpanded(true);
+    releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
     drawerOpen = true;
@@ -155,6 +161,7 @@ export function createArtifactController({
 
   function showFiles(folder) {
     if (designTab()) reader.setExpanded(false);
+    releaseLinkedFile();
     navigation++;
     rememberDrawerTrigger();
     catalog.enter(folder);
@@ -304,6 +311,7 @@ export function createArtifactController({
    * position.
    */
   function showTab(id) {
+    releaseLinkedFile();
     navigation++;
     browsing = false;
     rememberDrawerTrigger();
@@ -314,6 +322,7 @@ export function createArtifactController({
   }
 
   function closeTab(id) {
+    if (linked?.key === id) return closeArtifactDrawer({ restoreFocus: true });
     navigation++;
     const index = openFiles.indexOf(id);
     openFiles = openFiles.filter((entry) => entry !== id);
@@ -448,6 +457,7 @@ export function createArtifactController({
 
   function closeArtifactDrawer({ restoreFocus, afterClose } = {}) {
     navigation++;
+    releaseLinkedFile();
     drawerOpen = browsing = false;
     drawerLine = null;
     if (!restoreFocus && !afterClose) return renderArtifactDrawer();
@@ -471,19 +481,20 @@ export function createArtifactController({
    * local origin the page's own URL cannot reach. The bytes become one object
    * URL per versioned request; a version change asks for a new URL.
    */
-  function loadMedia(cache, key, urls) {
+  function loadMedia({ cache, key, urls, media, signal }) {
     const entry = cache.get(key);
-    if (!mediaUrl || !entry || entry.status !== "ready") return;
+    if ((!mediaUrl && !media) || !entry || entry.status !== "ready") return;
     if (!["image", "audio", "video"].includes(entry.previewKind) || entry.mediaPending || entry.mediaError)
       return;
-    if (entry.mediaHref && (!hasMedia || hasMedia(urls.rawUrl))) return;
+    if (entry.mediaHref && (media || !hasMedia || hasMedia(urls.rawUrl))) return;
     entry.mediaHref = undefined;
     entry.mediaPending = true;
-    void mediaUrl(urls.rawUrl).then(
-      (href) => {
+    const loading = media ? media(signal) : mediaUrl(urls.rawUrl);
+    void loading.then(
+      (value) => {
         if (cache.get(key) !== entry) return;
         entry.mediaPending = false;
-        entry.mediaHref = href;
+        entry.mediaHref = value instanceof Blob ? URL.createObjectURL(value) : value;
         renderArtifactDrawer();
       },
       (error) => {
@@ -493,6 +504,46 @@ export function createArtifactController({
         renderArtifactDrawer();
       }
     );
+  }
+
+  // A file on a paired device uses the same drawer and reader, with transport
+  // callbacks in place of workspace URLs. Its bytes never enter a task cache.
+  function releaseLinkedFile() {
+    if (!linked) return;
+    const file = linked;
+    linked = undefined;
+    file.controller.abort();
+    const href = file.cache.get(file.key)?.mediaHref;
+    if (href?.startsWith("blob:")) URL.revokeObjectURL(href);
+    file.cache.clear();
+    file.pages.clear();
+    office?.forget(file.key);
+    file.onClose?.();
+  }
+  function openLinkedFile(source) {
+    navigation++;
+    releaseLinkedFile();
+    rememberDrawerTrigger();
+    const controller = new AbortController();
+    const key = "linked:" + crypto.randomUUID();
+    const file = {
+      ...source,
+      key,
+      controller,
+      signal: controller.signal,
+      cache: new Map(),
+      pages: new Map(),
+      urls: {},
+      tab: { id: key, kind: "linked", path: source.name, label: source.name, trigger: source.trigger }
+    };
+    linked = file;
+    drawerLine = null;
+    browsing = false;
+    drawerOpen = true;
+    renderArtifactDrawer();
+    return () => {
+      if (linked === file) closeArtifactDrawer();
+    };
   }
 
   function openUpload(id, name) {
@@ -532,6 +583,7 @@ export function createArtifactController({
 
   /** The tabs the reader opened that still have something to show, in opening order. */
   function drawerTabs() {
+    if (linked) return [linked.tab];
     const artifacts = state.detail?.artifacts || [];
     const changed = new Set(changedFiles().map((file) => file.path));
     return openFiles
@@ -619,6 +671,10 @@ export function createArtifactController({
 
   /** The preview entry behind a file tab, with the URLs its source serves it from. */
   function fileEntry(tab) {
+    if (tab.kind === "linked") {
+      const cached = linked.cache.get(linked.key);
+      return { ...linked, cached, size: cached?.file?.size };
+    }
     if (tab.kind === "upload") {
       const upload = uploads.get(tab.path);
       return {
@@ -732,6 +788,10 @@ export function createArtifactController({
 
   /** What the drawer's header says of the open tab: its name, and where it is from and how big. */
   function describeTab(tab, { file, path, commit, changed }) {
+    if (tab.kind === "linked") {
+      const meta = [file.origin, fileLanguage(path), file.size != null && formatArtifactSize(file.size)];
+      return { title: tab.label, meta: meta.filter(Boolean).join(" · ") };
+    }
     const artifact = state.detail?.artifacts?.find((entry) => entry.relativePath === tab.path) || {};
     const title =
       tab.kind === "diff"
@@ -771,13 +831,25 @@ export function createArtifactController({
 
   /** Copy and download, for a tab that offers them. */
   function renderTabActions(tab, { isChange, isFile, cached, path, downloadHref }) {
-    const canCopy = isFile && cached?.status === "ready" && ["text", "office"].includes(cached.previewKind);
+    const canCopy =
+      isFile &&
+      cached?.status === "ready" &&
+      !cached.inspector &&
+      ["text", "office"].includes(cached.previewKind);
     const copyAction =
       tab.kind === "diff" || canCopy
         ? `<button type="button" class="drawer-action is-icon" data-copy-drawer aria-label="${ui(
             "复制内容"
           )}" title="${ui("复制内容")}">${icon("copy")}</button>`
         : "";
+    if (tab.kind === "linked") {
+      if (!linked.save || cached?.file?.kind === "directory" || cached?.status === "loading")
+        return copyAction;
+      return (
+        copyAction +
+        `<button type="button" class="drawer-action is-icon" data-file-download aria-label="${ui("下载")}" title="${ui("下载")}">${icon("download")}</button>`
+      );
+    }
     const downloadAction = isChange
       ? `<button type="button" class="drawer-action is-icon" data-download-diff aria-label="${ui(
           "下载"
@@ -804,7 +876,7 @@ export function createArtifactController({
       return `<div class="drawer-state is-error" role="alert"><strong>${ui("文件读取失败")}</strong><p>${esc(
         cached.mediaError || cached.error || ui("未知错误")
       )}</p><button class="drawer-action" data-retry-artifact>${ui("重新加载")}</button></div>`;
-    if (["video", "audio", "notebook"].includes(cached.previewKind))
+    if (cached.inspector || ["video", "audio", "notebook"].includes(cached.previewKind))
       return "<div data-attachment-inspector></div>";
     if (pdf) return renderPdf(pdfState, info.position.page + 1, title);
     return renderArtifactDocument(
@@ -833,27 +905,29 @@ export function createArtifactController({
   }
 
   /** Give videos, notebooks and documents drawn in the page their own view. */
-  function mountViews(drawer, { cached, urls, path }) {
+  function mountViews(drawer, { cached, urls, path, file }) {
     const inspector = drawer.querySelector("[data-attachment-inspector]");
     if (inspector)
       unmountInspector = mountInspector(inspector, {
-        kind: cached.previewKind,
+        kind: cached.inspector ?? cached.previewKind,
         initial: cached,
         source: cached.mediaHref || (mediaUrl ? "" : urls.rawUrl),
-        read: (params, signal) =>
-          api(urls.previewUrl + (urls.previewUrl.includes("?") ? "&" : "?") + new URLSearchParams(params), {
-            signal,
-            cache: "no-store"
-          })
+        read:
+          file?.read ??
+          ((params, signal) =>
+            api(urls.previewUrl + (urls.previewUrl.includes("?") ? "&" : "?") + new URLSearchParams(params), {
+              signal,
+              cache: "no-store"
+            }))
       });
     const officeSlot = drawer.querySelector("[data-office-view]");
-    return officeSlot ? office?.mount(officeSlot, { key: urls.rawUrl, path }) : undefined;
+    return officeSlot ? office?.mount(officeSlot, { key: urls.rawUrl ?? file.key, path }) : undefined;
   }
 
   function renderArtifactDrawer({ afterClose } = {}) {
     const drawer = $("#artifact-drawer");
     if (!drawer) return;
-    if (drawerOpen && !browsing && drawerTab === "designs") {
+    if (drawerOpen && !browsing && !linked && drawerTab === "designs") {
       const loading = state.detail?.task?.taskId !== state.selected || state.detail.loading;
       if (!loading) {
         const items = sessionDesigns(state.detail.artifacts, state.selected);
@@ -925,7 +999,7 @@ export function createArtifactController({
     const ref = tab.kind === "attachment" && prototypeReference(tab.path);
     reader.layoutMode(ref || tab.kind === "draft" ? "design" : "file", tab);
     const isChange = tab.kind === "diff" || tab.kind === "change";
-    const isFile = ["attachment", "project", "upload"].includes(tab.kind);
+    const isFile = ["attachment", "project", "upload", "linked"].includes(tab.kind);
     const path = tab.kind === "upload" ? tab.label : tab.path;
     // Unlike published artifacts, a project file can change outside the session.
     if (tab.kind === "project" && drawer.dataset.tab !== tab.id) projectCache.delete(projectKey(tab.path));
@@ -953,7 +1027,7 @@ export function createArtifactController({
       unmountInspector = undefined;
       return;
     }
-    if (file) loadMedia(file.cache, file.key, file.urls);
+    if (file) loadMedia(file);
     const changePath = tab.kind === "diff" ? selectedFile() : tab.path;
     const change = isChange && changePath ? loadChangeFile(changePath) : undefined;
     const view = tab.kind === "change" ? changeView(tab, change) : undefined;
@@ -962,6 +1036,8 @@ export function createArtifactController({
     const drawOffice =
       Boolean(office) &&
       isFile &&
+      (!linked || Boolean(linked.original)) &&
+      !cached?.inspector &&
       cached?.status === "ready" &&
       ["office", "download"].includes(cached.previewKind) &&
       drawsOffice(path, file.size);
@@ -1056,6 +1132,8 @@ export function createArtifactController({
     )}" title="${ui("关闭预览")}">${icon("close")}</button></div></header><div class="reader-bar"${tabs.length === 1 && !tools ? " hidden" : ""}>${renderDrawerTabs(tabs, tab)}${tools}</div>${reader.findBar(info)}<div class="artifact-drawer-body"><div class="drawer-content ${
       pdf ? "is-pdf" : ""
     }">${previewNote}${content}</div></div>`;
+    if (linked?.context) drawer.querySelector(".artifact-drawer-body").before(linked.context);
+    drawer.querySelector("[data-file-download]")?.addEventListener("click", () => file.save(file.signal));
     if (control)
       drawer
         .querySelector("[" + control + '="' + CSS.escape(focused.getAttribute(control)) + '"]:not(:disabled)')
@@ -1063,12 +1141,13 @@ export function createArtifactController({
     bindDrawer(drawer, { tab, file, cached, change, urls, files });
     openWith.bind(drawer, state.selected, target);
     attachResize(drawer);
-    const officeDraw = mountViews(drawer, { cached, urls, path });
+    const officeDraw = mountViews(drawer, { cached, urls, path, file });
     reader.mount(info, { preview: cached, officeDraw, download: downloadHref });
     if (view === "content" || isFile) revealLine();
   }
 
   function resetTask(taskId = null, keepDesign = false) {
+    releaseLinkedFile();
     viewerTaskId = taskId;
     prototype.leave();
     designs.reset();
@@ -1116,6 +1195,7 @@ export function createArtifactController({
     openFiles: showFiles,
     shortcut,
     openUpload,
+    openLinkedFile,
     updateUploads,
     reconcileAttachments,
     fileTarget,

@@ -16,7 +16,7 @@ export function createPreviewRequests({ api, render }) {
     controller.abort();
   }
 
-  function read(cache, key, url, signature, decode) {
+  function read(cache, key, source, signature, decode) {
     const kept = cache.get(key);
     if (active && active.pending !== kept) cancel();
     if (kept) {
@@ -36,7 +36,10 @@ export function createPreviewRequests({ api, render }) {
       cache.set(key, entry);
       render();
     }
-    void api(url, { cache: "no-store", signal: controller.signal }).then(
+    const { signal } = controller;
+    const request =
+      typeof source === "function" ? source(signal) : api(source, { cache: "no-store", signal });
+    void request.then(
       (result) => finish({ ...decode(result), signature: signature ?? result.version, status: "ready" }),
       (error) => finish({ status: "error", signature, error: error.message })
     );
@@ -51,12 +54,16 @@ export function createPreviewRequests({ api, render }) {
       }
       // When reading a page, keep the in-flight page request until page() sees the desired number.
       if (file.cached?.previewKind === "pdf") return file.cached;
-      return read(file.cache, file.key, file.urls.previewUrl, file.signature, normalizeArtifactPreview);
+      const source = file.read ? (signal) => file.read({}, signal) : file.urls.previewUrl;
+      return read(file.cache, file.key, source, file.signature, normalizeArtifactPreview);
     },
     page(file, page) {
+      const decode = ({ image, pages, notice }) => ({ image, pages, notice });
+      if (file.read)
+        return read(file.pages, page, (signal) => file.read({ page }, signal), undefined, decode);
       const base = file.urls.previewUrl;
       const url = `${base}${base.includes("?") ? "&" : "?"}page=${page}`;
-      return read(pages, url, url, undefined, ({ image, pages, notice }) => ({ image, pages, notice }));
+      return read(pages, url, url, undefined, decode);
     },
     cancel,
     clear() {

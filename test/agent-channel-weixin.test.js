@@ -92,6 +92,11 @@ test("Weixin self-scan, PIN, owner-only text and uint64 receipts survive a resta
   batches.push({ ret: 0, get_updates_buf: "bound", msgs: [msg(code, "4")] });
   await waitFor(() => sent.length === 1, "private confirmation");
   const address = (await status()).conversation;
+  const topic = async () =>
+    (await queen.request("/conversations")).conversations.find((c) => c.id === address);
+  assert.equal((await topic()).channel, "weixin");
+  await queen.request("/conversations/" + address, "PUT", { title: "安排", archived: true });
+  assert.equal((await topic()).channel, "weixin");
   await waitFor(
     () =>
       queen.database((db) => db.prepare("SELECT message FROM channel_delivery").get()?.message === sendId),
@@ -121,6 +126,7 @@ test("Weixin self-scan, PIN, owner-only text and uint64 receipts survive a resta
   assert.ok(seen[0] === cursor);
   assert.equal(qr, 1);
   assert.equal((await status()).conversation, address);
+  assert.equal((await topic()).channel, "weixin");
   const db = await readFile(join(queen.home, "inbox.sqlite"));
   for (const secret of [token, cursor, context])
     assert.ok(!db.includes(secret) && !JSON.stringify(await status()).includes(secret));
@@ -141,4 +147,11 @@ test("Weixin self-scan, PIN, owner-only text and uint64 receipts survive a resta
   await new Promise((resolve) => setTimeout(resolve, 1250));
   assert.equal(seen.length, count);
   await queen.revoke("weixin");
+  assert.equal((await topic()).channel, undefined);
+  await queen.stop();
+  await queen.start();
+  const history = await topic();
+  assert.equal(history.channel, undefined);
+  assert.equal(history.title, "安排");
+  assert.equal(history.archived, true);
 });

@@ -14,7 +14,7 @@ import { Proposals } from "../dist/agent/proposals.js";
 import { settingsAnswer } from "../dist/agent/settings.js";
 import { openSecretStore } from "../dist/agent/secrets.js";
 import { Devices } from "../dist/agent/devices.js";
-import { keyPair, startQueen, waitFor } from "./fixtures/queen.mjs";
+import { keyPair, seedConversations, startQueen, waitFor } from "./fixtures/queen.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 
 const user = (body) =>
@@ -22,7 +22,7 @@ const user = (body) =>
     .filter((m) => m.role === "user")
     .map((m) => m.content[0].text)
     .join("\n");
-async function fixture(t, respond) {
+async function fixture(t, titles = [], respond) {
   const home = await mkdtemp(process.platform === "win32" ? join(tmpdir(), "qc-") : "/tmp/qc-");
   const env = {
     ...process.env,
@@ -56,6 +56,10 @@ async function fixture(t, respond) {
     await model.close();
     await rm(home, { recursive: true, force: true });
   });
+  const topics = await seedConversations(
+    home,
+    titles.map((title) => ({ title }))
+  );
   await start();
   const chat = (id) => {
     const prefix = id ? "/conversations/" + id : "";
@@ -84,7 +88,7 @@ async function fixture(t, respond) {
     chat,
     model,
     request,
-    create: async (title) => (await request("/conversations", "POST", { title })).conversation.id,
+    topics,
     async configure() {
       await request("/model", "PUT", {
         api: "openai-completions",
@@ -108,14 +112,15 @@ async function fixture(t, respond) {
 }
 
 test("Queen keeps named conversations across restarts without moving the default, and rejects unknown targets", async (t) => {
-  const { request, chat, create, restart } = await fixture(t);
+  const { request, chat, topics, restart } = await fixture(t, ["甲", "乙"]);
+  const [a, b] = topics;
   assert.ok((await request("/status")).features.includes("conversations"));
   const list = async () => (await request("/conversations")).conversations;
   assert.deepEqual(
     (await list()).map((c) => c.id),
-    ["main"]
+    ["main", a, b]
   );
-  const [a, b] = await Promise.all([create("甲"), create("乙")]);
+  await assert.rejects(request("/conversations", "POST", {}), /接口/);
   assert.notEqual(a, b);
   await assert.rejects(request("/conversations/main", "PUT", { archived: true }), /主对话/);
   await assert.rejects(request("/conversations/" + a, "PUT", { title: "   " }), /名称/);
@@ -144,8 +149,9 @@ test("Queen keeps named conversations across restarts without moving the default
 });
 
 test("profile and search changes keep cold topics unconfigured until the first model is saved", async (t) => {
-  const { chat, create, configure, request } = await fixture(t);
-  const topic = chat(await create());
+  const { chat, topics, configure, request } = await fixture(t, ["微信 Bot私聊"]);
+  const [id] = topics;
+  const topic = chat(id);
   assert.equal((await topic.status()).state, "unconfigured");
   await request("/profile", "PUT", { instructions: "Use short answers." });
   assert.equal((await topic.status()).state, "unconfigured");
@@ -207,11 +213,12 @@ test("a late missing-model read cannot undo the first connection saved while a t
   }
 });
 
-async function registry(t) {
+async function registry(t, seed) {
   const home = await mkdtemp(join(tmpdir(), "q-local-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const store = await openSecretStore(home, { env: { FORMICAND_AGENT_SECRET_STORE: "file" } });
   const inbox = await Inbox.open(home);
+  await seed?.(home, inbox);
   const conversations = new Conversations(
     home,
     store,
@@ -224,11 +231,80 @@ async function registry(t) {
   return { home, store, inbox, conversations };
 }
 
+test("startup removes only empty desktop topics, including an opened one, before restoring channel bindings", async (t) => {
+  const [neverOpened, opened, archived, saved, upload, bound, github, queued] = Array.from(
+    { length: 8 },
+    () => randomUUID()
+  );
+  const { home, conversations } = await registry(t, async (home, inbox) => {
+    await seedConversations(
+      home,
+      [neverOpened, opened, archived, saved, upload, bound, github, queued].map((id) => ({
+        id,
+        title: "",
+        archived: id === archived
+      }))
+    );
+    const dir = (id) => join(home, "conversations", id);
+    await mkdir(join(dir(opened), "brain"), { recursive: true });
+    await mkdir(dir(archived));
+    await mkdir(join(dir(saved), "brain"), { recursive: true });
+    await writeFile(join(dir(saved), "brain", "transcript.jsonl"), "existing transcript");
+    await mkdir(join(dir(upload), "references"), { recursive: true });
+    await writeFile(join(dir(upload), "references", "file"), "draft");
+    inbox.channels.bind({
+      provider: "weixin",
+      conversation: bound,
+      account: "bot",
+      peer: "owner",
+      chat: "dm"
+    });
+    inbox.github.connect({
+      session: randomUUID(),
+      client: "fixture",
+      user: 1,
+      login: "owner",
+      conversation: github
+    });
+    inbox.accept(queued, {
+      id: randomUUID(),
+      attemptId: randomUUID(),
+      text: "queued",
+      at: new Date(),
+      source: { from: "owner", via: "client" },
+      files: []
+    });
+  });
+  try {
+    const expected = ["main", saved, upload, bound, github, queued];
+    assert.deepEqual(
+      conversations.list().map(({ id }) => id),
+      expected
+    );
+    const stored = JSON.parse(await readFile(join(home, "conversations.json"), "utf8"));
+    assert.deepEqual(
+      stored.conversations.map(({ id }) => id),
+      expected
+    );
+    for (const id of [neverOpened, opened, archived]) {
+      await assert.rejects(conversations.get(id), /找不到/);
+      await assert.rejects(readdir(join(home, "conversations", id)), { code: "ENOENT" });
+    }
+    assert.equal(
+      await readFile(join(home, "conversations", saved, "brain", "transcript.jsonl"), "utf8"),
+      "existing transcript"
+    );
+    assert.equal(await readFile(join(home, "conversations", upload, "references", "file"), "utf8"), "draft");
+  } finally {
+    await conversations.close();
+  }
+});
+
 test("Queen limits tool images across topics and resolves each call only in its own history", async (t) => {
   const { conversations } = await registry(t);
   try {
     const main = (await conversations.get("main")).brain;
-    const other = (await conversations.get((await conversations.create({})).id)).brain;
+    const other = (await conversations.get((await conversations.createChannel("微信 Bot私聊")).id)).brain;
     const query = { runId: "turn", callId: "capture", index: 0 };
     const data = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
     function capture(brain, toolCallId) {
@@ -255,7 +331,7 @@ test("Queen limits tool images across topics and resolves each call only in its 
 
 test("closing Queen waits for a cold transcript repair and accepts no later catalog writes or opens", async (t) => {
   const { home, inbox, conversations } = await registry(t);
-  const { id } = await conversations.create({ title: "saved" });
+  const { id } = await conversations.createChannel("saved");
   const folder = join(home, "conversations", id, "brain");
   await mkdir(folder, { recursive: true });
   const file = join(folder, "transcript.jsonl");
@@ -277,7 +353,7 @@ test("closing Queen waits for a cold transcript repair and accepts no later cata
     await new Promise(setImmediate);
     assert.equal(closed.mock.callCount(), 0);
     await assert.rejects(conversations.get("main"), /退出/);
-    await assert.rejects(async () => conversations.create({}), /退出/);
+    await assert.rejects(async () => conversations.createChannel("微信 Bot私聊"), /退出/);
     await assert.rejects(async () => conversations.update(id, { title: "late" }), /退出/);
   } finally {
     release.resolve();
@@ -297,7 +373,7 @@ test("closing Queen waits for a cold transcript repair and accepts no later cata
 
 test("closing Queen drains an admitted device rename through all topics before closing their jobs", async (t) => {
   const { conversations } = await registry(t);
-  const { id } = await conversations.create({});
+  const { id } = await conversations.createChannel("微信 Bot私聊");
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
   const devices = {
@@ -351,7 +427,7 @@ test("a retiring topic cannot fail a shared thinking change, but a live Pi rejec
       }
     );
   const main = (await conversations.get("main")).brain;
-  const other = (await conversations.get((await conversations.create({})).id)).brain;
+  const other = (await conversations.get((await conversations.createChannel("微信 Bot私聊")).id)).brain;
   const applied = [];
   const ready = (brain, command) =>
     Object.assign(brain, {
@@ -386,11 +462,11 @@ test("a retiring topic cannot fail a shared thinking change, but a live Pi rejec
 });
 
 test("two Queen sessions run concurrently, stop only their own turn and resume their own Pi history", async (t) => {
-  const { chat, create, configure, model, request, restart, resume } = await fixture(t);
+  const { chat, topics, configure, model, request, restart, resume } = await fixture(t, ["B"]);
+  const [bId] = topics;
   await configure();
   const a = chat("main"),
     legacy = chat();
-  const bId = await create("B");
   const b = chat(bId);
   const eventsA = a.subscribe(),
     eventsB = b.subscribe();
@@ -435,9 +511,9 @@ test("two Queen sessions run concurrently, stop only their own turn and resume t
 });
 
 test("lost Pi state keeps its visible transcript and never silently starts over", async (t) => {
-  const { home, chat, configure, model, create, restart } = await fixture(t);
+  const { home, chat, configure, model, topics, restart } = await fixture(t, ["微信 Bot私聊"]);
+  const [id] = topics;
   await configure();
-  const id = await create();
   const topic = chat(id);
   await topic.settled(await topic.send("known-history"));
   const dir = join(home, "conversations", id, "brain");
@@ -489,17 +565,21 @@ test("a sleeping Queen conversation wakes once for two messages and resumes its 
 
 test("uploads, original work paths, outputs and setup proposals stay with their conversation", async (t) => {
   let upload;
-  const { home, chat, create, configure, request, restart } = await fixture(t, (body, text) => {
-    const results = body.messages.filter((message) => message.role === "tool");
-    if (!text.includes("produce a file")) return;
-    if (!results.length) return { name: "read_attachment", arguments: { path: upload.path } };
-    if (results.length === 1)
-      return { name: "write", arguments: { path: "result.md", content: "made in B" } };
-    if (results.length === 2) return { name: "install_skill", arguments: { folder: "demo-skill" } };
-    return { text: "[result](result.md)" };
-  });
+  const { home, chat, topics, configure, request, restart } = await fixture(
+    t,
+    ["微信 Bot私聊"],
+    (body, text) => {
+      const results = body.messages.filter((message) => message.role === "tool");
+      if (!text.includes("produce a file")) return;
+      if (!results.length) return { name: "read_attachment", arguments: { path: upload.path } };
+      if (results.length === 1)
+        return { name: "write", arguments: { path: "result.md", content: "made in B" } };
+      if (results.length === 2) return { name: "install_skill", arguments: { folder: "demo-skill" } };
+      return { text: "[result](result.md)" };
+    }
+  );
+  const [id] = topics;
   await configure();
-  const id = await create();
   const a = chat("main"),
     b = chat(id);
   const eventsA = a.subscribe(),
@@ -533,7 +613,7 @@ test("uploads, original work paths, outputs and setup proposals stay with their 
   assert.deepEqual((await a.ask("/proposals")).proposals, []);
   assert.ok(
     (await request("/conversations")).conversations.find(
-      (c) => c.id === id && c.pending === 1 && c.title === "produce a file"
+      (c) => c.id === id && c.pending === 1 && c.title === "微信 Bot私聊"
     )
   );
   const answer = "/proposals/" + pending.id + "/answer";
@@ -555,9 +635,9 @@ test("uploads, original work paths, outputs and setup proposals stay with their 
 });
 
 test("pending node reports after restart wake their own conversations, including an archived topic", async (t) => {
-  const { home, chat, create, configure, request, restart } = await fixture(t);
+  const { home, chat, topics, configure, request, restart } = await fixture(t, ["B"]);
+  const [id] = topics;
   await configure();
-  const id = await create("B");
   await request("/conversations/" + id, "PUT", { archived: true });
   const seed = async (root, name, computer) => {
     const job = {
@@ -666,9 +746,9 @@ test("an old stop cannot interrupt a retry of the very same message", async (t) 
 });
 
 test("resumption ignores a newer unrelated Pi session and blocks a session with another working directory", async (t) => {
-  const { chat, home, model, create, configure, restart } = await fixture(t);
+  const { chat, home, model, topics, configure, restart } = await fixture(t, ["A"]);
+  const [id] = topics;
   await configure();
-  const id = await create("A");
   const other = chat(id);
   await other.settled(await other.send("topic-memory"));
   const root = join(home, "conversations", id, "brain");
@@ -709,6 +789,7 @@ test("a pre-catalog Queen home stays in place and continues in the main conversa
   const oldWork = join(home, "brain", "work");
   await writeFile(join(oldWork, "old-note.md"), "existing work");
   // The old release had the Pi files and transcript, without a catalog or binding.
+  await assert.rejects(readFile(join(home, "conversations.json")), { code: "ENOENT" });
   const pin = join(home, "brain", "session.json");
   const original = JSON.parse(await readFile(pin, "utf8"));
   await restart(() => rm(pin));
@@ -726,9 +807,9 @@ test("a pre-catalog Queen home stays in place and continues in the main conversa
 });
 
 test("a restart preserves accepted messages behind interrupted turns in their own queues, exactly once", async (t) => {
-  const { chat, create, configure, model, restart, resume } = await fixture(t);
+  const { chat, topics, configure, model, restart, resume } = await fixture(t, ["待办"]);
+  const [id] = topics;
   await configure();
-  const id = await create("待办");
   const a = chat("main"),
     b = chat(id);
   await Promise.all([a.send("started-a").then(a.settled), b.send("started-b").then(b.settled)]);
@@ -761,9 +842,9 @@ test("a restart preserves accepted messages behind interrupted turns in their ow
 });
 
 test("a crash on either side of the first transcript write leaves one interrupted turn without redispatch", async (t) => {
-  const { home, chat, create, configure, model, restart } = await fixture(t);
+  const { home, chat, topics, configure, model, restart } = await fixture(t, ["会前资料"]);
+  const [id] = topics;
   await configure();
-  const id = await create("会前资料");
   const topic = chat(id);
   await topic.settled(await topic.send("上一件事已经做完"));
   const file = await topic.ask("/brain/files?name=report.txt", "POST", { note: "budget" });
@@ -807,9 +888,9 @@ test("a crash on either side of the first transcript write leaves one interrupte
 });
 
 test("a second service cannot mark a running topic as interrupted or touch its queue", async (t) => {
-  const { home, chat, create, configure, model, duplicate, resume, restart } = await fixture(t);
+  const { home, chat, topics, configure, model, duplicate, resume, restart } = await fixture(t, ["进行中"]);
+  const [id] = topics;
   await configure();
-  const id = await create("进行中");
   const topic = chat(id);
   const active = await topic.send("hold-open-active");
   await waitFor(() => model.requests.length === 1, "active model request");
@@ -830,7 +911,8 @@ test("a second service cannot mark a running topic as interrupted or touch its q
 });
 
 test("a large skill bundle leaves a readable queued decision when Queen restarts", async (t) => {
-  const { chat, create, configure, model, restart, resume } = await fixture(t);
+  const { chat, topics, configure, model, restart, resume } = await fixture(t, ["微信 Bot私聊"]);
+  const [id] = topics;
   const folder = await mkdtemp(join(tmpdir(), "q-skills-"));
   t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 5 }));
   for (let index = 0; index < 315; index++) {
@@ -840,7 +922,7 @@ test("a large skill bundle leaves a readable queued decision when Queen restarts
     await writeFile(join(dir, "SKILL.md"), "---\nname: " + name + "\ndescription: Example\n---\nExample.");
   }
   await configure();
-  const topic = chat(await create());
+  const topic = chat(id);
   const proposal = await topic.ask("/proposals", "POST", { kind: "install_skill", folder });
   assert.equal(proposal.skills.length, 315);
   await topic.settled(await topic.send("ready"));

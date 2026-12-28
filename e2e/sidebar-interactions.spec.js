@@ -176,12 +176,29 @@ test("project disclosure keeps its folder slot without a chevron arrow when the 
     const disclosureBox = await disclosure.boundingBox(),
       nameBox = await name.boundingBox();
     expect(disclosureBox.x + disclosureBox.width).toBeLessThanOrEqual(nameBox.x);
-    await sidebar.project.click();
+    // Measure mid-transition as well. A brief scale or nudge is invisible in the final frame.
+    const toggle = async () => {
+      const boxes = await sidebar.group.evaluate(async (group) => {
+        const rect = () => {
+          const { x, y, width, height } = group.querySelector(".project-folder svg").getBoundingClientRect();
+          return [x, y, width, height];
+        };
+        const frames = [rect()];
+        group.querySelector(".project-row").click();
+        do {
+          await new Promise(requestAnimationFrame);
+          frames.push(rect());
+        } while (group.querySelector(".conversation-list").getAnimations().length);
+        return frames;
+      });
+      for (const frame of boxes) expect(frame).toEqual(boxes[0]);
+    };
+    await toggle();
     await expect(sidebar.project).toHaveAttribute("aria-expanded", "false");
     await expect(sidebar.group.locator(".conversation-list")).toBeHidden();
     await expect(folder).toHaveAttribute("href", "#i-folder");
     await expectStableBox(name, nameBox);
-    await sidebar.project.click();
+    await toggle();
     await expect(sidebar.project).toHaveAttribute("aria-expanded", "true");
     await expect(folder).toHaveAttribute("href", "#i-folder-open");
     await expect(sidebar.task).toBeVisible();

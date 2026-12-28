@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { generateKeyPairSync } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer as createHttpServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -15,6 +15,16 @@ import { AgentClient } from "../../dist/src/kit/link/client.js";
 import { rawPublicKey } from "../../dist/src/kit/link/noise.js";
 
 const cli = resolve("dist/agent/cli.js");
+
+/** Existing ids are restored before startup. There is no manual creation route. */
+export async function seedConversations(home, topics) {
+  if (!topics.length) return [];
+  const entries = topics.map(({ id = randomUUID(), title, archived = false }) => ({ id, title, archived }));
+  await mkdir(home, { recursive: true });
+  const conversations = [{ id: "main", title: "", archived: false }, ...entries];
+  await writeFile(join(home, "conversations.json"), JSON.stringify({ version: 1, conversations }));
+  return entries.map(({ id }) => id);
+}
 
 export async function waitFor(check, what, most = 400) {
   for (let tries = 0; tries < most; tries += 1) {

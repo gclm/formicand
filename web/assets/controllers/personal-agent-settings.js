@@ -95,6 +95,7 @@ export function installPersonalAgentSettings({
   openPairing,
   onChanged,
   onProfile = () => {},
+  onChannels,
   version = () => ({}),
   upgrade = () => Promise.resolve(),
   /** The computer a paired device is, as this window reaches it. */
@@ -429,6 +430,7 @@ export function installPersonalAgentSettings({
         agent: status.agent,
         client,
         version,
+        onChannels,
         openVersion: () => panel.querySelector('[data-pa-section="version"]')?.click(),
         showToast
       };

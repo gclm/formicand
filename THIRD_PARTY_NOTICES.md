@@ -65,9 +65,9 @@ Provider logos on the Models & roles and Web search settings pages and in the pe
 
 ## Queen 通道标志 / Queen channel logos
 
-桌面设置和 Queen 窗口共用[本地通道标志](web/assets/brand/channels/)。[飞书标志](web/assets/brand/channels/feishu.svg)提取自 [`@douyinfe/semi-icons` 2.106.0](https://registry.npmjs.org/@douyinfe/semi-icons/-/semi-icons-2.106.0.tgz) 的 `IconFeishuLogo`，保留原始路径和 MIT 许可全文。微信、QQ、Telegram、Discord、Slack 和 GitHub 标志来自 [Simple Icons 13.21.0](https://registry.npmjs.org/simple-icons/-/simple-icons-13.21.0.tgz)（CC0-1.0）。各商标归相应权利人所有，仅用于标识用户选择的服务。
+桌面侧栏、设置和 Queen 窗口共用[本地通道标志](web/assets/brand/channels/)。[飞书标志](web/assets/brand/channels/feishu.svg)提取自 [`@douyinfe/semi-icons` 2.106.0](https://registry.npmjs.org/@douyinfe/semi-icons/-/semi-icons-2.106.0.tgz) 的 `IconFeishuLogo`，保留原始路径和 MIT 许可全文。微信、Telegram、Discord、Slack 和 GitHub 标志来自 [Simple Icons 13.21.0](https://registry.npmjs.org/simple-icons/-/simple-icons-13.21.0.tgz)（CC0-1.0）。这些 SVG 在本地版本中添加了颜色，部分路径按色块拆分。[QQBot 标志](web/assets/brand/channels/qqbot.svg)内嵌 [QQ 官网](https://im.qq.com/index)的[原始 PNG 图标](https://static-res.qq.com/static-res/imqq/qq-logo.png)。各商标归相应权利人所有，仅用于标识用户选择的服务。
 
-The desktop settings and Queen window share the same local marks. The Feishu SVG preserves the paths from `IconFeishuLogo` and includes its MIT license (Copyright © 2021 DouyinFE). The other six marks come from Simple Icons 13.21.0 (CC0-1.0). Trademarks belong to their respective owners and identify the services selected by the user.
+The desktop sidebar, settings and Queen window share the same local marks. The Feishu SVG preserves the paths from `IconFeishuLogo` and includes its MIT license (Copyright © 2021 DouyinFE). The Weixin, Telegram, Discord, Slack and GitHub marks come from Simple Icons 13.21.0 (CC0-1.0). The local SVGs add color and split some paths by fill. The QQBot SVG embeds the original [PNG logo](https://static-res.qq.com/static-res/imqq/qq-logo.png) from the [QQ website](https://im.qq.com/index). Trademarks belong to their respective owners and identify the services selected by the user.
 
 ## models.dev 模型资料 / Model catalog
 

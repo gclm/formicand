@@ -12,7 +12,7 @@ import { keyFingerprint } from "../dist/src/kit/link/noise.js";
 import { formatPairingCode, parsePairingCode } from "../dist/src/kit/link/pairing-code.js";
 import { createPairedDevice } from "../dist/src/kit/link/paired-device.js";
 import { availableLocalHttpPort } from "../dist/src/platform/local-http-port.js";
-import { keyPair, queenSide } from "./fixtures/queen.mjs";
+import { keyPair, queenSide, seedConversations } from "./fixtures/queen.mjs";
 
 const require = createRequire(import.meta.url);
 const { createPersonalAgentHost, personalAgentRoute } = require("../desktop/personal-agent.cjs");
@@ -369,6 +369,7 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
   // Nothing answers yet, so the dialog offers only the code.
   assert.deepEqual(await desktop.local(), { running: false });
   await assert.rejects(desktop.pairLocal(), /没有在运行的 Queen/);
+  const [conversationId] = await seedConversations(home, [{ title: "Telegram私聊" }]);
   const service = await startService(env);
   try {
     const found = await desktop.local();
@@ -412,10 +413,7 @@ test("the desktop finds the Agent on this machine and joins it without a code", 
     assert.equal(preview.status, 200);
     assert.equal((await preview.json()).text, "new text");
     const created = await desktop.forward(...page("/conversations", { method: "POST", body: "{}" }));
-    assert.equal(created.status, 200);
-    const {
-      conversation: { id: conversationId }
-    } = await created.json();
+    assert.equal(created.status, 404);
     const topic = "/conversations/" + conversationId;
     const local = { fingerprint: result.fingerprint, path: note, conversationId };
     await assert.rejects(desktop.reference({ ...local, conversationId: "../../devices" }), /对话标识/);

@@ -826,6 +826,7 @@ const personalAgentSettings = installPersonalAgentSettings({
   openPairing: () => personalAgentPairing.open(),
   onChanged: () => void personalAgentView.refresh().catch((error) => showToast(error.message)),
   onProfile: (profile) => personalAgentView.setProfile(profile),
+  onChannels: (target, items) => personalAgentView.setChannels(target, items),
   version: () => personalAgentView.version(),
   upgrade: (options) => personalAgentView.upgrade(options),
   computerOf: computers.ofDevice,
@@ -846,6 +847,7 @@ const personalAgentPairing = createPersonalAgentPairing({
 personalAgentView = createPersonalAgentView({
   $,
   client: personalAgentClient,
+  previews: { image: composerAttachments.previewImage, file: artifacts.openLinkedFile },
   playSound: sounds.play,
   claimJobSound: (computer, taskId, reason) =>
     claimSound("queen", computer.id, taskId, reason) && !(computer.shown && isViewing(taskId)),

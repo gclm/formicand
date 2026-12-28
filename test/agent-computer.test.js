@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { controlAddress, controlExchange, controlRequest } from "../dist/src/kit/link/local.js";
 import { startAgentService } from "../dist/agent/service.js";
+import { seedConversations } from "./fixtures/queen.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 
 // The service runs in this process so the test can hand it a window driver that touches no real desktop.
@@ -259,6 +260,7 @@ test("stopping a queued Queen window request leaves the other conversation in co
     ...(await status()),
     windows: [target, { ...target, windowId: target.windowId + 1, title: "Second" }]
   });
+  const [other] = await seedConversations(home, [{ title: "微信 Bot私聊" }]);
   const service = await startAgentService({ home, version: "0.0.0-test", computerDriver: driver });
   t.after(async () => {
     release.resolve();
@@ -277,7 +279,7 @@ test("stopping a queued Queen window request leaves the other conversation in co
   });
   await until(async () => (await get("/brain")).state === "ready");
   const a = "/conversations/main",
-    b = "/conversations/" + (await post("/conversations", {})).conversation.id;
+    b = "/conversations/" + other;
   await post(b + "/brain/messages", { text: "second" });
   const windowOf = async (chat) => (await get(chat + "/computer")).session;
   await until(async () => (await windowOf(b))?.state === "active");

@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "./renderer-test.js";
+import { openSettings } from "./settings-helper.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
 import { fixtureFetch } from "../test/fixtures/backend-credentials.mjs";
 import { AGENT_FEATURES } from "../dist/src/kit/link/api.js";
@@ -273,10 +274,30 @@ test("the files Queen made are listed by day and open where she keeps them", asy
     await expect(group(page, "更早")).toContainText("十月复盘.pptx");
     side.queen.say({ type: "outputs", outputs: [file("报价对比.csv", ago(0), "references/r")] });
     await expect(pane(page).locator(".queen-output")).toHaveCount(1);
+    await page.route(/\/brain\/preview\?/, (route) =>
+      route.fulfill({
+        json: { file: { name: "报价对比.csv", kind: "text" }, text: "品类,金额\n家具,1245" }
+      })
+    );
+    await page.route(
+      /\/brain\/preview\?/,
+      (route) => route.fulfill({ status: 503, json: { error: "设备暂时离线" } }),
+      { times: 1 }
+    );
     const asked = page.waitForRequest((request) => request.url().includes("/brain/preview"));
     await pane(page).getByRole("button", { name: "预览 报价对比.csv" }).click();
     expect(new URL((await asked).url()).searchParams.get("path")).toBe("references/r");
-    await expect(page.getByRole("dialog", { name: "报价对比.csv" })).toBeVisible();
+    const drawer = page.locator("#artifact-drawer");
+    await expect(drawer.locator(".artifact-drawer-title")).toContainText("报价对比.csv");
+    await expect(drawer.getByRole("alert")).toContainText("设备暂时离线");
+    await drawer.locator("[data-retry-artifact]").click();
+    await expect(drawer).toContainText("家具");
+    await drawer.locator('[data-read-mode="source"]').click();
+    await expect(drawer).toContainText("家具,1245");
+    await expect(pane(page)).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(pane(page)).toBeVisible();
+    await expect(pane(page).getByRole("tab", { name: "产出" })).toHaveAttribute("aria-selected", "true");
   } finally {
     await side.stop();
   }
@@ -378,8 +399,7 @@ test("each computer's limits are read and changed on the devices page", async ({
     (await (await fixtureFetch(`${dashboard.base}/api/main-capacity`)).json()).settings;
   try {
     await page.goto(side.here.base);
-    await page.locator("[data-pa-open]").hover();
-    await page.locator("[data-pa-settings]").click();
+    await openSettings(page, "personal-agent");
     await page.getByRole("button", { name: /^设备/ }).click();
     const quota = (id) => page.locator(`[data-pa-quota="${id}"]`);
     await expect(quota(HERE)).toContainText("常驻 0 / 3");
@@ -451,8 +471,7 @@ test("a memory that cannot be read late does not close the one opened since", as
       route.fulfill({ json: { memory: { ...entry("second", "第二条"), body: "第二条的正文" } } })
     );
     await page.goto(side.here.base);
-    await page.locator("[data-pa-open]").hover();
-    await page.locator("[data-pa-settings]").click();
+    await openSettings(page, "personal-agent");
     await page.locator('[data-pa-section="memory"]').click();
     await page.locator('[data-pa-memory="second"]').click();
     const body = page.locator("[data-pa-memory-body]");
@@ -521,11 +540,11 @@ test("a Queen tool opens only the matching work delivery even after a continuati
     await expect(file).toHaveAttribute("data-work-version", "1");
     await expect(file).toContainText("400 B");
     await file.click();
-    const modal = page.locator(".att-modal:visible");
-    await expect(modal).toContainText("第一版报表");
+    const drawer = page.locator("#artifact-drawer:visible");
+    await expect(drawer).toContainText("第一版报表");
     expect(opened).toEqual(["first"]);
-    await modal.locator("[data-work-latest]").click();
-    await expect(modal).toContainText("第二版报表");
+    await drawer.locator("[data-work-latest]").click();
+    await expect(drawer).toContainText("第二版报表");
     expect(opened).toEqual(["first", "next"]);
   } finally {
     await side.stop();

@@ -58,6 +58,9 @@ button.att-row,
   border-radius: 8px;
   background: var(--color-surface-2);
 }
+.att-row img.attachment-chip-icon:not([src]) {
+  visibility: hidden;
+}
 .att-caption {
   display: grid;
   align-content: center;
@@ -470,49 +473,7 @@ button.att-row,
   height: 19px;
 }
 
-/* Preview on the paired Queen and media actions. */
-.att-modal {
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  padding: 20px;
-  background: var(--color-veil);
-  backdrop-filter: none;
-}
-.att-modal > section {
-  display: flex;
-  flex-direction: column;
-  width: min(740px, 100%);
-  height: min(740px, 90dvh);
-  max-width: 100%;
-  max-height: 100%;
-  border: 1px solid var(--color-line);
-  border-radius: 20px;
-  overflow: hidden;
-  background: var(--color-surface);
-  box-shadow: var(--ui-popup-shadow);
-  color: var(--color-text);
-}
-.att-modal header {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 12px 16px 12px 22px;
-  border-bottom: 1px solid var(--color-line);
-}
-.att-modal header strong {
-  font-size: 15px;
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.att-queen-content {
-  min-height: 0;
-  flex: 1;
-  padding: 16px;
-  color: var(--color-text-2);
-  font-size: 14px;
-  overflow: auto;
-}
+/* Shared media and document controls. */
 .att-inspector {
   padding: 10px 14px 18px;
   max-width: 100%;

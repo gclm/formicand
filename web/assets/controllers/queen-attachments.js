@@ -15,6 +15,7 @@ export function createQueenAttachments({
   side,
   workById,
   continueWork,
+  previews,
   client,
   strip,
   attach,
@@ -35,9 +36,11 @@ export function createQueenAttachments({
   const canDownload = () => enabled() && agentOffers(features, "archive-download");
   const preview = createQueenPreview({
     panes: [pane, side],
+    draft: () => files,
     client,
     workById,
     continueWork,
+    previews,
     canRead,
     canDownload,
     canDownloadFile: () => enabled() && agentOffers(features, "attachment-download"),
@@ -53,6 +56,7 @@ export function createQueenAttachments({
     cancel: (item) => queues.get(key)?.queue.cancel(item)
   });
   function paint() {
+    preview.syncDraft();
     cards.paint(files, pending, waiting);
     onChange();
   }

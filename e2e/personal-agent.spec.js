@@ -1,5 +1,7 @@
 import { fixtureRequest, test, expect } from "./renderer-test.js";
+import { openSettings } from "./settings-helper.js";
 import { expectChannelLogo } from "./channel-logo-helper.js";
+import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
@@ -12,6 +14,7 @@ import JSZip from "jszip";
 import { renderSVG } from "uqr";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { fixtureBackend } from "../test/fixtures/backend-credentials.mjs";
+import { seedChannelBindings } from "../test/fixtures/queen-channels.mjs";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
 import { twoPagePdf } from "../test/fixtures/two-page-pdf.mjs";
 import { exaMcpFixture } from "../test/exa-mcp-fixture.mjs";
@@ -722,7 +725,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     const pendingFiles = page.locator("[data-pa-files]");
     await expect(pendingFiles).toContainText("Queen 引用");
     await pendingFiles.locator("[data-queen-preview]").click();
-    await expect(page.locator(".att-modal")).toContainText("queen-source-42");
+    await expect(page.locator("#artifact-drawer")).toContainText("queen-source-42");
     await page.keyboard.press("Escape");
     await input.press("Enter");
     await expect(conversation.locator(".chat-message.main .markdown-body").last()).toHaveText(
@@ -776,7 +779,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     expect(incoming[0].postDataBuffer().toString()).toBe("local content");
     page.off("request", track);
     await pendingFiles.locator("[data-queen-preview]").click();
-    await expect(page.locator(".att-modal")).toContainText("local content");
+    await expect(page.locator("#artifact-drawer")).toContainText("local content");
     await page.keyboard.press("Escape");
     await input.fill("Queen 草稿");
     await page.reload();
@@ -922,8 +925,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     await expect(sidebar.locator(".pa-heading")).not.toHaveAttribute("aria-current", "page");
 
     // Settings: a menu of Queen's pages, opening on the first one.
-    await sidebar.locator(".pa-heading").hover();
-    await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+    await openSettings(page, "personal-agent");
     const settings = page.locator('[data-settings-panel="personal-agent"]');
     await expect(page.locator('[data-settings-section="personal-agent"]')).toHaveText("Queen");
     const menu = settings.getByRole("navigation", { name: "Queen 设置" });
@@ -1184,8 +1186,7 @@ test("a desktop pairs with its personal Agent, talks to it, answers a proposal a
     await expect(conversation.locator(".chat-message.user").first()).toHaveText("在吗");
     await expect(banner).not.toContainText("需要升级");
 
-    await sidebar.locator(".pa-heading").hover();
-    await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+    await openSettings(page, "personal-agent");
     await menu.getByRole("button", { name: /^连接/ }).click();
     await settings.getByRole("button", { name: "取消配对" }).click();
     await page
@@ -1345,7 +1346,7 @@ test("Queen drafts follow the paired device, including local originals and remot
     await page.locator('#personal-agent-pane [data-att-pick="directory"]').click();
     await expect(files).toContainText("本机引用");
     await files.locator("[data-queen-preview]").click();
-    await expect(page.locator(".att-modal")).toContainText("draft.md");
+    await expect(page.locator("#artifact-drawer")).toContainText("draft.md");
     await page.keyboard.press("Escape");
     const draft = await page.evaluate(() =>
       JSON.stringify(Object.entries(localStorage).filter(([name]) => name.startsWith("formicand.queen.")))
@@ -1371,10 +1372,10 @@ test("Queen drafts follow the paired device, including local originals and remot
     await expect(files).toContainText("已上传副本");
     await expect(files).not.toContainText("My plans");
     await files.locator("[data-queen-preview]").click();
-    await expect(page.locator(".att-modal")).toContainText("office-only");
+    await expect(page.locator("#artifact-drawer")).toContainText("office-only");
     await page.keyboard.press("Escape");
     await files.locator("[data-pa-file-remove]").click();
-    const preview = page.locator(".att-modal");
+    const preview = page.locator("#artifact-drawer");
     await page.locator("[data-pa-file-input]").setInputFiles({
       name: "方案.md",
       mimeType: "text/markdown",
@@ -1432,13 +1433,13 @@ test("Queen drafts follow the paired device, including local originals and remot
     });
     await files.locator("[data-queen-preview]").click();
     await expect(preview).toContainText("1 / 2");
-    await expect(preview.getByRole("dialog")).toBeInViewport({ ratio: 0.99 });
-    await preview.locator('[data-inspect="next"]').click();
+    await expect(preview).toBeInViewport({ ratio: 0.99 });
+    await preview.locator('[data-pdf-page="2"]').click();
     await expect(preview).toContainText("2 / 2");
     await expect.poll(() => preview.locator("img").evaluate((image) => image.naturalWidth)).toBe(2048);
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 420, height: 540 });
-    await expect(preview.getByRole("dialog")).toBeInViewport({ ratio: 0.99 });
+    await expect(preview).toBeInViewport({ ratio: 0.99 });
     await expect(preview.locator("img")).toBeInViewport();
     await page.setViewportSize(viewport);
     await page.keyboard.press("Escape");
@@ -1471,7 +1472,9 @@ test("Queen drafts follow the paired device, including local originals and remot
     await expect.poll(() => thumbnail.evaluate((image) => image.naturalWidth)).toBe(256);
     await files.locator("[data-queen-preview]").click();
     await expect
-      .poll(() => preview.locator("img").evaluate((image) => image.naturalWidth))
+      .poll(() =>
+        page.locator(".attachment-preview [data-preview-content] img").evaluate((image) => image.naturalWidth)
+      )
       .toBeGreaterThan(256);
     expect(registration).toEqual([0]);
   } finally {
@@ -1486,6 +1489,22 @@ test("Queen drafts follow the paired device, including local originals and remot
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const telegramTopic = () => ({ id: randomUUID(), title: "Telegram私聊", channel: "telegram" });
+
+async function openTelegram(page) {
+  const sidebar = page.locator("#personal-agent-sidebar");
+  await sidebar.locator('[data-pa-channel="telegram"]').click();
+  await sidebar.locator('[data-pa-list="telegram"] .pa-topic-select').click();
+}
+
+function telegramWorkspace(page, model, run, options) {
+  const topic = telegramTopic();
+  return queenWorkspace(page, model, (context) => run({ ...context, topic }), {
+    ...options,
+    topics: [topic]
+  });
+}
 
 test("Queen topics switch independently while a reply, a draft and an upload are pending", async ({
   page
@@ -1513,6 +1532,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
   try {
     await writeFile(join(root, "tailscale"), '#!/bin/sh\necho \'{"BackendState":"NeedsLogin"}\'\n');
     await chmod(join(root, "tailscale"), 0o755);
+    await seedChannelBindings(home, [telegramTopic()]);
     service = await startService({
       ...process.env,
       PATH: root + ":/usr/bin:/bin",
@@ -1561,7 +1581,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
       };
     });
     const sidebar = page.locator("#personal-agent-sidebar");
-    const main = sidebar.locator('[data-pa-topic="main"]');
+    const main = sidebar.locator(".pa-group > .project-heading");
     const topic = sidebar.locator('[data-pa-topic]:not([data-pa-topic="main"])');
     const input = page.locator("#personal-agent-input");
     const files = page.locator("[data-pa-files]");
@@ -1579,7 +1599,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await send.click();
     await expect(stop).toBeVisible();
     await input.fill("主对话的草稿");
-    await main.locator('[data-pa-topic-action="create"]').click();
+    await openTelegram(page);
     await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
     await expect(input).toHaveValue("");
     await expect(list).not.toContainText("销售情况");
@@ -1587,7 +1607,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await input.fill("整理下周日程");
     await send.click();
     await expect(list).toContainText("已经整理好下周的日程。");
-    await expect(topic).toContainText("整理下周日程");
+    await expect(topic).toContainText("Telegram私聊");
     await expect(stop).toBeHidden();
     await topic.hover();
     await topic.locator('[data-pa-topic-action="rename"]').click();
@@ -1614,9 +1634,10 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     const peerList = peer.locator("#personal-agent-conversation");
     await expect(peerList).toContainText("分析这个月的销售情况");
     await expect(peerList).not.toContainText("下周的日程");
-    await expect(
-      peer.locator('#personal-agent-sidebar [data-pa-topic="main"] .pa-topic-select')
-    ).toHaveAttribute("aria-current", "page");
+    await expect(peer.locator("#personal-agent-sidebar [data-pa-open]")).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
     await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
     await expect(list).toContainText("已经整理好下周的日程。");
     await peer.close();
@@ -1645,7 +1666,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
       buffer: Buffer.alloc(1024 * 1024 + 2, 65)
     });
     await uploading.promise;
-    await main.locator(".pa-topic-select").click();
+    await main.locator("[data-pa-open]").click();
     await expect(input).toHaveValue("主对话的草稿");
     await expect(list).toContainText("销售情况");
     await expect(list).not.toContainText("下周的日程");
@@ -1661,6 +1682,9 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await expect(files).toContainText("已上传副本");
     await expect(list).toContainText("已经整理好下周的日程。");
     await open();
+    await expect(main.locator("[data-pa-open]")).toHaveAttribute("aria-current", "page");
+    await sidebar.locator('[data-pa-channel="telegram"]').click();
+    await topic.locator(".pa-topic-select").click();
     await expect(topic.locator(".pa-topic-select")).toHaveAttribute("aria-current", "page");
     await expect(files).toContainText("notes.txt");
     await expect(input).toHaveValue("日程的草稿");
@@ -1694,7 +1718,7 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await input.fill("确认参会名单");
     await send.click();
     await posting.promise;
-    await main.locator(".pa-topic-select").click();
+    await main.locator("[data-pa-open]").click();
     await input.fill("这条草稿必须保留");
     const receipt = page.waitForResponse((r) => r.url().endsWith("/brain/messages"));
     accept.resolve();
@@ -1703,18 +1727,10 @@ test("Queen topics switch independently while a reply, a draft and an upload are
     await topic.locator(".pa-topic-select").click();
     await expect(input).toHaveValue("");
     await expect(list).toContainText("确认参会名单");
-    await main.locator(".pa-topic-select").click();
+    await main.locator("[data-pa-open]").click();
     await expect(input).toHaveValue("这条草稿必须保留");
-    // New topics are appended. The selected one must still be visible below a long list.
-    await Promise.all(
-      Array.from({ length: 10 }, (_, i) => control(home, "/conversations", "POST", { title: "日程 " + i }))
-    );
-    await expect(topic).toHaveCount(11);
-    await main.locator('[data-pa-topic-action="create"]').click();
-    await expect(topic).toHaveCount(12);
-    const last = topic.last().locator(".pa-topic-select");
-    await expect(last).toHaveAttribute("aria-current", "page");
-    await expect(last).toBeInViewport();
+    await expect(sidebar.locator("[data-pa-topic-action=create]")).toHaveCount(0);
+    await expect(topic.locator(".pa-topic-select")).toBeInViewport();
   } finally {
     accept.resolve();
     await peer?.close();
@@ -1734,7 +1750,12 @@ test("Queen topics switch independently while a reply, a draft and an upload are
 });
 
 /** A paired desktop, the actual local service and a local model endpoint. */
-async function queenWorkspace(page, model, run, { remoteHost, legacyChannels, legacyExtensions } = {}) {
+async function queenWorkspace(
+  page,
+  model,
+  run,
+  { remoteHost, legacyChannels, legacyExtensions, legacyTopics, topics } = {}
+) {
   const root = await mkdtemp("/tmp/fpa-work-");
   const home = join(root, "home");
   const dashboard = await startConfiguredDashboard();
@@ -1743,6 +1764,7 @@ async function queenWorkspace(page, model, run, { remoteHost, legacyChannels, le
   try {
     await writeFile(join(root, "tailscale"), '#!/bin/sh\necho \'{"BackendState":"NeedsLogin"}\'\n');
     await chmod(join(root, "tailscale"), 0o755);
+    if (topics) await seedChannelBindings(home, topics, { legacy: legacyTopics });
     service = await startService({
       ...process.env,
       PATH: root + ":/usr/bin:/bin",
@@ -1769,13 +1791,30 @@ async function queenWorkspace(page, model, run, { remoteHost, legacyChannels, le
     await host.pairLocal();
     bridge = await hostServer(host, () => nonce);
     await page.context().grantPermissions(["local-network-access"]);
+    const legacyList = legacyTopics && (await control(home, "/channels"));
+    const legacyStatus =
+      (legacyChannels || legacyExtensions || legacyTopics) && (await control(home, "/status"));
     await page.route("**/personal-agent/**", async (route) => {
       const url = new URL(route.request().url());
-      if ((legacyChannels || legacyExtensions) && url.pathname === "/personal-agent/status") {
-        const current = await control(home, "/status");
-        const unavailable = legacyChannels ? ["channels"] : ["skills", "mcp"];
+      if (legacyTopics && url.pathname === "/personal-agent/channels") {
         return route.fulfill({
-          json: { ...current, features: current.features.filter((feature) => !unavailable.includes(feature)) }
+          json: legacyList.map((item) => ({
+            ...item,
+            conversation: topics.find((topic) => topic.channel === item.id)?.id
+          }))
+        });
+      }
+      if (legacyStatus && url.pathname === "/personal-agent/status") {
+        const unavailable = legacyChannels
+          ? ["channels", "conversation-channels"]
+          : legacyTopics
+            ? ["conversation-channels"]
+            : ["skills", "mcp"];
+        return route.fulfill({
+          json: {
+            ...legacyStatus,
+            features: legacyStatus.features.filter((feature) => !unavailable.includes(feature))
+          }
         });
       }
       return route.continue({ url: "http://127.0.0.1:" + bridge.port + url.pathname + url.search });
@@ -1832,7 +1871,7 @@ test("Queen reply images and files open from the live answer and its history", a
     const url = new URL(request.url());
     if (url.pathname.endsWith("/brain/preview")) reads.push(url.searchParams.get("path"));
   });
-  await queenWorkspace(
+  await telegramWorkspace(
     page,
     model,
     async ({ home, request }) => {
@@ -1844,34 +1883,67 @@ test("Queen reply images and files open from the live answer and its history", a
         .locator("#personal-agent-conversation article.main .markdown-body")
         .filter({ hasText: "下载图片" });
       const image = body.getByRole("img", { name: "山间湖泊日落" });
-      const modal = page.locator(".att-modal:visible");
-      const checkReply = async () => {
+      const drawer = page.locator("#artifact-drawer");
+      const viewer = page.locator(".attachment-preview");
+      const full = viewer.locator("[data-preview-content] img");
+      await expect(page.locator(".att-modal")).toHaveCount(0);
+      await expect(viewer).toHaveCount(1);
+      const checkReply = async (source = /^blob:/) => {
         await expect(body).toBeVisible({ timeout: 15000 });
         await expect(image).toBeVisible();
         await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
         await expect(body.locator("img")).toHaveCount(1);
         await expect(body).not.toContainText("![");
         await image.click();
-        await expect(modal.locator("img").first()).toBeVisible();
-        await expect(modal).toContainText("mountain-lake.png");
+        await expect(viewer).toHaveAttribute("data-kind", "image");
+        await expect(full).toHaveAttribute("alt", "mountain-lake.png");
+        await expect(full).toHaveAttribute("src", source);
+        await expect.poll(() => full.evaluate((el) => el.naturalWidth)).toBeGreaterThan(256);
+        await viewer.locator('[data-zoom="in"]').click();
+        await expect(viewer.locator(".preview-zoom-level")).toHaveText("125%");
+        await expect(drawer).toBeHidden();
         await page.keyboard.press("Escape");
         await body.getByText("查看文件", { exact: true }).click();
-        await expect(modal).toContainText(text);
+        await expect(drawer).toContainText(text);
+        await expect(drawer.locator("[data-find-file]")).toBeVisible();
+        await expect(drawer.locator("[data-reader-files]")).toHaveCount(0);
+        await expect(viewer).toBeHidden();
       };
-      const checkDownload = async (name, bytes) => {
+      const checkDownload = async (surface, name, bytes) => {
         const download = page.waitForEvent("download");
-        await modal.getByRole("button", { name: "下载", exact: true }).click();
+        await surface.getByRole("button", { name: "下载", exact: true }).click();
         const file = await download;
         expect(file.suggestedFilename()).toBe(name);
         expect(await readFile(await file.path())).toEqual(bytes);
         await page.keyboard.press("Escape");
       };
       await checkReply();
-      await checkDownload("my day.txt", Buffer.from(text));
+      await page.screenshot({ path: info.outputPath("shared-drawer.png"), animations: "disabled" });
+      await checkDownload(drawer, "my day.txt", Buffer.from(text));
       await page.screenshot({ path: info.outputPath("reply-files.png"), animations: "disabled" });
-      await body.getByText("下载图片", { exact: true }).click();
-      await expect(modal).toContainText("mountain-lake.png");
-      await checkDownload("mountain-lake.png", png);
+      const pending = Promise.withResolvers();
+      const original = page.waitForRequest(/\/brain\/preview\?.*raw=1/);
+      await page.route(
+        /\/brain\/preview\?.*raw=1/,
+        async (route) => {
+          await pending.promise;
+          await route.fallback();
+        },
+        { times: 1 }
+      );
+      try {
+        await body.getByText("下载图片", { exact: true }).click();
+        await original;
+        // Even the file link takes its first frame from the picture already visible in the reply.
+        await expect(full).toHaveAttribute("src", await image.getAttribute("src"));
+        await expect(full).toBeVisible();
+        await expect(viewer.locator("[data-preview-tools]")).toBeVisible();
+      } finally {
+        pending.resolve();
+      }
+      await expect(full).toHaveAttribute("src", /^blob:/);
+      await page.screenshot({ path: info.outputPath("shared-viewer.png"), animations: "disabled" });
+      await checkDownload(viewer, "mountain-lake.png", png);
 
       // An older Queen can still read the history but would send a JSON preview for a text download.
       const status = await request("/status");
@@ -1881,18 +1953,108 @@ test("Queen reply images and files open from the live answer and its history", a
         })
       );
 
-      const main = page.locator('#personal-agent-sidebar [data-pa-topic="main"]');
-      await main.locator('[data-pa-topic-action="create"]').click();
+      const main = page.locator("#personal-agent-sidebar .pa-group > .project-heading");
+      await openTelegram(page);
       await expect(body).toHaveCount(0);
-      await main.locator(".pa-topic-select").click();
+      await main.locator("[data-pa-open]").click();
       await page.setViewportSize({ width: 752, height: 700 });
-      await checkReply();
-      await expect(modal.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
+      await page.route(
+        /\/brain\/preview\?.*raw=1/,
+        (route) => route.fulfill({ json: { image: png.toString("base64"), mimeType: "image/png" } }),
+        { times: 1 }
+      );
+      await checkReply(/^data:image\/png/);
+      await expect(drawer.getByRole("button", { name: "下载", exact: true })).toHaveCount(0);
       await page.keyboard.press("Escape");
       expect(new Set(reads)).toEqual(new Set(["work/Outputs/mountain-lake.png", "work/Outputs/my day.txt"]));
       await page.screenshot({ path: info.outputPath("history-files.png"), animations: "disabled" });
     },
     { remoteHost: "fixture.local" }
+  );
+});
+
+test("Queen uses one gallery for a mixed draft and drops late file reads on topic change", async ({
+  page
+}) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  await telegramWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async () => {
+      const viewer = page.locator(".attachment-preview");
+      const drawer = page.locator("#artifact-drawer");
+      const files = page.locator("[data-pa-files]");
+      const input = page.locator("#personal-agent-input");
+      await expect(page.locator("[data-pa-attach]")).toBeVisible();
+      await input.fill("还未发送");
+      const pictures = Promise.withResolvers();
+      await page.route(/\/brain\/preview\?.*(raw|thumbnail)=1/, async (route) => {
+        await pictures.promise;
+        await route.fallback();
+      });
+      await page
+        .locator("[data-pa-file-input]")
+        .setInputFiles(["web/assets/brand/queen-icon.png", "web/assets/brand/formicand-icon.png"]);
+      await expect(files.locator("[data-queen-preview]")).toHaveCount(2);
+      await page.locator("[data-pa-file-input]").setInputFiles({
+        name: "report.md",
+        mimeType: "text/markdown",
+        buffer: Buffer.from("# 预览报告")
+      });
+      await files.locator(".att-more").click();
+      const list = files.locator(".att-all");
+      await expect(list.locator("[data-queen-preview]")).toHaveCount(3);
+      await list.getByTitle("formicand-icon.png", { exact: true }).click();
+      await expect(viewer.locator(".att-nav")).toHaveText("2 / 2");
+      // Zooming before even the thumbnail arrives should apply to the incoming image.
+      try {
+        await expect(viewer.locator("[data-preview-content] formicand-spinner")).toBeVisible();
+        await viewer.locator('[data-zoom="in"]').click();
+        await expect(viewer.locator(".preview-zoom-level")).toHaveText("125%");
+      } finally {
+        pictures.resolve();
+      }
+      await expect(viewer.locator("img")).toHaveCSS("transform", "matrix(1.25, 0, 0, 1.25, 0, 0)");
+      await page.keyboard.press("ArrowRight");
+      await expect(viewer.locator(".att-nav")).toHaveText("1 / 2");
+      await expect(viewer.locator(".preview-zoom-level")).toHaveText("100%");
+      await expect(viewer.locator("img")).toHaveAttribute("alt", "queen-icon.png");
+      await expect(viewer.locator("img")).toHaveAttribute("src", /^blob:/);
+      await page.keyboard.press("Escape");
+      if (!(await list.isVisible())) await files.locator(".att-more").click();
+      const held = Promise.withResolvers();
+      const sent = Promise.withResolvers();
+      await page.route(
+        /\/brain\/preview\?.*report\.md/,
+        async (route) => {
+          sent.resolve();
+          await held.promise;
+          await route.fulfill({ json: { text: "# 迟到的内容" } });
+        },
+        { times: 1 }
+      );
+      try {
+        await list.getByTitle("report.md", { exact: true }).click();
+        await expect(drawer).toBeVisible();
+        await sent.promise;
+        await openTelegram(page);
+        await expect(drawer).toBeHidden();
+        await expect(input).toHaveValue("");
+      } finally {
+        held.resolve();
+      }
+      await page.locator("#personal-agent-sidebar [data-pa-open]").click();
+      await expect(input).toHaveValue("还未发送");
+      await files.locator(".att-more").click();
+      await list.getByTitle("report.md", { exact: true }).click();
+      await expect(drawer.getByRole("heading", { name: "预览报告" })).toBeVisible();
+      await expect(drawer).not.toContainText("迟到的内容");
+      await drawer.locator('[data-read-mode="source"]').click();
+      await expect(drawer).toContainText("# 预览报告");
+      await page.keyboard.press("Escape");
+      await expect(drawer).toBeHidden();
+      await expect(input).toHaveValue("还未发送");
+    }
   );
 });
 
@@ -1957,14 +2119,14 @@ test("Queen work follows the original topic, handles competing replies and keeps
             }
     };
   };
-  await queenWorkspace(page, model, async ({ request }) => {
+  await telegramWorkspace(page, model, async ({ request }) => {
     const pane = page.locator("#queen-pane");
     const list = page.locator("#personal-agent-conversation");
     const input = page.locator("#personal-agent-input");
     const submit = page.locator("[data-pa-send]");
     const byWork = (w) => pane.locator('[data-queen-job="' + w.id + '"]').first();
     const act = (name) => pane.locator('[data-work-action="' + name + '"]');
-    const main = page.locator('#personal-agent-sidebar [data-pa-topic="main"]');
+    const main = page.locator("#personal-agent-sidebar .pa-group > .project-heading");
     const back = pane.locator("[data-queen-back]");
     const start = await request("/works", { title: "Formicand 回归测试", message: "回归问题" });
     await input.fill("做一份编程 Agent 选型报告");
@@ -1989,7 +2151,7 @@ test("Queen work follows the original topic, handles competing replies and keeps
     await expect(list).toContainText("你说的「可以」是指加跑桌面用例，还是按 10 人估算费用？");
     await expect(pane.locator(".qw-row.is-waiting")).toHaveCount(2);
     await snapshot("two-questions");
-    await main.locator('[data-pa-topic-action="create"]').click();
+    await openTelegram(page);
     await expect(
       page.locator('#personal-agent-sidebar [data-pa-topic]:not([data-pa-topic="main"]) .pa-topic-select')
     ).toHaveAttribute("aria-current", "page");
@@ -2028,17 +2190,17 @@ test("Queen work follows the original topic, handles competing replies and keeps
     await expect(pane.locator(".qw-group")).toHaveCount(2);
     await expect(pane).toContainText("回归结果.txt");
     await snapshot("outputs");
-    await main.locator(".pa-topic-select").click();
+    await main.locator("[data-pa-open]").click();
     const old = list.locator('[data-work-file="' + target.id + '"][data-work-version="1"]');
     await old.click();
-    const preview = page.locator(".att-modal:visible");
+    const preview = page.locator("#artifact-drawer:visible");
     await expect(preview).toContainText("按 6 人预算");
     await snapshot("original");
     await preview.locator("[data-work-latest]").click();
     await expect(preview).toContainText("含 Linux 实测");
     await snapshot("latest");
     const download = page.waitForEvent("download");
-    await preview.locator("[data-work-download]").click();
+    await preview.getByRole("button", { name: "下载", exact: true }).click();
     expect(await readFile(await (await download).path(), "utf8")).toContain("含 Linux 实测");
     await preview.locator("[data-work-continue]").click();
     await expect(edit).toBeFocused();
@@ -2124,7 +2286,7 @@ test("Queen and a paired Maestro ask together, reconnect and deliver to their ow
   });
   let peer;
   try {
-    await queenWorkspace(page, model, async ({ home, request }) => {
+    await telegramWorkspace(page, model, async ({ home, request, topic }) => {
       const connect = async () => {
         peer = createPersonalAgentHost({
           userData: join(home, "..", "other-device"),
@@ -2147,7 +2309,6 @@ test("Queen and a paired Maestro ask together, reconnect and deliver to their ow
       const toggle = page.locator("#queen-pane-toggle");
       const snapshot = async (name) =>
         page.screenshot({ path: info.outputPath(name + ".png"), animations: "disabled" });
-      const { conversation: topic } = await request("/conversations", { title: "桌面回归" });
       const remote = await request("/conversations/" + topic.id + "/jobs", {
         computer: node.id,
         project: node.projects[0].id,
@@ -2230,6 +2391,7 @@ test("Queen and a paired Maestro ask together, reconnect and deliver to their ow
       await expect(pane.locator(".qw-group")).toHaveCount(1);
       await expect(pane).not.toContainText("regression.txt");
       await expect(input).toHaveValue("周三下午留空");
+      await page.locator('#personal-agent-sidebar [data-pa-channel="telegram"]').click();
       await page
         .locator('#personal-agent-sidebar [data-pa-topic="' + topic.id + '"] .pa-topic-select')
         .click();
@@ -2238,7 +2400,7 @@ test("Queen and a paired Maestro ask together, reconnect and deliver to their ow
       await expect(list).toContainText("开发电脑完成了回归");
       await expect(list).not.toContainText("调研已完成。");
       await receipt.click();
-      await expect(page.locator(".att-modal:visible")).toContainText("桌面端三平台均通过");
+      await expect(page.locator("#artifact-drawer:visible")).toContainText("桌面端三平台均通过");
       await snapshot("maestro-file");
       expect((await cards()).map((w) => w.versions.length)).toEqual([1, 1]);
       peer.close();
@@ -2324,20 +2486,158 @@ test("Queen stops a measured run and resumes the same work without losing its pr
   }
 });
 
+test("Queen opens main and groups conversations by source independently of their titles", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+  const topics = [
+    { title: "项目进度", channel: "telegram" },
+    { title: "微信 Bot私聊", channel: "weixin" },
+    { title: "Telegram私聊" }
+  ].map((entry) => ({ id: randomUUID(), archived: false, ...entry }));
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async ({ home }) => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      const queen = sidebar.locator("[data-pa-open]");
+      const group = (id) => sidebar.locator(`[data-pa-channel="${id}"]`);
+      const rows = sidebar.locator(".pa-topic-select");
+      const toggle = sidebar.locator("[data-pa-channels-toggle]");
+      await expect(sidebar.locator("[data-pa-settings]")).toHaveCount(0);
+      await expect(group("telegram")).toHaveAttribute("aria-expanded", "false");
+      await expectChannelLogo(group("telegram"), "telegram");
+      await expectChannelLogo(group("weixin"), "weixin");
+      await expect(group("formicand")).toHaveCount(0);
+      await expect(sidebar.locator("[data-pa-channel]")).toHaveCount(2);
+      await expect(sidebar.locator("[data-pa-channel] .ui-icon, [data-pa-topic-action=create]")).toHaveCount(
+        0
+      );
+      await expect(queen).toHaveAttribute("aria-current", "page");
+      await expect(rows).toHaveCount(0);
+      await page.mouse.move(500, 400);
+      await expect(toggle).toHaveCSS("opacity", "0");
+      await expect(toggle).toHaveCSS("pointer-events", "none");
+      await sidebar.screenshot({ path: info.outputPath("channels.png") });
+      await group("telegram").click();
+      await expect(rows).toHaveText(["项目进度"]);
+      await rows.first().click();
+      await expect(queen).not.toHaveAttribute("aria-current");
+      await expect(rows.first()).toHaveAttribute("aria-current", "page");
+      await group("weixin").click();
+      await expect(rows).toHaveCount(2);
+      const draft = page.locator("#personal-agent-input");
+      await draft.fill("保留在通道里的草稿");
+      await queen.hover();
+      await expect(toggle).toHaveCSS("opacity", "1");
+      await expect(toggle).toHaveAccessibleName("收起 Queen 通道");
+      await expect(toggle.locator("use")).toHaveAttribute("href", "#i-chevron-down");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle.locator("use")).toHaveAttribute("href", "#i-chevron-right");
+      await expect(sidebar.locator("[data-pa-channel]")).toHaveCount(0);
+      await expect(draft).toHaveValue("保留在通道里的草稿");
+      await expect(queen).not.toHaveAttribute("aria-current");
+      await toggle.click();
+      await expect(rows).toHaveCount(2);
+      await expect(sidebar.locator(".pa-topic-select[aria-current]")).toHaveText("项目进度");
+      await page.mouse.move(500, 400);
+      await expect(toggle).toHaveCSS("opacity", "0");
+      await sidebar.screenshot({ path: info.outputPath("expanded.png") });
+      await group("telegram").click();
+      await expect(rows).toHaveText(["微信 Bot私聊"]);
+      await queen.click();
+      await expect(queen).toHaveAttribute("aria-current", "page");
+      await expect(sidebar.getByRole("button", { name: "Telegram私聊", exact: true })).toHaveCount(0);
+      await expect(page.locator("[data-work-scope] option")).not.toContainText(["Telegram私聊"]);
+      await page.setViewportSize({ width: 752, height: 700 });
+      await page.locator(".pa-topic-trigger").click();
+      const menu = page.locator("#pa-topic-menu");
+      await menu.locator('[data-pa-channel="telegram"]').click();
+      await menu.getByRole("button", { name: "项目进度" }).click();
+      await expect(page.locator(".pa-topic-trigger")).toHaveText("项目进度");
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await expect(menu.locator("[data-pa-topic-action=create]")).toHaveCount(0);
+      const input = page.locator("#personal-agent-input");
+      await input.fill("未发出的草稿");
+      const telegram = (await control(home, "/channels")).find((item) => item.id === "telegram");
+      await control(home, "/channels/telegram?session=" + telegram.session, "DELETE");
+      await expect(group("telegram")).toHaveCount(0);
+      await expect(group("formicand")).toHaveCount(0);
+      await expect(queen).toHaveAttribute("aria-current", "page");
+      await expect(input).toHaveValue("");
+      await expect(group("weixin")).toBeVisible();
+      await page.mouse.move(500, 400);
+      await sidebar.screenshot({ path: info.outputPath("unbound.png") });
+      await page.setViewportSize({ width: 752, height: 700 });
+      await page.locator(".pa-topic-trigger").click();
+      await expect(menu.locator('[data-pa-channel="telegram"]')).toHaveCount(0);
+      await expect(menu.locator("[aria-current]")).toHaveText("主对话");
+      await page.keyboard.press("Escape");
+      await queen.click();
+      await expect(page.locator(".pa-topic-trigger")).toHaveText("主对话");
+    },
+    { topics }
+  );
+});
+
+test("an older Queen groups existing chats using channel bindings even after a rename", async ({
+  page
+}, info) => {
+  test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
+  const topics = [
+    { title: "Telegram私聊", channel: "telegram" },
+    { title: "微信 Bot私聊", channel: "weixin" },
+    { title: "新对话" }
+  ].map((entry) => ({ id: randomUUID(), archived: false, ...entry }));
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
+  await queenWorkspace(
+    page,
+    () => ({ text: "ready" }),
+    async ({ home }) => {
+      const sidebar = page.locator("#personal-agent-sidebar");
+      const group = (id) => sidebar.locator(`[data-pa-channel="${id}"]`);
+      await expect(sidebar.locator("[data-pa-channel]")).toHaveCount(2);
+      await expect(group("formicand")).toHaveCount(0);
+      for (const id of ["weixin", "telegram"]) await group(id).click();
+      const rows = sidebar.locator(".pa-topic-select");
+      await expect(rows).toHaveText(["微信 Bot私聊", "Telegram私聊"]);
+      await rows.last().click();
+      await page.mouse.move(500, 400);
+      await sidebar.screenshot({ path: info.outputPath("existing-channels.png") });
+      await control(home, "/conversations/" + topics[0].id, "PUT", { title: "日程提醒" });
+      await expect(rows.last()).toHaveText("日程提醒");
+      await group("telegram").click();
+      await expect(rows).toHaveText(["微信 Bot私聊"]);
+      await sidebar.locator("[data-pa-open]").click();
+      await expect(sidebar.locator("[data-pa-open]")).toHaveAttribute("aria-current", "page");
+      delete topics[0].channel;
+      await openSettings(page, "personal-agent");
+      await page.locator('[data-pa-section="channels"]').click();
+      await expect(page.locator("[data-channel-summary]")).toContainText("已接入 1 个通道");
+      await expect(group("telegram")).toHaveCount(0);
+      await expect(group("weixin")).toHaveCount(1);
+    },
+    { topics, legacyTopics: true, remoteHost: "remote.test" }
+  );
+});
+
 test("Queen keeps the activity mark in the sidebar indent without displacing the title or actions", async ({
   page
 }, info) => {
   test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
   const finish = Promise.withResolvers();
-  await queenWorkspace(
+  await telegramWorkspace(
     page,
     async () => {
       await finish.promise;
       return { text: "完成" };
     },
-    async ({ request }) => {
-      const { conversation } = await request("/conversations", { title: "Telegram私聊" });
+    async ({ topic: conversation }) => {
       const sidebar = page.locator("#personal-agent-sidebar");
+      const group = sidebar.locator('[data-pa-channel="telegram"]');
+      await group.click();
       const row = sidebar.locator(`[data-pa-topic="${conversation.id}"]`);
       await row.locator(".pa-topic-select").click();
       const title = row.locator(".pa-topic-select > span:first-child");
@@ -2347,15 +2647,25 @@ test("Queen keeps the activity mark in the sidebar indent without displacing the
         await page.locator("#personal-agent-input").fill("等一下");
         await page.locator("[data-pa-send]").click();
         await expect(mark).toBeVisible();
-        const avatar = await sidebar.locator(".pa-avatar").boundingBox();
+        await expect(sidebar.locator(".pa-heading .pa-activity")).toHaveCount(0);
+        // Compare the same settled row on either side of hover, after its entrance.
+        await sidebar
+          .locator(".pa-topics, .pa-topic-list")
+          .evaluateAll((lists) =>
+            Promise.all(lists.flatMap((list) => list.getAnimations()).map((animation) => animation.finished))
+          );
+        const logo = await group.locator("[data-channel-logo]").boundingBox();
         const position = await mark.boundingBox();
         const center = (box) => box.x + box.width / 2;
         await sidebar.screenshot({ path: info.outputPath("topic-busy.png"), animations: "disabled" });
-        expect(Math.abs(center(position) - center(avatar))).toBeLessThanOrEqual(1);
+        expect(Math.abs(center(position) - center(logo))).toBeLessThanOrEqual(1);
         expect((await title.boundingBox()).x).toBe(initial.x);
         await row.hover();
         await expect(row.getByRole("button", { name: "重命名会话" })).toHaveCSS("opacity", "1");
         expect(await mark.boundingBox()).toEqual(position);
+        await group.click();
+        await expect(group.getByRole("img", { name: "运行中" })).toBeVisible();
+        await group.click();
         await expect(row.getByRole("button", { name: "归档会话" })).toBeVisible();
       } finally {
         finish.resolve();
@@ -2384,9 +2694,7 @@ test("Queen recovers a missing Weixin acknowledgement, shows the QR here and rel
           qr: { svg: renderSVG("https://example.invalid/queen-test", { pixelSize: 8 }) }
         }
       );
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      await openSettings(page, "personal-agent");
       const settings = page.locator('[data-settings-panel="personal-agent"]');
       const row = settings.locator('[data-channel="weixin"]');
       let state = initial;
@@ -2451,9 +2759,7 @@ test("Queen settings manage channels on the paired computer and explain older ho
     page,
     () => ({ text: "ready" }),
     async ({ request }) => {
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      await openSettings(page, "personal-agent");
       const settings = page.locator('[data-settings-panel="personal-agent"]');
       const menu = settings.getByRole("navigation", { name: "Queen 设置" });
       const tab = menu.getByRole("button", { name: "通道", exact: true });
@@ -2643,9 +2949,7 @@ test("Empty Queen skills and MCP stay centered while the directory is loading", 
     page,
     () => ({ text: "ready" }),
     async () => {
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      await openSettings(page, "personal-agent");
       const panel = page.locator('[data-settings-panel="personal-agent"]');
       const detail = panel.locator("[data-pa-extensions]");
       const icon = detail.locator(".list-empty .ui-icon");
@@ -2700,9 +3004,7 @@ test("Queen settings manage skills and MCP over the paired link without changing
       page,
       () => ({ text: "ready" }),
       async ({ home }) => {
-        const sidebar = page.locator("#personal-agent-sidebar");
-        await sidebar.locator(".pa-heading").hover();
-        await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+        await openSettings(page, "personal-agent");
         const panel = page.locator('[data-settings-panel="personal-agent"]');
         const tab = (id) => panel.locator(`[data-pa-section="${id}"]`);
         const detail = panel.locator("[data-pa-detail]");
@@ -2809,9 +3111,7 @@ test("Queen imports MCP services and discards late checks when leaving the tab",
     page,
     () => ({ text: "ready" }),
     async ({ home }) => {
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen settings" }).click();
+      await openSettings(page, "personal-agent");
       const panel = page.locator('[data-settings-panel="personal-agent"]');
       const tab = (id) => panel.locator(`[data-pa-section="${id}"]`);
       const detail = panel.locator("[data-pa-detail]");
@@ -2883,9 +3183,7 @@ test("Queen settings keep both extension tabs visible when an older host needs a
     page,
     () => ({ text: "ready" }),
     async () => {
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      await openSettings(page, "personal-agent");
       const panel = page.locator('[data-settings-panel="personal-agent"]');
       for (const id of ["skills", "mcp"]) {
         await panel.locator(`[data-pa-section="${id}"]`).click();
@@ -2915,9 +3213,7 @@ test("Queen settings keep the Channels tab on an older Queen without calling una
     page,
     () => ({ text: "ready" }),
     async () => {
-      const sidebar = page.locator("#personal-agent-sidebar");
-      await sidebar.locator(".pa-heading").hover();
-      await sidebar.getByRole("button", { name: "Queen 设置" }).click();
+      await openSettings(page, "personal-agent");
       const settings = page.locator('[data-settings-panel="personal-agent"]');
       await settings.getByRole("button", { name: "通道", exact: true }).click();
       await expect(settings).toContainText("请更新 windows.test 上的 Queen");

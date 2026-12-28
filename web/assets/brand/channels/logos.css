@@ -1,4 +1,4 @@
-/* Keep the masks and their relative URLs together for the standalone Queen window.
+/* Keep the brand colors and relative URLs together for the standalone Queen window.
    An unknown channel from a newer Queen keeps its space without fetching a URL. */
 [data-channel-logo] {
   display: inline-block;
@@ -6,9 +6,7 @@
   height: 22px;
   flex: none;
   --logo: linear-gradient(transparent, transparent);
-  background: currentColor;
-  -webkit-mask: var(--logo) center / contain no-repeat;
-  mask: var(--logo) center / contain no-repeat;
+  background: var(--logo) center / contain no-repeat;
 }
 [data-channel-logo="feishu"] {
   --logo: url("./feishu.svg");

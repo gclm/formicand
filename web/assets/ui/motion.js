@@ -152,22 +152,6 @@ const effects = {
   checked: { duration: "check", easing: "out", frames: check(0.5, 0.3, 1.15), fill: "backwards" },
   fold: { duration: "base" },
   directory: { duration: "layout", frames: entrance("translateY(-7px)") },
-  folderOpen: {
-    duration: "base",
-    frames: [
-      { transform: "translateY(2px) scaleY(0.8)" },
-      { transform: "translateY(-1px) rotate(-5deg)", offset: 0.58 },
-      { transform: "none" }
-    ]
-  },
-  folderClose: {
-    duration: "base",
-    frames: [
-      { transform: "translateY(-2px) rotate(-6deg)" },
-      { transform: "scaleY(0.88)", offset: 0.58 },
-      { transform: "none" }
-    ]
-  },
   entry: { duration: "base", easing: "out", fill: "backwards" },
   move: { duration: "layout" },
   designIn: { duration: "arrival" },
@@ -261,6 +245,88 @@ export function createMotionGroup() {
       playing.clear();
     }
   };
+}
+
+/** Project, pinned, browser and Queen lists share one interruptible disclosure. */
+export function createSidebarFolds({ afterClose, disabled = () => false }) {
+  const foldAnimations = new Map();
+  const closingFolds = new Set();
+
+  /** Read a live fold before canceling, including a reversal partway through. */
+  function captureFold(key, element, below) {
+    if (typeof element?.animate !== "function" || reducedMotion() || disabled()) return null;
+    const fromHeight = element.offsetHeight;
+    const style = getComputedStyle(element);
+    const start = fromHeight
+      ? { transform: style.transform, opacity: Number(style.opacity) }
+      : { transform: "translateY(-6px)", opacity: 0 };
+    const section = element.closest(".pinned-section, .browser-section") || element.parentElement;
+    const following = new Map();
+    for (let next = section.nextElementSibling; next; next = next.nextElementSibling) {
+      const box = next.getBoundingClientRect();
+      // Include rows about to enter the viewport, but don't walk the rest of a long list.
+      if (box.top > window.innerHeight + fromHeight) break;
+      if (box.height) following.set(next, box.top);
+    }
+    // A separately scrolling list can move the whole pane that follows it.
+    if (below) following.set(below, below.getBoundingClientRect().top);
+    foldAnimations.get(key)?.cancel();
+    foldAnimations.delete(key);
+    return { key, fromHeight, start, following };
+  }
+
+  /** Lay out the destination once. Let rows fade past the heading without stretching the text. */
+  function playFold({ key, fromHeight, start, following, collapsed, findTarget }) {
+    if (reducedMotion() || disabled()) {
+      if (closingFolds.delete(key)) afterClose();
+      return;
+    }
+    const target = findTarget?.();
+    if (!target || (collapsed ? !fromHeight : !target.offsetHeight)) {
+      if (closingFolds.delete(key)) afterClose();
+      return;
+    }
+    if (collapsed) {
+      // Keep the outgoing rows visible without reserving space for them.
+      target.style.display = "flex";
+      target.style.marginBottom = `-${fromHeight}px`;
+      target.inert = true;
+    }
+    const shifts = [...following].map(([node, top]) => [node, top - node.getBoundingClientRect().top]);
+    const motions = createMotionGroup();
+    const end = collapsed ? { transform: "translateY(-6px)", opacity: 0 } : { transform: "none", opacity: 1 };
+    // Clear the space before the next heading passes, in either direction.
+    const frames = [start, end];
+    if (shifts.length) {
+      frames.splice(1, 0, collapsed ? { ...end, offset: 0.55 } : { ...start, offset: 0.75 });
+    }
+    const list = motions.play(target, "fold", { frames });
+    for (const [node, dy] of shifts) {
+      if (Math.abs(dy) < 1) continue;
+      const shift = { transform: `translateY(${dy}px)` };
+      motions.play(node, "fold", {
+        frames: [shift, { ...shift, offset: collapsed ? 0.45 : 0 }, { transform: "none" }]
+      });
+    }
+    foldAnimations.set(key, motions);
+    const clear = () => {
+      if (foldAnimations.get(key) !== motions) return;
+      foldAnimations.delete(key);
+      if (!collapsed) return;
+      target.style.removeProperty("display");
+      target.style.removeProperty("margin-bottom");
+      target.inert = false;
+      if (closingFolds.delete(key)) afterClose();
+    };
+    list.finished.then(clear, clear);
+  }
+  function cancelFolds() {
+    for (const motions of foldAnimations.values()) motions.cancel();
+    foldAnimations.clear();
+    closingFolds.clear();
+  }
+
+  return { captureFold, playFold, closingFolds, cancelFolds };
 }
 
 /** Keep a keyed indicator's phase when a rendering replaces its DOM node.

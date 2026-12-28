@@ -5,7 +5,7 @@ import { escapeHtml as esc } from "../ui/html.js";
 import { uploadUrls } from "../uploaded-files.js";
 import { sessionUploads } from "./session-files.js";
 
-/** Local previews share the shell's keyboard and focus behavior. */
+/** All image sources share the shell's keyboard, gallery and zoom controls. */
 export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
   const panel = document.createElement("div");
   panel.className = "modal-overlay attachment-preview";
@@ -13,7 +13,21 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
   panel.innerHTML = ui`<section class="attachment-preview-card" role="dialog" aria-modal="true" aria-labelledby="attachment-preview-title"><header><strong id="attachment-preview-title">附件预览</strong><a class="app-button is-secondary" data-preview-download download>下载原文件</a><button type="button" class="app-button is-icon" data-preview-close aria-label="关闭附件预览">${icon("close")}</button></header><div data-preview-content></div><div class="preview-tools" data-preview-tools role="toolbar" aria-label="图片查看"><button type="button" data-zoom="out" aria-label="缩小" title="缩小">${icon("zoom-out")}</button><button type="button" class="preview-zoom-level" data-zoom="fit" aria-label="适应窗口" title="适应窗口">100%</button><button type="button" data-zoom="in" aria-label="放大" title="放大">${icon("zoom-in")}</button><span class="preview-tools-divider" aria-hidden="true"></span><button type="button" data-preview-image-close aria-label="关闭图片预览" title="关闭">${icon("close")}</button></div></section>`;
   document.body.append(panel);
   const body = panel.querySelector("[data-preview-content]");
-  let sequence = 0;
+  let request, objectUrl;
+  const link = panel.querySelector("[data-preview-download]");
+  const save = document.createElement("button");
+  save.type = "button";
+  save.title = ui("下载");
+  save.setAttribute("aria-label", save.title);
+  save.innerHTML = icon("download");
+  panel.querySelector("[data-preview-image-close]").before(save);
+  function release() {
+    request?.abort();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = undefined;
+    save.onclick = link.onclick = null;
+    link.removeAttribute("href");
+  }
   const viewer = createImageViewer(panel);
   let gallery = [];
   let position = 0;
@@ -25,14 +39,13 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
   function step(delta) {
     position = (position + delta + gallery.length) % gallery.length;
     openImage(gallery[position], gallery);
-    nav.querySelector("span").textContent = position + 1 + " / " + gallery.length;
   }
   nav.addEventListener("click", (event) => {
     const value = event.target.closest("[data-step]")?.dataset.step;
     if (value) step(Number(value));
   });
   document.addEventListener("keydown", (event) => {
-    if (panel.hidden || !gallery.length || event.isComposing) return;
+    if (panel.hidden || gallery.length < 2 || event.isComposing) return;
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
       step(event.key === "ArrowRight" ? 1 : -1);
@@ -62,47 +75,74 @@ export function installAttachmentPreview({ state, openUpload, mediaUrl }) {
     // A transformed card would anchor the fixed image and toolbar to the card during opening.
     animateCard: false,
     onClose() {
-      sequence++;
+      release();
       gallery = [];
       body.replaceChildren();
       setKind();
     }
   });
   function showFailure(current, message) {
-    if (current !== sequence) return;
+    if (current.aborted) return;
     setKind("file");
-    body.innerHTML = ui`<p class="attachment-preview-message" role="alert">${esc(message)} <span>可下载原文件查看。</span></p>`;
+    body.innerHTML = `<p class="attachment-preview-message" role="alert">${esc(message)}${link.hidden ? "" : ui` <span>可下载原文件查看。</span>`}</p>`;
   }
   function watchImage(current) {
     body
       .querySelector("img")
       ?.addEventListener("error", () => showFailure(current, ui("图片预览失败")), { once: true });
   }
-  /** Enlarge the current reader image with the native zoom and pan controls. */
-  function openImage({ name, source, download }, group = []) {
+  /** A paired source can show its existing thumbnail while the original travels over the link. */
+  function openImage(item, group = []) {
+    release();
+    request = new AbortController();
+    const { signal } = request;
+    const { name, source, download, load, thumbnail } = item;
     gallery = group;
-    nav.hidden = !group.length;
-    const current = ++sequence;
+    position = Math.max(0, group.indexOf(item));
+    nav.hidden = group.length < 2;
+    nav.querySelector("span").textContent = position + 1 + " / " + group.length;
     panel.querySelector("#attachment-preview-title").textContent = name;
-    const link = panel.querySelector("[data-preview-download]");
-    link.href = download || source;
+    link.hidden = !download && !source && !item.save;
+    if (download || source) link.href = download || source;
     link.download = name;
+    save.hidden = !item.save;
+    if (item.save) {
+      save.onclick = link.onclick = (event) => {
+        event.preventDefault();
+        void item.save(signal);
+      };
+      link.href = "#";
+    }
     setKind("image");
-    const inline = /^(data:|blob:)/.test(source) || !mediaUrl;
-    body.innerHTML = inline
-      ? `<img src="${esc(source)}" alt="${esc(name)}" draggable="false" />`
-      : `<img alt="${esc(name)}" draggable="false" />`;
+    const inline = !load && (/^(data:|blob:)/.test(source) || !mediaUrl);
+    const image = document.createElement("img");
+    image.alt = name;
+    image.draggable = false;
+    if (inline || thumbnail) {
+      image.src = inline ? source : thumbnail;
+      body.replaceChildren(image);
+    } else {
+      body.innerHTML = `<formicand-spinner class="editor-spinner" role="status" aria-label="${ui("正在读取文件…")}"></formicand-spinner>`;
+    }
     viewer.reset();
     modal.open();
-    watchImage(current);
-    if (inline) return;
-    void mediaUrl(source)
-      .then((href) => {
-        if (current !== sequence) return;
-        const image = body.querySelector("img");
-        if (image) image.src = href;
-      })
-      .catch((error) => showFailure(current, error?.message || ui("图片预览失败")));
+    if (inline) watchImage(signal);
+    else
+      void (load ? load(signal) : mediaUrl(source))
+        .then((value) => {
+          if (signal.aborted) return;
+          if (value instanceof Blob) objectUrl = URL.createObjectURL(value);
+          if (!image.isConnected) {
+            body.replaceChildren(image);
+            viewer.paint();
+          }
+          watchImage(signal);
+          image.src = objectUrl ?? value;
+        })
+        .catch((error) => showFailure(signal, error?.message || ui("图片预览失败")));
+    return () => {
+      if (gallery === group) modal.close({ restoreFocus: false });
+    };
   }
   // The whole attachment chip opens it, not only its name; its remove key
   // stays a remove key. The name remains the button keyboards reach.
@@ -249,5 +289,5 @@ function createImageViewer(panel) {
     event.preventDefault();
     panel.querySelector(`[data-zoom="${action}"]`).click();
   });
-  return { reset };
+  return { reset, paint };
 }

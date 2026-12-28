@@ -24,6 +24,7 @@ export async function pairComputers(
     name = "MacBook Pro",
     others,
     features = AGENT_FEATURES,
+    channels = [],
     /** What she holds: the conversation so far, the jobs she sent and the files she made. */
     history = [],
     jobs = [],
@@ -69,7 +70,17 @@ export async function pairComputers(
     const path = url.pathname.slice("/personal-agent".length).replace(/^\/conversations\/main\//, "/");
     if (path === "/conversations" && reachable)
       return json(outgoing, {
-        conversations: [{ id: "main", title: "", archived: false, busy: false, pending: 0 }]
+        conversations: [
+          { id: "main", title: "", archived: false, busy: false, pending: 0 },
+          ...channels.map((channel) => ({
+            id: "chat-" + channel,
+            title: channel,
+            channel,
+            archived: false,
+            busy: false,
+            pending: 0
+          }))
+        ]
       });
     const [, id, api] = /^\/computers\/([^/]+)(\/api\/.+)$/.exec(path) ?? [];
     // What is asked of another computer does not pass through her.

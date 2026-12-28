@@ -111,7 +111,7 @@ export function createComposerAttachments({
       picker.reset();
       cards.close();
     }
-    preview.close({ restoreFocus: false });
+    if (!state.personalAgentOpen) preview.close({ restoreFocus: false });
     state.attachments = files;
     paint();
   }

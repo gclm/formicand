@@ -116,6 +116,7 @@ export class GitHub {
   }
 
   private restore() {
+    if (this.account) this.options.conversations.setChannel(this.account.conversation, "github");
     this.cleanupOnOpen = true;
     this.due.clear();
     for (const repo of this.records.subscriptions()) this.due.set(repo.id, newSchedule());
@@ -238,7 +239,7 @@ export class GitHub {
         this.problem = undefined;
         return;
       }
-      this.ensureSession(session);
+      const account = this.ensureSession(session);
       await this.push.configure("");
       try {
         await this.options.store.delete(secret);
@@ -247,6 +248,7 @@ export class GitHub {
         throw new RequestInputError("未能清除 GitHub 连接，请检查本机存储后重试");
       }
       this.account = undefined;
+      this.options.conversations.setChannel(account.conversation, undefined);
       this.token = undefined;
       this.saveAt = undefined;
       this.available = undefined;
@@ -312,7 +314,7 @@ export class GitHub {
     if (this.account && this.account.user !== user.id)
       throw new GitHubSignedOut("登录账号与原账号不同，请先断开原账号。");
     const conversation =
-      this.account?.conversation ?? (await this.options.conversations.create({ title: "GitHub" })).id;
+      this.account?.conversation ?? (await this.options.conversations.createChannel("GitHub")).id;
     signal.throwIfAborted();
     const account = {
       session: randomUUID(),

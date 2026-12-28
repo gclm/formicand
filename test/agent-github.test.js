@@ -125,6 +125,11 @@ test("GitHub lists installed repositories, validates the exact project locally a
   assert.equal((await f.status()).account, undefined);
   assert.equal((await readdir(join(f.home, "secrets"))).includes("channel-github"), false);
   assert.deepEqual(f.sql("SELECT * FROM github_account"), []);
+  const rebound = await f.signIn();
+  assert.notEqual(rebound.conversation, signed.conversation);
+  const { conversations } = await f.request("/conversations");
+  assert.equal(conversations.find((c) => c.id === signed.conversation).channel, undefined);
+  assert.equal(conversations.find((c) => c.id === rebound.conversation).channel, "github");
 });
 
 test("60-second scans use ETags and page through issues and PRs, fetching exact details only after selection", async (t) => {
@@ -168,10 +173,9 @@ test("60-second scans use ETags and page through issues and PRs, fetching exact 
   });
   f.auth.repos.push(other);
   const account = await f.signIn();
-  assert.equal(
-    (await f.request("/conversations")).conversations.find((c) => c.id === account.conversation).title,
-    "GitHub"
-  );
+  const topic = (await f.request("/conversations")).conversations.find((c) => c.id === account.conversation);
+  assert.equal(topic.title, "GitHub");
+  assert.equal(topic.channel, "github");
   await f.list();
   assert.equal(f.auth.requests.filter((r) => r.path.startsWith("/repos")).length, 0);
   await f.select();
@@ -237,6 +241,10 @@ test("60-second scans use ETags and page through issues and PRs, fetching exact 
   );
   await f.revoke("github");
   assert.deepEqual(f.sql("SELECT * FROM github_notice"), []);
+  const history = (await f.request("/conversations")).conversations.find(
+    (c) => c.id === account.conversation
+  );
+  assert.equal(history.channel, undefined);
   assert.deepEqual(
     (await f.request("/conversations/" + account.conversation + "/brain/history")).events,
     updated

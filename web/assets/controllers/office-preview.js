@@ -72,6 +72,7 @@ export function createOfficePreview({ read }) {
 
   return {
     mount,
+    forget: (key) => views.delete(key),
     clear() {
       views.clear();
     }

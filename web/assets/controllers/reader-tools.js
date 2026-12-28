@@ -72,6 +72,12 @@ export function createReaderTools({
     for (const node of marked?.nodes ?? []) node.removeAttribute("aria-current");
     marked = undefined;
     if (!tab?.path) return;
+    if (tab.kind === "linked") {
+      const nodes = tab.trigger?.isConnected ? [tab.trigger] : [];
+      for (const node of nodes) node.setAttribute("aria-current", "true");
+      marked = { id: tab.id, nodes };
+      return;
+    }
     const path = CSS.escape(tab.path);
     const nodes = [
       ...body.querySelectorAll(
@@ -91,7 +97,8 @@ export function createReaderTools({
     marked = { id: tab.id, nodes };
   }
   let resumeConversation;
-  const anchorConversation = () => captureConversationAnchor($("#conversation"));
+  const conversation = () => $(state.personalAgentOpen ? "#personal-agent-conversation" : "#conversation");
+  const anchorConversation = () => captureConversationAnchor(conversation());
   let flight;
   function stopMotion() {
     flight?.animation.cancel();
@@ -123,7 +130,7 @@ export function createReaderTools({
     const animation = playMotion(drawer, effect, { frames });
     let observer;
     if (!overlay && restore) {
-      const scroll = $("#conversation");
+      const scroll = conversation();
       let top = scroll.scrollTop;
       observer = new ResizeObserver(() => {
         // A deliberate scroll during the transition replaces the original anchor.
@@ -243,7 +250,7 @@ export function createReaderTools({
       JSON.stringify([getBackend(), state.selected, tab.id, changePath, view]),
       version
     );
-    const label = previewLabel(cached, name);
+    const label = cached?.inspector ? "" : previewLabel(cached, name);
     if (pendingLine && label) entry.source = true;
     const raw = Boolean(label && entry.source);
     const position = raw ? entry.raw : entry.rendered;
@@ -255,13 +262,13 @@ export function createReaderTools({
     const searchable =
       readable &&
       (drawOffice ||
-        ["text", "office"].includes(cached?.previewKind) ||
+        (!cached?.inspector && ["text", "office"].includes(cached?.previewKind)) ||
         (["diff", "change"].includes(tab.kind) && change?.content?.kind !== "image"));
     return { tab, entry, version, position, raw, label, name, readable, searchable, ready, view, change };
   }
   function controls(info, isChange) {
     const { name, searchable } = info;
-    const list = tool("reader-files", "folder-open", ui("文件列表"));
+    const list = info.tab.kind === "linked" ? "" : tool("reader-files", "folder-open", ui("文件列表"));
     const fileMark = isChange ? icon("git-branch") : fileIcon(name);
     const expand = tool(
       "reader-full",
@@ -303,7 +310,7 @@ export function createReaderTools({
         raw ? "source" : "preview"
       );
     }
-    if (tab.kind !== "change" && preview?.previewKind === "text") {
+    if (tab.kind !== "change" && preview?.previewKind === "text" && !preview.inspector) {
       if (label && !raw && language === "HTML") caption = `${icon("shield-check")} ${ui("静态预览")}`;
       else if (label && !raw && (language === "CSV" || language === "TSV")) {
         const { rows, columns } = previewTable(preview, language);

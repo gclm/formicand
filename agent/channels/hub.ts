@@ -85,6 +85,7 @@ export class Channels {
       if (!provider) continue;
       const link: Link = { provider, id: b.conversation, binding: b, stop: new AbortController() };
       this.links.set(provider.id, link);
+      this.conversations.setChannel(b.conversation, provider.id);
       try {
         this.watch(link, (await this.conversations.get(b.conversation)).brain);
         const raw = await this.store.get(keyName(link.id));
@@ -355,7 +356,7 @@ export class Channels {
   }
 
   private async bind(link: Link, m: PrivateText, keys: Record<string, string>, account: string) {
-    const { id } = await this.conversations.create({ title: link.provider.name + "私聊" });
+    const { id } = await this.conversations.createChannel(link.provider.name + "私聊");
     const { brain } = await this.conversations.get(id);
     const binding = { provider: link.provider.id, conversation: id, peer: m.peer, chat: m.chat, account };
     link.stop.signal.throwIfAborted();
@@ -369,6 +370,7 @@ export class Channels {
     }
     clearTimeout(link.timer);
     link.binding = binding;
+    this.conversations.setChannel(id, binding.provider);
     link.code = link.expires = undefined;
     link.wrongCodes = undefined;
     this.watch(link, brain);
@@ -488,7 +490,10 @@ export class Channels {
   async revoke(id: string, session: unknown) {
     const link = this.links.get(id);
     if (!link || session !== link.id) throw new RequestInputError("绑定状态已变化，请刷新");
-    if (link.binding) this.records.revoke(link.binding.conversation);
+    if (link.binding) {
+      this.records.revoke(link.binding.conversation);
+      this.conversations.setChannel(link.binding.conversation, undefined);
+    }
     this.links.delete(id);
     await this.stop(link);
     if (link.binding) {

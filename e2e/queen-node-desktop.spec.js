@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { createRequire } from "node:module";
@@ -8,6 +9,7 @@ import { controlAddress, controlRequest } from "../dist/src/kit/link/local.js";
 import { availableLocalHttpPort } from "../dist/src/platform/local-http-port.js";
 import { stopNativeBackend } from "../test/native-backend-fixture.mjs";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
+import { seedChannelBindings } from "../test/fixtures/queen-channels.mjs";
 import { dashboardWindow, launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
 
 /** What Queen's own tools get from her local channel. */
@@ -24,7 +26,7 @@ function nodes(home) {
 }
 
 /** A real Queen in a folder of her own, and the settings of any app that joins her. */
-async function startQueen() {
+async function startQueen({ telegram = false } = {}) {
   // Short: a Unix socket path is capped near 104 bytes.
   const root = await mkdtemp("/tmp/fqn-");
   const home = join(root, "queen");
@@ -43,6 +45,8 @@ async function startQueen() {
     FORMICAND_COMPUTER_PORT: "0",
     PI_OFFLINE: "1"
   };
+  const topic = randomUUID();
+  if (telegram) await seedChannelBindings(home, [{ id: topic, title: "Telegram私聊", channel: "telegram" }]);
   const queen = spawn(process.execPath, [resolve("dist/agent/cli.js"), "serve"], {
     env: {
       ...env,
@@ -76,6 +80,7 @@ async function startQueen() {
   return {
     root,
     home,
+    topic,
     /** The desktop app of one computer; the same name opens the same one again. */
     launch(name) {
       const profile = join(root, name, "profile");
@@ -140,7 +145,7 @@ test("desktop app is a node of the Queen it joined, and comes back when it opens
 test("Queen plays live replies and approvals from another topic in the desktop client", async () => {
   test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
   test.setTimeout(120000);
-  const queen = await startQueen();
+  const queen = await startQueen({ telegram: true });
   const model = await modelProtocolFixture("openai-completions", () => ({ text: "整理好了。" }));
   const api = (path, method, body) => controlRequest(controlAddress(queen.home), path, method, body);
   let native;
@@ -151,7 +156,7 @@ test("Queen plays live replies and approvals from another topic in the desktop c
       model: "protocol-fixture",
       apiKey: "sk-fixture"
     });
-    const topic = (await api("/conversations", "POST", { title: "整理笔记" })).conversation.id;
+    const { topic } = queen;
     native = await queen.launch("tones");
     const page = await appPage(native);
     await addProject(page, "提醒验收", join(queen.root, "project"));
@@ -244,7 +249,7 @@ test("one desktop app works in another that joined the same Queen, also once she
 test("Queen keeps a local reference and a draft in their own topic across desktop restarts", async () => {
   test.skip(process.platform === "win32", "the control socket fixture uses Unix sockets");
   test.setTimeout(120000);
-  const queen = await startQueen();
+  const queen = await startQueen({ telegram: true });
   const model = await modelProtocolFixture("openai-completions", () => ({ text: "已经收到。" }));
   const note = join(queen.root, "meeting.txt");
   let native;
@@ -254,7 +259,7 @@ test("Queen keeps a local reference and a draft in their own topic across deskto
     await expect(sidebar.locator(".pa-heading")).toBeVisible({ timeout: 30000 });
     if (!(await page.locator("#personal-agent-pane").isVisible()))
       await sidebar.locator(".pa-heading").click();
-    const main = sidebar.locator('[data-pa-topic="main"]');
+    const main = sidebar.locator(".pa-group > .project-heading");
     await expect(main).toBeVisible({ timeout: 30000 });
     return {
       main,
@@ -267,7 +272,7 @@ test("Queen keeps a local reference and a draft in their own topic across deskto
     await expect(input).toHaveValue("准备下周例会");
     await expect(files).toContainText("本机引用");
     await files.locator("[data-queen-preview]").click();
-    await expect(page.locator(".att-modal")).toContainText("notes for next week");
+    await expect(page.locator("#artifact-drawer")).toContainText("notes for next week");
     await page.keyboard.press("Escape");
   }
   try {
@@ -283,7 +288,8 @@ test("Queen keeps a local reference and a draft in their own topic across deskto
     await addProject(page, "对话测试", join(queen.root, "project"));
     await page.evaluate(() => window.formicandDesktop.personalAgent.pairLocal());
     const first = await open(page);
-    await first.main.locator('[data-pa-topic-action="create"]').click();
+    await page.locator('#personal-agent-sidebar [data-pa-channel="telegram"]').click();
+    await first.topic.click();
     await expect(first.topic).toHaveAttribute("aria-current", "page");
     await first.input.fill("准备下周例会");
     // Replace only the OS file picker. The preload, host, paired route and file preview all run.
@@ -293,7 +299,7 @@ test("Queen keeps a local reference and a draft in their own topic across deskto
     await page.locator("[data-pa-attach]").click();
     await page.locator('#personal-agent-pane [data-att-pick="file"]').click();
     await checkReference(page, first);
-    await first.main.locator(".pa-topic-select").click();
+    await first.main.locator("[data-pa-open]").click();
     await expect(first.files).toBeHidden();
     await expect(first.input).toHaveValue("");
     await quitDesktop(native);
@@ -302,8 +308,17 @@ test("Queen keeps a local reference and a draft in their own topic across deskto
     const reopened = await dashboardWindow(native);
     const second = await open(reopened);
     await expect(second.files).toBeHidden();
+    await reopened.locator('#personal-agent-sidebar [data-pa-channel="telegram"]').click();
     await second.topic.click();
     await checkReference(reopened, second);
+    await reopened.locator("[data-pa-file-input]").setInputFiles("web/assets/brand/queen-icon.png");
+    await second.files.getByRole("button", { name: "预览 queen-icon.png", exact: true }).click();
+    const viewer = reopened.locator(".attachment-preview");
+    await expect(viewer.locator("[data-preview-content] img")).toHaveAttribute("src", /^blob:/);
+    await viewer.locator('[data-zoom="in"]').click();
+    await expect(viewer.locator(".preview-zoom-level")).toHaveText("125%");
+    await reopened.keyboard.press("Escape");
+    await expect(second.input).toHaveValue("准备下周例会");
   } finally {
     await quitDesktop(native);
     await queen.stop();
@@ -378,10 +393,10 @@ test("Queen work restores private drafts on restart and honors the first of two 
     await expect(receipt).toHaveCount(1, { timeout: 20000 });
     await b.page.screenshot({ path: info.outputPath("desktop-other-reply.png"), animations: "disabled" });
     await receipt.click();
-    await expect(b.page.locator(".att-modal")).toContainText("十人预算明细");
+    await expect(b.page.locator("#artifact-drawer")).toContainText("十人预算明细");
     await b.page.keyboard.press("Escape");
     await c.pane.locator(".qw-file").first().click();
-    await expect(c.page.locator(".att-modal")).toContainText("十人预算明细");
+    await expect(c.page.locator("#artifact-drawer")).toContainText("十人预算明细");
     await c.page.keyboard.press("Escape");
     await b.pane.locator('[data-work-action="compose"]').click();
     await b.pane.locator("[data-work-message]").fill("下周再加上培训费用");

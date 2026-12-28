@@ -207,6 +207,10 @@ html[data-theme] .computer-tab > .computer-dot {
     .computer-tabs[data-first] .computer-tab-surface::before {
       content: none;
     }
+    /* Match the list inset below the tabs (9px padding + 1px border - 2px overhang). */
+    .pa-sidebar .pa-topics {
+      padding-left: 8px;
+    }
     .sidebar-scroll {
       padding: 12px 9px 62px;
       border: 1px solid var(--panel-edge);

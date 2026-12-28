@@ -9,6 +9,7 @@ import { escapeHtml as esc } from "../ui/html.js";
 import { renderMarkdown } from "../markdown.js";
 import { modelErrorDiagnostic, modelRejection, requestErrorMessage } from "../request-error.js";
 import { projectLiveActivity } from "../activity.js";
+import { playMotion } from "../ui/motion.js";
 import { reconcileMarkup } from "../ui/reconcile.js";
 import { copyFromButton } from "../ui/copy.js";
 import { createVisiblePoll } from "../ui/visible-poll.js";
@@ -416,6 +417,7 @@ export function createTurnView({
 export function createPersonalAgentView({
   $,
   client,
+  previews,
   layout,
   openPairing,
   openSettings,
@@ -455,6 +457,14 @@ export function createPersonalAgentView({
         side: $("#queen-pane"),
         workById: (id) => side.pick([id])[0],
         continueWork: (id, compose) => side.show(id, { compose }),
+        previews: {
+          image: (item, group) => previews.image(item, group),
+          file(source) {
+            const close = previews.file({ ...source, onClose: () => side.setReader() });
+            side.setReader(close);
+            return close;
+          }
+        },
         client,
         isBusy: () => Boolean(brain?.busy),
         onChange: () => paintComposer(),
@@ -547,7 +557,8 @@ export function createPersonalAgentView({
     paint: renderSidebar,
     showToast
   });
-  const busy = () => Boolean(brain?.busy || brain?.queued || topics.busy());
+  const currentBusy = () => Boolean(brain?.busy || brain?.queued);
+  const busy = () => currentBusy() || topics.busy();
 
   /* ---------------------------------------------------------------- sidebar */
 
@@ -565,20 +576,34 @@ export function createPersonalAgentView({
     const agent = status.agent;
     const online = agent.connected && !offline;
     const asking = side.asking();
-    const pending = proposals.size + side.askingHere() + topics.pending();
-    const waiting = asking || topics.pending() ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
+    const otherPending = topics.pending();
+    const pending = proposals.size + side.askingHere() + otherPending;
+    const waiting = asking || otherPending ? ui`${pending} 等你处理` : ui`${pending} 待审批`;
+    const running = busy();
+    const headingBusy = opened ? (topics.isMain() && currentBusy()) || topics.mainBusy() : running;
+    const indicator = pending
+      ? `<span class="pa-badge" title="${esc(waiting)}">${esc(waiting)}</span>`
+      : headingBusy
+        ? `<formicand-spinner class="pa-activity ui-spinner" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>`
+        : "";
+    const { toggle, directory, autoOpen } = topics.markup(opened);
+    const entering = autoOpen && !sidebar.querySelector(".pa-topics:not(:empty)");
     reconcileMarkup(
       sidebar,
-      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${busy() || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${pending ? `<span class="pa-badge">${esc(waiting)}</span>` : ""}${busy() ? `<formicand-spinner class="pa-activity ui-spinner" data-state="running" role="img" aria-label="${esc(ui("运行中"))}"></formicand-spinner>` : ""}</button><button class="project-settings" type="button" data-pa-settings aria-label="Queen 设置" title="Queen 设置">${icon("settings")}</button></div>${topics.markup(opened)}</section>`
+      ui`<section class="project-group pa-group" data-view-key="pa-group"><div class="project-heading"><button class="project-row pa-heading" type="button" data-pa-open title="${esc(agentName(agent))}"${opened && topics.isMain() ? ' aria-current="page"' : ""}><span class="project-disclosure"><span class="project-folder pa-avatar">${avatarMarkup(avatarSources(profile))}${running || pending ? `<span class="pa-rail-state" data-kind="${pending ? "question" : "running"}" aria-hidden="true"></span>` : ""}<span class="pa-dot${online ? " is-online" : ""}" role="img" aria-label="${online ? ui("在线") : ui("未连接")}"></span></span></span><span class="project-name">Queen</span>${indicator}</button>${toggle}</div>${directory}</section>`
     );
+    if (entering) playMotion(sidebar.querySelector(".pa-topics"), "directory");
   }
 
   sidebar.addEventListener("click", (event) => {
     if (event.target.closest("[data-pa-connect]")) {
       if (status?.problem) openSettings();
       else openPairing();
-    } else if (event.target.closest("[data-pa-settings]")) openSettings();
-    else if (event.target.closest("[data-pa-open]")) open();
+    } else if (!opened && event.target.closest(".pa-topic-select")) open();
+    else if (event.target.closest("[data-pa-open]")) {
+      topics.openMain();
+      open();
+    }
   });
 
   let refreshRevision = 0;
@@ -600,6 +625,7 @@ export function createPersonalAgentView({
     extras?.select(status.agent, topics.selected());
     if (!paired() && opened) close();
     if (paired() && !following && !document.hidden) void follow();
+    else if (opened && status.agent?.connected) void topics.refreshBindings();
     renderSidebar();
     paintTopbar();
   }
@@ -1065,11 +1091,7 @@ export function createPersonalAgentView({
       agentStatus = info;
       mismatch = upgradeNeeded(agentStatus);
       const previous = topics.selected();
-      await topics.connect(
-        status.agent.fingerprint,
-        !mismatch && agentOffers(agentStatus, "conversations"),
-        controller.signal
-      );
+      await topics.connect(mismatch ? null : agentStatus, controller.signal);
       if (following !== controller) return;
       if (previous !== topics.selected()) clearTopic();
       extras?.select(status.agent, topics.selected());
@@ -1252,7 +1274,10 @@ export function createPersonalAgentView({
   function open() {
     if (!paired()) return;
     onOpen();
-    if (!opened && !offline) extras?.reloadModel();
+    if (!opened && !offline) {
+      extras?.reloadModel();
+      void topics.refreshBindings();
+    }
     opened = true;
     layout.dataset.view = "personal-agent";
     conversationPane.hidden = true;
@@ -1300,6 +1325,9 @@ export function createPersonalAgentView({
     close,
     /** The owner changed the avatar in settings. */
     setProfile,
+    setChannels(target, items) {
+      if (target === status?.agent?.fingerprint) topics.setBindings(items);
+    },
     isOpen: () => opened,
     viewingTask(computer, taskId) {
       const work = side.visibleDetail();

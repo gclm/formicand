@@ -516,7 +516,8 @@ test("a session both computers hold opens on the one it was chosen on", async ({
 
 test("tab, list and conversation are one sheet, with Queen open as well", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const computers = await twoComputers(page);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const computers = await twoComputers(page, { channels: ["weixin"] });
   try {
     await page.goto(computers.here.base);
     await expect(tab(page, "公司电脑")).toBeVisible();
@@ -531,6 +532,32 @@ test("tab, list and conversation are one sheet, with Queen open as well", async 
     await page.locator("[data-pa-open]").click();
     await expect(page.locator("#personal-agent-pane")).toBeVisible();
     expect((await box(sheet)).right).toBe((await box(page.locator("#work-entry"))).left + 3);
+    const sidebar = page.locator("#personal-agent-sidebar");
+    const channel = sidebar.locator('[data-pa-channel="weixin"]');
+    await expect(channel).toBeVisible();
+    const toggle = () =>
+      channel.evaluate((button) => {
+        button.click();
+        const list = button.closest(".pa-topic-group").querySelector(".pa-topic-list");
+        return list.getAnimations().length;
+      });
+    expect(await toggle()).toBeGreaterThan(0);
+    const project = page.locator("[data-project]");
+    const left = async (locator) => (await box(locator)).left;
+    expect(await left(channel.locator("[data-channel-logo]"))).toBe(
+      await left(project.locator(".project-folder"))
+    );
+    expect(await left(channel.locator(".pa-channel-label"))).toBe(
+      await left(project.locator(".project-name"))
+    );
+    expect(await left(sidebar.locator(".pa-topic-select > span:first-child"))).toBe(
+      await left(row(page, "here-one").locator(".conversation-title-text"))
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    expect(await toggle()).toBe(0);
+    await expect(sidebar.locator(".pa-topic-select")).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    expect(await toggle()).toBeGreaterThan(0);
     // Another computer's list, with Queen's conversation where it was.
     await tab(page, "公司电脑").click();
     await expect(row(page, "office-one")).toBeVisible();
@@ -562,8 +589,8 @@ test("a computer with no model and no project keeps the sidebar as it is", async
     await page.goto(computers.here.base);
     await expect(row(page, "here-one")).toBeVisible();
     await page.locator("[data-pa-open]").click();
-    // Compare computers with Queen's topic list expanded on both sides of the switch.
-    await expect(page.locator('#personal-agent-sidebar [data-pa-topic="main"]')).toBeVisible();
+    // Compare computers with Queen's main conversation open.
+    await expect(page.locator("[data-pa-open]")).toHaveAttribute("aria-current", "page");
     const before = await places();
     await tab(page, "服务器").click();
     await expect(page.locator(".sidebar-empty-state")).toBeVisible();

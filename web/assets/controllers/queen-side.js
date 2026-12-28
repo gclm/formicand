@@ -60,6 +60,7 @@ export function createQueenSide({
   let detail = null;
   let visible = false;
   let drawer = false;
+  let closeReader;
   let opener;
   let closed = false;
   try {
@@ -74,7 +75,7 @@ export function createQueenSide({
   const away = (job) => job.kind !== "queen" && !(job.online ?? computerOf(job.computer)?.online);
   const mark = (job) => (job.kind === "queen" ? queenMark() : computerIcon(computerOf(job.computer) ?? {}));
   const available = () => offered.jobs || offered.outputs;
-  const isOpen = () => visible && available() && (wide.matches ? !closed : drawer);
+  const isOpen = () => !closeReader && visible && available() && (wide.matches ? !closed : drawer);
   const asking = () => [...jobs.values()].filter((job) => jobStage(job) === "asking").length;
 
   const work = createWorkPanel({
@@ -287,7 +288,11 @@ export function createQueenSide({
   }
   const focusFirst = () => head.querySelector('button:not([tabindex="-1"])')?.focus({ preventScroll: true });
 
-  toggle.addEventListener("click", () => setOpen(!isOpen()));
+  toggle.addEventListener("click", () => {
+    const open = !isOpen();
+    closeReader?.();
+    setOpen(open);
+  });
   const floating = () => !wide.matches && isOpen();
   document.addEventListener("pointerdown", (event) => {
     if (
@@ -385,6 +390,7 @@ export function createQueenSide({
 
   function show(id, options) {
     if (!jobs.has(id)) return;
+    closeReader?.();
     const back = detail === null ? body.scrollTop : detail.back;
     leaveDetail();
     detail = { id, reply: "", error: "", back, options, originalRun: jobs.get(id).runId };
@@ -432,6 +438,11 @@ export function createQueenSide({
   return {
     /** Draw it again: what it shows of the computers may have changed. */
     paint,
+    /** Leave the saved side-panel preference alone while a file occupies its space. */
+    setReader(close) {
+      closeReader = close;
+      paint();
+    },
     /** Whether Queen's conversation is on screen. */
     setVisible(next) {
       visible = next;

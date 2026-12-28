@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ComputerUse } from "../src/kit/computer/computer-use.js";
@@ -30,7 +30,7 @@ const entry = z.object({
 });
 const catalog = z.object({ version: z.literal(1), conversations: z.array(entry) });
 type Entry = z.infer<typeof entry>;
-export type ConversationView = Entry & { busy: boolean; pending: number };
+export type ConversationView = Entry & { busy: boolean; pending: number; channel?: string };
 /** Live attention only. A different topic's transcript and proposal stay on its own stream. */
 export type TopicNotice = {
   conversationId: string;
@@ -82,6 +82,27 @@ function title(value: unknown) {
   return value.trim();
 }
 
+/** An unused desktop-created topic has either no directory or just an empty
+ * brain/ from opening its history. Never follow links or remove files. */
+async function removeEmptyHome(home: string, id: string) {
+  const folder = conversationHome(home, id);
+  try {
+    if (!(await lstat(folder)).isDirectory()) return false;
+    const children = await readdir(folder, { withFileTypes: true });
+    if (children.length) {
+      if (children.length !== 1 || children[0].name !== "brain" || !children[0].isDirectory()) return false;
+      await rmdir(join(folder, "brain"));
+    }
+    await rmdir(folder);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return true;
+    if (code === "ENOTEMPTY" || code === "EEXIST") return false;
+    throw error;
+  }
+}
+
 /**
  * Routes by a durable id. Selection belongs to each client. The service shares owner
  * settings and devices, but each conversation owns its queue, work and callbacks.
@@ -91,6 +112,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
   private readonly file: string;
   private entries: Entry[] = [{ id: MAIN_CONVERSATION, title: "", archived: false }];
   private readonly slots = new Map<string, Slot>();
+  private readonly channels = new Map<string, string>();
   // One memory budget per Queen. Each brain looks up images through its own transcript.
   private readonly images = new TurnImages();
   private writing = Promise.resolve();
@@ -138,6 +160,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
     }
     // Work may return while no window is open. Only read other histories on first access.
     const queued = this.inbox.conversations();
+    await this.removeEmptyTopics(queued);
     for (const { id } of this.entries) {
       const slot = this.make(id);
       this.slots.set(id, slot);
@@ -148,6 +171,33 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
     this.proposals.on("proposal", this.proposed);
     this.proposals.on("closed", this.changed);
     return this.get(MAIN_CONVERSATION);
+  }
+
+  /** Run under the service's single-writer lock, before opening any topic.
+   * Bindings and queued work can exist before the first transcript write. */
+  private async removeEmptyTopics(queued: ReturnType<Inbox["conversations"]>) {
+    const candidate = (entry: Entry) => entry.id !== MAIN_CONVERSATION && !entry.title;
+    if (!this.entries.some(candidate)) return;
+    const protectedIds = new Set(this.proposals.countsByConversation().keys());
+    for (const binding of this.inbox.channels.bindings()) protectedIds.add(binding.conversation);
+    const github = this.inbox.github.account();
+    if (github) protectedIds.add(github.conversation);
+    for (const work of this.inbox.work.values()) protectedIds.add(work.origin);
+    const kept: Entry[] = [];
+    for (const item of this.entries) {
+      if (
+        candidate(item) &&
+        !queued.has(item.id) &&
+        !protectedIds.has(item.id) &&
+        (await removeEmptyHome(this.home, item.id))
+      )
+        continue;
+      kept.push(item);
+    }
+    if (kept.length !== this.entries.length) {
+      await this.save(kept);
+      this.entries = kept;
+    }
   }
 
   private readonly changed = () => this.emit("change");
@@ -216,8 +266,6 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
         if (reason) this.notice(id, reason);
       }
       if (event.type === "state") this.changed();
-      if (event.type === "message" && event.source.from === "owner" && event.source.via !== "confirmation")
-        this.suggestTitle(id, event.text || event.files?.[0]?.name);
     });
     jobs.on("job", (job) => this.workChanged(job.id));
     jobs.on("gone", this.workChanged);
@@ -246,6 +294,14 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
     return slot;
   }
 
+  /** Membership follows the current binding. A revoked chat keeps its id and history. */
+  setChannel(id: string, provider: string | undefined) {
+    if (this.channels.get(id) === provider) return;
+    if (provider) this.channels.set(id, provider);
+    else this.channels.delete(id);
+    this.changed();
+  }
+
   list(): ConversationView[] {
     const proposals = this.proposals.countsByConversation();
     return this.entries.map((item) => {
@@ -254,6 +310,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       const status = slot.brain.status();
       return {
         ...item,
+        channel: this.channels.get(item.id),
         busy: status.busy || status.queued > 0,
         pending: (proposals.get(item.id) ?? 0) + slot.jobs.awaitingOwner() + this.work.awaitingOwner(item.id)
       };
@@ -279,9 +336,7 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       const entries = fresh
         ? [...this.entries, next]
         : this.entries.map((item) => (item.id === next.id ? next : item));
-      await replaceFile(this.file, JSON.stringify({ version: 1, conversations: entries }, null, 2) + "\n", {
-        mode: 0o600
-      });
+      await this.save(entries);
       if (fresh) this.slots.set(next.id, this.make(next.id));
       this.entries = entries;
       this.changed();
@@ -289,8 +344,14 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
     });
   }
 
-  create(body: Record<string, unknown>) {
-    const name = body.title === undefined ? "" : title(body.title);
+  private save(entries: Entry[]) {
+    return replaceFile(this.file, JSON.stringify({ version: 1, conversations: entries }, null, 2) + "\n", {
+      mode: 0o600
+    });
+  }
+
+  createChannel(channelTitle: string) {
+    const name = title(channelTitle);
     return this.change(() => ({ id: randomUUID(), title: name, archived: false }));
   }
 
@@ -312,15 +373,6 @@ export class Conversations extends EventEmitter<{ change: []; work: [id: string]
       const item = this.find(id);
       return { ...item, title: name ?? item.title, archived: archived ?? item.archived };
     });
-  }
-
-  private suggestTitle(id: string, text: string | undefined) {
-    if (this.closing || id === MAIN_CONVERSATION || !text?.trim() || this.find(id).title) return;
-    const name = Array.from(text.trim().replace(/\s+/g, " ")).slice(0, 32).join("");
-    this.change(() => {
-      const item = this.find(id);
-      return item.title ? item : { ...item, title: name };
-    }).catch((error: unknown) => console.error("[conversations] 没能保存对话名称：", error));
   }
 
   start() {

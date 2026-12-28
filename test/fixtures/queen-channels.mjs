@@ -5,11 +5,33 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocketServer } from "ws";
+import { Inbox } from "../../dist/agent/brain/inbox.js";
 import { channelNetwork } from "../../dist/agent/channels/transport.js";
 import { startAgentService } from "../../dist/agent/service.js";
 import { controlAddress, controlRequest } from "../../dist/src/kit/link/local.js";
 import { modelProtocolFixture } from "../model-protocol-fixture.mjs";
-import { waitFor } from "./queen.mjs";
+import { seedConversations, waitFor } from "./queen.mjs";
+
+/** Restored bindings without credentials stay offline and never contact a platform. */
+export async function seedChannelBindings(home, topics, { legacy = false } = {}) {
+  await seedConversations(home, topics);
+  if (legacy) return;
+  const inbox = await Inbox.open(home);
+  try {
+    for (const { id, channel } of topics) {
+      if (channel)
+        inbox.channels.bind({
+          provider: channel,
+          conversation: id,
+          account: "bot",
+          peer: "owner",
+          chat: "dm"
+        });
+    }
+  } finally {
+    inbox.close();
+  }
+}
 
 /** All requests, including authenticated HTTP and websocket handshakes, end on loopback. */
 export async function platform(t, handle, { autoPong = true } = {}) {

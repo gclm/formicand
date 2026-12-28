@@ -5,10 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { controlAddress, controlEvents, controlRequest } from "../dist/src/kit/link/local.js";
-import { startQueen, waitFor } from "./fixtures/queen.mjs";
+import { seedConversations, startQueen, waitFor } from "./fixtures/queen.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 
-async function fixture(t, handler, seed) {
+async function fixture(t, titles, handler, seed) {
   const home = await mkdtemp(process.platform === "win32" ? join(tmpdir(), "qw-") : "/tmp/qw-");
   const env = {
     ...process.env,
@@ -27,6 +27,10 @@ async function fixture(t, handler, seed) {
   });
   const request = (path, method = "GET", body) => controlRequest(controlAddress(home), path, method, body);
   const post = (path, body = {}) => request(path, "POST", body);
+  const topics = await seedConversations(
+    home,
+    titles.map((title) => ({ title }))
+  );
   if (seed) {
     const { DatabaseSync } = await import("node:sqlite");
     const { WorkRecords } = await import("../dist/agent/work-records.js");
@@ -60,6 +64,7 @@ async function fixture(t, handler, seed) {
     (await request("/conversations/" + topic + "/brain/history")).events;
   return {
     home,
+    topics,
     request,
     post,
     list,
@@ -78,7 +83,7 @@ const call = (name, args) => ({ name, arguments: args });
 
 test("a delegated Queen worker asks in its own work, yields the chat, resumes and pins both versions", async (t) => {
   const prompts = [];
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, ["Original"], async (body) => {
     const last = body.messages.at(-1);
     if (!worker(body)) {
       if (last.role === "user" && latest(body).includes("start research"))
@@ -99,7 +104,7 @@ test("a delegated Queen worker asks in its own work, yields the chat, resumes an
     });
   });
   assert.ok((await f.request("/status")).features.includes("work"));
-  const { id: topic } = (await f.post("/conversations", { title: "Original" })).conversation;
+  const [topic] = f.topics;
   await f.post("/conversations/" + topic + "/brain/messages", { text: "start research" });
   const waiting = await waitFor(
     async () => (await f.list()).find((w) => w.state === "asking"),
@@ -175,7 +180,7 @@ test("a delegated Queen worker asks in its own work, yields the chat, resumes an
 });
 
 test("different owner turns can start work when the provider reuses a tool call id", async (t) => {
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, [], async (body) => {
     if (worker(body)) return { text: "Finished" };
     if (body.messages.at(-1).role !== "user") return { text: "Ready" };
     const title = latest(body).includes("Beta") ? "Beta" : "Alpha";
@@ -197,7 +202,7 @@ test("different owner turns can start work when the provider reuses a tool call 
 
 test("short replies reach their topic and fresh work notices reach only the next owner turn", async (t) => {
   const seen = [];
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, ["另一个问题", "日程"], async (body) => {
     const last = body.messages.at(-1);
     if (worker(body)) {
       if (last.role === "tool") return { text: "Waiting" };
@@ -218,10 +223,10 @@ test("short replies reach their topic and fresh work notices reach only the next
   const { id } = await f.post("/works", { title: "选型报告", message: "estimate" });
   const work = await f.state(id, "asking");
   await waitFor(async () => (await f.history()).some((e) => e.question), "notice");
-  const other = (await f.post("/conversations", { title: "另一个问题" })).conversation.id;
+  const other = f.topics[0];
   const second = await f.post("/conversations/" + other + "/works", { title: "别处", message: "other" });
   await f.state(second.id, "asking");
-  const schedule = (await f.post("/conversations", { title: "日程" })).conversation.id;
+  const schedule = f.topics[1];
   async function say(topic, text) {
     const turn = await f.post("/conversations/" + topic + "/brain/messages", { text });
     await waitFor(
@@ -253,7 +258,7 @@ test("short replies reach their topic and fresh work notices reach only the next
 
 test("read_work copies exactly one verified version for reading and follow-up work", async (t) => {
   let work, copy, read;
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, ["Review"], async (body) => {
     const last = body.messages.at(-1);
     if (worker(body)) {
       if (last.role === "tool" && latest(body).includes("accepted")) return { text: "ok" };
@@ -272,7 +277,7 @@ test("read_work copies exactly one verified version for reading and follow-up wo
   });
   const { id } = await f.post("/works", { title: "Report", message: "make" });
   work = await f.state(id, "done");
-  const { id: topic } = (await f.post("/conversations", { title: "Review" })).conversation;
+  const [topic] = f.topics;
   const root = "/conversations/" + topic;
   const turn = await f.post(root + "/brain/messages", { text: "review" });
   await waitFor(
@@ -297,13 +302,13 @@ test("read_work copies exactly one verified version for reading and follow-up wo
 });
 
 test("two questions keep their targets and an archived origin stays the recipient", async (t) => {
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, ["Later"], async (body) => {
     if (!worker(body)) return { text: "Ordinary chat" };
     if (body.messages.at(-1).role === "tool") return { text: "Waiting" };
     if (latest(body).includes("主人的答复")) return { text: "Completed from answer" };
     return call("ask_owner", { question: "Proceed?" });
   });
-  const topic = (await f.post("/conversations", { title: "Later" })).conversation.id;
+  const topic = f.topics[0];
   const off = "/conversations/" + topic;
   const item = { title: "one", operationId: "draft-id", message: "job" };
   const [a, copy, b] = await Promise.all([
@@ -338,7 +343,7 @@ test("two questions keep their targets and an archived origin stays the recipien
 });
 
 test("work delivery rejects links and stale assignments and detects changed snapshots", async (t) => {
-  const f = await fixture(t, async (body, home) => {
+  const f = await fixture(t, [], async (body, home) => {
     if (body.messages.at(-1).role === "tool") return { text: "Ready" };
     return call("write", { path: "result.txt", content: "owner" });
   });
@@ -370,7 +375,7 @@ test("work delivery rejects links and stale assignments and detects changed snap
 test("stopping a busy or queued worker leaves a second worker and the chat usable", async (t) => {
   const gate = Promise.withResolvers();
   const started = [];
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, [], async (body) => {
     if (worker(body)) {
       started.push(latest(body));
       await gate.promise;
@@ -406,7 +411,7 @@ test("stopping a busy or queued worker leaves a second worker and the chat usabl
 
 test("a failed chat receipt stays blocked across restart and can be delivered once without rerunning", async (t) => {
   let calls = 0;
-  const f = await fixture(t, async () => {
+  const f = await fixture(t, [], async () => {
     calls++;
     return { text: "Pinned report" };
   });
@@ -433,7 +438,7 @@ test("a failed chat receipt stays blocked across restart and can be delivered on
 });
 
 test("a superseded question is not replayed when the originating chat recovers", async (t) => {
-  const f = await fixture(t, async (body) => {
+  const f = await fixture(t, [], async (body) => {
     if (body.messages.at(-1).role === "tool") return { text: "Waiting" };
     if (latest(body).includes("主人的答复")) return { text: "Finished" };
     return call("ask_owner", { question: "Need the short version?" });
@@ -582,6 +587,7 @@ test("an empty error closes a claimed worker and a damaged work record identifie
 test("300 works use a compact snapshot, one small delta per change and a fresh snapshot on reconnect", async (t) => {
   const f = await fixture(
     t,
+    [],
     async (body) =>
       body.messages.at(-1).role === "tool"
         ? { text: "完成" }
