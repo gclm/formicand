@@ -1,5 +1,15 @@
 import { agentDisplayName } from "./agent-names.js";
-import { article, countText, english, firstString, join, list, rows, shortDate } from "./tool-content.js";
+import {
+  article,
+  countText,
+  english,
+  fileRow,
+  firstString,
+  join,
+  list,
+  rows,
+  shortDate
+} from "./tool-content.js";
 import { ui } from "./ui/language.js";
 import { record } from "./tool-diagnostics.js";
 
@@ -167,6 +177,7 @@ function review({ name, args, result }) {
     return {
       subject:
         verdict === "pass" ? ui("通过") : verdict === "changes_requested" ? ui("需要修改") : ui("已提交"),
+      tone: required ? "bad" : "",
       summary: required ? (english ? `${required} must be fixed` : `${required} 项必须改`) : "",
       sections: [
         article(args.summary),
@@ -204,8 +215,83 @@ function review({ name, args, result }) {
   };
 }
 
-function queen({ name, args, result, hint }) {
+function measuredProgress(step) {
+  const { completed, total } = step ?? {};
+  if (
+    Number.isSafeInteger(total) &&
+    total > 0 &&
+    Number.isSafeInteger(completed) &&
+    completed >= 0 &&
+    completed <= total
+  )
+    return { kind: "progress", completed, total };
+}
+
+function workerReceipt(name, args) {
+  if (name === "work_progress") {
+    const progress = measuredProgress(args);
+    return {
+      subject: firstString(args.text),
+      summary: progress ? `${progress.completed} / ${progress.total}` : ui("已记录"),
+      tone: "recorded",
+      sections: [progress && { ...progress, compact: true }]
+    };
+  }
+  if (name === "ask_owner") {
+    const options = Array.isArray(args.options) ? args.options.filter((v) => typeof v === "string") : [];
+    return {
+      subject: firstString(args.question),
+      summary: ui("已提问"),
+      tone: "recorded",
+      sections: [options.length && { kind: "list", items: options }]
+    };
+  }
+  if (name === "deliver_work") {
+    const files = Array.isArray(args.files) ? args.files.map(fileRow).filter((file) => file.title) : [];
+    return {
+      subject: firstString(args.summary),
+      summary: files.length
+        ? english
+          ? `Recorded ${countText(files.length, "", "file")}`
+          : `已记录 ${files.length} 个文件`
+        : ui("已记录"),
+      tone: "recorded",
+      sections: [rows(files, { compact: true })]
+    };
+  }
+}
+
+function workFilesSection(detail, args, version) {
+  if (!detail?.workFor || typeof args.work !== "string" || !Number.isSafeInteger(version) || version < 1)
+    return;
+  const work = detail.workFor(args.work);
+  if (!work || work.id !== args.work || !Array.isArray(work.versions)) return;
+  const record = work.compact ? work.versions.find((v) => v.number === version) : work.versions[version - 1];
+  const files = list(record?.files).filter(
+    (file) => file.id && file.name && (args.file === undefined || file.id === args.file)
+  );
+  if (files.length) return { kind: "deliveries", work: work.id, version, items: files };
+}
+
+function queen({ name, args, result, hint, detail }) {
   const data = result.data;
+  if (data.accepted === true && ["work_progress", "ask_owner", "deliver_work"].includes(name))
+    return workerReceipt(name, args);
+  if (
+    name === "read_work" &&
+    args.file &&
+    Number.isSafeInteger(args.version) &&
+    args.version > 0 &&
+    (data.path || data.filename)
+  ) {
+    const files = workFilesSection(detail, args, args.version);
+    const filename = firstString(files?.items[0]?.name, data.filename, data.path).split(/[\\/]/).at(-1);
+    return {
+      subject: filename,
+      summary: ui("第 {n} 版").replace("{n}", String(args.version)),
+      sections: [files]
+    };
+  }
   if (name === "list_nodes" && (Array.isArray(data.nodes) || hint?.online != null)) {
     const nodes = list(data.nodes);
     const count = hint?.online ?? nodes.filter((node) => node.online).length;
@@ -264,6 +350,7 @@ function queen({ name, args, result, hint }) {
   }
   if (
     [
+      "dispatch_job",
       "read_jobs",
       "message_job",
       "answer_job",
@@ -280,7 +367,16 @@ function queen({ name, args, result, hint }) {
       ? args.answers.filter((v) => typeof v === "string").join("\n\n")
       : "";
     const body = firstString(args.message, answers, data.latest, data.reply, data.lastReply, data.result);
-    return { subject: data.title, summary: body ? "" : statusText(data.state), sections: [article(body)] };
+    const progress = name === "read_work" && measuredProgress(data.progress ?? list(data.steps).at(-1));
+    const delivered =
+      name === "read_work" && data.state === "done" && workFilesSection(detail, args, data.version);
+    const location = join(data.computerName, data.projectName);
+    return {
+      subject: data.title,
+      summary: data.state === "done" ? ui("已完成") : statusText(data.state),
+      tone: data.state === "done" ? "good" : tone(data.state),
+      sections: [location && { kind: "note", text: location }, article(body), progress, delivered]
+    };
   }
 }
 

@@ -50,7 +50,7 @@ const asking = (id, taskId, more) =>
   });
 
 /** One turn of Queen's that sent these jobs out. */
-function turn(ids, text) {
+function turn(ids, text, records = []) {
   const id = "11111111-1111-4111-8111-111111111111";
   let seq = 0;
   const kept = (event) => ({ ...event, id, seq: ++seq });
@@ -62,6 +62,7 @@ function turn(ids, text) {
       text: "修掉重复扣款，再查首页为什么慢",
       at: ago(31)
     }),
+    ...records.map(step),
     ...ids.map((job) =>
       step({
         type: "tool_execution_end",
@@ -464,6 +465,69 @@ test("a memory that cannot be read late does not close the one opened since", as
     await expect(body).toHaveValue("第二条的正文");
   } finally {
     gate.resolve();
+    await side.stop();
+  }
+});
+
+test("a Queen tool opens only the matching work delivery even after a continuation", async ({ page }) => {
+  const call = { toolName: "read_work", toolCallId: "read-output" };
+  const args = { work: "report", version: 1, file: "first" };
+  const history = turn([], "已读取原版。", [
+    { type: "tool_execution_start", ...call, args },
+    {
+      type: "tool_execution_end",
+      ...call,
+      result: {
+        content: [{ type: "text", text: JSON.stringify({ path: "inputs/first/report.txt" }) }],
+        details: { path: "inputs/first/report.txt" }
+      },
+      isError: false
+    }
+  ]);
+  const work = job("report", {
+    title: "月度报表",
+    kind: "queen",
+    origin: "main",
+    state: "done",
+    questions: [],
+    runId: "v2",
+    versions: ["first", "next"].map((id, i) => ({
+      runId: "v" + (i + 1),
+      at: ago(12 - i),
+      summary: "导出报表",
+      files: [{ id, name: "report.txt", size: 400 + i }]
+    }))
+  });
+  const side = await withQueen(page, { history });
+  try {
+    const opened = [];
+    await page.route("**/personal-agent/works/report/files/**", async (route) => {
+      const original = new URL(route.request().url()).pathname.endsWith("/first");
+      opened.push(original ? "first" : "next");
+      await route.fulfill({ json: { type: "text", text: original ? "第一版报表" : "第二版报表", lines: 1 } });
+    });
+    await page.goto(side.here.base);
+    await openQueen(page);
+    const list = page.locator("#personal-agent-conversation");
+    await list.locator(".execution-history > summary").click();
+    await list.locator(".process-segment > summary").click();
+    const step = list.locator(".tool-step");
+    await expect(step.locator(".tool-context")).toContainText("第 1 版");
+    await expect(step.locator("[data-work-file]")).toHaveCount(0);
+    side.queen.say({ type: "works", works: [work] });
+    await step.locator("summary").click();
+    const file = step.locator("[data-work-file]");
+    await expect(file).toHaveCount(1);
+    await expect(file).toHaveAttribute("data-work-version", "1");
+    await expect(file).toContainText("400 B");
+    await file.click();
+    const modal = page.locator(".att-modal:visible");
+    await expect(modal).toContainText("第一版报表");
+    expect(opened).toEqual(["first"]);
+    await modal.locator("[data-work-latest]").click();
+    await expect(modal).toContainText("第二版报表");
+    expect(opened).toEqual(["first", "next"]);
+  } finally {
     await side.stop();
   }
 });

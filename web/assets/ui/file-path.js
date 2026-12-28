@@ -1,3 +1,4 @@
+import { escapeHtml as esc } from "./html.js";
 import { remoteComputer } from "./remote-computer.js";
 
 /** Match local drive paths independently of the system hosting the renderer. */
@@ -24,4 +25,15 @@ export function isWindowsHost(doc = globalThis.document) {
 export function isWindowsBackend(doc) {
   const remote = remoteComputer();
   return remote ? remote.system === "windows" : isWindowsHost(doc);
+}
+
+// The directory yields first. On very narrow rows the end of a long file
+// name (including its extension) remains alongside its first characters.
+export function pathParts(path) {
+  const start = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  const dir = path.slice(0, start);
+  const name = Array.from(path.slice(start));
+  const end = name.length > 9 ? name.splice(-Math.min(12, Math.floor(name.length / 2))).join("") : "";
+  const prefix = dir ? `<span class="path-directory"><bdi dir="ltr">${esc(dir)}</bdi></span>` : "";
+  return `<span class="path-parts">${prefix}<span class="path-leaf"><span>${esc(name.join(""))}</span>${end ? `<span class="path-suffix"><bdi dir="ltr">${esc(end)}</bdi></span>` : ""}</span></span>`;
 }

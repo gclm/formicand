@@ -1,6 +1,6 @@
 import { isRecord } from "./is-record.js";
 import { imageParts } from "./tool-image.js";
-import { fileListing, lineCount, noteHeading, readExcerpt } from "./tool-text.js";
+import { fileListing, lineCount, noteHeading, readExcerpt, readPatch } from "./tool-text.js";
 
 export function clipText(value: string, limit: number): string {
   const chars = Array.from(value.slice(0, limit * 2 + 1));
@@ -91,8 +91,10 @@ export function toolDisplaySummary(event: Record<string, unknown>): {
   } else if (name === "edit" || name === "apply_patch") {
     const patch = details?.patch ?? details?.diff ?? (isRecord(args) && args.patch);
     if (typeof patch === "string") {
-      summary.added = patch.match(/^\+(?!\+\+ )/gm)?.length ?? 0;
-      summary.removed = patch.match(/^-(?!-- )/gm)?.length ?? 0;
+      const { added, removed, files } = readPatch(patch);
+      if (files.length > 1) summary.patchFiles = files.length;
+      summary.added = added;
+      summary.removed = removed;
     }
   } else if (name === "read_attachment" && isRecord(details?.file) && typeof details.file.name === "string") {
     summary.filename = clipText(details.file.name, 160);
@@ -142,6 +144,25 @@ export function toolDisplaySummary(event: Record<string, unknown>): {
   if (name === "session_notes" && isRecord(args) && typeof args.text === "string")
     summary.noteTitle = clipText(noteHeading(args.text).title, 140);
   if (details) Object.assign(summary, activityTitle(name, details));
+  if (name === "tool_search") {
+    const loaded = details?.loaded ?? details?.tools;
+    if (Array.isArray(loaded)) summary.matches = loaded.length;
+  } else if (
+    name === "list_mcp_resources" ||
+    name === "list_mcp_resource_templates" ||
+    name === "read_mcp_resource"
+  ) {
+    const payload =
+      isRecord(result) && isRecord(result.structuredContent) ? result.structuredContent : details;
+    const resources = payload?.resources ?? payload?.resourceTemplates;
+    if (Array.isArray(resources)) summary.resources = resources.length;
+    if (Array.isArray(payload?.errors)) summary.resourceErrors = payload.errors.length;
+    if (Array.isArray(payload?.contents) && payload.contents.length === 1) {
+      const item: unknown = payload.contents[0];
+      if (isRecord(item) && typeof item.mimeType === "string")
+        summary.resourceType = clipText(item.mimeType, 64);
+    }
+  }
   if (!("items" in summary) && isRecord(result)) {
     const value = result.structuredContent ?? details;
     const arrays: unknown[] = Array.isArray(value)
@@ -162,7 +183,20 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
   const label = (key: string, value: unknown) => {
     if (typeof value === "string" && value) result[key] = clipText(value, 150);
   };
-  if (name === "search" || name === "web_search") {
+  if (
+    name === "design_prototype" ||
+    name === "design_execute" ||
+    name === "design_context" ||
+    name === "design_style"
+  ) {
+    const shots = Array.isArray(data.screenshots) ? data.screenshots : [];
+    const shot = shots.length === 1 && isRecord(shots[0]) ? shots[0] : undefined;
+    label("designTitle", data.displayName ?? data.title ?? data.name ?? shot?.documentTitle);
+    label("designBoard", shot?.boardName);
+    label("designStatus", data.status);
+    if (Number.isSafeInteger(data.version)) result.designVersion = data.version;
+    if (shots.length || data.visualCheck === "unavailable") result.screenshot = true;
+  } else if (name === "search" || name === "web_search") {
     const sources = data.sources ?? data.results;
     if (Array.isArray(sources)) result.sources = sources.length;
   } else if (name === "get_subagent_status" && isRecord(data.summary)) {
@@ -276,7 +310,8 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
       };
   } else if (typeof name === "string" && name.startsWith("browser_")) {
     if (Array.isArray(data.pages)) result.pages = data.pages.length;
-    const page = data.page ?? data.observation ?? data;
+    label("closed", data.closed);
+    const page = data.page ?? data.observation ?? data.snapshot ?? data;
     if (isRecord(page)) label("pageTitle", page.title ?? page.url);
   }
   return result;

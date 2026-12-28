@@ -916,6 +916,7 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
     };
     const first = await shot(120, 80);
     const second = await shot(90, 90);
+    const preview = await shot(414, 184);
     const images = [
       { path: "chart.png", width: 120, height: 80 },
       { path: "logo.png", width: 90, height: 90 }
@@ -947,6 +948,21 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
           rawResult: picture({ observation: { target: { application: "Browser", title: "Report" } } }, [
             second
           ])
+        },
+        {
+          name: "design_prototype",
+          arguments: { action: "screenshot", nodeIds: ["panel"] },
+          rawResult: picture(
+            {
+              displayName: "月度报表",
+              version: 2,
+              layoutChecked: true,
+              screenshots: [
+                { nodeId: "panel", boardName: "导出设置", nodeName: "导出设置面板", width: 414, height: 184 }
+              ]
+            },
+            [preview]
+          )
         }
       ]
     });
@@ -994,6 +1010,33 @@ test("only an open tool loads its recorded images; stale and missing pictures ne
     await expect(click.locator("figcaption")).toHaveText("点击 (17, 24) 之后");
     await expect.poll(() => click.locator("img").evaluate((el) => el.naturalWidth)).toBe(90);
     expect(requested).toHaveLength(4);
+
+    const prototype = steps.nth(3);
+    await expect(prototype.locator("summary")).toContainText("月度报表 · 导出设置");
+    await prototype.locator("summary").click();
+    await expect(prototype.locator(".tool-inspection")).toContainText("未检测到越界或文字截断");
+    await expect(prototype.locator(".tool-inspection")).toContainText("导出设置面板");
+    const image = prototype.locator("img");
+    await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBe(414);
+    for (const width of [810, 350]) {
+      await prototype.evaluate((el, w) => (el.style.width = w + "px"), width);
+      const layout = await prototype.evaluate((el) => {
+        const img = el.querySelector("img");
+        const box = img.getBoundingClientRect();
+        const notes = el.querySelector(".tool-inspection").getBoundingClientRect();
+        return {
+          below: notes.top >= box.bottom,
+          beside: notes.left >= box.right,
+          width: img.clientWidth,
+          overflow: el.scrollWidth - el.clientWidth
+        };
+      });
+      expect(layout.overflow).toBeLessThanOrEqual(1);
+      expect(layout.below).toBe(width === 350);
+      expect(layout.beside).toBe(width === 810);
+      expect(layout.width).toBeLessThanOrEqual(414);
+    }
+    expect(requested).toHaveLength(5);
   } finally {
     await dashboard.stop();
   }
@@ -1054,6 +1097,123 @@ test("a partial read copies the whole selected range but keeps the Pi continuati
     await expect(read.locator(".tool-view")).not.toContainText("offset=");
     await read.getByRole("button", { name: "原始记录" }).click();
     await expect(read.locator(".tool-copy").last()).toContainText(notice);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("file diffs keep the filename and controls readable and copy just the selected file", async ({
+  page
+}) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    const taskId = "diff-files";
+    const created = await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "核对多文件改动", projectId: dashboard.projectId }
+    });
+    expect(created.status()).toBe(201);
+    const path =
+      dashboard.workspaceRoot + "/" + taskId + "/agents/main/work/" + "demo-files/".repeat(16) + "hello.md";
+    const first =
+      "--- " + path + "\n+++ " + path + "\n@@ -1 +1,42 @@\n-old\n+new\n+line\n" + "+continued\n".repeat(40);
+    const last = "--- a/src/second.ts\n+++ b/src/second.ts\n@@ -123456 +222222 @@\n-a\n+b\n";
+    await writeToolHistory(dashboard, {
+      taskId,
+      runId: "r1",
+      prompt: "核对改动",
+      answer: "修改完成",
+      calls: [
+        {
+          name: "edit",
+          arguments: { path },
+          rawResult: { content: [{ type: "text", text: "ok" }], details: { patch: first + last } }
+        }
+      ]
+    });
+    await page.addInitScript(() =>
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (text) => {
+            if (!window.retryCopy) {
+              window.retryCopy = true;
+              throw new DOMException("Denied", "NotAllowedError");
+            }
+            window.copied = text;
+          }
+        }
+      })
+    );
+    await page.goto(dashboard.base);
+    await page.locator('.conversation-item[data-task="diff-files"]').click();
+    await page.locator(".execution-history > summary").click();
+    await page.locator(".process-segment > summary").first().click();
+    const step = page.locator(".tool-step").first();
+    await step.locator("summary").click();
+    const files = step.locator(".diff-block");
+    await expect(files).toHaveCount(2);
+    const file = files.first();
+    const other = files.last();
+    await expect(step.locator(".tool-subject")).toHaveText("2 个文件");
+    await expect(file.locator(".diff-path")).toHaveAttribute("title", path);
+    await expect(file.locator(".diff-path")).toContainText("hello.md");
+    await expect(file.locator(".diff-path")).not.toContainText(dashboard.workspaceRoot);
+    for (const width of [760, 440, 320, 280]) {
+      await step.evaluate((step, w) => (step.style.width = w + "px"), width);
+      expect(
+        await other
+          .locator(".diff-inline .diff-number")
+          .evaluateAll((nodes) => nodes.every((node) => node.clientWidth >= node.scrollWidth))
+      ).toBe(true);
+      const misplaced = await file.evaluate((f) => {
+        const head = f.querySelector("figcaption").getBoundingClientRect();
+        return [
+          ...f.querySelector("figcaption").querySelectorAll(".diff-count, button, .diff-views, .diff-path")
+        ]
+          .filter((el) => {
+            const b = el.getBoundingClientRect();
+            return (
+              b.left < head.left - 1 ||
+              b.right > head.right + 1 ||
+              b.top < head.top - 1 ||
+              b.bottom > head.bottom + 1 ||
+              (!el.matches(".diff-path") &&
+                (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1))
+            );
+          })
+          .map((el) => el.className);
+      });
+      expect(misplaced).toEqual([]);
+    }
+    await file.locator("[data-diff-collapse]").focus();
+    await page.keyboard.press("Tab");
+    await expect(file.locator(".diff-path")).toBeFocused();
+    expect(
+      await file.locator(".diff-path").evaluate((el) => getComputedStyle(el, "::after").content)
+    ).toContain(path);
+    await page.keyboard.press("Tab");
+    await file.locator('button[data-diff-view="split"]').click();
+    await expect(file.locator(".diff-split")).toContainText("line");
+    await expect(other.locator(".diff-inline")).toBeVisible();
+    await file.locator("[data-tool-more]").click();
+    await expect(file.locator(".diff-split")).toBeVisible();
+    await expect(file.locator(".diff-pair")).toHaveCount(43);
+    await other.locator("[data-diff-collapse]").click();
+    await expect(other.locator(".diff-body")).toBeHidden();
+    await file.locator("[data-code-copy]").click();
+    await expect(file.locator('[role="status"]')).toContainText("剪贴板权限");
+    await expect(other.locator('[role="status"]')).toBeEmpty();
+    await file.locator("[data-code-copy]").click();
+    await expect(file.locator('[role="status"]')).toBeEmpty();
+    await expect.poll(() => page.evaluate(() => window.copied)).toBe(first);
+    await other.locator("[data-code-copy]").click();
+    await expect.poll(() => page.evaluate(() => window.copied)).toBe(last);
+    await file.locator(".diff-body").evaluate((body) => (body.scrollTop = 111));
+    await step.locator("[data-tool-raw]").click();
+    await expect(step.locator(".is-raw")).toContainText("second.ts");
+    await step.locator("[data-tool-raw]").click();
+    expect(await file.locator(".diff-body").evaluate((body) => body.scrollTop)).toBe(111);
+    await expect(file.locator(".diff-split")).toBeVisible();
+    await expect(other.locator(".diff-body")).toBeHidden();
   } finally {
     await dashboard.stop();
   }

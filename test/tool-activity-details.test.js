@@ -494,3 +494,83 @@ test("Queen work tools keep titles, targets and progress without copying the pri
     assert.doesNotMatch(receipt.stored, /private-|old.md|run-1/);
   }
 });
+
+test("Queen retains measured progress and the delivery version from this run without storing the files", () => {
+  const work = {
+    id: "work-1",
+    title: "发布说明",
+    state: "working",
+    runId: "run2",
+    steps: [{ what: "progress", runId: "run2", text: "已抽查", completed: 1, total: 3 }],
+    versions: [{ runId: "run1", files: [{ name: "private.csv" }] }]
+  };
+  const active = queen("read_work", { work: work.id }, json(work));
+  assert.equal(section(active.opened, "progress").total, 3);
+  assert.equal(section(active.opened, "progress").completed, 1);
+  const done = queen(
+    "read_work",
+    { work: work.id },
+    json({
+      ...work,
+      state: "done",
+      versions: [...work.versions, { runId: "run2", files: [{ id: "file2", name: "private2.csv" }] }]
+    })
+  );
+  assert.equal(JSON.parse(done.stored).at(-1).result.details.version, 2);
+  assert.doesNotMatch(done.stored, /private|run2|file2/);
+});
+
+test("collapsed history retains file counts, screenshot scope and actual MCP response shapes", () => {
+  const patch =
+    "--- a/one\n+++ b/one\n@@ -1 +1 @@\n-before\n+after\n--- a/two\n+++ b/two\n@@ -2 +2 @@\n-a\n+" +
+    "b".repeat(700);
+  const changes = maestro("edit", { path: "one" }, json({ patch }));
+  assert.equal(changes.title.subject, "2 个文件");
+  assert.equal(changes.title.summary, "+2 −2");
+  assert.equal(changes.opened.subject, changes.title.subject);
+  const screenshot = maestro(
+    "design_execute",
+    { description: "后台编辑" },
+    {
+      content: [{ type: "image", mimeType: "image/png", data: "unused" }],
+      details: {
+        status: "read",
+        revision: 31,
+        screenshots: [
+          { documentTitle: "报表", boardName: "总览", nodeName: "图表", width: 414, height: 184 }
+        ],
+        layoutIssues: []
+      }
+    }
+  );
+  assert.equal(screenshot.title.title, "检查原型截图");
+  assert.equal(screenshot.title.subject, "报表 · 总览");
+  assert.equal(screenshot.title.subject, screenshot.opened.subject);
+  assert.equal(screenshot.title.summary, "");
+  assert.equal(screenshot.title.hasDetails, true);
+  const result = {
+    structuredContent: {
+      resources: Array.from({ length: 29 }, (_, i) => ({
+        server: "docs",
+        uri: "notes://" + i,
+        name: "小结" + i
+      })),
+      errors: [{ server: "notes", error: "offline" }]
+    },
+    details: { server: "", tool: "list_mcp_resources" }
+  };
+  const listing = maestro("list_mcp_resources", {}, result);
+  assert.equal(listing.title.summary, listing.opened.summary);
+  assert.match(listing.title.summary, /29.*1/);
+  const tool = maestro(
+    "tool_search",
+    { query: "search" },
+    text(
+      "Loaded 1 tool. They are available from your next call:\n- mcp__tracker__search: " +
+        "find ".repeat(129),
+      { loaded: ["mcp__tracker__search"] }
+    )
+  );
+  assert.equal(tool.title.summary, "1 个匹配");
+  assert.match(tool.opened.detailSections[0].items[0].description, /find/);
+});

@@ -4,7 +4,37 @@ import { reconcileMarkup } from "../ui/reconcile.js";
 import { lineList } from "./preview-lines.js";
 
 const scrollBox =
-  ":is(.tool-block.is-expanded) :is(.tool-article,.tool-rows,.tool-lines,.tool-table,.tool-fields,.tool-list,.terminal-output,.diff-body,.tool-hits,.tool-pictures)";
+  ".tool-block.is-expanded :is(.tool-article,.tool-rows,.tool-lines,.tool-fields,.tool-list,.terminal-output,.tool-hits,.tool-pictures), .tool-block :is(.tool-table,.diff-body)";
+
+// Raw records replace the formatted DOM. Remember only view state, never DOM
+// nodes or a second copy of a potentially large result.
+function captureParts(step) {
+  return [...step.querySelectorAll(".tool-block")].map((block) => {
+    const diff = block.querySelector(":scope > .diff-block");
+    const box = block.querySelector(scrollBox);
+    return {
+      split: diff?.dataset.diffView === "split",
+      folded: diff?.classList.contains("is-collapsed"),
+      top: box?.scrollTop,
+      left: box?.scrollLeft,
+      splitLeft: diff?.querySelector(".diff-split")?.scrollLeft
+    };
+  });
+}
+
+function restoreParts(step, parts) {
+  for (const block of step.querySelectorAll(".tool-block")) {
+    const part = parts[block.dataset.toolPart];
+    if (!part) continue;
+    const diff = block.querySelector(":scope > .diff-block");
+    if (part.split) diff?.querySelector('button[data-diff-view="split"]')?.click();
+    if (part.folded) diff?.querySelector("[data-diff-collapse]")?.click();
+    const box = block.querySelector(scrollBox);
+    if (box && part.top) box.scrollTop = part.top;
+    if (box && part.left) box.scrollLeft = part.left;
+    if (diff && part.splitLeft) diff.querySelector(".diff-split").scrollLeft = part.splitLeft;
+  }
+}
 
 /** One controller per transcript. Store selections by activity key, never tool output. */
 export function createToolDetailControls(root, redraw) {
@@ -57,7 +87,10 @@ export function createToolDetailControls(root, redraw) {
     const index = button.dataset.toolMore;
     if (index === undefined) {
       choice.raw = button.getAttribute("aria-pressed") !== "true";
-      if (details && choice.raw) details.open = true;
+      if (choice.raw) {
+        choice.parts = captureParts(step);
+        if (details) details.open = true;
+      }
     } else {
       if (choice.expanded.has(Number(index))) choice.expanded.delete(Number(index));
       else choice.expanded.add(Number(index));
@@ -68,6 +101,10 @@ export function createToolDetailControls(root, redraw) {
     const split = button.closest(".diff-block")?.dataset.diffView === "split";
     const focused = root.ownerDocument.activeElement === button;
     redraw(key, details?.open);
+    if (index === undefined && !choice.raw && choice.parts) {
+      restoreParts(step, choice.parts);
+      delete choice.parts;
+    }
     if (index !== undefined) {
       const next = step.querySelector(`[data-tool-more="${Number(index)}"]`);
       const block = next?.closest(".tool-block");

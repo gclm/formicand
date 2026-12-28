@@ -1,4 +1,4 @@
-import { fileListing, lineCount, readExcerpt } from "../../src/kit/tool-text.js";
+import { fileListing, lineCount, readExcerpt, readPatch } from "../../src/kit/tool-text.js";
 import { language, ui } from "./ui/language.js";
 import { formatArtifactSize } from "./artifacts.js";
 import { record } from "./tool-diagnostics.js";
@@ -178,7 +178,12 @@ function commandContent({ name, args, result, subject, completed, failed, omitte
   return {
     subject,
     summary,
-    ...(job ? { useToolName: true } : {}),
+    ...(job
+      ? {
+          useToolName: true,
+          tone: state?.state === "running" ? "waiting" : exitCode === 0 ? "good" : exitCode ? "bad" : ""
+        }
+      : {}),
     sections
   };
 }
@@ -264,12 +269,25 @@ function attachmentSections(text) {
   });
 }
 
-function changeContent({ name, args, result, subject, hint, preview, omitted }) {
+function changeContent({ name, args, result, hint, preview, omitted, pathLabel, includeDetails }) {
   if (omitted && !preview && hint?.added != null) {
-    return { summary: `+${hint.added} −${hint.removed}`, sections: [] };
+    return {
+      subject: hint.patchFiles > 1 ? countText(hint.patchFiles, "个文件", "file") : undefined,
+      summary: `+${hint.added} −${hint.removed}`,
+      sections: []
+    };
   }
   const draft = preview ? result.data.direct : result.data;
   const patch = firstString(draft.patch, draft.diff, name === "apply_patch" && args.patch);
+  const changes =
+    patch && (includeDetails || (!preview && hint?.added == null)) ? readPatch(patch) : undefined;
+  const sections =
+    includeDetails && changes
+      ? changes.files.map((file) => {
+          const path = firstString(file.path, !preview && args.path, !preview && draft.path);
+          return { kind: "diff", text: file.text, path, label: pathLabel(path) };
+        })
+      : [];
   if (preview) {
     const checks = list(draft.checks).map((check) => ({
       icon: check.exitCode === 0 ? "check" : "close",
@@ -281,25 +299,29 @@ function changeContent({ name, args, result, subject, hint, preview, omitted }) 
     }));
     return {
       ...preview,
+      hasDetails: Boolean(patch),
       sections: [
         rows(checks, { compact: true }),
         article(draft.reviewReason),
-        patch
-          ? { kind: "diff", text: patch }
-          : rows(
-              draft.files.map(fileRow).filter((file) => file.title),
-              { compact: true }
-            ),
+        ...sections,
+        !patch &&
+          rows(
+            draft.files.map(fileRow).filter((file) => file.title),
+            { compact: true }
+          ),
         draft.truncated && article(ui("完整改动保留在工作目录中"))
       ]
     };
   }
-  if (!patch) return;
-  const added = patch.match(/^\+(?!\+\+ )/gm)?.length ?? 0;
-  const removed = patch.match(/^-(?!-- )/gm)?.length ?? 0;
+  const added = hint?.added ?? changes?.added ?? draft.additions ?? args.additions;
+  const removed = hint?.removed ?? changes?.removed ?? draft.deletions ?? args.deletions;
+  if (![added, removed].every((n) => Number.isSafeInteger(n) && n >= 0)) return;
+  const count = changes?.files.length ?? hint?.patchFiles;
   return {
-    summary: `+${hint?.added ?? added} −${hint?.removed ?? removed}`,
-    sections: [{ kind: "diff", text: patch, path: subject }]
+    subject: count > 1 ? countText(count, "个文件", "file") : undefined,
+    summary: `+${added} −${removed}`,
+    hasDetails: Boolean(patch),
+    sections
   };
 }
 
@@ -315,6 +337,14 @@ export function toolContent(ctx) {
       return { failureReason: ui("文件不存在"), sections: [], flat: true };
     return;
   }
+  // Local Codex reports additions/deletions for new files, without their body.
+  if (
+    (name === "write" || name === "write_file") &&
+    args.content == null &&
+    args.text == null &&
+    (data.additions != null || args.additions != null)
+  )
+    return changeContent(ctx);
   if (["read", "read_file", "write", "write_file"].includes(name)) return fileContent(ctx);
   if (preview || name === "edit" || name === "apply_patch") return changeContent(ctx);
   if (

@@ -53,9 +53,9 @@ const concise = (value, limit = 150) => {
 export function friendlyToolName(name) {
   const title = toolLabel(name, language);
   if (title) return title;
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+  if (mcp) return concise(mcp[1], 100) + " · " + concise(mcp[2], 100);
   const identity = concise(name, 100);
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(identity);
-  if (mcp) return mcp[1] + " · " + mcp[2];
   return identity ? ui`调用 ${identity}` : ui("准备调用工具");
 }
 
@@ -104,16 +104,16 @@ function failurePreview(reason) {
   return ui("执行未成功，展开查看详情");
 }
 
+function argumentPath(args) {
+  return firstString(args.path, args.filePath, args.file_path, args.filename, args.file, args.sourcePath);
+}
+
 function argumentSubject(args, options, limit = 150) {
-  const path = firstString(
-    args.path,
-    args.filePath,
-    args.file_path,
-    args.filename,
-    args.file,
-    args.sourcePath
-  );
-  if (path) return concise(toolPathLabel(path, options), limit);
+  const path = argumentPath(args);
+  if (path) {
+    const label = toolPathLabel(path, options);
+    return label.length > limit ? "…" + label.slice(1 - limit) : label;
+  }
   if (typeof args.command === "string") return concise(describeCommand(args).subject, limit);
   return concise(
     firstString(
@@ -211,7 +211,7 @@ function directPreview(draft) {
   const subject = files.length
     ? files.slice(0, 2).join(" · ") + (draft.fileCount > 2 ? " …" : "")
     : ui("没有改动");
-  return { subject, summary };
+  return { subject, summary, tone: passed === true ? "good" : passed === false ? "bad" : "" };
 }
 
 /** Every returned field is plain text and must be escaped before HTML
@@ -324,6 +324,7 @@ export function presentToolCall(call = {}, options = {}) {
     hint: call.toolSummary,
     source: call.source,
     taskId: options.taskId,
+    pathLabel: (path) => toolPathLabel(path, options),
     callId: call.id,
     runId: call.runId,
     status,
@@ -346,6 +347,8 @@ export function presentToolCall(call = {}, options = {}) {
     sections.push({ kind: "note", text: ui("内容已截断") });
   }
   const hasDetails = Boolean(content.hasDetails || sections.length || (call.detailOmitted && !content.flat));
+  const path = argumentPath(args);
+  const fileSubject = path && subject && subject === (content.subject ?? subject) && !description;
   // Do not serialize either envelope until the reader asks for the original record.
   return {
     title: content.title || (content.useToolName ? friendlyToolName(name) : ui(title)),
@@ -353,6 +356,8 @@ export function presentToolCall(call = {}, options = {}) {
     ...(criteriaRecord ? { criteriaRecord } : {}),
     ...(preview ? { directPreview: true } : {}),
     subject: concise(content.subject ?? subject),
+    ...(fileSubject ? { subjectPath: concise(path, 1024) } : {}),
+    ...(content.tone ? { tone: content.tone } : {}),
     summary: concise(
       command ? [summary, content.summary].filter(Boolean).join(" · ") : content.summary || summary
     ),

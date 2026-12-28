@@ -26,6 +26,8 @@ export function technicalText(value) {
     parsed,
     function (key, entry) {
       // Keep binary metadata without adding megabytes of base64 to a text node.
+      if (key === "blob" && typeof this?.uri === "string" && typeof entry === "string")
+        return `[资源二进制内容，${entry.length} 个编码字符]`;
       return key === "data" && ["image", "audio"].includes(this?.type) && typeof entry === "string"
         ? /^\[(?:图片|音频)二进制内容，\d+ 个编码字符\]$/.test(entry)
           ? entry

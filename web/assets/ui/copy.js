@@ -8,6 +8,7 @@ const feedback = new WeakMap();
 function showResult(button, copied, message) {
   const glyph = button.querySelector("svg.ui-icon use");
   const label = button.querySelector("[data-code-copy-label], [data-copy-label]");
+  const failure = button.closest(".diff-block")?.querySelector(".diff-feedback");
   const original = feedback.get(button) ?? {
     title: button.getAttribute("title"),
     description: button.getAttribute("aria-description"),
@@ -19,6 +20,7 @@ function showResult(button, copied, message) {
   button.classList.toggle("is-copy-error", !copied);
   button.setAttribute("aria-description", message);
   button.title = message;
+  if (failure) failure.textContent = copied ? "" : message;
   if (label) label.textContent = copied ? ui("已复制") : original.label;
   glyph.setAttribute("href", copied ? "#i-check" : "#i-triangle-alert");
   if (copied) playMotion(glyph.parentElement, "copied");
@@ -28,6 +30,7 @@ function showResult(button, copied, message) {
     else button.setAttribute("aria-description", original.description);
     if (original.title === null) button.removeAttribute("title");
     else button.title = original.title;
+    if (failure) failure.textContent = "";
     if (label) label.textContent = original.label;
     glyph.setAttribute("href", original.icon);
     feedback.delete(button);

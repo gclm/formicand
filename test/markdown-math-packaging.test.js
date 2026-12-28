@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const config = require("../electron-builder.config.cjs");
 const exec = promisify(execFile);
 
-test("desktop file selection carries the complete math renderer, CSS, fonts and license without node_modules", async (t) => {
+test("desktop Markdown renders math and file changes with packaged modules, CSS, fonts and license alone", async (t) => {
   const source = resolve(".");
   const stage = await mkdtemp(join(tmpdir(), "formicand-math-package-"));
   t.after(() => rm(stage, { recursive: true, force: true }));
@@ -47,6 +47,10 @@ test("desktop file selection carries the complete math renderer, CSS, fonts and 
     const html = renderMarkdown(${JSON.stringify(String.raw`\[(\log_2 n)^2\]`)});
     assert.match(html, /class="katex-display"/);
     assert.match(html, /<math/);
+    const patch = renderMarkdown("~~~diff\\n--- a/a.js\\n+++ b/a.js\\n-old\\n+new\\n--- a/b.js\\n+++ b/b.js\\n+line\\n~~~");
+    assert.equal((patch.match(/data-diff-collapse/g) ?? []).length, 2);
+    assert.match(patch, /title="a.js"/);
+    assert.match(patch, /title="b.js"/);
     console.log('packaged-math-rendered');
   `;
   const result = await exec(process.execPath, ["--input-type=module", "-e", probe], {

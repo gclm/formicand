@@ -1,3 +1,4 @@
+import { prototypeContent } from "./tool-prototype.js";
 import { noteHeading } from "../../src/kit/tool-text.js";
 import {
   article,
@@ -130,7 +131,8 @@ function reviewContent(data, hint, args) {
       }))
     )
   ];
-  return { subject, summary, sections, flat: !hint?.reviewDetails && !sections.some(Boolean) };
+  const tone = state === "passed" ? "good" : state === "failed" ? "bad" : state === "in_review" ? "live" : "";
+  return { subject, summary, tone, sections, flat: !hint?.reviewDetails && !sections.some(Boolean) };
 }
 
 function mergeContent(data, hint) {
@@ -159,7 +161,8 @@ function mergeContent(data, hint) {
     const running = ui("合入检查在后台运行");
     return branch ? flat(branch, running) : flat(running);
   }
-  const status = stateText(mergeStates, merge?.state ?? hint?.mergeState);
+  const state = merge?.state ?? hint?.mergeState;
+  const status = stateText(mergeStates, state);
   if (!status && !branch) return;
   const sections = [
     article(firstString(merge?.detail, names(merge?.reasons))),
@@ -167,6 +170,7 @@ function mergeContent(data, hint) {
   ];
   return {
     subject: branch,
+    tone: state === "merged" ? "good" : ["failed", "check_failed", "conflict"].includes(state) ? "bad" : "",
     summary: join(status, firstString(merge?.mergeCommit, hint?.mergeCommit).slice(0, 8)),
     flat: !hint?.mergeDetails && !sections.some(Boolean),
     sections
@@ -313,22 +317,27 @@ function records({ name, args, result, hint }) {
       if (data.length === 0) return flat(ui("笔记已清空"));
     }
   }
+  if (name === "design_execute")
+    return {
+      title: data.status === "read" ? ui("查看原型") : ui("设计原型"),
+      subject: firstString(args.description, data.doc),
+      sections: []
+    };
+  if (name === "design_context") return flat(ui("查看原型"));
+  if (name === "design_help")
+    return { title: ui("查阅设计规范"), subject: firstString(args.topic), sections: [] };
+  if (name === "design_style")
+    return { title: ui("参考设计风格"), subject: firstString(data.name, args.name), sections: [] };
   if (name === "design_prototype") {
     if (args.action === "icons") return flat(ui("查看原型图标"));
     if (args.action === "guide") return flat(ui("查阅设计规范"));
     if (args.action === "style")
       return { title: ui("参考设计风格"), subject: firstString(data.name, args.style), sections: [] };
-    if (args.action === "screenshot")
-      return {
-        title: ui("检查原型截图"),
-        subject: firstString(data.displayName, args.boardId),
-        sections: []
-      };
+    if (args.action === "screenshot") return flat(ui("检查原型截图"));
     const viewing = args.action === "inspect" || args.action === "list";
-    const title = firstString(data.displayName, data.title, args.title);
     return {
       title: args.action === "revise" ? ui("更新原型") : viewing ? ui("查看原型") : ui("设计原型"),
-      subject: [title, data.version ? "V" + data.version : ""].filter(Boolean).join(" · "),
+      subject: firstString(data.displayName, data.title, args.title),
       sections: []
     };
   }
@@ -402,6 +411,47 @@ const groupLabel = (key) => (Object.hasOwn(groupLabels, key) ? groupLabels[key] 
 function singleLine({ name, args, result, hint, completed }) {
   if (!completed) return;
   const data = result.data;
+  if (name === "update_steps") {
+    const steps = list(data.steps ?? args.steps);
+    if (!steps.length) return;
+    const done = steps.filter((item) => item.status === "completed").length;
+    const active = steps.some((item) => item.status === "in_progress");
+    const states = {
+      completed: ui("已完成"),
+      in_progress: ui("进行中"),
+      pending: ui("待处理"),
+      failed: ui("失败")
+    };
+    return {
+      subject: `${done} / ${steps.length}`,
+      summary: active ? ui("进行中") : done === steps.length ? ui("已完成") : "",
+      tone: active ? "live" : "",
+      sections: [
+        rows(
+          steps
+            .map((step) => ({
+              icon: step.status === "completed" ? "check" : "activity",
+              title: firstString(step.description, step.title, step.step, step.text),
+              side: Object.hasOwn(states, step.status) ? states[step.status] : "",
+              tone:
+                step.status === "completed"
+                  ? "good"
+                  : step.status === "failed"
+                    ? "bad"
+                    : step.status === "in_progress"
+                      ? "live"
+                      : ""
+            }))
+            .filter((step) => step.title),
+          { compact: true }
+        )
+      ]
+    };
+  }
+  if (name === "schedule" && data.status === "queued")
+    return flat(firstString(args.command, args.name), ui("已排队"));
+  if (name === "tool" && data.success === true && Object.keys(data).length === 1 && !result.text)
+    return flat(firstString(args.title, args.name), ui("没有输出"));
   if (name === "finish_task" && data.completed === true && args.summary) return flat(args.summary);
   if (name === "sleep_until" && data.parked) {
     const time =
@@ -460,6 +510,8 @@ function singleLine({ name, args, result, hint, completed }) {
 }
 
 export function recordContent(ctx) {
-  if (ctx.failed) return;
-  return (ctx.name.startsWith("project_") && project(ctx)) || records(ctx) || singleLine(ctx);
+  if (ctx.failed && !(ctx.name === "design_execute" && ctx.result.data.status === "rolled_back")) return;
+  const header = (ctx.name.startsWith("project_") && project(ctx)) || records(ctx);
+  if (header && ctx.name.startsWith("design_")) return prototypeContent(ctx, header);
+  return header || singleLine(ctx);
 }

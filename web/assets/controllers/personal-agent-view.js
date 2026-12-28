@@ -176,6 +176,7 @@ export function createTurns() {
         if (current.settled) return false;
         const record = { ...event.record, runId: current.id };
         if (record.type === "auto_retry_end" && record.success) current.errors = [];
+        if (record.type === "tool_execution_end" && record.toolName === "read_work") current.readWork = true;
         const job = sentJob(record);
         if (job) current.jobs.push(job);
         if (record.type === "message_end") {
@@ -284,6 +285,7 @@ export function createTurnView({
   isActivityOpen,
   isErrorOpen,
   canRetry,
+  workFor,
   jobsOf
 }) {
   let detail = null;
@@ -350,6 +352,7 @@ export function createTurnView({
     // The turn's own start and end, as a run's ledger gives them, so its fold says how long it took.
     const started = turn.events[0]?.occurredAt ?? message?.at;
     detail = {
+      workFor,
       outputs: turn.outputs,
       events: [
         ...(started ? [{ type: "main.turn_started", runId: turn.id, occurredAt: started }] : []),
@@ -531,6 +534,7 @@ export function createPersonalAgentView({
     isActivityOpen: (key) => Boolean(activityOpen.get(key)),
     isErrorOpen: (id) => errorOpen.has(id),
     canRetry: () => agentOffers(agentStatus, "retry"),
+    workFor: (id) => side.pick([id])[0],
     jobsOf: (turn) => jobsCard(side.pick(turn.jobs), side.look()) + workReceipt(turn, side.pick)
   });
 
@@ -802,7 +806,7 @@ export function createPersonalAgentView({
   function paintJobs() {
     let any = false;
     for (const turn of turns.turns.values()) {
-      if (!turn.jobs.length && !turn.notice && !turn.deliveries) continue;
+      if (!turn.jobs.length && !turn.notice && !turn.deliveries && !turn.readWork) continue;
       any = true;
       settledMarkup.delete(turn.id);
     }
