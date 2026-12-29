@@ -188,6 +188,7 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       "test-run-root.mjs",
       "build-web-assets.mjs",
       "prototype-icons.mjs",
+      "prototype-validator.mjs",
       "build-math.mjs",
       "build-document-markdown.mjs"
     ]) {
