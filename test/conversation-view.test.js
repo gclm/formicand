@@ -187,7 +187,7 @@ test("a pasted path followed by a labelled link keeps the single prototype card"
   const reply = {
     role: "assistant",
     timestamp: 2,
-    content: `${absolute}\n[Home](<${absolute}>)`,
+    content: `按评论改好，[打开更新后的原型](${path})。也可[查看工作台](<${absolute}>)。\n\n${absolute}\n[Home](<${absolute}>)`,
     stopReason: "stop"
   };
   state.detail.workspaceRoot = "/workspace";
@@ -229,6 +229,13 @@ test("a pasted path followed by a labelled link keeps the single prototype card"
   state.detail.task.status = "completed";
   render([user, reply]);
   assert.equal(document.querySelectorAll(".prototype-card").length, 1);
+  const links = document.querySelectorAll(".chat-message.main p .file-chip[data-file-kind=design]");
+  assert.deepEqual(
+    Array.from(links, (link) => link.textContent),
+    ["打开更新后的原型", "查看工作台"]
+  );
+  assert.equal(links[1].dataset.messageArtifact, path);
+  assert.doesNotMatch(document.querySelector("#conversation").textContent, /\]\(prototypes\//);
 });
 
 test("Main collects successful visits across an interjection, once per URL and only for that reply", () => {

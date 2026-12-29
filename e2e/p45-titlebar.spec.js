@@ -27,8 +27,8 @@ test("the title row names the project, the requirement and walks back and forwar
     await expect(page.locator("#topbar-project")).toBeVisible();
     await expect(page.locator("[data-topbar-project-name]")).toHaveText("顶栏项目");
     const chip = page.locator("#topbar-requirement");
-    await expect(chip).toHaveText("需求进度");
-    await expect(chip).toHaveAttribute("title", "查看需求进度：按分数文件汇总总分");
+    await expect(chip).toHaveText("交付视图");
+    await expect(chip).toHaveAttribute("title", "查看交付视图：按分数文件汇总总分");
     await expect(back).toBeDisabled();
     await expect(forward).toBeDisabled();
     const first = await title.textContent();

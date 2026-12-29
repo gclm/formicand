@@ -87,8 +87,7 @@ export function createRequirementPanel({
       files: state.detail?.artifacts ?? []
     };
   }
-  // Below this width the panel is a drawer over the conversation, so the title
-  // row control has room for the panel's name and phase.
+  // Include the phase in the tooltip and accessible name when the panel is a drawer.
   const narrowWindow = window.matchMedia?.("(max-width: 1279px)") ?? { matches: false };
 
   /**
@@ -101,11 +100,9 @@ export function createRequirementPanel({
   function paintToggle() {
     const toggle = $("#output-pane-toggle");
     if (!toggle) return;
-    const name = ui("需求进度");
+    const name = ui("交付视图");
     const text = stage ? `${name} · ${ui(stage)}` : name;
-    const label = narrowWindow.matches ? text : ui("切换任务面板");
-    const value = toggle.querySelector("[data-panel-toggle-label]");
-    if (value && value.textContent !== text) value.textContent = text;
+    const label = narrowWindow.matches ? text : ui("切换交付视图");
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
     toggle.setAttribute("aria-controls", "agent-pane");

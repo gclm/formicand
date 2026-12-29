@@ -285,7 +285,7 @@ test("run controls, the requirement panel and the preview drawer read English", 
     await page.locator("#output-pane-toggle").click();
     const panel = page.locator("[data-requirement-panel]");
     await expect(panel.locator(".rp-title")).toHaveText("Preview and usage");
-    await expect(panel.getByRole("heading", { name: "Requirement progress" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "Delivery view" })).toBeVisible();
     await expectEnglish(page, "the requirement panel");
 
     await panel.getByRole("button", { name: "View diff" }).click();

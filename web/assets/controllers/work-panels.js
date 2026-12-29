@@ -1,5 +1,5 @@
-import { captureConversationAnchor } from "./conversation-layout.js";
-import { createPanelWidths } from "./panel-widths.js";
+import { captureConversationAnchor, trackConversationResize } from "./conversation-layout.js";
+import { columnFrame, createPanelWidths, splitColumns, targetColumns } from "./panel-widths.js";
 import { captureDesignSize, animateDesignSize } from "./design-size.js";
 import { paintDesignSize, studioMark } from "../prototype/messages.js";
 import { icon } from "../ui/icons.js";
@@ -12,7 +12,8 @@ const taskOpen = () => !document.body.classList.contains("output-collapsed");
 
 /**
  * A document stays in its own host even when covered. Only the order, exposed
- * titles and occupied columns change. Full canvas has a temporary stack of its own.
+ * titles and occupied columns change. The expanded canvas shows the same side
+ * panels in the same order, floating over the drawing instead of beside it.
  */
 export function createWorkPanels({
   $,
@@ -38,21 +39,22 @@ export function createWorkPanels({
   const labels = {
     chat: [icon("chat"), ui("会话"), ui("切换到会话"), ui("收起会话")],
     design: [studioMark, ui("设计稿"), ui("切换到设计稿"), ui("关闭设计稿")],
-    task: [icon("panel-right"), ui("任务面板"), ui("切换到任务面板"), ui("收起任务面板")],
+    task: [icon("panel-right"), ui("交付视图"), ui("切换到交付视图"), ui("收起交付视图")],
     files: [icon("folder"), ui("文件"), ui("切换到文件"), ui("收起文件")]
   };
   let order = ["chat"],
     fileMode,
-    focus,
+    fullCanvas = false,
     stacked = false;
   const anchor = () => captureConversationAnchor($("#conversation"));
   const widths = createPanelWidths({ desk, scroll: $("#conversation"), resize: () => paint() });
   const flights = createMotionGroup();
-  let finishSwitch, sizing;
+  let finishSwitch, sizing, sideMotion;
   const managed = () => layout.hasAttribute("data-work-panels");
   const designOpen = () => !design.hidden;
   const hasSide = () => taskOpen() || Boolean(fileMode);
-  const top = () => (focus ? focus.tray.at(-1) || "design" : fileMode === "full" ? "files" : order.at(-1));
+  const top = () =>
+    fullCanvas ? (order.findLast(side) ?? "design") : fileMode === "full" ? "files" : order.at(-1);
   const titles = {};
   for (const [name, [glyph, label, action, close]] of Object.entries(labels)) {
     const bar = document.createElement("div");
@@ -81,13 +83,11 @@ export function createWorkPanels({
   function markButtons() {
     for (const [name, button] of Object.entries(buttons)) {
       const open =
-        focus && side(name)
-          ? focus.tray.includes(name)
-          : name === "task"
-            ? taskOpen()
-            : name === "files"
-              ? Boolean(fileMode)
-              : designOpen();
+        name === "task"
+          ? taskOpen()
+          : name === "files"
+            ? Boolean(fileMode)
+            : designOpen() && !design.hasAttribute("data-closing");
       if (button.getAttribute("aria-expanded") !== String(open))
         button.setAttribute("aria-expanded", String(open));
       if (name === "design") {
@@ -100,13 +100,13 @@ export function createWorkPanels({
         const title = action + (status ? " · " + status : "");
         if (button.title !== title) button.title = title;
       }
-      button.toggleAttribute("data-tucked", open && !titles[name].hidden);
     }
   }
 
   function clearMotion() {
     finishDesignSize();
     flights.cancel();
+    sideMotion?.finish();
     finishSwitch?.();
   }
 
@@ -130,25 +130,26 @@ export function createWorkPanels({
       else $("#queen-pane").before(task);
     }
     if (designOpen()) {
-      const page = focus ? "full" : "split";
+      const page = fullCanvas ? "full" : "split";
       if (layout.dataset.designPage !== page) layout.dataset.designPage = page;
     } else delete layout.dataset.designPage;
-    const reader = focus || fileMode === "full" ? "full" : designOpen() ? "design" : fileMode;
+    const reader = fullCanvas || fileMode === "full" ? "full" : designOpen() ? "design" : fileMode;
     // A resize during a sidebar fold is not a reader switch. Even writing
     // the same value wakes the layout observer and ends the fold.
     if (reader !== layout.dataset.reader) {
       if (reader) layout.dataset.reader = reader;
       else delete layout.dataset.reader;
     }
-    const expanded = focus ? "design" : fileMode === "full" ? "files" : "";
+    const expanded = fullCanvas ? "design" : fileMode === "full" ? "files" : "";
     if (expanded && active) desk.dataset.panelFocus = expanded;
     else delete desk.dataset.panelFocus;
     layout.toggleAttribute("data-work-panels", active);
     const zooming = desk.hasAttribute("data-design-zoom");
     stacked = widths.layout({ active, design: designOpen(), side: hasSide(), expanded: expanded || zooming });
     desk.toggleAttribute("data-stacked", stacked);
-    const normal = stacked ? order : order.filter(side);
-    const stack = zooming ? normal : focus ? focus.tray : expanded ? [] : normal;
+    const right = order.filter(side);
+    const normal = stacked ? order : right;
+    const stack = zooming ? normal : fullCanvas ? right : expanded ? [] : normal;
     const last = stack.at(-1);
     const offset = Math.max(0, stack.length - 1) * 44;
     for (const [name, node] of Object.entries(bodies)) {
@@ -168,8 +169,8 @@ export function createWorkPanels({
         node.style.setProperty("--card-top", (normal.length - 1) * 44 + "px");
       else node.style.removeProperty("--card-top");
       node.toggleAttribute("data-covered-panel", Boolean(covered));
-      node.toggleAttribute("data-on-canvas", Boolean(focus && !zooming && index >= 0));
-      node.inert = Boolean(covered || (zooming && name !== "design"));
+      node.toggleAttribute("data-on-canvas", (zooming ? !stacked : fullCanvas) && index >= 0);
+      node.inert = Boolean(covered || (zooming && name !== "design") || node.hasAttribute("data-closing"));
     }
     chatHead.hidden = !active;
     desk.toggleAttribute("data-pair", active && stack.length > 1);
@@ -178,10 +179,10 @@ export function createWorkPanels({
 
   function select(name, lowerChat = false) {
     clearMotion();
-    if (!focus && taskOpen() && !order.includes("task")) order.push("task");
-    if (!focus && fileMode && !order.includes("files")) order.push("files");
-    const list = focus ? focus.tray : order;
-    const before = stacked && !focus ? list : list.filter(side);
+    // A single side panel may already be open outside the shared grid.
+    if (taskOpen() && !order.includes("task")) order.push("task");
+    if (fileMode && !order.includes("files")) order.push("files");
+    const before = stacked && !fullCanvas ? order : order.filter(side);
     const previous = before.at(-1);
     const switchCards = previous && previous !== name && !titles[name].hidden;
     const rects =
@@ -191,8 +192,7 @@ export function createWorkPanels({
             (key === previous ? bodies[key] : titles[key]).getBoundingClientRect().top
           ])
         : null;
-    if (focus) focus.tray = side(name) ? raise(focus.tray, name) : [];
-    else if (lowerChat) order = ["chat", ...order.filter((key) => key !== "chat")];
+    if (lowerChat) order = ["chat", ...order.filter((key) => key !== "chat")];
     else order = raise(order, name);
     paint();
     if (!rects) return;
@@ -236,41 +236,80 @@ export function createWorkPanels({
   }
 
   function dismiss(name) {
-    if (focus && side(name)) return dismissTray(name);
     if (name === "task") return toggleTask();
     if (name === "design") return closeDesign();
     if (name === "files") return closeFiles(true);
     select(order.at(-2), true);
   }
 
-  function dismissTray(name) {
-    if (!focus?.tray.includes(name)) return false;
-    clearMotion();
-    focus.tray = focus.tray.filter((key) => key !== name);
-    paint();
-    buttons[name].focus({ preventScroll: true });
-    return true;
-  }
-
-  function toggleTask() {
-    const open = !taskOpen();
+  // Only the first and last side cards move the divider. Keep the live panel
+  // at its reading width and let the grid uncover it from the right edge.
+  function changeSide(node, opening, change) {
     const restore = anchor();
+    const animate =
+      designOpen() &&
+      !stacked &&
+      !fullCanvas &&
+      fileMode !== "full" &&
+      !document.hidden &&
+      !reducedMotion() &&
+      !design.hasAttribute("data-closing");
+    const start = animate && splitColumns(desk);
+    const play = animate && flights.prepare(opening ? "designIn" : "designOut");
+    const previous = sideMotion?.node === node ? sideMotion : undefined;
+    const opacity = previous ? Number(getComputedStyle(node).opacity) : Number(!opening);
     clearMotion();
-    document.body.classList.toggle("output-collapsed", !open);
-    if (open) select("task");
-    else paint();
-    renderTask();
-    restore?.();
-    if (!open) buttons.task.focus({ preventScroll: true });
+    change();
+    if (!start || stacked || fileMode === "full" || desk.hasAttribute("data-design-reveal")) {
+      restore?.();
+      return;
+    }
+    const end = targetColumns(desk);
+    if (Math.abs(start.side - end.side) < 1) {
+      restore?.();
+      return;
+    }
+    // On reversal the visible portion is narrower than the document behind
+    // the clip. Preserve the document width until the motion has settled.
+    const width = Math.max(previous?.width ?? 0, start.side, end.side);
+    if (node === files) files.hidden = false;
+    node.style.setProperty("--reveal-column", width + "px");
+    node.toggleAttribute("data-side-reveal", true);
+    node.inert = !opening;
+    const grid = play(desk, [start, end].map(columnFrame));
+    const frames = [start, end].map(({ side }, index) => ({
+      clipPath: `inset(0 ${width - side}px 0 0 round var(--radius-panel))`,
+      opacity: index ? Number(opening) : opacity
+    }));
+    play(node, frames);
+    const reading = trackConversationResize($("#conversation"), restore);
+    const finish = () => {
+      if (sideMotion?.finish !== finish) return;
+      const { clearFile } = sideMotion;
+      sideMotion = undefined;
+      reading?.disconnect();
+      node.removeAttribute("data-side-reveal");
+      node.style.removeProperty("--reveal-column");
+      if (node === files) files.hidden = !fileMode;
+      node.inert = node.hasAttribute("data-covered-panel");
+      reading?.restore();
+      clearFile?.();
+    };
+    sideMotion = { node, width, finish };
+    grid.finished.then(finish, finish);
   }
 
-  function exitFocus() {
-    const saved = focus;
-    focus = undefined;
-    order = saved.order;
-    if (!saved.task) document.body.classList.add("output-collapsed");
-    if (!saved.files && fileMode) closeFiles(false);
+  function toggleTask(restoreFocus = true) {
+    const open = !taskOpen();
+    changeSide(task, open, () => {
+      document.body.classList.toggle("output-collapsed", !open);
+      if (open) select("task");
+      else paint();
+      renderTask();
+    });
+    if (!open && restoreFocus) buttons.task.focus({ preventScroll: true });
   }
+
   function finishDesignSize() {
     if (!sizing) return;
     sizing.cancel();
@@ -281,20 +320,23 @@ export function createWorkPanels({
   function toggleDesignSize() {
     if (!designOpen() || design.inert) return;
     if (!sizing) clearMotion();
-    const expanding = !focus;
+    const expanding = !fullCanvas;
     if (!expanding) {
-      exitFocus();
+      fullCanvas = false;
+      // On a narrow desk the drawing becomes the front card again. Keep
+      // the file and task titles in the order chosen while it was expanded.
+      if (stacked) order = raise(order, "design");
       paint();
     }
     // The split columns stay underneath the canvas in both directions. No
     // conversation, sidebar or document reflow is needed on animation frames.
     const animate = !document.hidden && !reducedMotion();
     const split = animate && !sizing && captureDesignSize(design, measureDesign);
-    if (expanding) focus = { order: order.slice(), task: taskOpen(), files: Boolean(fileMode), tray: [] };
+    fullCanvas = expanding;
     desk.toggleAttribute("data-design-zoom", animate);
     paint();
     const expand = design.querySelector('[data-studio="expand"]');
-    if (expand) paintDesignSize(expand, Boolean(focus));
+    if (expand) paintDesignSize(expand, fullCanvas);
     if (!animate) return finishDesignSize();
     if (sizing) return sizing.reverse();
     const full = captureDesignSize(design, measureDesign);
@@ -309,14 +351,13 @@ export function createWorkPanels({
   desk.addEventListener(
     "pointerdown",
     (event) => {
-      if (focus?.tray.length && design.contains(event.target)) {
-        clearMotion();
-        focus.tray = [];
-        paint();
+      if (fullCanvas && event.target.closest("#design-pane :is(.prototype-canvas, .design-empty)")) {
+        if (fileMode) closeFiles(false);
+        if (taskOpen()) toggleTask(false);
       } else if (
         managed() &&
         !stacked &&
-        !focus &&
+        !fullCanvas &&
         !event.target.closest('[data-studio="expand"], [data-studio="close"], [data-reader-full]')
       ) {
         // Escape follows the pane the user is working in. On a wide desk
@@ -331,15 +372,18 @@ export function createWorkPanels({
 
   return {
     managed,
-    designOpen,
-    designExpanded: () => Boolean(focus),
-    captureExpandedDesign() {
-      if (!focus) return;
-      finishDesignSize();
-      return captureDesignSize(design, measureDesign);
+    designOpen: () => designOpen() && !design.hasAttribute("data-closing"),
+    designExpanded: () => fullCanvas,
+    captureFold() {
+      if (!managed() || design.hasAttribute("data-closing") || fileMode === "full") return;
+      clearMotion();
+      if (fullCanvas) return { design: captureDesignSize(design, measureDesign) };
+      if (!desk.hasAttribute("data-design-reveal")) return { split: widths.forFold(designOpen(), hasSide()) };
     },
     filesOpen: () => Boolean(fileMode),
     toggleDesignSize,
+    finishDesignSize,
+    clearMotion,
     markButtons,
     refreshDesignTitle,
     designStatus(drawing, unread) {
@@ -348,77 +392,68 @@ export function createWorkPanels({
       markButtons();
     },
     toggleTask,
-    dismissTray,
     top,
     lowerChat: () => dismiss("chat"),
     fileVisible: () => Boolean(fileMode) && !files.hasAttribute("data-covered-panel"),
     revealFile() {
-      if (fileMode && (!titles.files.hidden || focus)) select("files");
+      if (fileMode && (!titles.files.hidden || fullCanvas)) select("files");
+    },
+    prepareDesign() {
+      // Pick a line that will still be visible below the incoming title.
+      const head = parseFloat(getComputedStyle(desk).getPropertyValue("--work-head-height"));
+      const restore = captureConversationAnchor($("#conversation"), desk.getBoundingClientRect().top + head);
+      widths.prepareDesign();
+      return restore;
     },
     openDesign() {
-      const restore = anchor();
       design.hidden = false;
       select("design");
-      restore?.();
     },
-    closeDesign() {
+    closeDesign(restore) {
       if (!designOpen()) return;
       clearMotion();
-      const restore = anchor();
-      if (focus) exitFocus();
+      restore ??= anchor();
+      fullCanvas = false;
       design.hidden = true;
       paint();
       restore?.();
     },
     setFiles(mode) {
       const wasManaged = managed();
-      const changing = mode !== fileMode;
-      if (changing) {
-        const restore = anchor();
-        const opening = !fileMode && mode;
-        fileMode = mode;
-        if (wasManaged || (fileMode && taskOpen())) {
-          clearMotion();
-          files.hidden = !mode;
-          if (opening) select("files");
-          else paint();
-          restore?.();
-        }
+      if (mode !== fileMode) {
+        const opening = !fileMode && Boolean(mode);
+        if (wasManaged || (mode && taskOpen())) {
+          changeSide(files, opening, () => {
+            fileMode = mode;
+            files.hidden = !mode;
+            if (opening) select("files");
+            else paint();
+          });
+        } else fileMode = mode;
       }
       return wasManaged || managed();
     },
+    afterFileClose(clear) {
+      if (sideMotion?.node === files && !fileMode) sideMotion.clearFile ??= clear;
+      else clear();
+    },
     /** A title button first raises an open card. The front card of a pair stays put. */
     raise(name) {
-      if (fileMode === "full" && !focus && name !== "files") {
+      if (fileMode === "full" && !fullCanvas && name !== "files") {
         restoreReader();
         if (name === "design" ? !designOpen() : !taskOpen()) return false;
         select(name);
         return true;
       }
       if (!managed()) return false;
-      if (focus && side(name)) {
-        if (name === "task" ? !taskOpen() : !fileMode) return false;
-        if (focus.tray.length === 1 && top() === name) return dismissTray(name);
-        select(name);
-        return true;
-      }
       if (!titles[name].hidden) {
         select(name);
         return true;
       }
-      if (focus?.tray.length && name === "design") {
-        select(name);
-        return true;
-      }
-      return side(name) && !stacked && taskOpen() && Boolean(fileMode) && fileMode !== "full";
+      return side(name) && (fullCanvas || !stacked) && taskOpen() && Boolean(fileMode) && fileMode !== "full";
     },
     reset() {
       clearMotion();
-      if (focus) {
-        focus.tray = [];
-        focus.files = false;
-        focus.order = focus.order.filter((key) => key !== "files");
-      }
       order = order.filter((key) => key !== "files");
     }
   };

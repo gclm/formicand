@@ -1,10 +1,50 @@
 import { playMotion } from "../ui/motion.js";
+import { columnFrame, deliveryColumn, targetColumns } from "./panel-widths.js";
+
+// As with the file reader, move the dividing edge and keep the canvas at
+// its chosen width. Interrupted transitions start at the current edge.
+export function animateConversation(chat, pane, start, opening, play) {
+  const desk = pane.parentElement;
+  if (!Number.isFinite(start.design) || desk.matches("[data-stacked], [data-panel-focus]")) return;
+  const { design: column } = targetColumns(desk);
+  if (!column) return;
+  const pair = desk.hasAttribute("data-pair");
+  let side = "var(--side-column)";
+  if (!opening && !pair) {
+    side = desk.querySelector("#artifact-drawer").hidden
+      ? deliveryColumn(desk)
+      : "calc(var(--reader-width) + var(--panel-gap))";
+  }
+  desk.toggleAttribute("data-design-reveal", true);
+  const frames = [start, { design: opening ? column : 0, side }].map(columnFrame);
+  play(desk, frames);
+  // With both side panels open the conversation already has a title row.
+  if (!pair) {
+    const header = chat.querySelector(".work-chat-head");
+    const frames = [Math.min(1, start.design / column), Number(opening)].map((progress) => ({
+      marginTop: `calc(${progress - 1} * var(--work-head-height))`,
+      opacity: progress
+    }));
+    play(header, frames);
+  }
+  return true;
+}
 
 // Sample each endpoint once. Use the actual toolbar layout: a narrow canvas
 // can hide captions and a collapsed directory has an inset of its own.
 export function captureDesignSize(pane, measure) {
   const camera = measure();
   const controls = new Map();
+  const cards = new Map();
+  const desk = pane.parentElement;
+  if (!desk.hasAttribute("data-stacked")) {
+    for (const node of desk.querySelectorAll(
+      ":scope > :is(.work-card-tab, #agent-pane, #artifact-drawer):not([hidden], [data-covered-panel])"
+    )) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width) cards.set(node, rect);
+    }
+  }
   for (const node of pane.querySelectorAll(
     ".prototype-head > :not(.prototype-spacer), .prototype-dock, .prototype-map, .design-empty > *"
   )) {
@@ -15,6 +55,7 @@ export function captureDesignSize(pane, measure) {
     pane,
     box: pane.getBoundingClientRect(),
     controls,
+    cards,
     camera,
     canvas: pane.querySelector(".prototype-canvas")?.getBoundingClientRect()
   };
@@ -50,6 +91,22 @@ export function animateDesignSize(split, full, expanding) {
   );
   if (conversation)
     move(conversation, { translate: "none", opacity: 1 }, { translate: "-32px 0", opacity: 0 });
+  // Carry the same live cards above the growing canvas, including the exposed
+  // title behind the front card. They share the canvas clock on reversal.
+  for (const [node, to] of full.cards) {
+    const from = split.cards.get(node);
+    if (!from) continue;
+    const x = from.left - to.left;
+    const y = from.top - to.top;
+    move(
+      node,
+      {
+        transformOrigin: "top left",
+        transform: `translate(${x}px,${y}px) scale(${from.width / to.width},${from.height / to.height})`
+      },
+      { transformOrigin: "top left", transform: "none" }
+    );
+  }
   moveDesignContents(split, full, move);
   return {
     finished: motions[0].finished,

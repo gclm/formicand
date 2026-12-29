@@ -6,8 +6,9 @@ import {
   untilLayoutChanges
 } from "../ui/motion.js";
 import { createFoldShape, mix, soft, win } from "../ui/sidebar-fold-shape.js";
-import { captureConversationAnchor } from "./conversation-layout.js";
+import { captureConversationAnchor, trackConversationResize } from "./conversation-layout.js";
 import { moveDesignContents } from "./design-size.js";
+import { columnFrame } from "./panel-widths.js";
 
 /** Icons the open sidebar and the rail share: they travel from one to the other. */
 const TRAVELLERS =
@@ -42,13 +43,11 @@ const centreOf = (box) => ({ x: box.left + box.width / 2, y: box.top + box.heigh
 /**
  * Folds the sidebar into the rail and back in one piece (sidebar-fold-shape.js).
  *
- * The page is laid out once, for where it is going, and everything then only
- * moves: the open sidebar keeps its own markup until the rail takes its place,
- * and the main panel lies under it at full width, its content travelling with
- * the seam. A press on the way turns it around where it is; anything else that
- * lays the page out anew ends it at once.
+ * The open sidebar keeps its markup until the rail takes its place. A split
+ * conversation shares the moving edge with its neighbours. A press on the
+ * way turns it around where it is.
  */
-export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, body = document.body }) {
+export function createSidebarFold({ sidebar, layout, settleRail, capturePanels, body = document.body }) {
   let run = null;
 
   function swap(collapsed) {
@@ -58,7 +57,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
 
   /** Where everything is, with the sidebar open or as the rail. */
   function measure(panel) {
-    const design = panel.id === "work-entry" && captureDesign?.();
+    const { design, split } = (panel.id === "work-entry" && capturePanels?.()) || {};
     const box = panel.getBoundingClientRect();
     const style = getComputedStyle(panel);
     const chat = panel.querySelector(":scope > .chat-body");
@@ -93,6 +92,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
     }
     return {
       design,
+      split,
       inset: style.getPropertyValue("--rail-inset"),
       box,
       pad: parseFloat(style.paddingLeft),
@@ -128,7 +128,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
     };
   }
 
-  function start(collapsed) {
+  function start(collapsed, restore) {
     const panel = [...layout.querySelectorAll(PANELS)].find(boxOf);
     if (!panel || document.hidden || reducedMotion()) {
       swap(collapsed);
@@ -152,6 +152,8 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
     const after = measure(panel);
     const [open, rail] = collapsed ? [before, after] : [after, before];
     const canvas = open.design && rail.design;
+    const split = open.split && rail.split;
+    const reading = split && trackConversationResize(panel.querySelector("#conversation"), restore);
     const arriving = [...sidebar.querySelectorAll(ARRIVALS)]
       .filter((node) => rail.icons.has(node))
       .map((node) => ({
@@ -164,7 +166,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
     if (collapsed) swap(false);
     layout.style.gridTemplateColumns = rail.columns;
     panel.style.borderRadius = `${rail.radius}px`;
-    if (canvas) panel.style.setProperty("--rail-inset", rail.inset);
+    if (canvas || split) panel.style.setProperty("--rail-inset", rail.inset);
     sidebar.style.width = `${open.sidebar.width}px`;
     hold();
 
@@ -409,6 +411,22 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
 
     const shared = [...rail.title.keys()].find((node) => open.title.has(node));
     if (canvas) moveDesignContents(open.design, rail.design, (node, start, end) => track(node, [start, end]));
+    if (split) {
+      // Keep the background under the folding outline. Only the usable area
+      // starts at the seam. Both dividers follow the same reversible clock.
+      panel.toggleAttribute("data-split-fold", true);
+      const chat = panel.querySelector(":scope > .chat-body");
+      const left = open.box.left - rail.box.left;
+      track(chat, (u) => ({
+        gridTemplateColumns: `${mix(left, parseFloat(rail.inset), shape.narrowing(u))}px minmax(0, 1fr)`
+      }));
+      track(panel, (u) =>
+        columnFrame({
+          design: mix(open.split.design, rail.split.design, shape.narrowing(u)),
+          side: mix(open.split.side, rail.split.side, shape.narrowing(u))
+        })
+      );
+    }
     const shift = shared ? open.title.get(shared) - rail.title.get(shared) : 0;
     for (const node of rail.title.keys())
       track(node, (u) => ({
@@ -419,11 +437,12 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
     /** Lays the content out for where it is going. */
     function hold() {
       body.dataset.layoutAnimating = target ? "fold-in" : "fold-out";
-      panel.style.paddingLeft = `${canvas || target ? rail.pad : open.box.left - rail.box.left + open.pad}px`;
+      panel.style.paddingLeft = `${canvas || split || target ? rail.pad : open.box.left - rail.box.left + open.pad}px`;
     }
     /** Starts it from where it is. */
     function aim() {
       hold();
+      if (split) return;
       for (const animation of travelling) animation.cancel();
       travelling = [];
       const [here, there] = target ? [rail, open] : [open, rail];
@@ -516,14 +535,21 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
       layout.style.removeProperty("grid-template-columns");
       sidebar.style.removeProperty("width");
       panel.style.removeProperty("padding-left");
-      if (canvas) panel.style.removeProperty("--rail-inset");
+      if (canvas || split) panel.style.removeProperty("--rail-inset");
+      if (split) panel.removeAttribute("data-split-fold");
       panel.style.removeProperty("border-radius");
       holdLayout(null, body);
       swap(target);
+      // Commit the same tracks before the observer sees the resized desk.
+      if (split) split.refresh();
       // Style the page as it now is before its own transitions apply again.
       void sidebar.offsetWidth;
       sidebar.removeAttribute("data-still");
       window.dispatchEvent(new Event("resize"));
+      if (reading) {
+        reading.disconnect();
+        reading.restore();
+      }
     }
     const offPreference = onMotionPreferenceChange(finish);
     const offLayout = untilLayoutChanges(layout, finish);
@@ -533,11 +559,10 @@ export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, 
 
   return {
     fold(collapsed) {
-      // Each press lays out the target width immediately, including a reversal.
       // Restore before paint so a scroll during the motion remains the reader's.
       const restore = captureConversationAnchor(layout.querySelector("#conversation"));
       if (run) run.turn(collapsed);
-      else start(collapsed);
+      else start(collapsed, restore);
       restore?.();
     }
   };

@@ -144,8 +144,10 @@ export function createReaderTools({
     if (flight && drawer.inert) return;
     const finish = () => {
       layoutMode();
-      drawer.replaceChildren();
-      afterClose?.();
+      panels.afterFileClose(() => {
+        drawer.replaceChildren();
+        afterClose?.();
+      });
     };
     if (!afterClose || drawer.hidden || panels.managed() || reducedMotion() || document.hidden)
       return finish();

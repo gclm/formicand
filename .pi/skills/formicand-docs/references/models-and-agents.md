@@ -105,7 +105,7 @@ Maestro 负责理解目标、协调工作和交付。简单问题和前后依赖
 | Executor | 可写 | 跟随 Maestro                               | `domain-modeling`、`codebase-design`、`computer-use` | 无             |
 | Reviewer | 只读 | 跟随 Maestro                               | `domain-modeling`、`codebase-design`、`computer-use` | 无             |
 
-子 Agent 不继承 Maestro 专属的桌面和浏览器操作工具。能读取某个技能，与拥有该技能描述的工具是两件事。想知道何时由 Maestro 自检、何时需要 Reviewer，见[需求进度](workflow.md#看懂右侧的需求进度)。
+子 Agent 不继承 Maestro 专属的桌面和浏览器操作工具。能读取某个技能，与拥有该技能描述的工具是两件事。想知道何时由 Maestro 自检、何时需要 Reviewer，见[交付视图](workflow.md#看懂右侧的交付视图)。
 
 ## 创建和调用自定义 Agent
 

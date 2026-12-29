@@ -521,8 +521,13 @@ function inlineMarkdown(value, options, row) {
       const fragment = fragments[Number(index)] || "";
       let html = fragment;
       if (typeof fragment !== "string") {
-        const card = fragment.link && options.renderArtifactCard?.(fragment.link);
-        if (card !== undefined && row?.reference === fragment) row.isCard = true;
+        // A delivery card owns a whole row. Inside a sentence keep the
+        // author's clickable label, even when the card follows the reply.
+        const card =
+          row?.reference === fragment && fragment.link
+            ? options.renderArtifactCard?.(fragment.link)
+            : undefined;
+        if (card !== undefined) row.isCard = true;
         html = card ?? renderFileChip(fragment, { ...fragment, inlineCode });
       }
       if (!open && !close) return html;

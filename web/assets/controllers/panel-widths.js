@@ -2,6 +2,44 @@ import { captureConversationAnchor, trackConversationDrag } from "./conversation
 import { ui } from "../ui/language.js";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+
+// Read the interpolated tracks before cancelling a motion, including a reversal.
+export function splitColumns(desk) {
+  if (!desk.parentElement.hasAttribute("data-work-panels")) {
+    const box = desk.getBoundingClientRect();
+    const file = desk.querySelector("#artifact-drawer");
+    const side = file.hidden
+      ? deliveryColumn(desk)
+      : box.right - desk.querySelector(".chat-body").getBoundingClientRect().right;
+    return { design: 0, side };
+  }
+  const [, design, side] = getComputedStyle(desk).gridTemplateColumns.split(" ").map(parseFloat);
+  return { design, side };
+}
+
+// layout() has already written the destination in pixels. Reading the live
+// tracks here would reflow the whole conversation at the end width first.
+export function targetColumns(desk) {
+  return {
+    design: parseFloat(desk.style.getPropertyValue("--design-column")),
+    side: parseFloat(desk.style.getPropertyValue("--side-column"))
+  };
+}
+
+// Outside the shared grid the delivery view owns the last track of the shell
+// plus its gutter. Below the desktop breakpoint it floats above the chat.
+export function deliveryColumn(desk) {
+  if (document.body.classList.contains("output-collapsed") || !matchMedia("(min-width: 1280px)").matches)
+    return 0;
+  const shell = getComputedStyle(desk.parentElement);
+  return parseFloat(shell.getPropertyValue("--progress-column")) + parseFloat(shell.columnGap);
+}
+
+export function columnFrame({ design, side }) {
+  const size = (value) => (typeof value === "number" ? value + "px" : value);
+  return { gridTemplateColumns: `minmax(0, 1fr) ${size(design)} ${size(side)}` };
+}
+
 /** Size the two shared edges from the actual space left by the directory. */
 export function createPanelWidths({ desk, scroll, resize }) {
   let designWidth,
@@ -102,21 +140,39 @@ export function createPanelWidths({ desk, scroll, resize }) {
     value(node, "aria-valuemax", limits[name + "Max"]);
     value(node, "aria-valuenow", size);
   }
-  const observer = new ResizeObserver(() => {
+  function refresh() {
     available = undefined;
     if (!panels?.active || !desk.clientWidth) return;
     // A sidebar drag changes the desk width every frame. Rebuild the card
     // stack only when the available width crosses its breakpoint.
     if (layout(panels) !== desk.hasAttribute("data-stacked")) resize();
-  });
+  }
+  const observer = new ResizeObserver(refresh);
   observer.observe(desk);
 
-  function measure() {
+  function measure(width = desk.clientWidth) {
     const style = getComputedStyle(desk);
     return {
-      width: desk.clientWidth,
+      width,
       inset: parseFloat(style.getPropertyValue("--rail-inset")) || 0,
       gap: parseFloat(style.getPropertyValue("--panel-gap")) || 6
+    };
+  }
+  function fit({ width, inset, gap }, design, side) {
+    const free = width - inset - gap * (Number(design) + Number(side));
+    const minChat = 276;
+    const sideMin = side ? 262 : 0;
+    const designMin = design ? 310 : 0;
+    const stacked = free < Math.max(782, minChat + sideMin + designMin);
+    const room = free - designMin - minChat;
+    const refs = side ? clamp(sideWidth ?? Math.round(clamp(free * 0.246, 276, 360)), sideMin, room) : 0;
+    const designMax = free - refs - minChat;
+    const center = design ? clamp(designWidth ?? Math.round((free - refs) * 0.58), designMin, designMax) : 0;
+    const sideMax = design ? refs + center - designMin : room;
+    return {
+      stacked,
+      columns: { design: center ? center + gap : 0, side: refs ? refs + gap : 0 },
+      limits: { design: center, side: refs, sideMin, sideMax, designMin, designMax }
     };
   }
   function layout(next) {
@@ -130,26 +186,27 @@ export function createPanelWidths({ desk, scroll, resize }) {
       desk.style.removeProperty("--side-column");
       return false;
     }
-    // A title swap or an expanded canvas never changes the available width.
-    // Only measure after a real resize or when entering the shared layout.
-    const { width, inset, gap } = (available ??= measure());
-    const free = width - inset - gap * (Number(design) + Number(side));
-    const minChat = 276;
-    const sideMin = side ? 262 : 0;
-    const designMin = design ? 310 : 0;
-    const stacked = free < Math.max(782, minChat + sideMin + designMin);
-    wide = !expanded && !stacked;
-    const room = free - designMin - minChat;
-    const refs = side ? clamp(sideWidth ?? Math.round(clamp(free * 0.246, 276, 360)), sideMin, room) : 0;
-    const designMax = free - refs - minChat;
-    const center = design ? clamp(designWidth ?? Math.round((free - refs) * 0.58), designMin, designMax) : 0;
-    const sideMax = design ? refs + center - designMin : room;
-    limits = { design: center, side: refs, sideMin, sideMax, designMin, designMax };
-    report(canvas, "design", wide && center);
-    report(right, "side", wide && refs);
-    desk.style.setProperty("--design-column", (center ? center + gap : 0) + "px");
-    desk.style.setProperty("--side-column", (refs ? refs + gap : 0) + "px");
-    return stacked;
+    // Title swaps and enlarged views use the same available space.
+    const result = fit((available ??= measure()), design, side);
+    wide = !expanded && !result.stacked;
+    limits = result.limits;
+    report(canvas, "design", wide && limits.design);
+    report(right, "side", wide && limits.side);
+    desk.style.setProperty("--design-column", result.columns.design + "px");
+    desk.style.setProperty("--side-column", result.columns.side + "px");
+    return result.stacked;
   }
-  return { layout };
+  return {
+    layout,
+    prepareDesign() {
+      // From a plain chat the grid takes over the card (including its
+      // borders) and the delivery column. Read both before moving the card.
+      if (!desk.parentElement.hasAttribute("data-reader"))
+        available = measure(desk.offsetWidth + deliveryColumn(desk));
+    },
+    forFold(design, side) {
+      const { stacked, columns } = fit(measure(), design, side);
+      if (!stacked) return { ...columns, refresh };
+    }
+  };
 }

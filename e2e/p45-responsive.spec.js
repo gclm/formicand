@@ -127,15 +127,20 @@ test("the work surface keeps three columns at 1440 and turns the requirement pan
     expect(await documentWidth(page)).toBe(1440);
     expect(visible(wide.panel)).toBe(false);
 
-    // Designs, progress and Files stay in order with a 10 px right margin.
+    // The three icon buttons stay put when a panel opens.
     const toggleEdge = async () => {
       await expect(page.locator("#files-pane-toggle")).toBeVisible();
       const box = await page.locator("#files-pane-toggle").boundingBox();
       const progress = await page.locator("#output-pane-toggle").boundingBox();
       const designs = await page.locator("#designs-pane-toggle").boundingBox();
-      expect(designs.x + designs.width).toBeLessThanOrEqual(progress.x);
-      expect(progress.x + progress.width).toBeLessThanOrEqual(box.x);
-      return Math.round(1440 - box.x - box.width);
+      expect(designs.width).toBe(28);
+      expect(box.width).toBe(28);
+      await expect(page.locator("#files-pane-toggle")).toHaveAccessibleName("文件");
+      await expect(page.locator("#files-pane-toggle")).toHaveText("");
+      expect(progress.width).toBe(28);
+      expect(designs.x + designs.width).toBeLessThanOrEqual(box.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(progress.x);
+      return Math.round(1440 - progress.x - progress.width);
     };
     expect(await toggleEdge()).toBe(10);
 
@@ -173,8 +178,9 @@ test("the work surface keeps three columns at 1440 and turns the requirement pan
     const narrow = await layout(page);
     expect(visible(narrow.toggle)).toBe(true);
     expect(visible(narrow.panel)).toBe(false);
-    expect(await page.locator("#output-pane-toggle").innerText()).toContain("需求进度");
-    await expect(page.locator("#output-pane-toggle")).toContainText("审查中");
+    await expect(page.locator("#output-pane-toggle")).toHaveAccessibleName("交付视图 · 审查中");
+    await expect(page.locator("#output-pane-toggle")).toHaveAttribute("title", "交付视图 · 审查中");
+    await expect(page.locator("#output-pane-toggle")).toHaveCSS("width", "28px");
     expect(await documentWidth(page)).toBe(1100);
 
     await page.locator("#output-pane-toggle").click();

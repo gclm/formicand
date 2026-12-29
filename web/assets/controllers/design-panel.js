@@ -6,6 +6,10 @@ import { createDesignStreams } from "../prototype/streams.js";
 import { createPrototypePreview } from "../prototype/preview.js";
 import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
+import { createMotionGroup, reducedMotion } from "../ui/motion.js";
+import { captureConversationAnchor, trackConversationResize } from "./conversation-layout.js";
+import { animateConversation } from "./design-size.js";
+import { splitColumns } from "./panel-widths.js";
 import { createPreviewRequests } from "./preview-requests.js";
 
 /** A canvas has its own request, camera, comments and lifecycle, independent of the file tabs. */
@@ -22,9 +26,71 @@ export function createDesignPanel({
   reader
 }) {
   const drawer = $("#design-pane");
+  const chat = $("#work-entry > .chat-body");
+  const flights = createMotionGroup();
   const sessions = new Map();
   const requests = createPreviewRequests({ api: readPreview, render });
-  let session, path, intent, trigger, waiting;
+  let session, path, intent, trigger, reveal, reading, waiting;
+
+  function stopReveal() {
+    reading?.disconnect();
+    reading = undefined;
+    reveal?.cancel();
+    flights.cancel();
+    drawer.parentElement.removeAttribute("data-design-reveal");
+    reveal = undefined;
+    if (drawer.hasAttribute("data-closing")) {
+      drawer.removeAttribute("data-closing");
+      drawer.inert = drawer.hasAttribute("data-covered-panel");
+    }
+  }
+
+  function captureReveal(opening) {
+    return {
+      columns: splitColumns(drawer.parentElement),
+      play: flights.prepare(opening ? "designIn" : "designOut")
+    };
+  }
+
+  // Keep the live preview mounted through an exit. A second click can take
+  // over at the current edge, even before the first design has finished loading.
+  function revealPanel(opening, { columns, play } = captureReveal(opening), restore) {
+    const style = reveal && getComputedStyle(drawer);
+    const empty = "inset(0 0 100% 0 round var(--radius-panel))";
+    const full = "inset(0 0 0% 0 round var(--radius-panel))";
+    const start = {
+      clipPath: style && style.clipPath !== "none" ? style.clipPath : opening ? empty : full,
+      opacity: style ? Number(style.opacity) : Number(!opening)
+    };
+    const scroll = $("#conversation");
+    restore ??= captureConversationAnchor(scroll);
+    stopReveal();
+    panels.clearMotion();
+    // Capture before the grid changes. Reading the scroll height after
+    // moving the card would force a full reflow before the first frame.
+    reading = trackConversationResize(scroll, restore);
+    if (opening) panels.openDesign();
+    drawer.toggleAttribute("data-closing", !opening);
+    drawer.inert = !opening;
+    panels.markButtons();
+    if (!animateConversation(chat, drawer, columns, opening, play)) {
+      reading?.disconnect();
+      reading = undefined;
+      if (opening) restore?.();
+    }
+    const animation = play(drawer, [start, { clipPath: opening ? full : empty, opacity: Number(opening) }]);
+    reveal = animation;
+    const finish = () => {
+      if (reveal !== animation) return;
+      // Keep the original line through teardown. Measuring it again after
+      // removing the animated grid would briefly lay out the old split.
+      const anchor = reading?.restore;
+      if (!opening) return reset(false, anchor);
+      stopReveal();
+      anchor?.();
+    };
+    animation.finished.then(finish, finish);
+  }
 
   function status() {
     panels.designStatus(streams.drawing(), Boolean(session?.unread.size));
@@ -129,7 +195,7 @@ export function createDesignPanel({
   }
 
   function render() {
-    if (drawer.hidden) return;
+    if (drawer.hidden || drawer.hasAttribute("data-closing")) return;
     const loading = state.detail?.task?.taskId !== state.selected || state.detail?.loading;
     const items = loading ? [] : sessionDesigns(state.detail.artifacts, state.selected);
     // Until the receipt matches the artifact index, don't show another design
@@ -182,29 +248,42 @@ export function createDesignPanel({
 
   function open(next, review, prepare = false) {
     if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
+    const opening = drawer.hidden || drawer.hasAttribute("data-closing");
+    const animate = opening && !reducedMotion() && !document.hidden;
+    const motion = animate && captureReveal(true);
     if (drawer.hidden) trigger = document.activeElement;
     reader.prepareCanvas();
     waiting = prepare;
     path = next ?? session?.unread.values().next().value;
     intent = { path, review };
-    panels.openDesign();
+    const restore = panels.prepareDesign();
+    if (animate) revealPanel(true, motion, restore);
+    else {
+      if (opening) stopReveal();
+      panels.openDesign();
+      restore?.();
+    }
     render();
   }
 
-  function reset(keep) {
+  function reset(keep, restore) {
+    stopReveal();
     preview.leave();
     requests.clear();
     path = intent = trigger = undefined;
     waiting = false;
     drawer.replaceChildren();
     delete drawer.dataset.tab;
-    if (!keep) panels.closeDesign();
+    if (!keep) panels.closeDesign(restore);
   }
   function close(restore = true) {
     if (drawer.hidden) return;
     streams.dismiss();
     const opener = trigger;
-    reset(false);
+    if (restore && !drawer.inert && !reducedMotion() && !document.hidden) {
+      panels.finishDesignSize();
+      revealPanel(false);
+    } else reset(false);
     if (restore) {
       const target =
         opener?.isConnected &&
@@ -225,6 +304,7 @@ export function createDesignPanel({
     streams,
     sync,
     measure() {
+      stopReveal();
       return preview.measure();
     },
     render,
@@ -240,7 +320,8 @@ export function createDesignPanel({
       return true;
     },
     toggle() {
-      if (drawer.hidden) open();
+      if (drawer.hasAttribute("data-closing")) open(path);
+      else if (drawer.hidden) open();
       else if (!panels.raise("design")) close();
     },
     reset(keep) {

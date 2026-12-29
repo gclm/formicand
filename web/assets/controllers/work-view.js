@@ -162,13 +162,12 @@ export function createWorkView({
     const chip = $("#topbar-requirement");
     chip.hidden = !requirement || requirementPanel.records()?.taskId !== state.selected;
     if (!chip.hidden) {
-      chip.textContent = name === requirement.title ? ui("需求进度") : ui`需求 · ${requirement.title}`;
-      chip.title = ui`查看需求进度：${requirement.title}`;
+      chip.textContent = name === requirement.title ? ui("交付视图") : ui`需求 · ${requirement.title}`;
+      chip.title = ui`查看交付视图：${requirement.title}`;
     }
   }
   let paneOpener;
   async function toggleOutputPane() {
-    if (panels.dismissTray("task")) return;
     if (panels.managed() || panels.filesOpen()) return panels.toggleTask();
     const opening = document.body.classList.contains("output-collapsed");
     const returnFocus = $("#agent-pane").contains(document.activeElement);

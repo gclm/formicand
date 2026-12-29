@@ -168,7 +168,7 @@ export function createArtifactController({
           return;
         }
         if (top === "task") {
-          if (!panels.dismissTray("task")) panels.toggleTask();
+          panels.toggleTask();
           return;
         }
         if (top === "chat") return panels.lowerChat();
@@ -180,7 +180,7 @@ export function createArtifactController({
         $("#artifact-drawer [data-reader-files]")?.focus({ preventScroll: true });
         return;
       }
-      if (reader.escape() || panels.dismissTray("files")) return;
+      if (reader.escape()) return;
       closeArtifactDrawer({ restoreFocus: true });
     } else if (isPrimaryModifier(event) && event.key.toLowerCase() === "f") {
       if (panels.managed() && !panels.fileVisible()) return;
@@ -441,7 +441,6 @@ export function createArtifactController({
   }
 
   function closeArtifactDrawer({ restoreFocus, afterClose } = {}) {
-    if (restoreFocus && panels.dismissTray("files")) return;
     navigation++;
     releaseLinkedFile();
     drawerOpen = browsing = false;

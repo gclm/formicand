@@ -1133,30 +1133,6 @@
               hidden
             >
               <img class="prototype-mark" src="/assets/prototype/studio-mark.svg" alt="" draggable="false" />
-              <span class="session-header-label work-panel-name">设计稿</span>
-            </button>
-            <button
-              class="session-header-button"
-              id="output-pane-toggle"
-              type="button"
-              title="切换任务面板"
-              aria-label="切换任务面板"
-              aria-controls="agent-pane"
-              aria-expanded="false"
-            >
-              <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
-              <span class="session-header-label" data-panel-toggle-label></span>
-              <span class="session-header-label work-panel-name">任务面板</span>
-            </button>
-            <button
-              class="session-header-button"
-              id="queen-pane-toggle"
-              type="button"
-              aria-controls="queen-pane"
-              aria-expanded="false"
-              hidden
-            >
-              <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
             </button>
             <button
               class="session-header-button"
@@ -1169,7 +1145,27 @@
               hidden
             >
               <svg class="ui-icon" aria-hidden="true"><use href="#i-folder" /></svg>
-              <span class="session-header-label">文件</span>
+            </button>
+            <button
+              class="session-header-button"
+              id="output-pane-toggle"
+              type="button"
+              title="切换交付视图"
+              aria-label="切换交付视图"
+              aria-controls="agent-pane"
+              aria-expanded="false"
+            >
+              <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
+            </button>
+            <button
+              class="session-header-button"
+              id="queen-pane-toggle"
+              type="button"
+              aria-controls="queen-pane"
+              aria-expanded="false"
+              hidden
+            >
+              <svg class="ui-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
             </button>
           </div>
         </header>
@@ -1669,19 +1665,19 @@
         </section>
         <aside class="observe-detail" id="observe-detail" aria-label="需求详情" hidden></aside>
 
-        <aside class="agent-pane" id="agent-pane" aria-label="需求进度">
+        <aside class="agent-pane" id="agent-pane" aria-label="交付视图">
           <div class="requirement-panel" data-requirement-panel>
             <header class="requirement-panel-head">
               <h2 id="panel-heading" tabindex="-1">
                 <svg class="ui-icon work-task-icon" aria-hidden="true"><use href="#i-panel-right" /></svg>
-                <span data-panel-title>需求进度</span><span class="work-task-label">任务面板</span>
+                <span>交付视图</span>
               </h2>
               <button
                 class="requirement-panel-close"
                 data-panel-collapse
                 type="button"
-                aria-label="收起需求进度"
-                title="收起需求进度"
+                aria-label="收起交付视图"
+                title="收起交付视图"
               >
                 <svg class="ui-icon" aria-hidden="true"><use href="#i-close" /></svg>
               </button>

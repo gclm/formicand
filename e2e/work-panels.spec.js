@@ -29,6 +29,7 @@ async function withPanels(page, check, message = "首页已经完成，附上路
     await expect(page.locator(".prototype-world [data-shape=board]").first()).toBeAttached();
     await page.locator("#output-pane-toggle").click();
     await page.locator("#files-pane-toggle").click();
+    await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-reveal");
     await check();
     expect(errors).toEqual([]);
   } finally {
@@ -135,12 +136,190 @@ test("直接点标题交换前后，连续切换时两栏留在原位，关闭�
   });
 });
 
+test("右上角只显示三个图标，交付视图在分栏、独立和叠放时同名", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await withPanels(page, async () => {
+    await page.mouse.move(100, 400);
+    const controls = page.locator("#designs-pane-toggle, #files-pane-toggle, #output-pane-toggle");
+    await expect(controls).toHaveCount(3);
+    for (const control of await controls.all()) {
+      await expect(control).toHaveText("");
+      await expect(control).toHaveAttribute("aria-expanded", "true");
+      await expect(control).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(control).toHaveCSS("box-shadow", "none");
+    }
+    await expect(page.locator("[data-raise-panel=task]")).toHaveText("交付视图");
+    await page.locator("#artifact-drawer [data-close]").click();
+    const view = page.getByRole("complementary", { name: "交付视图" });
+    const heading = view.getByRole("heading", { name: "交付视图" });
+    await expect(heading).toBeVisible();
+    await page.locator("#designs-pane-toggle").click();
+    await expect(heading).toBeVisible();
+    await expect(page.locator("#output-pane-toggle")).toHaveAccessibleName("切换交付视图");
+  });
+});
+
+test("开合设计稿或右栏时，交付视图、文件和会话沿分隔线连续伸缩", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await withPanels(page, async () => {
+    await page.locator("[data-dismiss-panel=task]").click();
+    const sample = async (toggle, side) => {
+      const steps = await page.evaluate(
+        async ({ toggle, side }) => {
+          const root = document.querySelector("#work-entry");
+          const box = (s) => document.querySelector(s).getBoundingClientRect();
+          const read = () => {
+            const chat = box("#conversation-pane");
+            const design = box("#design-pane");
+            const pane = box(side);
+            return {
+              chat: chat.width,
+              design: design.width,
+              side: pane.width,
+              right: pane.right,
+              gap: pane.left - design.right
+            };
+          };
+          const before = read();
+          document.querySelector(toggle).click();
+          const grid = root.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+          if (!grid) return [];
+          const effects = root
+            .getAnimations({ subtree: true })
+            .filter(
+              (a) =>
+                a.timeline === document.timeline &&
+                a.effect.getTiming().duration === grid.effect.getTiming().duration
+            );
+          const frames = [0, 0.12, 0.35, 0.99].map((t) => {
+            for (const a of effects) {
+              a.pause();
+              a.currentTime = t * grid.effect.getTiming().duration;
+            }
+            return read();
+          });
+          for (const a of effects) a.finish();
+          await new Promise(requestAnimationFrame);
+          return [before, ...frames, read()];
+        },
+        { toggle, side }
+      );
+      expect(steps, toggle).toHaveLength(6);
+      return steps;
+    };
+    for (const [toggle, side] of [
+      ["#files-pane-toggle", "#artifact-drawer"],
+      ["#output-pane-toggle", "#agent-pane"]
+    ]) {
+      if (side === "#agent-pane") {
+        await page.locator("#output-pane-toggle").click();
+        await page.locator("[data-dismiss-panel=files]").click();
+      }
+      for (const steps of [await sample(toggle, side), (await sample(toggle, side)).reverse()]) {
+        for (const key of ["chat", "design"]) {
+          expect(Math.abs(steps[0][key] - steps[1][key])).toBeLessThan(1);
+          expect(Math.abs(steps[4][key] - steps[5][key])).toBeLessThan(1);
+          for (let i = 2; i <= 4; i++) expect(steps[i][key]).toBeGreaterThan(steps[i - 1][key]);
+        }
+        for (const step of steps.slice(1, 4)) expect(step.gap).toBeCloseTo(6, 0);
+      }
+      const reversal = await page.evaluate(
+        ({ toggle, side }) => {
+          const click = () => document.querySelector(toggle).click();
+          const read = () => {
+            const card = document.querySelector(side).getBoundingClientRect();
+            return [card.left, card.width, document.querySelector("#conversation-pane").clientWidth];
+          };
+          const turn = () => {
+            const grid = document
+              .querySelector("#work-entry")
+              .getAnimations()
+              .find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+            grid.currentTime = grid.effect.getTiming().duration / 4;
+            const before = read();
+            click();
+            return [before, read()];
+          };
+          click();
+          return [turn(), turn(), turn()];
+        },
+        { toggle, side }
+      );
+      for (const [before, after] of reversal)
+        before.forEach((value, index) => expect(Math.abs(after[index] - value)).toBeLessThan(1));
+      await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
+    }
+    for (const steps of [
+      await sample("#designs-pane-toggle", "#agent-pane"),
+      (await sample("#designs-pane-toggle", "#agent-pane")).reverse()
+    ]) {
+      expect(Math.abs(steps[0].side - steps[1].side)).toBeLessThan(1);
+      expect(Math.abs(steps[4].side - steps[5].side)).toBeLessThan(1);
+      for (const step of steps) expect(step.right).toBe(steps[0].right);
+      for (let i = 2; i <= 4; i++) expect(steps[i].side).toBeGreaterThan(steps[i - 1].side);
+    }
+  });
+});
+
+test("开关设计稿时会话、标题和输入框连续伸缩，画布保持分栏宽度", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await withPanels(page, async () => {
+    await page.locator("[data-dismiss-panel=task]").click();
+    await page.locator("#artifact-drawer [data-close]").click();
+    const desk = page.locator("#work-entry");
+    const sample = () =>
+      desk.evaluate(async (root) => {
+        document.querySelector("#designs-pane-toggle").click();
+        const motion = root.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+        if (!motion) return [];
+        const all = [
+          motion,
+          ...root.querySelector(".work-chat-head").getAnimations(),
+          ...root.querySelector("#design-pane").getAnimations()
+        ];
+        const box = (selector) => root.querySelector(selector).getBoundingClientRect();
+        const frames = [0, 0.12, 0.35, 0.99].map((part) => {
+          for (const a of all) {
+            a.pause();
+            a.currentTime = motion.effect.getTiming().duration * part;
+          }
+          return {
+            chat: box(".chat-body").width,
+            input: box(".composer").width,
+            top: box("#conversation-pane").top,
+            design: box("#design-pane").width
+          };
+        });
+        for (const a of all) a.finish();
+        await motion.finished;
+        return frames;
+      });
+    const closing = await sample();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    const opening = await sample();
+    for (const steps of [closing, opening.reverse()]) {
+      expect(steps).toHaveLength(4);
+      expect(new Set(steps.map((s) => s.design)).size).toBe(1);
+      expect(new Set(steps.map((s) => s.input)).size).toBeGreaterThan(2);
+      for (let i = 1; i < steps.length; i++) {
+        expect(steps[i].chat).toBeGreaterThan(steps[i - 1].chat);
+        expect(steps[i].top).toBeLessThan(steps[i - 1].top);
+      }
+    }
+    await expect(page.locator("#composer-input")).toHaveValue("接着改首页");
+  });
+});
+
 test("设计稿从当前分栏展开再收回，收起半途可以原地重开", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 810 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await withPanels(page, async () => {
     const pane = page.locator("#design-pane");
     const world = await pane.locator(".prototype-world").elementHandle();
+    // The split used at both ends of the zoom excludes the side card's entrance.
+    await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
     const split = await pane.boundingBox();
     const zoom = async () =>
       pane.evaluate(async (node) => {
@@ -184,6 +363,17 @@ test("设计稿从当前分栏展开再收回，收起半途可以原地重开",
     expect(closing[0]).toEqual(drawing);
     expect(closing[2]).toEqual(edges(split));
     await expect.poll(() => pane.boundingBox()).toEqual(split);
+    const reverse = await pane.evaluate((node) => {
+      const toggle = document.querySelector("#designs-pane-toggle");
+      toggle.click();
+      const exit = node.getAnimations().find((a) => a.effect.getKeyframes().some((f) => f.clipPath));
+      if (!exit) return false;
+      exit.currentTime = exit.effect.getTiming().duration / 2;
+      const before = getComputedStyle(node).clipPath;
+      toggle.click();
+      return before !== "none" && getComputedStyle(node).clipPath === before;
+    });
+    expect(reverse).toBe(true);
     await expect(pane).toHaveCSS("clip-path", "none");
     await expect(pane).toBeVisible();
     expect(await world.evaluate((el) => el.isConnected)).toBe(true);
@@ -294,7 +484,77 @@ test("放大和还原时，目录下的画板与画布同步出现和收回", as
   });
 });
 
-test("放大画布时浮层可切换，收回后恢复原来的前后顺序和分栏宽度", async ({ page }) => {
+for (const [label, names] of [
+  ["文件", ["files"]],
+  ["交付视图", ["task"]],
+  ["文件和交付视图", ["files", "task"]]
+]) {
+  test(`放大后打开${label}，缩放和关闭设计稿都保留已打开的面板`, async ({ page }) => {
+    await page.setViewportSize({ width: 1500, height: 800 });
+    await page.emulateMedia({ reducedMotion: names.length === 1 ? "reduce" : "no-preference" });
+    await withPanels(page, async () => {
+      const desk = page.locator("#work-entry");
+      const design = page.locator("#design-pane");
+      const toggle = page.locator("#designs-pane-toggle");
+      const buttons = {
+        files: page.locator("#files-pane-toggle"),
+        task: page.locator("#output-pane-toggle")
+      };
+      const panels = { files: page.locator("#artifact-drawer"), task: page.locator("#agent-pane") };
+      const zoom = async () => {
+        await design.locator("[data-studio=expand]").click();
+        await expect(desk).not.toHaveAttribute("data-design-zoom");
+      };
+      const check = async () => {
+        for (const name of ["files", "task"]) {
+          await expect(buttons[name]).toHaveAttribute("aria-expanded", String(names.includes(name)));
+          await expect(panels[name]).toBeVisible({ visible: name === names.at(-1) });
+          await expect(page.locator(`[data-raise-panel=${name}]`)).toBeVisible({
+            visible: names.includes(name) && name !== names.at(-1)
+          });
+        }
+      };
+      await page.locator("[data-dismiss-panel=task]").click();
+      await panels.files.locator("[data-close]").click();
+      await zoom();
+      for (const name of names) await buttons[name].click();
+      await check();
+      for (const mode of ["split", "full", "split", "full"]) {
+        await zoom();
+        await expect(page.locator(".app-layout")).toHaveAttribute("data-design-page", mode);
+        await check();
+      }
+      await toggle.click();
+      await expect(design).toBeHidden();
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await check();
+    });
+  });
+}
+
+test("画布内的关闭按钮只关闭设计稿，保留文件的阅读位置和面板顺序", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await withPanels(page, async () => {
+    const files = page.locator("#artifact-drawer");
+    await page.locator("[data-dismiss-panel=task]").click();
+    await files.locator("[data-close]").click();
+    await page.locator("[data-studio=expand]").click();
+    await page.locator("#output-pane-toggle").click();
+    await page.locator("#files-pane-toggle").click();
+    await files.locator('[data-artifact="路线简报.md"]').click();
+    const content = files.locator(".drawer-content");
+    await expect(content).toContainText("行程安排");
+    await content.evaluate((node) => (node.scrollTop = 220));
+    await page.locator("[data-studio=close]").click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    await expect(page.locator("[data-raise-panel=task]")).toBeVisible();
+    await expect(content).toBeVisible();
+    expect(await content.evaluate((node) => node.scrollTop)).toBe(220);
+  });
+});
+
+test("放大画布时浮层可切换，收回后保留当前前后顺序和分栏宽度", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 800 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await withPanels(page, async () => {
@@ -318,13 +578,15 @@ test("放大画布时浮层可切换，收回后恢复原来的前后顺序和�
     await expect(page.locator("#work-entry")).toHaveAttribute("data-panel-focus", "design");
     const full = await field.boundingBox();
     expect(full).toEqual(await page.locator("#work-entry").boundingBox());
-    await page.locator("#files-pane-toggle").click();
-    await page.locator("#output-pane-toggle").click();
-    await expect(page.locator("#agent-pane")).toBeVisible();
-    await page.locator("[data-raise-panel=files]").click();
     await expect(page.locator("#artifact-drawer input[type=search]")).toBeVisible();
+    await page.locator("[data-raise-panel=task]").click();
+    await expect(page.locator("#agent-pane")).toBeVisible();
     expect(await field.boundingBox()).toEqual(full);
     await expand.click();
+    await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-zoom");
+    await expect(page.locator("[data-raise-panel=files]")).toBeVisible();
+    await expect(page.locator("#agent-pane")).toBeVisible();
+    await page.locator("[data-raise-panel=files]").click();
     await expect.poll(geometry).toEqual(split);
     await expect(page.locator("[data-raise-panel=task]")).toBeVisible();
     await expect(page.locator("#artifact-drawer")).toBeVisible();
@@ -342,6 +604,59 @@ test("放大画布时浮层可切换，收回后恢复原来的前后顺序和�
     await expect(page.locator("#agent-pane")).toBeHidden();
     await expect(page.locator("#artifact-drawer")).toBeHidden();
     await expect(page.locator("#composer-input")).toHaveValue("接着改首页");
+  });
+});
+
+test("设计稿分栏时收放目录，会话从原宽度连续伸缩，分隔线始终贴合画布", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await withPanels(page, async () => {
+    await page.locator("[data-dismiss-panel=task]").click();
+    await page.locator("#artifact-drawer [data-close]").click();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
+    const fold = () =>
+      page.evaluate(async () => {
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const read = () => {
+          const chat = box("#conversation-pane");
+          const design = box("#design-pane");
+          return {
+            left: chat.left,
+            width: chat.width,
+            input: box(".composer").width,
+            gap: design.left - chat.right,
+            design: design.width
+          };
+        };
+        const before = read();
+        document.querySelector("#sidebar-toggle").click();
+        const frames = [before, read()];
+        while (document.body.hasAttribute("data-layout-animating")) {
+          await new Promise(requestAnimationFrame);
+          frames.push(read());
+        }
+        await new Promise(requestAnimationFrame);
+        frames.push(read());
+        return frames;
+      });
+    const closing = await fold();
+    const opening = await fold();
+    for (const steps of [closing, opening.reverse()]) {
+      expect(steps.length).toBeGreaterThan(4);
+      for (const key of ["left", "width", "design", "input"]) {
+        expect(Math.abs(steps[0][key] - steps[1][key])).toBeLessThan(1);
+        expect(Math.abs(steps.at(-1)[key] - steps.at(-2)[key])).toBeLessThan(1);
+        expect(Math.abs(steps[0][key] - closing[0][key])).toBeLessThan(1);
+      }
+      expect(steps.at(-1).width).toBeGreaterThan(steps[0].width);
+      expect(
+        steps.filter((s) => s.width > steps[0].width + 1 && s.width < steps.at(-1).width - 1).length
+      ).toBeGreaterThan(1);
+      for (let i = 1; i < steps.length; i++) {
+        expect(steps[i].gap).toBeCloseTo(7, 0);
+        expect(steps[i].width).toBeGreaterThanOrEqual(steps[i - 1].width - 1);
+      }
+    }
   });
 });
 
@@ -688,6 +1003,21 @@ test("放大文件后能直接回到设计稿，换层和调整栏宽保留长�
       const gap = () =>
         page.locator("#conversation").evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
       await expect.poll(gap).toBeLessThanOrEqual(1);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const roundTrip = async () => {
+        const toggle = page.locator("#designs-pane-toggle");
+        await toggle.click();
+        await expect(page.locator("#design-pane")).toBeHidden();
+        await toggle.click();
+        await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-reveal");
+      };
+      await roundTrip();
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await page.locator("[data-dismiss-panel=task]").click();
+      await file.locator("[data-close]").click();
+      await marker.evaluate((el) => el.scrollIntoView({ block: "start" }));
+      await roundTrip();
+      await check();
     },
     paragraphs + "\n\n正在阅读第二天的安排。\n\n" + paragraphs
   );

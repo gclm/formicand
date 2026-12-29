@@ -342,6 +342,19 @@ html[data-theme] .rail-tree-title {
   display: none;
 }
 @media (min-width: 640px) {
+  /* Only the rail's visibility changes on fold. Keep the SVG paint rules
+     off the body state so changing it doesn't restyle every icon path. */
+  .rail-liquid path {
+    fill: url("#rail-liquid-fill");
+    stroke: var(--settings-glass-edge);
+    stroke-width: 1;
+  }
+  .rail-liquid stop:first-child {
+    stop-color: var(--liquid-top);
+  }
+  .rail-liquid stop:last-child {
+    stop-color: var(--liquid-bottom);
+  }
   html[data-theme] body.sidebar-collapsed .computer-tabs {
     display: none;
   }
@@ -366,24 +379,13 @@ html[data-theme] .rail-tree-title {
       filter: drop-shadow(0 1px 1.5px var(--liquid-lift)) drop-shadow(0 8px 14px var(--liquid-lift));
       pointer-events: none;
     }
-    .rail-liquid path {
-      fill: url("#rail-liquid-fill");
-      stroke: var(--settings-glass-edge);
-      stroke-width: 1;
-    }
-    .rail-liquid stop:first-child {
-      stop-color: var(--liquid-top);
-    }
-    .rail-liquid stop:last-child {
-      stop-color: var(--liquid-bottom);
-    }
     .rail-dock {
       display: contents;
     }
     .rail-dock[hidden] {
       display: none;
     }
-    .rail-dock > button {
+    .rail-dock > [data-computer] {
       position: fixed;
       top: -16px;
       left: -16px;
@@ -405,7 +407,7 @@ html[data-theme] .rail-tree-title {
     .rail-dock > .is-offline .ui-icon {
       opacity: 0.42;
     }
-    .rail-dock > button:is(:hover, :focus-visible, [aria-expanded="true"]) {
+    .rail-dock > [data-computer]:is(:hover, :focus-visible, [aria-expanded="true"]) {
       background: var(--color-surface-3);
       color: var(--color-text);
     }
@@ -452,7 +454,7 @@ html[data-theme] .rail-tree-title {
     body.sidebar-collapsed
     .app-layout:not([data-view="personal-agent"])
     .rail-dock
-    > button[aria-current="true"] {
+    > [data-computer][aria-current="true"] {
     background: var(--selected-fill);
     color: var(--color-text);
   }

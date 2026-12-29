@@ -687,7 +687,7 @@ test(
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     await page.evaluate(() => {
       const control = new AbortController();
-      const live = globalThis.surfaces.liveSurfaces(control.signal);
+      const live = globalThis.surfaces.liveSurfaces(document.body, control.signal);
       const proto = WebGLRenderingContext.prototype;
       const link = proto.linkProgram,
         draw = proto.drawArrays;

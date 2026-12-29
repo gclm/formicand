@@ -41,7 +41,7 @@ function holdDistantAnswers(scroll) {
 }
 
 /** Capture before changing the reading width. Keep following the end or restore the same line. */
-export function captureConversationAnchor(scroll) {
+export function captureConversationAnchor(scroll, minTop = 0) {
   if (!scroll?.clientHeight) return;
   if (atConversationEnd(scroll))
     return () => {
@@ -50,7 +50,10 @@ export function captureConversationAnchor(scroll) {
   const restoreTurn = historyScrollAnchor(scroll);
   // One streamed answer can span many screens. Anchor a line within it.
   const rect = scroll.getBoundingClientRect();
-  const caret = document.caretPositionFromPoint?.(rect.left + rect.width / 2, rect.top + 10);
+  const caret = document.caretPositionFromPoint?.(
+    rect.left + rect.width / 2,
+    Math.max(rect.top, minTop) + 10
+  );
   if (!caret || !scroll.contains(caret.offsetNode) || caret.offsetNode.nodeType !== Node.TEXT_NODE)
     return restoreTurn;
   const range = document.createRange();

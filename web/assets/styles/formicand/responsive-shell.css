@@ -8,10 +8,6 @@
    The drawer states reuse `output-collapsed`, so the existing panel toggle,
    close button and workspace behaviour keep working unchanged. */
 
-/* The title-bar panel control names the panel only where it is a drawer. */
-.session-header-label {
-  display: none;
-}
 .sidebar-drawer-close {
   display: none;
 }
@@ -81,31 +77,6 @@ html[data-theme] .observe-header {
     .app-layout[data-entry="work"]:not([data-view="personal-agent"])
     #work-entry::after {
     background: #00000030;
-  }
-  /* The control becomes the design's title-bar pill: icon 14, gap 6, surface-3. */
-  html[data-theme] #output-pane-toggle {
-    width: auto;
-    height: 28px;
-    gap: 6px;
-    padding: 0 10px;
-    border-radius: 8px;
-    background: var(--color-surface-3);
-    color: var(--color-text);
-  }
-  html[data-theme] #output-pane-toggle:hover:not(:disabled) {
-    background: var(--color-surface-3);
-    color: var(--color-text);
-  }
-  html[data-theme] #output-pane-toggle .ui-icon {
-    width: 14px;
-    height: 14px;
-  }
-  html[data-theme] .session-header-label {
-    display: inline;
-    font-size: var(--type-caption);
-    font-weight: 500;
-    line-height: 18px;
-    white-space: nowrap;
   }
   /* While the drawer is open it covers the control that opened it; the drawer
      keeps its own close button instead of showing a second one underneath. */
@@ -285,9 +256,6 @@ html[data-theme] .observe-header {
     bottom: 8px;
     left: 8px;
     width: auto;
-  }
-  html[data-theme] .session-header-label {
-    font-size: 11px;
   }
 }
 

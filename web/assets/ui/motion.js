@@ -201,6 +201,8 @@ const effects = {
   },
   panelIn: { duration: "layout" },
   panelOut: { duration: "layout", easing: "exit", fill: "forwards" },
+  designIn: { duration: "glide", easing: "glide" },
+  designOut: { duration: "glide" },
   designResize: { duration: "glide", easing: "glide" },
   selection: { duration: "glide", easing: "glide", fill: "both" },
   scrollShow: { duration: "fast", easing: "out" },
@@ -245,12 +247,20 @@ const effects = {
   marquee: { easing: "linear", fill: "forwards" }
 };
 
+function effectTiming(effect, duration, order = 0, distance = 1) {
+  const style = getComputedStyle(document.documentElement);
+  return {
+    duration: (duration ?? motionDuration("--motion-" + effect.duration, 0, style)) * distance,
+    delay: order && motionDuration("--motion-stagger", 0, style) * order,
+    easing: style.getPropertyValue("--ease-" + (effect.easing ?? "standard")).trim()
+  };
+}
+
 /** Components supply measured geometry and logical order. Timing, curves and
  * reduced-motion completion are shared with the declarative CSS effects. */
-export function playMotion(node, name, { frames, fill, order = 0, distance = 1, duration } = {}) {
+export function playMotion(node, name, { frames, fill, order, distance, duration, timing } = {}) {
   if (typeof node.animate !== "function" || document.hidden || reducedMotion()) return STILL;
   const effect = effects[name];
-  const style = getComputedStyle(document.documentElement);
   const circleCheck =
     name === "checked" && globalThis.window?.formicandDesktop?.motion?.kinds?.includes("checked-circle");
   const glyph =
@@ -261,9 +271,7 @@ export function playMotion(node, name, { frames, fill, order = 0, distance = 1, 
     (node.querySelector(':scope > use[href="#i-check"]') ||
       (circleCheck && node.querySelector(':scope > use[href="#i-circle-check"]')));
   const animation = (glyph || node).animate(frames ?? effect.frames, {
-    duration: (duration ?? motionDuration("--motion-" + effect.duration, 0, style)) * distance,
-    delay: order && motionDuration("--motion-stagger", 0, style) * order,
-    easing: style.getPropertyValue("--ease-" + (effect.easing ?? "standard")).trim(),
+    ...(timing ?? effectTiming(effect, duration, order, distance)),
     fill: fill ?? effect.fill ?? "none"
   });
   if (glyph)
@@ -277,13 +285,20 @@ export function playMotion(node, name, { frames, fill, order = 0, distance = 1, 
 /** Multiple surfaces can belong to one interruption, such as a tab switch or a list fold. */
 export function createMotionGroup() {
   const playing = new Set();
+  function play(node, name, options) {
+    const motion = playMotion(node, name, options);
+    playing.add(motion);
+    const release = () => playing.delete(motion);
+    motion.finished.then(release, release);
+    return motion;
+  }
   return {
-    play(node, name, options) {
-      const motion = playMotion(node, name, options);
-      playing.add(motion);
-      const release = () => playing.delete(motion);
-      motion.finished.then(release, release);
-      return motion;
+    play,
+    // Read CSS once before a layout change. Reading even a duration between
+    // moving a panel and animating its tracks can lay out the end state first.
+    prepare(name) {
+      const timing = effectTiming(effects[name]);
+      return (node, frames) => play(node, name, { frames, timing });
     },
     cancel() {
       for (const motion of playing) motion.cancel();

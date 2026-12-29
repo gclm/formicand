@@ -486,7 +486,7 @@ for (const theme of ["dark", "light"]) {
       await seedConversation(page, dashboard);
       await page.goto(dashboard.base);
       // The main and requirement panels sit 6 px apart; the window edge keeps 10 px (#23).
-      await page.getByRole("button", { name: "切换任务面板" }).click();
+      await page.getByRole("button", { name: "切换交付视图" }).click();
       const side = page.locator("#agent-pane");
       await expect(side).toBeVisible();
       await expect
@@ -495,7 +495,7 @@ for (const theme of ["dark", "light"]) {
           return [Math.round(right.x - (left.x + left.width)), Math.round(1440 - (right.x + right.width))];
         })
         .toEqual([6, 10]);
-      await page.getByRole("button", { name: "切换任务面板" }).click();
+      await page.getByRole("button", { name: "切换交付视图" }).click();
 
       await page.getByRole("button", { name: "设置", exact: true }).first().click();
       await page.getByRole("radio", { name: theme === "dark" ? "深色" : "浅色", exact: true }).click();

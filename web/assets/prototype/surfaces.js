@@ -1,4 +1,5 @@
 import { shaderInputs } from "../../../src/kit/prototype/surface.ts";
+import { inCoveredPanel } from "../ui/native-motion.js";
 
 function rgba(hex) {
   const value = hex.length === 4 ? [...hex.slice(1)].map((x) => x + x).join("") : hex.slice(1);
@@ -218,11 +219,11 @@ export function surfaceImage(paint, w, h) {
 
 // Only the interactive viewer supplies this registry. A detached thumbnail,
 // print view or exported image always uses the static, deterministic first frame.
-export function liveSurfaces(signal) {
+export function liveSurfaces(world, signal) {
   let player;
   return {
     add(...args) {
-      player ??= createPlayer(signal);
+      player ??= createPlayer(world, signal);
       return player.add(...args);
     },
     remove(el) {
@@ -231,7 +232,7 @@ export function liveSurfaces(signal) {
   };
 }
 
-function createPlayer(signal) {
+function createPlayer(world, signal) {
   const watched = new Map();
   const visible = new Set();
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
@@ -239,6 +240,15 @@ function createPlayer(signal) {
   let previous = 0,
     frame;
   let pointer;
+  // Stacked boards keep their intersection while covered. Keep drawing
+  // through the outgoing fade and resume on the original time line.
+  const panel = world.closest("#design-pane");
+  let covered = inCoveredPanel(world);
+  const visibility = new MutationObserver(() => {
+    covered = inCoveredPanel(world);
+    schedule();
+  });
+  if (panel) visibility.observe(panel, { attributeFilter: ["data-covered-panel", "data-leaving-panel"] });
   function showStill(canvas) {
     if (!canvas.width) return;
     const path = canvas.parentElement?.previousElementSibling;
@@ -247,8 +257,10 @@ function createPlayer(signal) {
     canvas.width = canvas.height = 0;
   }
   function schedule() {
-    if (!frame && visible.size && !reduce.matches && !document.hidden && !signal.aborted)
-      frame = requestAnimationFrame(tick);
+    if (!visible.size || covered || reduce.matches || document.hidden || signal.aborted) {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    } else if (frame === undefined) frame = requestAnimationFrame(tick);
   }
   function tick(now) {
     frame = undefined;
@@ -269,13 +281,9 @@ function createPlayer(signal) {
         remove(el);
         continue;
       }
-      const rect = el.getBoundingClientRect();
-      const mouse =
-        pointer && rect.width && rect.height
-          ? [(pointer.x - rect.left) / rect.width, (rect.bottom - pointer.y) / rect.height]
-          : [0, 0];
+      let mouse;
       for (const item of items) {
-        const { paint, w, h, canvas, animated } = item;
+        const { paint, w, h, canvas, animated, interactive } = item;
         const [width, height] = dimensions(w, h, 1024);
         if (
           item.failed ||
@@ -289,6 +297,13 @@ function createPlayer(signal) {
         active.add(paint.fragment);
         pixels -= width * height;
         slots--;
+        if (interactive && pointer && !mouse) {
+          const rect = el.getBoundingClientRect();
+          mouse =
+            rect.width && rect.height
+              ? [(pointer.x - rect.left) / rect.width, (rect.bottom - pointer.y) / rect.height]
+              : [0, 0];
+        }
         try {
           const bitmap = shader(paint, w, h, (now - epoch) / 1000, mouse);
           if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
@@ -296,7 +311,8 @@ function createPlayer(signal) {
           const ctx = canvas.getContext("2d");
           ctx.globalCompositeOperation = "copy";
           ctx.drawImage(bitmap, 0, 0);
-          canvas.parentElement.previousElementSibling.style.display = "none";
+          const still = canvas.parentElement.previousElementSibling;
+          if (still.style.display !== "none") still.style.display = "none";
           canvas.style.visibility = "";
           looping ||= animated;
         } catch (error) {
@@ -327,10 +343,11 @@ function createPlayer(signal) {
   function add(el, paint, w, h, canvas) {
     const values = [...shaderInputs(paint.fragment).values()];
     const animated = values.some((v) => v.binding === "time");
-    if (!animated && !values.some((v) => v.binding === "mouse")) return false;
+    const interactive = values.some((v) => v.binding === "mouse");
+    if (!animated && !interactive) return false;
     canvas.width = canvas.height = 0;
     const items = watched.get(el) ?? [];
-    items.push({ paint, w, h, canvas, animated });
+    items.push({ paint, w, h, canvas, animated, interactive });
     watched.set(el, items);
     observer.observe(el);
     return true;
@@ -359,6 +376,7 @@ function createPlayer(signal) {
     "abort",
     () => {
       observer.disconnect();
+      visibility.disconnect();
       watched.clear();
       visible.clear();
       cancelAnimationFrame(frame);

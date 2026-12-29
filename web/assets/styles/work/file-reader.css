@@ -58,7 +58,6 @@ html[data-theme] .app-layout[data-reader] #output-pane-toggle {
   visibility: visible;
   pointer-events: auto;
   opacity: 1;
-  background: transparent;
 }
 #designs-pane-toggle {
   position: relative;
@@ -77,22 +76,6 @@ html[data-theme] .app-layout[data-reader] #output-pane-toggle {
 #designs-pane-toggle .prototype-mark {
   width: 19px;
   height: 19px;
-}
-html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="true"] {
-  color: var(--color-text);
-  background: var(--color-surface-3);
-}
-@media (min-width: 901px) {
-  html[data-theme] .app-layout #files-pane-toggle {
-    width: auto;
-    gap: 6px;
-    padding: 0 10px;
-  }
-  html[data-theme] #files-pane-toggle .session-header-label {
-    display: inline;
-    white-space: nowrap;
-    font-size: var(--type-caption);
-  }
 }
 @media (max-width: 1279px) {
   html[data-theme] body .app-layout[data-entry="work"][data-reader]:not([data-work-panels]) #work-entry {
@@ -118,8 +101,7 @@ html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="tr
   html[data-theme] .app-layout[data-reader] #work-entry .artifact-drawer {
     width: 100%;
   }
-  #artifact-drawer .drawer-actions [data-reader-full].drawer-action.is-icon,
-  html[data-theme] #files-pane-toggle .session-header-label {
+  #artifact-drawer .drawer-actions [data-reader-full].drawer-action.is-icon {
     display: none;
   }
 }
@@ -127,12 +109,6 @@ html[data-theme] :is(#designs-pane-toggle, #files-pane-toggle)[aria-expanded="tr
   html[data-theme] body .app-layout[data-entry="work"][data-reader] #work-entry {
     grid-column: 1 / -1;
     margin-left: 0;
-  }
-  html[data-theme]
-    .app-layout:has(#files-pane-toggle:not([hidden]))
-    #output-pane-toggle
-    .session-header-label {
-    display: none;
   }
 }
 

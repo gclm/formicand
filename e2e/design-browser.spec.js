@@ -60,6 +60,18 @@ test("在设计稿内操作网页，切换模式释放会话且保留离线稿�
     const red = () => shader.evaluate((el) => el.getContext("2d").getImageData(50, 50, 1, 1).data[0]);
     const before = await red();
     await expect.poll(red).not.toBe(before);
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 752, height: 740 });
+    const showDesign = page.locator("[data-raise-panel=design]");
+    if (await showDesign.isVisible()) await showDesign.click();
+    await page.locator("[data-raise-panel=chat]").click();
+    await expect(shader).toHaveCSS("visibility", "hidden");
+    const covered = await red();
+    await page.waitForTimeout(180);
+    expect(await red()).toBe(covered);
+    await showDesign.click();
+    await expect.poll(red).not.toBe(covered);
+    await page.setViewportSize(size);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.waitForTimeout(120);
     const still = await red();

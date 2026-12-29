@@ -219,7 +219,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     { once: true }
   );
   const mounted = new Map();
-  const live = drawingArea ? liveSurfaces(signal) : undefined;
+  const live = drawingArea ? liveSurfaces(world, signal) : undefined;
   const opening = new Set();
   const fields = new Map();
   const revealed = new Set();

@@ -87,9 +87,9 @@ Imagine you're building Atlas, a map app. You want people to find their saved pl
 
 By default, a trial change (Direct) gets its own Git worktree. Follow-ups in that session reuse it, and the conversation shows the cumulative diff. Maestro can carry the draft into development when you’re ready. You can also ask for delivery from the start.
 
-### Requirement progress
+### Delivery view
 
-Open **Requirement progress** on the right to follow **Recorded → Develop → Review → Merge → Delivery**. A draft stays in the conversation until you take it into development.
+Open **Delivery view** on the right to follow **Recorded → Develop → Review → Merge → Delivery**. A draft stays in the conversation until you take it into development.
 
 - **Development.** Maestro works against the completion criteria, runs checks and can delegate parts of the work to an Executor.
 - **Review.** Maestro can check routine changes. A read-only Reviewer examines the full change if you request independent review or it touches paths your project lists for review in `AGENTS.md`. After revisions, the latest review applies.
@@ -132,15 +132,17 @@ Ask Maestro to design a dashboard with an overview, a reply form and a confirmat
 
 Describe the main object and the state you want to see. Try “Design a mixer with the vocal track selected. Show its waveform, playhead and level.” You can then ask “Change only the vocal track’s meter.” Maestro can target a layer in a specific component instance even when the same layer name appears in other tracks.
 
-**Each successful batch updates the same design file immediately.** In **Files**, filter the current conversation by design type. Select a filename to open the canvas or use the download button to save a `.formicand` copy. Each reply has at most one card per design. Select **Open prototype** in any reply to see the latest saved version. Leave the canvas open to watch new boards and layers appear as Maestro draws them in later turns. You can still open the file if you stop generation, run out of credits or restart the app.
+**Each successful batch updates the same design file immediately.** In **Files**, filter the current conversation by design type. Select a filename to open the canvas or use the download button to save a `.formicand` copy. Each reply has at most one card per design. Select **Open prototype** or a design link in any reply to see the latest saved version. Leave the canvas open to watch new boards and layers appear as Maestro draws them in later turns. You can still open the file if you stop generation, run out of credits or restart the app.
 
-Select **Designs** at the top right to open the canvas. The icon pulses while Maestro draws. An orange dot marks new or changed designs you have not viewed. The most recently updated unread design opens first. Select the title at the top left of the canvas to switch designs.
+The three icons at the top right are **Designs**, **Files** and **Delivery view**, from left to right. Select the **Designs** icon to open the canvas. The icon pulses while Maestro draws. An orange dot marks new or changed designs you have not viewed. The most recently updated unread design opens first. Select the title at the top left of the canvas to switch designs.
 
-When there’s enough room, the conversation and canvas sit side by side. **Task panel** and **Files** share the right column. Click an exposed title to bring that panel forward. The × beside a title closes just that panel. In a narrow window, the conversation and canvas join the stack. Switching panels keeps your message draft and your place in the open file.
+When there’s enough room, the conversation and canvas sit side by side. **Delivery view** and **Files** share the right column. Click an exposed title to bring that panel forward. The × beside a title closes just that panel. In a narrow window, the conversation and canvas join the stack. Switching panels keeps your message draft and your place in the open file.
 
 When you switch conversations in the sidebar, the canvas follows your selection and stays expanded or in split view. On your first visit, it shows the most recently saved design or an empty state if there are no designs. Returning to a conversation restores the last design, canvas position and zoom.
 
-Use the thumbnails at the top to focus a board, or drag empty space to pan. Hold Space and drag to pan over controls. Drag a divider to resize a column or double-click it to reset the width. Select the outward arrows to expand the canvas. As you pan, boards can move behind the translucent conversation list. The dotted grid stays visible only outside the boards. You can still select a conversation or use the buttons at the top right to open the task panel and files over the canvas. Click the canvas to dismiss them. Select the inward arrows to restore the previous layout. If the canvas stylesheet fails to load, select the same card to retry.
+Use the thumbnails at the top to focus a board, or drag empty space to pan. Hold Space and drag to pan over controls. Drag a divider to resize a column or double-click it to reset the width. Select the outward arrows to expand the canvas. As you pan, boards can move behind the translucent conversation list. The dotted grid stays visible only outside the boards. You can still select a conversation. Select the inward arrows to return to split view.
+
+Expanding or restoring the canvas keeps **Files** and **Delivery view** open or closed as you left them, in the same order. When expanded, the panels float above the canvas. Click the canvas to dismiss them. Closing the design leaves the other panels open. If the canvas stylesheet fails to load, select the same card to retry.
 
 1. Use **Try** to interact with buttons, inputs and options. **Restart** resets the controls and returns to the first board. Choose **Inspect layers** in the bottom toolbar and click text, a shape or a control to see its position, size, colors, typography and layer path. Instances also show the component, variant and theme. Use the up arrow to inspect the parent or press Esc to return to Try.
 2. In **Comment**, click an element or drag a rectangle. Write a suggestion and choose **Save draft**. Selecting another element automatically saves a non-empty draft. You can collect comments across boards. Open **Drafts** to locate, edit or delete a comment.

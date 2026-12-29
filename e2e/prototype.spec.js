@@ -597,6 +597,39 @@ test("原生控件可单独标注，运行中暂存的批次在重开后只补�
   }
 });
 
+test("正文中的 .formicand 链接保留标题，点开指定设计稿", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-inline";
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "按评论改好原型" }
+    });
+    const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "inline" };
+    const saved = await publishDesign(task, drawBoards(overviewBoards(), "时长工作台"));
+    await publishDesign(task, drawBoards(overviewBoards(), "另一份设计稿"), "new");
+    await seedAssistantMessage(
+      page,
+      dashboard,
+      taskId,
+      `已按评论改好：[打开更新后的原型](${saved.artifactPath})\n\n[时长工作台](<${saved.absolutePath}>)`
+    );
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const reply = page.locator("#conversation");
+    const link = reply.locator("p .file-chip");
+    await expect(link).toHaveText("打开更新后的原型");
+    await expect(link.locator(".file-icon")).toBeVisible();
+    await expect(link.locator(".file-chip-name")).toHaveCSS("text-decoration-line", "none");
+    await expect(reply).not.toContainText(saved.artifactPath);
+    await expect(reply.locator(".prototype-card")).toHaveCount(1);
+    await link.click();
+    await expect(page.locator(".prototype-head strong")).toHaveText("时长工作台");
+    await expect(reply.locator(".prototype-card .prototype-open")).toBeVisible();
+    await expect(page.locator("#artifact-drawer")).toBeHidden();
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("文件列表按设计稿筛选，下载使用标题和 .formicand 后缀，打开仍进入画布", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
   const taskId = "design-file";
@@ -659,14 +692,22 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     const entries = page.locator(".design-list [data-design-path]");
     const show = page.locator('[data-studio="designs"]');
     await expect(toggle).toHaveAccessibleName("设计稿");
-    await expect(toggle.locator(".work-panel-name")).toBeVisible();
+    await expect(toggle).toHaveText("");
     const titlebarTarget = await toggle.boundingBox();
     await expect(toggle).toBeEnabled();
     await expect(toggle).toHaveAttribute("title", "打开设计稿");
     await expect(toggle).not.toHaveAttribute("data-unread");
     const bounds = await sidebar.boundingBox();
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await toggle.click();
+    const reveal = await toggle.evaluate((node) => {
+      node.click();
+      return document
+        .querySelector("#design-pane")
+        .getAnimations()
+        .flatMap((animation) => animation.effect.getKeyframes().map((frame) => frame.clipPath));
+    });
+    expect(reveal[0]).toContain("100%");
+    expect(reveal.at(-1)).not.toContain("100%");
     await expect(layout).toHaveAttribute("data-reader", "design");
     await expect(page.locator("#composer-input")).toBeVisible();
     await page.locator('[data-studio="expand"]').click();
