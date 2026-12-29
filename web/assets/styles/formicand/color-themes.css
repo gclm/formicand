@@ -165,8 +165,14 @@ html:is([data-appearance="ecosia"], [data-appearance="yuna"]) {
   & .conversation-sidebar :is(.new-conversation .shortcut, .sidebar-section-label, .observe-group-title) {
     color: var(--color-text-3);
   }
-  /* The selected tab and the list share the conversation's surface. */
+  /* The list and any selected tab share the conversation's surface. */
   @media (max-width: 639px), (min-width: 1024px) {
+    &
+      body:not(.sidebar-collapsed)
+      .app-layout[data-entry="work"]:where(
+        :not(.is-onboarding):has(> .app-titlebar [data-sidebar-mode="collapse"])
+      )
+      :where(.computer-sheet, #recover-drafts),
     &
       body[data-computers]:not(.sidebar-collapsed)
       .app-layout[data-entry="work"]

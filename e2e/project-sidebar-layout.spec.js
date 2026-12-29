@@ -2,6 +2,45 @@ import { fixtureRequest, test, expect } from "./renderer-test.js";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
+import { readTaskRecord, writeTaskRecord } from "../test/task-record-fixture.mjs";
+import { createTask } from "./p45-work-helpers.js";
+
+test("a long session title leaves room for a calendar date and the actions that replace it", async ({
+  page
+}) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    const taskId = "sidebar-date";
+    await createTask(page, dashboard, {
+      taskId,
+      goal: "梳理项目目录并清理冗余内容，逐一核对保留的文件",
+      projectId: dashboard.projectId
+    });
+    await writeTaskRecord(dashboard.workspaceRoot, taskId, {
+      ...(await readTaskRecord(dashboard.workspaceRoot, taskId)),
+      updatedAt: new Date(2020, 11, 14, 12).toISOString()
+    });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript(() => localStorage.setItem("formicand.appearance", "yuna"));
+    await page.goto(dashboard.base);
+    const row = page.locator(".conversation-row").filter({ has: page.locator(`[data-task="${taskId}"]`) });
+    const date = row.locator(".session-date");
+    await expect(date).toHaveText("12月14日");
+    const paper = await page
+      .locator("#work-entry")
+      .evaluate((node) => getComputedStyle(node).backgroundColor);
+    await expect(page.locator(".sidebar-scroll")).toHaveCSS("background-color", paper);
+    const title = row.locator(".conversation-title-text");
+    const before = await title.boundingBox();
+    expect(before.x + before.width).toBeLessThan((await date.boundingBox()).x);
+    await title.hover();
+    await expect(date).toBeHidden();
+    expect(await title.boundingBox()).toEqual(before);
+    expect(before.x + before.width).toBeLessThan((await row.locator(".conversation-quick").boundingBox()).x);
+  } finally {
+    await dashboard.stop();
+  }
+});
 
 test("project rows keep disclosure, titles and actions aligned across widths and themes", async ({
   page

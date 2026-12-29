@@ -52,7 +52,7 @@ test("the seam only ever moves towards the rail", () => {
   }
 });
 
-test("a sidebar without computer tabs keeps its whole column until it folds", () => {
+test("the observation sidebar keeps its whole column until it folds", () => {
   const shape = shapeAt(0, { right: 258, bottom: panel.bottom + 40, radius: 16 });
   const column = loops(shape.path(0))
     .map(boundsOf)

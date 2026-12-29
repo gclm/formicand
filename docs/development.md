@@ -87,7 +87,7 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 - **配对或重连**　[配对页](../web/assets/controllers/personal-agent-pairing.js) → [桌面连接](../desktop/personal-agent.cjs)或[服务器版连接](../src/server-edition/queen-link.ts) → [共用设备连接](../src/kit/link/paired-device.ts) → [配对测试](../test/agent-pairing.test.js)。
 - **切换电脑**　[电脑标签](../web/assets/controllers/computer-tabs.js) → [电脑列表](../web/assets/controllers/computers.js) → [桌面宿主](../desktop/personal-agent.cjs) → [电脑直连](../src/kit/link/computers.ts)。新电脑返回目录后，[项目列表](../web/assets/controllers/project-controller.js)整体入场。见[直连测试](../test/computer-window.test.js)和[切换用例](../e2e/computers.spec.js)。
-- **多电脑侧栏**　宽屏「工作」视图里，[选中的电脑标签和会话列表](../web/assets/styles/work/computers.css)与主面板共用底色。[侧栏调宽](../web/assets/sidebar-layout.js)只在列表上方露出的右边缘响应拖动。
+- **工作侧栏**　宽屏展开时，[项目列表](../web/assets/styles/work/computers.css)与会话区共用底色。多台电脑时，选中的标签接在列表上方。列表顶边决定[调宽](../web/assets/sidebar-layout.js)的可拖动范围和[收放动画](../web/assets/controllers/sidebar-fold.js)的转角位置。
 - **让 Queen 在后台工作**　[工作工具](../agent/brain/work-tools.ts) → [独立执行与回报](../agent/work-sessions.ts) → [工作侧栏](../web/assets/controllers/queen-work.js)与[本机草稿](../web/assets/controllers/queen-work-drafts.js) → [后台工作回归](../test/agent-work.test.js)、[Queen 界面用例](../e2e/personal-agent.spec.js)和[双桌面答复与恢复用例](../e2e/queen-node-desktop.spec.js)。
 - **Queen 主助手**　[角色指令](../agent/brain/reply.ts)区分直接处理、后台工作与多节点派活，明确个人记忆的使用和更新规则。[扩展](../agent/brain/extension.ts)只给主助手注册[个人记忆](../agent/brain/memory.ts)和节点工具。个人记忆跨对话共享，`project` 是记忆类型。索引随进程首次装配提示词时读取，换窗时重新读取，运行中可用 `memory` 的 `list` 查询最新条目。
 - **让 Queen 派活**　[派活工具](../agent/brain/node-tools.ts) → [派活记录](../agent/node-jobs.ts) → [目标节点](../src/dashboard/node-jobs.ts) → [节点任务测试](../test/node-jobs.test.js)和 [Queen 侧栏用例](../e2e/queen-side.spec.js)。
@@ -440,7 +440,7 @@ Maestro 和子代理的 shell 命令使用 `AI_AGENT=formicand`，长输出写�
 
 ## 页面约定
 
-沿用[仓库界面设计](../AGENTS.md#界面设计)。入口只装配控制器，功能状态由控制器持有。异步结果写回前核对设备、任务、草稿和导航是否仍匹配。流式渲染复用已有 DOM，保留焦点、展开状态和阅读位置。
+沿用[仓库界面设计](../AGENTS.md#界面设计)。入口只装配控制器，功能状态由控制器持有。异步结果写回前核对设备、任务、草稿和导航是否仍匹配。流式渲染保留焦点、展开状态和阅读位置。更新范围、布局开销和验证方法见[前端性能与动效](../web/AGENTS.md#性能与动效)。
 
 **切换电脑。** [电脑列表](../web/assets/controllers/computers.js)从宿主接收直连状态，读取前将缓存的设备显示为离线。能否操作由直连决定。[管理连接](../web/assets/controllers/management-client.js)切换后端时按电脑隔离会话、草稿和选中项。读取附件或发送消息期间不能切换。断线后自动重连，移除当前设备后回本机。其他在线电脑只订阅目录。查看[远端电脑](../web/assets/ui/remote-computer.js)时隐藏本机专用操作，引用本机原件改为上传副本。应用角标只统计本机会话。
 

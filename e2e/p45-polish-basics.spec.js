@@ -530,9 +530,10 @@ test("the main panel edge resizes the sidebar without a dividing line, and setti
     expect(handle.x).toBeLessThan(main.x);
 
     const before = (await page.locator("#conversation-sidebar").boundingBox()).width;
-    await page.mouse.move(main.x + 1, main.y + 300);
+    const edge = handle.y + handle.height / 2;
+    await page.mouse.move(main.x + 1, edge);
     await page.mouse.down();
-    await page.mouse.move(main.x + 61, main.y + 300, { steps: 6 });
+    await page.mouse.move(main.x + 61, edge, { steps: 6 });
     // No line appears while dragging either (#20); keyboard focus still shows one.
     await expect(divider).toHaveClass(/is-dragging/);
     expect(await divider.evaluate((node) => getComputedStyle(node, "::after").opacity)).toBe("0");

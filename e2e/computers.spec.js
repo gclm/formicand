@@ -217,15 +217,21 @@ for (const scale of [1.5, 2])
           await expect(page.locator(".sidebar-scroll")).toHaveCSS("background-color", paper);
           const pane = await box(page.locator("#work-entry"));
           expect(Number.isInteger(pane.left)).toBe(true);
-          const seam = { x: pane.left - 6, y: pane.top + pane.height / 2, width: 14, height: 1 };
-          await expect(async () => {
-            const { data } = PNG.sync.read(await page.screenshot({ clip: seam }));
-            // One step is rounding where the sheet ends between two pixels.
-            for (const channel of [0, 1, 2]) {
-              const values = data.filter((_, index) => index % 4 === channel);
-              expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
-            }
-          }).toPass({ timeout: 3_000 });
+          // Sample the fill at mid-height and across the lower corner. Leave the
+          // bottom stroke and its antialiased edge out of the flat-colour sample.
+          for (const clip of [
+            { x: pane.left - 6, y: pane.top + pane.height / 2, width: 14, height: 1 },
+            { x: pane.left - 4, y: pane.bottom - 20, width: 24, height: 18 }
+          ]) {
+            await expect(async () => {
+              const { data } = PNG.sync.read(await page.screenshot({ clip }));
+              // One step is rounding where the sheet ends between two pixels.
+              for (const channel of [0, 1, 2]) {
+                const values = data.filter((_, index) => index % 4 === channel);
+                expect(Math.max(...values) - Math.min(...values)).toBeLessThanOrEqual(1);
+              }
+            }).toPass({ timeout: 3_000 });
+          }
         }
       } finally {
         await computers.stop();
@@ -957,13 +963,21 @@ test("the app's badge counts this computer's sessions wherever the page is", asy
   }
 });
 
-test("with one computer nothing changes: no tabs, and the rail keeps its project list", async ({ page }) => {
+test("one computer joins the list directly below Queen and keeps projects on the rail", async ({ page }) => {
   const here = await startConfiguredDashboard();
   const queen = await pairComputers(page, { others: [] });
   try {
     await page.goto(here.base);
     await expect(page.locator("[data-pa-open]")).toBeVisible();
     await expect(page.locator("#computer-tabs")).toBeHidden();
+    const queenBox = await box(page.locator("#personal-agent-sidebar"));
+    const list = await box(page.locator(".sidebar-scroll"));
+    const panel = await box(page.locator("#work-entry"));
+    expect(list.top).toBeGreaterThan(queenBox.bottom);
+    expect(list.top - queenBox.bottom).toBeLessThan(queenBox.height);
+    expect(list.right).toBeGreaterThan(panel.left);
+    expect(list.bottom).toBe(panel.bottom);
+    expect((await box(page.locator("#sidebar-divider"))).bottom).toBeLessThanOrEqual(list.top);
     await page.locator("#sidebar-toggle").click();
     const key = page.locator("#rail-projects");
     await expect(key).toHaveAttribute("title", "项目");
@@ -971,6 +985,16 @@ test("with one computer nothing changes: no tabs, and the rail keeps its project
     await expect(page.locator(".rail-liquid")).toBeHidden();
     await key.hover();
     await expect(page.locator(".sidebar-projects")).toBeVisible();
+    await page.locator("#sidebar-toggle").click();
+    await expect(page.locator("body")).not.toHaveAttribute("data-layout-animating");
+    expect(await box(page.locator(".sidebar-scroll"))).toEqual(list);
+    // Adding a second computer makes room for tabs. Removing it gives the space back.
+    queen.set(OFFICE, { name: "公司电脑", system: "windows", online: false });
+    await expect(tab(page, "公司电脑")).toBeVisible();
+    expect((await box(page.locator(".sidebar-scroll"))).top).toBeGreaterThan(list.top);
+    queen.remove(OFFICE);
+    await expect(page.locator("#computer-tabs")).toBeHidden();
+    expect(await box(page.locator(".sidebar-scroll"))).toEqual(list);
   } finally {
     queen.close();
     await here.stop();

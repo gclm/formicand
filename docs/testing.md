@@ -68,7 +68,7 @@ node --test test/workspace-directory-performance.test.js test/refresh-performanc
 npx playwright test e2e/dashboard-polling.spec.js e2e/composer-visibility.spec.js --workers=1
 ```
 
-改动会话页布局、流式渲染或消息样式后，再跑 `npm run test:perf`，约一分钟。它测量长会话的打开、翻页、滚动、流式输出和输入，流式输出时样式计算超过主线程的一半就失败。明细写在 `test-results/perf/`。
+改动会话页布局、流式渲染或消息样式后，再跑 `npm run test:perf`，约一分钟。[长会话测试](../e2e/perf/conversation.perf.js)分别测量打开、翻页、滚动、流式输出和输入，检查流式阶段样式重算用时占主线程工作时间的比例。[等待态测试](../e2e/perf/waiting.perf.js)对比静止和等待回复时的进程 CPU、布局和样式重算次数。明细写在 `test-results/perf/`。
 
 比较耗时要保持同样的数据、窗口数、冷热状态和负载。
 

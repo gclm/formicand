@@ -35,10 +35,9 @@ function toBox(x, y, { left, top, right, bottom, radius }) {
 }
 
 /**
- * `panel` is the main panel without the sidebar; `open` the edges of the room
- * the sidebar takes from it, with the selected computer's `tab` if the list is
- * part of the panel; `rail` where the rail ends up, `offset` how far of that
- * its owner moved it down.
+ * `panel` is the main panel without the sidebar. `open` describes the space
+ * the sidebar takes from it, including the selected `tab` on a multi-computer
+ * list. `rail` is the destination and `offset` is how far the owner moved it down.
  */
 export function createFoldShape({ panel, open, rail, offset }) {
   const far = Math.min(1, offset / FAR);

@@ -40,6 +40,8 @@ Select a file in the reply to [read it alongside the conversation](#file-preview
 
 In the desktop app, use the title bar's Back and Forward buttons or your mouse's side buttons to revisit recent conversations. When focus is outside a text field, you can also press `Alt + ←` or `Alt + →`. At either end of the history, you stay in the current conversation.
 
+In a wide **Work** window, the project list and conversation share one panel. Drag the exposed right edge of the sidebar above the list to resize it. Double-click that edge to restore the default width.
+
 In **Settings → General → Appearance**, follow the system or choose Light, Dark, Ecosia or Yuna. Adjust the font size on the same page.
 
 <details>
@@ -399,7 +401,7 @@ Maestro uses the target computer’s models, skills and project rules. By defaul
 
 #### Switch computers yourself
 
-In **Work**, select a computer tab above the project list. With the sidebar collapsed, select **Computers**, then a computer and a session. To resize the expanded sidebar, drag its right edge above the tabs. Double-click that edge to reset the width.
+With one computer, the **Work** sidebar shows your projects directly. When you connect another computer, tabs appear above the project list. Select a tab to switch computers. With the sidebar collapsed, select **Computers**, then a computer and a session.
 
 - Projects, sessions, models, skills and memory belong to the **selected computer**. Settings shows its name. For remote sessions, upload a copy of each attachment. You can only reference a local original when working on that computer.
 - Appearance, language, notification sounds and Queen settings stay with the **current window**. Select your own computer’s tab to return.

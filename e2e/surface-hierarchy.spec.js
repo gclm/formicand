@@ -206,7 +206,7 @@ async function touchResize(page, cdp, divider, ending, otherDivider) {
   const original = Number(await divider.getAttribute("aria-valuenow"));
   const maximum = Number(await divider.getAttribute("aria-valuemax"));
   const box = await divider.boundingBox();
-  const start = { x: box.x + box.width / 2, y: box.y + 200 };
+  const start = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const moved = { ...start, x: start.x + (original > maximum - 4 ? -32 : 32) };
   await divider.evaluate((node) => {
     node.addEventListener(

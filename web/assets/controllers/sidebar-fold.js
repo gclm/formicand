@@ -111,21 +111,17 @@ export function createSidebarFold({ sidebar, layout, settleRail, capturePanels, 
     const surface = boxOf(sidebar.querySelector(".computer-tab-surface"));
     const sheet = boxOf(sidebar.querySelector(".sidebar-scroll"));
     const right = open.box.left + 0.5;
-    const field = open.design && boxOf(sidebar.querySelector(".work-field"));
-    if (field && !surface) return { right, bottom: field.top, radius: open.radius };
-    if (!surface || !sheet || sheet.right < right)
-      return { right, bottom: panel.bottom + 40, radius: open.radius };
-    return {
-      right,
-      bottom: sheet.top + 0.5,
-      radius: 14,
-      tab: {
+    if (!sheet || sheet.right < right) return { right, bottom: panel.bottom + 40, radius: open.radius };
+    const room = { right, bottom: sheet.top + 0.5, radius: 14 };
+    if (surface) {
+      room.tab = {
         left: surface.left + 0.5,
         top: surface.top + 0.5,
         right: surface.right - 0.5,
         first: sidebar.querySelector(".computer-tabs").hasAttribute("data-first")
-      }
-    };
+      };
+    }
+    return room;
   }
 
   function start(collapsed, restore) {
