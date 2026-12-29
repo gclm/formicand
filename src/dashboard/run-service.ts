@@ -1,5 +1,4 @@
 import { RequestInputError } from "../kit/request-input-error.js";
-import { applyEndpointLimits } from "../kit/model/model-limits.js";
 import type { ChildProcess } from "node:child_process";
 
 import { createTaskLifecycle } from "./task-lifecycle.js";
@@ -46,7 +45,7 @@ export function createDashboardRunService({
   readWindowDevelopment,
   resolveMainModel,
   resolveUtilityModel = () => undefined,
-  endpointLimits = async () => undefined,
+  applyModelMetadata = async (selection) => selection,
   onRunSettled = () => {},
   onTurnSettled = () => {},
   onRunExit = () => {},
@@ -264,7 +263,7 @@ export function createDashboardRunService({
     // the user's. The Task keeps only the selected profile id, model and level.
     // A field the connection leaves to the endpoint takes this model's own value.
     const resolved = resolveMainModel(roleRequest);
-    const selection = applyEndpointLimits(resolved, await endpointLimits(resolved));
+    const selection = await applyModelMetadata(resolved);
     if (!selection.baseUrl || !selection.apiKey)
       throw new RequestInputError("模型 API 未配置：请填写 config.json 或 .formicand/config.json");
     // This demand owns its place and its model: the settled resident that

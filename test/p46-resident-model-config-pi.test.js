@@ -1,6 +1,6 @@
 import { fixtureFetch } from "./fixtures/backend-credentials.mjs";
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,6 +8,7 @@ import { deferCleanup } from "./fixtures/cleanup.mjs";
 import { startDashboard } from "./dashboard-fixture.mjs";
 import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
 import { saveTestConnection } from "./model-provider-fixture.mjs";
+import { trimModelsDev } from "../dist/src/kit/model/models-dev.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 
 /**
@@ -449,5 +450,64 @@ test(
     for (const name of ["read_image", "crop_image"])
       assert.ok(!toolNames(textOnly.requests[0]).includes(name), name);
     assert.equal((await mainRecord(dashboard, "resident-limits")).pid, record.pid, "no new Main was started");
+  }
+);
+
+test(
+  "a resident Pi reads each new local catalog at a turn boundary, preserving manual output",
+  { timeout: 90000 },
+  async (t) => {
+    const provider = await modelProtocolFixture("openai-completions", undefined, {
+      signal: t.signal,
+      models: [{ id: "from-disk" }]
+    });
+    deferCleanup(t, () => provider.close());
+    const dashboard = await startDashboard();
+    deferCleanup(t, () => dashboard.stop());
+    const request = client(dashboard);
+    const dir = join(dashboard.env.FORMICAND_HOME, "cache");
+    await mkdir(dir, { recursive: true });
+    const write = async (output) => {
+      const table = trimModelsDev({
+        fixture: { api: provider.baseUrl, models: { "from-disk": { limit: { context: 128000, output } } } }
+      });
+      const tmp = join(dir, "new.json");
+      await writeFile(tmp, JSON.stringify(table));
+      await rename(tmp, join(dir, "models-dev.json"));
+    };
+    await write(12000);
+    const saved = await saveConnection(request, {
+      profileName: "离线目录",
+      baseUrl: provider.baseUrl,
+      api: "openai-completions",
+      model: "from-disk",
+      apiKey: "local-test",
+      autoLimits: ["contextWindow", "maxTokens", "images"]
+    });
+    const task = "metadata-turn";
+    await request("/api/tasks", { taskId: task, goal: "目录刷新" });
+    const send = async (count, expected) => {
+      await request(`/api/tasks/${task}/run`, { prompt: "TURN_" + count });
+      await settle(request, task, provider, count);
+      assert.equal(askedTokens(provider.requests.at(-1)), expected);
+    };
+    await send(1, 12000);
+    const { pid } = await mainRecord(dashboard, task);
+    await write(22000);
+    await send(2, 22000);
+    await request("/api/model-settings/models", {
+      providerId: saved.providers[0].id,
+      models: [
+        {
+          id: "from-disk",
+          mainMaxTokens: 4096,
+          subagentMaxTokens: 2048,
+          autoLimits: ["contextWindow", "images"]
+        }
+      ]
+    });
+    await write(30000);
+    await send(3, 4096);
+    assert.equal((await mainRecord(dashboard, task)).pid, pid);
   }
 );

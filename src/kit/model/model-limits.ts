@@ -1,3 +1,5 @@
+import { isRecord } from "../is-record.js";
+import { outputLimit } from "./output-limit.js";
 import { RequestInputError } from "../request-input-error.js";
 import type { ConnectionProfile } from "./connection-profile.js";
 import { DEFAULT_CONTEXT_WINDOW } from "./model-settings.js";
@@ -25,16 +27,30 @@ const positive = (value: unknown): number | undefined =>
 
 /** What one `/models` entry says about its limits, or undefined when it says nothing. */
 export function endpointLimits(entry: unknown): EndpointLimits | undefined {
-  if (!entry || typeof entry !== "object") return undefined;
-  const value = entry as Record<string, unknown>;
+  if (!isRecord(entry)) return undefined;
+  const value = entry;
+  const nested = (item: unknown) => (isRecord(item) ? item : undefined);
+  const top = nested(value.top_provider);
   const contextWindow =
-    positive(value.context_window) ?? positive(value.context_length) ?? positive(value.max_context_length);
+    positive(value.context_window) ??
+    positive(value.context_length) ??
+    positive(value.max_context_length) ??
+    positive(top?.context_length) ??
+    positive(value.max_model_len) ??
+    positive(value.inputTokenLimit);
   const maxOutputTokens =
-    positive(value.max_output_tokens) ?? positive(value.max_completion_tokens) ?? positive(value.max_tokens);
-  const modalities = value.modalities;
+    positive(value.max_output_tokens) ??
+    positive(value.max_completion_tokens) ??
+    positive(value.max_tokens) ??
+    positive(top?.max_completion_tokens) ??
+    positive(value.outputTokenLimit);
   const input =
-    modalities && typeof modalities === "object" ? (modalities as Record<string, unknown>).input : undefined;
-  const images = Array.isArray(input) ? input.includes("image") : undefined;
+    nested(value.modalities)?.input ?? nested(value.architecture)?.input_modalities ?? value.input_modalities;
+  const images = Array.isArray(input)
+    ? input.includes("image")
+    : typeof value.supports_images === "boolean"
+      ? value.supports_images
+      : undefined;
   const limits: EndpointLimits = {
     ...(contextWindow ? { contextWindow } : {}),
     ...(maxOutputTokens ? { maxOutputTokens } : {}),
@@ -71,10 +87,7 @@ export function autoLimitFields(profile: ConnectionProfile, supportsImages: bool
   );
 }
 
-/** The largest output Formicand asks for: what the model allows, within the form's range and half the window. */
-export function outputLimit(maxOutputTokens: number, contextWindow: number): number {
-  return Math.max(1, Math.min(maxOutputTokens, 65536, Math.floor(contextWindow / 2)));
-}
+export { outputLimit };
 
 /** A connection's limits for one model, with the endpoint's values where the field follows it. */
 export function applyEndpointLimits<T extends { profile: ConnectionProfile; supportsImages: boolean }>(
@@ -86,10 +99,15 @@ export function applyEndpointLimits<T extends { profile: ConnectionProfile; supp
   const profile = { ...selection.profile };
   let supportsImages = selection.supportsImages;
   if (auto.includes("contextWindow") && limits.contextWindow) profile.contextWindow = limits.contextWindow;
-  if (auto.includes("maxTokens") && limits.maxOutputTokens) {
-    const tokens = outputLimit(limits.maxOutputTokens, profile.contextWindow);
-    profile.mainMaxTokens = tokens;
-    profile.subagentMaxTokens = tokens;
+  if (auto.includes("maxTokens")) {
+    profile.mainMaxTokens = outputLimit(
+      limits.maxOutputTokens ?? profile.mainMaxTokens,
+      profile.contextWindow
+    );
+    profile.subagentMaxTokens = outputLimit(
+      limits.maxOutputTokens ?? profile.subagentMaxTokens,
+      profile.contextWindow
+    );
   }
   if (auto.includes("images") && limits.images !== undefined) supportsImages = limits.images;
   return { ...selection, profile, supportsImages };

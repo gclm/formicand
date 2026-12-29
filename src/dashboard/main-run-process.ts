@@ -1,5 +1,5 @@
 import { RequestInputError } from "../kit/request-input-error.js";
-import { formicandProviderId } from "../kit/model/model-profile.js";
+import { formicandProviderId } from "../kit/model/connection-profile.js";
 import { MAIN_PROMPT_REUSE } from "../runtime/main-prompt-snapshot.js";
 import { RuntimeOutputRecorder } from "../runtime/runtime-output.js";
 import {

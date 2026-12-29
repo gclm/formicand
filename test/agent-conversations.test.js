@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { controlAddress, controlEvents, controlRequest } from "../dist/src/kit/link/local.js";
 import { Brain } from "../dist/agent/brain/brain.js";
+import { brainModel } from "../dist/agent/brain/launch.js";
 import { Inbox } from "../dist/agent/brain/inbox.js";
 import { Transcript } from "../dist/agent/brain/transcript.js";
 import { Conversations } from "../dist/agent/conversations.js";
@@ -432,7 +433,7 @@ test("a retiring topic cannot fail a shared thinking change, but a live Pi rejec
   const ready = (brain, command) =>
     Object.assign(brain, {
       state: "ready",
-      launched: { ...model, supportsReasoningEffort: true },
+      launched: brainModel(model),
       rpc: { command }
     });
   ready(main, async (_type, { level }) => applied.push(level));

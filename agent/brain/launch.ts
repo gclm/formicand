@@ -3,10 +3,12 @@ import { BRAIN_MARK } from "../environment.js";
 import { closeSync, readSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { formicandProviderId } from "../../src/kit/model/model-profile.js";
+import { formicandProviderId } from "../../src/kit/model/connection-profile.js";
 import { DEFAULT_LEVELS, fitLevel } from "../../src/kit/model/model-levels.js";
 import { DEFAULT_CONTEXT_WINDOW, type PiThinkingLevel } from "../../src/kit/model/model-settings.js";
-import { modelsDevModel } from "../../src/kit/model/models-dev.js";
+import { resolveModelMetadata } from "../../src/kit/model/model-metadata.js";
+import { outputLimit } from "../../src/kit/model/model-limits.js";
+import type { CatalogModel } from "../../src/kit/model/model-catalog.js";
 import type { WebToolOptions } from "../../src/kit/web/web-tools.js";
 import type { AgentModel } from "../model.js";
 
@@ -61,6 +63,8 @@ export interface BrainModel extends AgentModel {
   images: boolean;
   supportsReasoningEffort: boolean;
   thinking: PiThinkingLevel;
+  /** Keep auto distinct from an explicit level when metadata changes. */
+  preferredThinking?: PiThinkingLevel;
 }
 
 const DEFAULT_OUTPUT_TOKENS = 16_384;
@@ -72,13 +76,21 @@ const PREFERRED_LEVELS: readonly PiThinkingLevel[] = ["medium", "high", "low"];
  * medium where offered, and off for a model models.dev does not know, whose
  * service may refuse reasoning settings.
  */
-export function brainThinking(model: AgentModel): {
+export function brainThinking(
+  model: AgentModel,
+  entry?: CatalogModel
+): {
   levels: PiThinkingLevel[];
   chosen: PiThinkingLevel | null;
   fallback: PiThinkingLevel;
   thinking: PiThinkingLevel;
 } {
-  const listed = modelsDevModel(model.baseUrl, model.model)?.levels;
+  const metadata = resolveModelMetadata(model.baseUrl, model.model, entry);
+  return thinkingFor(model, metadata);
+}
+
+function thinkingFor(model: AgentModel, metadata: ReturnType<typeof resolveModelMetadata>) {
+  const listed = metadata.source === "manual" ? undefined : metadata.levels;
   const reasoning: PiThinkingLevel[] = listed?.filter((level) => level !== "off") ?? [];
   const fallback = PREFERRED_LEVELS.find((level) => reasoning.includes(level)) ?? reasoning.at(0) ?? "off";
   const levels = listed ? [...listed] : [...DEFAULT_LEVELS];
@@ -90,15 +102,17 @@ export function brainThinking(model: AgentModel): {
   };
 }
 
-/** The model's limits from models.dev, unknown models getting conservative defaults, and its thinking level. */
-export function brainModel(model: AgentModel): BrainModel {
-  const known = modelsDevModel(model.baseUrl, model.model);
-  const { thinking } = brainThinking(model);
+/** Resolve the same endpoint facts and automatic output budget as the work backend. */
+export function brainModel(model: AgentModel, entry?: CatalogModel): BrainModel {
+  const metadata = resolveModelMetadata(model.baseUrl, model.model, entry);
+  const { thinking } = thinkingFor(model, metadata);
+  const contextWindow = metadata.limits.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   return {
     ...model,
-    contextWindow: known?.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
-    maxTokens: Math.min(known?.maxTokens ?? DEFAULT_OUTPUT_TOKENS, DEFAULT_OUTPUT_TOKENS * 4),
-    images: known?.images ?? false,
+    contextWindow,
+    maxTokens: outputLimit(metadata.limits.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS, contextWindow),
+    images: metadata.limits.images ?? false,
+    preferredThinking: model.thinking,
     supportsReasoningEffort: thinking !== "off",
     thinking
   };

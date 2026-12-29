@@ -190,6 +190,8 @@ export default {
   添加: "Add",
   "标「自动」的值来自服务商接口或内置目录；手动修改后以填写的为准。":
     "Values marked Auto come from the provider or the built-in catalog; a value you edit takes precedence.",
+  服务商接口: "Provider API",
+  "模型输出上限 ": "Model output limit ",
   上下文与输出: "Context and output",
   上下文窗口: "Context window",
   "子 Agent 每次输出上限": "Sub-agent output limit per turn",

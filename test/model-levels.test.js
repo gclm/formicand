@@ -182,20 +182,17 @@ test("models.dev is trimmed to levels and limits, and looked up by address, then
       ["off", "high"]
     );
     assert.deepEqual(modelsDevModel("https://open.bigmodel.cn/api/paas/v4", "deepseek-r1"), {
-      reasoning: true,
-      images: false
+      reasoning: true
     });
     assert.deepEqual(modelsDevModel("https://dashscope.aliyuncs.com/compatible-mode/v1", "QWEN-PLUS"), {
       reasoning: false,
       levels: ["off"],
       contextWindow: 131072,
-      maxTokens: 8192,
-      images: false
+      maxTokens: 8192
     });
     // Saying it reasons without levels leaves the levels open.
     assert.deepEqual(modelsDevModel("https://open.bigmodel.cn/api/paas/v4", "glm-5.4"), {
-      reasoning: true,
-      images: false
+      reasoning: true
     });
     // Another provider's model: its levels, under an owner prefix or a snapshot suffix, without limits.
     assert.deepEqual(modelsDevModel("https://relay.example/v1", "zai-org/GLM-5.3-Flash"), {
@@ -272,6 +269,17 @@ test("models.dev is refreshed into the given file at most once a day", async (t)
     "a failed refresh keeps the copy"
   );
 
+  // A valid JSON file with bad rows must not take over or trigger an offline fetch.
+  await writeFile(
+    cache,
+    JSON.stringify({
+      version: 1,
+      providers: [{ api: "https://api.deepseek.com", models: { "deepseek-v4-pro": null } }]
+    })
+  );
+  await refreshModelsDev(cache, { ...env, PI_OFFLINE: "1" });
+  assert.equal(asked, 2);
+  assert.equal(modelsDevModel("https://api.deepseek.com", "deepseek-v4-pro")?.name, "DeepSeek V4 Pro");
   // A saved copy that no longer reads is fetched again; an empty address turns the refresh off.
   status = 200;
   await writeFile(cache, "{");

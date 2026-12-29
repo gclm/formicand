@@ -16,8 +16,7 @@ import {
 } from "../runtime/model-providers.js";
 import { NEW_CONNECTION_PROFILE } from "../kit/model/connection-profile.js";
 import { availableModels as catalogModels } from "../kit/model/model-catalog.js";
-import { modelLevels } from "../kit/model/model-levels.js";
-import { modelsDevModel } from "../kit/model/models-dev.js";
+import { describeModel, resolveModelMetadata } from "../kit/model/model-metadata.js";
 import {
   isDelegatedModelRole,
   launchKeyProblem,
@@ -104,7 +103,15 @@ export function createModelSettings(
       if (writes) await store.write(before);
       throw error;
     }
-    for (const key of ["baseUrl", "apiBase", "model", "apiKey", "reasoningLevels", "autoLimits"] as const)
+    for (const key of [
+      "baseUrl",
+      "apiBase",
+      "model",
+      "apiKey",
+      "reasoningLevels",
+      "autoLimits",
+      "autoReasoning"
+    ] as const)
       delete config[key];
     Object.assign(config, persisted);
     if (persisted.roleModels) config.roleModels = persisted.roleModels;
@@ -169,24 +176,10 @@ export function createModelSettings(
       ).filter((entry) => entry.id);
       const added = new Set(provider.saved?.models.map((model) => model.id));
       return {
-        models: await Promise.all(
-          listed.map(async (entry) => {
-            const known = modelsDevModel(provider.baseUrl, entry.id);
-            const name = entry.name ?? known?.name;
-            const facts = {
-              contextWindow: entry.limits?.contextWindow ?? known?.contextWindow,
-              maxTokens: entry.limits?.maxOutputTokens ?? known?.maxTokens,
-              images: entry.limits?.images ?? known?.images,
-              reasoning: entry.levels ? entry.levels.some((level) => level !== "off") : known?.reasoning
-            };
-            return {
-              id: entry.id,
-              ...(name && name !== entry.id ? { name } : {}),
-              ...Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined)),
-              added: added.has(entry.id)
-            };
-          })
-        )
+        models: listed.map((entry) => ({
+          ...describeModel(provider.baseUrl, entry),
+          added: added.has(entry.id)
+        }))
       };
     },
     /** Probe one model of a provider with the real request path. */
@@ -227,23 +220,13 @@ export function createModelSettings(
             })
           : [];
       const listed = catalog.find((entry) => entry.id === model);
-      const known = modelsDevModel(provider.baseUrl, model);
-      return {
-        ...(await modelLevels({
-          baseUrl: provider.baseUrl,
-          model,
-          endpoint: listed?.levels,
-          manual: saved?.reasoningLevels
-        })),
-        // What the model follows once a narrowed choice is cleared.
-        ...(known?.levels ? { catalogLevels: known.levels } : {}),
-        limits: {
-          ...(known?.contextWindow ? { contextWindow: known.contextWindow } : {}),
-          ...(known?.maxTokens ? { maxOutputTokens: known.maxTokens } : {}),
-          ...(known?.images === undefined ? {} : { images: known.images }),
-          ...listed?.limits
-        }
-      };
+      const { levels, source, catalogLevels, limits, sources, reasoning } = resolveModelMetadata(
+        provider.baseUrl,
+        model,
+        listed,
+        saved?.reasoningLevels
+      );
+      return { levels, source, catalogLevels, endpointLevels: listed?.levels, limits, sources, reasoning };
     },
     /**
      * Save one built-in Agent's settings, globally or for one project.

@@ -1,6 +1,6 @@
 ---
 name: formicand-docs
-description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、交互原型、网页转设计稿、网页对比、自定义字体、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、多电脑协作、切换电脑、服务器版、更新和数据管理。
+description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、交互原型、网页转设计稿、网页对比、自定义字体、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型参数自动同步、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、多电脑协作、切换电脑、服务器版、更新和数据管理。
 metadata:
   summary-zh: 查询 Formicand 与 Queen 的使用说明、子助手执行详情、配置与排查指引
   summary-en: Help users work with Formicand and Queen, inspect subagent activity and troubleshoot settings
@@ -19,7 +19,7 @@ metadata:
 | 下载安装、首次连接模型、添加本地项目、克隆 Git 仓库、运行第一个任务、检查更新                                                                                                                                                                                                                                   | [安装与上手](references/getting-started.md)                     |
 | 侧栏与会话、工具详情、复制与截断、截图、搜索、子助手和原始记录、换窗与回读、编辑重发、Fork、暂停插话、撤回排队、`/` 或 `@` 补全、附件预览、设计稿自动保存、原型设计、网页图层与对比、自定义字体、图片矢量化和动态材质、素材与图库（Pexels、Unsplash、Pixabay、Wikimedia Commons）、截图自检和评论、快捷键、观测 | [工作区与会话](references/workspace-ui.md)                      |
 | 先试改再交付、看差异、找 Direct 草稿、按文件查需求、交付视图和五阶段进度、独立审查、合入、暂停或撤回开发                                                                                                                                                                                                        | [项目工作流与需求交付](references/workflow.md)                  |
-| API 供应商排查、默认模型、搜索与全选模型、最近用过、推理强度、辅助模型、图片生成模型、自定义 Agent、确认卡换模型、Claude、Codex 和 Antigravity 子助手                                                                                                                                                           | [模型与 Agent](references/models-and-agents.md)                 |
+| API 供应商排查、默认模型、搜索与全选模型、自动参数来源与输出上限、最近用过、推理强度、辅助模型、图片生成模型、自定义 Agent、确认卡换模型、Claude、Codex 和 Antigravity 子助手                                                                                                                                   | [模型与 Agent](references/models-and-agents.md)                 |
 | 项目信任、安装 ZIP 技能、技能找不到、MCP 登录或工具不可用、记忆、联网搜索、以文搜图、以图搜图、`/reload`                                                                                                                                                                                                        | [技能、MCP 与记忆](references/skills-mcp-memory.md)             |
 | 接入 Queen、跨设备配对、远端模型列表、Queen 的个人记忆、技能和 MCP、多对话、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作、答复与产出版本、归档与附件、设备管理、`queen` 命令、升级或断线                                                                                               | [Queen](references/queen.md)                                    |
 | 让 Queen 给一台或多台电脑派活、看派出去的活、调整名额、在侧栏切换并操作另一台电脑                                                                                                                                                                                                                               | [派活与操作其他电脑](references/other-computers.md)             |

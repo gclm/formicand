@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Api, Model, OpenAICompletionsCompat } from "@earendil-works/pi-ai";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -9,17 +8,9 @@ import {
   type FormicandModelApi
 } from "./model-settings.js";
 import { modelsDevModel } from "./models-dev.js";
-import { requestBaseUrl } from "./connection-profile.js";
+import { formicandProviderId, requestBaseUrl } from "./connection-profile.js";
 
-/** Distinguish service/account contexts even when both advertise the same model ID. */
-export function formicandProviderId(baseUrl: string, connectionId: string | undefined): string {
-  if (!connectionId) return "formicand-glm"; // Existing CLI integrations retain their provider name.
-  const endpoint = requestBaseUrl(baseUrl);
-  return `formicand-${createHash("sha256")
-    .update(JSON.stringify([endpoint, connectionId]))
-    .digest("hex")
-    .slice(0, 24)}`;
-}
+export { formicandProviderId };
 
 /** Main, delegated sessions and connection probes use the same provider declaration. */
 export function createFormicandModel(options: {

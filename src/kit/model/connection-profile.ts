@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { RequestInputError } from "../request-input-error.js";
 import type { SimpleStreamOptions } from "@earendil-works/pi-ai";
 import {
@@ -58,6 +59,8 @@ export interface ConnectionProfile {
   /** Absent means every level; narrowed only for models nothing else describes (#27). */
   reasoningLevels?: PiThinkingLevel[];
   supportsReasoningEffort: boolean;
+  /** Follow the model when the user has not pinned the reasoning switch. */
+  autoReasoning?: boolean;
   supportsPromptCacheKey: boolean;
   mainMaxTokens: number;
   subagentMaxTokens: number;
@@ -82,6 +85,7 @@ export function connectionProfile(
     subagentMaxTokens: configuredSubagentMaxTokens(env),
     contextWindow: configuredContextWindow(env),
     ...(config.reasoningLevels ? { reasoningLevels: parseReasoningLevels(config.reasoningLevels) } : {}),
+    ...(config.autoReasoning ? { autoReasoning: true } : {}),
     ...(config.autoLimits ? { autoLimits: parseAutoLimits(config.autoLimits) } : {})
   };
 }
@@ -101,6 +105,9 @@ export function parseConnectionProfile(
 ): ConnectionProfile {
   const supportsReasoningEffort = value.supportsReasoningEffort ?? fallback.supportsReasoningEffort;
   if (typeof supportsReasoningEffort !== "boolean") throw new RequestInputError("推理参数支持须为布尔值");
+  const autoReasoning = value.autoReasoning === undefined ? fallback.autoReasoning : value.autoReasoning;
+  if (autoReasoning !== undefined && typeof autoReasoning !== "boolean")
+    throw new RequestInputError("自动识别推理能力须为布尔值");
   const supportsPromptCacheKey =
     value.supportsPromptCacheKey === undefined
       ? fallback.supportsPromptCacheKey
@@ -126,6 +133,7 @@ export function parseConnectionProfile(
     reasoningEffort,
     ...(reasoningLevels ? { reasoningLevels } : {}),
     supportsReasoningEffort,
+    ...(autoReasoning ? { autoReasoning: true } : {}),
     supportsPromptCacheKey,
     mainMaxTokens: tokens("mainMaxTokens"),
     subagentMaxTokens: tokens("subagentMaxTokens"),
@@ -134,6 +142,16 @@ export function parseConnectionProfile(
     ),
     ...(autoLimits ? { autoLimits } : {})
   };
+}
+
+/** Distinguish service/account contexts even when both advertise the same model ID. */
+export function formicandProviderId(baseUrl: string, connectionId: string | undefined): string {
+  if (!connectionId) return "formicand-glm"; // Existing CLI integrations retain their provider name.
+  const endpoint = requestBaseUrl(baseUrl);
+  return `formicand-${createHash("sha256")
+    .update(JSON.stringify([endpoint, connectionId]))
+    .digest("hex")
+    .slice(0, 24)}`;
 }
 
 /**

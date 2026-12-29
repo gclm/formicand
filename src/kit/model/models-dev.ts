@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readFileSync, statSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { MODELS_DEV_SNAPSHOT } from "./models-dev-snapshot.js";
 import type { PiThinkingLevel } from "./model-settings.js";
@@ -25,8 +26,8 @@ export interface ModelsDevTable {
     /** The provider's API address. */
     api: string;
     /**
-     * Model id to [levels, context window, largest output, reads images (0/1), name?].
-     * Levels: "-" does not reason; "?" reasons at levels unknown; otherwise the
+     * Model id to [levels, context window, largest output, reads images (-1 unknown, 0/1), name?].
+     * Levels: "~" unknown; "-" does not reason; "?" reasons at levels unknown; otherwise the
      * levels it takes besides off, comma separated.
      */
     models: Record<string, [string, number, number, number, string?]>;
@@ -35,7 +36,7 @@ export interface ModelsDevTable {
 
 /** One model as the catalog knows it. */
 export interface ModelsDevModel {
-  reasoning: boolean;
+  reasoning?: boolean;
   /** Levels Pi can send, off first; absent when the catalog does not say. */
   levels?: PiThinkingLevel[];
   name?: string;
@@ -68,7 +69,7 @@ export function trimModelsDev(source: unknown): ModelsDevTable {
     if (!api || !URL.canParse(api)) continue;
     const models: ModelsDevTable["providers"][number]["models"] = {};
     for (const [id, model] of Object.entries(provider.models)) {
-      if (!isRecord(model)) continue;
+      if (id === "__proto__" || !isRecord(model)) continue;
       const limit = isRecord(model.limit) ? model.limit : {};
       const input = isRecord(model.modalities) ? model.modalities.input : undefined;
       const name = typeof model.name === "string" && model.name !== id ? model.name : undefined;
@@ -76,7 +77,7 @@ export function trimModelsDev(source: unknown): ModelsDevTable {
         levelsOf(model),
         positive(limit.context) ?? 0,
         positive(limit.output) ?? 0,
-        Array.isArray(input) && input.includes("image") ? 1 : 0
+        Array.isArray(input) ? (input.includes("image") ? 1 : 0) : -1
       ];
       if (name) row.push(name);
       models[id] = row;
@@ -94,7 +95,8 @@ export function trimModelsDev(source: unknown): ModelsDevTable {
  * level, so the person chooses its levels.
  */
 function levelsOf(model: Record<string, unknown>): string {
-  if (model.reasoning !== true) return "-";
+  if (model.reasoning === false) return "-";
+  if (model.reasoning !== true && !Array.isArray(model.reasoning_options)) return "~";
   const options = Array.isArray(model.reasoning_options) ? model.reasoning_options.filter(isRecord) : [];
   const effort = options.find((option) => option.type === "effort")?.values;
   if (Array.isArray(effort)) {
@@ -106,6 +108,9 @@ function levelsOf(model: Record<string, unknown>): string {
 }
 
 let table: ModelsDevTable | undefined;
+let disk: { file: string; stamp: string } | undefined;
+let checkedFile: string | undefined;
+let testing = false;
 /** When the next refresh may start: a day after one, an hour after a failure. */
 let nextRefresh = 0;
 
@@ -119,7 +124,26 @@ const DAY = 24 * HOUR;
  */
 function current(): ModelsDevTable {
   const cache = process.env.FORMICAND_MODEL_CATALOG_CACHE;
-  if (cache && Date.now() >= nextRefresh) {
+  // A lookup is synchronous, including the first one inside a Pi extension.
+  // Share a single stat across a whole listing, and parse only a changed copy.
+  if (cache && !testing && checkedFile !== cache) {
+    checkedFile = cache;
+    queueMicrotask(() => {
+      checkedFile = undefined;
+    });
+    try {
+      readCopy(cache);
+    } catch (error) {
+      console.warn("models.dev 本地缓存读取失败", error);
+    }
+  }
+  if (
+    cache &&
+    !testing &&
+    process.env.PI_OFFLINE !== "1" &&
+    process.env.FORMICAND_MODEL_CATALOG_URL !== "" &&
+    Date.now() >= nextRefresh
+  ) {
     nextRefresh = Date.now() + DAY;
     refreshModelsDev(cache).catch((error: unknown) => {
       nextRefresh = Date.now() + HOUR;
@@ -137,10 +161,10 @@ function current(): ModelsDevTable {
  * turns the refresh off.
  */
 export async function refreshModelsDev(file: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const saved = readCopy(file);
   const url = env.FORMICAND_MODEL_CATALOG_URL ?? "https://models.dev/api.json";
   if (!url || env.PI_OFFLINE === "1") return;
   // A copy that no longer reads as the catalog is fetched again, whatever its age.
-  const saved = await keptModelsDev(file);
   if (saved && Date.now() - saved.mtimeMs < DAY) return;
   const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`models.dev 返回 ${response.status}`);
@@ -150,35 +174,71 @@ export async function refreshModelsDev(file: string, env: NodeJS.ProcessEnv = pr
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(next));
   await rename(temporary, file);
+  disk = undefined;
   table = next;
 }
 
 /** Use the copy last fetched, however old, and fetch none: for a command that is over before one would arrive. */
 export async function keptModelsDev(file: string): Promise<{ mtimeMs: number } | undefined> {
-  const saved = await stat(file).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  });
-  const kept = saved ? readTable(await readFile(file, "utf8")) : undefined;
+  return readCopy(file);
+}
+
+function readCopy(file: string) {
+  const saved = statSync(file, { throwIfNoEntry: false });
+  if (!saved) return undefined;
+  const stamp = `${saved.ino}:${saved.mtimeMs}:${saved.size}`;
+  if (disk?.file === file && disk.stamp === stamp) return saved;
+  const kept = readTable(readFileSync(file, "utf8"));
   if (!kept) return undefined;
+  disk = { file, stamp };
   table = kept;
   return saved;
 }
 
 function readTable(text: string): ModelsDevTable | undefined {
   try {
-    const value = JSON.parse(text) as Partial<ModelsDevTable>;
-    return value.version === 1 && Array.isArray(value.providers) ? (value as ModelsDevTable) : undefined;
+    const value: unknown = JSON.parse(text);
+    if (!isRecord(value) || value.version !== 1 || !Array.isArray(value.providers) || !value.providers.length)
+      return undefined;
+    const providers: ModelsDevTable["providers"] = [];
+    for (const provider of value.providers) {
+      if (
+        !isRecord(provider) ||
+        typeof provider.api !== "string" ||
+        !URL.canParse(provider.api) ||
+        !isRecord(provider.models)
+      )
+        return undefined;
+      if (!validRows(provider.models)) return undefined;
+      providers.push({ api: provider.api, models: provider.models });
+    }
+    return { version: 1, providers };
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
   }
 }
 
+/** A partially written or incompatible disk copy must never replace the last usable table. */
+function validRows(models: Record<string, unknown>): models is ModelsDevTable["providers"][number]["models"] {
+  return Object.values(models).every(
+    (row) =>
+      Array.isArray(row) &&
+      typeof row[0] === "string" &&
+      (row[1] === 0 || positive(row[1]) !== undefined) &&
+      (row[2] === 0 || positive(row[2]) !== undefined) &&
+      [-1, 0, 1].includes(row[3]) &&
+      (row[4] === undefined || typeof row[4] === "string")
+  );
+}
+
 /** For tests: use this table and skip the refresh. */
 export function useModelsDevTable(next: ModelsDevTable | undefined): void {
   table = next;
-  nextRefresh = next ? Infinity : 0;
+  testing = next !== undefined;
+  disk = undefined;
+  checkedFile = undefined;
+  nextRefresh = 0;
 }
 
 /** The catalog's word on one model at one provider address, or undefined when it has none. */
@@ -194,21 +254,30 @@ export function modelsDevModel(baseUrl: string, model: string): ModelsDevModel |
   return borrowed(catalog, model);
 }
 
-/** The providers at this address: the same API path first, then the same host. */
+const addresses = new WeakMap<ModelsDevTable, Map<string, ModelsDevTable["providers"]>>();
+/** A gateway can serve separate accounts and limits under different API paths. */
 function providersAt(catalog: ModelsDevTable, baseUrl: string) {
   const address = normalized(baseUrl);
   if (!address) return [];
-  const sameHost = catalog.providers.filter((provider) => normalized(provider.api)?.host === address.host);
-  return [
-    ...sameHost.filter((provider) => normalized(provider.api)?.path === address.path),
-    ...sameHost.filter((provider) => normalized(provider.api)?.path !== address.path)
-  ];
+  let index = addresses.get(catalog);
+  if (!index) {
+    index = new Map();
+    for (const provider of catalog.providers) {
+      const key = normalized(provider.api);
+      if (!key) continue;
+      const group = index.get(key) ?? [];
+      group.push(provider);
+      index.set(key, group);
+    }
+    addresses.set(catalog, index);
+  }
+  return index.get(address) ?? [];
 }
 
 function normalized(url: string) {
   if (!URL.canParse(url)) return undefined;
   const parsed = new URL(url);
-  return { host: parsed.host.toLowerCase(), path: parsed.pathname.replace(/\/+$/, "").toLowerCase() };
+  return parsed.origin + parsed.pathname.replace(/\/+$/, "").replace(/^\/v1$/, "");
 }
 
 function caseless<T>(models: Record<string, T>, id: string): T | undefined {
@@ -259,6 +328,8 @@ function undated(id: string): string {
 
 /** Reasoning and levels from one or more levels fields: the most common answer wins. */
 function reasoningOf(fields: string[]): ModelsDevModel {
+  fields = fields.filter((field) => field !== "~");
+  if (!fields.length) return {};
   const reasons = fields.filter((field) => field !== "-");
   if (reasons.length * 2 < fields.length) return { reasoning: false, levels: ["off"] };
   // "" is how an older copy wrote a model thinking on a budget alone: no level named either.
@@ -286,7 +357,7 @@ function limitsOf(row: [string, number, number, number, string?]) {
     ...(name ? { name } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(maxTokens ? { maxTokens } : {}),
-    images: images === 1
+    ...(images === -1 ? {} : { images: images === 1 })
   };
 }
 

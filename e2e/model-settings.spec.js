@@ -1292,7 +1292,8 @@ test("late level detection preserves manual choices, and an incomplete connectio
           levels: ["low", "medium"],
           source: "catalog",
           catalogLevels: ["low", "medium"],
-          limits: { images: true, contextWindow: 500000 }
+          limits: { images: true, contextWindow: 500000, maxOutputTokens: 60000 },
+          sources: { images: "catalog", maxTokens: "endpoint" }
         }
       });
     });
@@ -1312,14 +1313,28 @@ test("late level detection preserves manual choices, and an incomplete connectio
     }
     await expect(dialog.locator('[data-auto-tag="images"]')).toBeVisible();
     await expect(size).toHaveValue("60000");
+    const output = dialog.locator('[data-model-field="mainMaxTokens"]');
+    await expect(output).toHaveValue("30000");
+    await expect(dialog.locator('[data-auto-tag="maxTokens"]').first()).toHaveAttribute(
+      "title",
+      /服务商接口.*60000/
+    );
+    await expect(dialog.locator('[data-auto-tag="images"]')).toHaveAttribute("title", "models.dev");
     await expect(level).toHaveValue("high");
     await expect(max).not.toBeChecked();
     await expect(dialog.locator('[data-level-chips] input[value="high"]')).toBeChecked();
     await dialog.locator('[data-model-reset-field="contextWindow"]').click();
     await expect(size).toHaveValue("500000");
+    await expect(output).toHaveValue("60000");
     await size.fill("99000");
+    await expect(output).toHaveValue("49500");
+    await output.fill("9000");
+    await size.fill("68000");
+    await expect(output).toHaveValue("9000");
     await dialog.locator("[data-model-reset]").click();
     await expect(size).toHaveValue("500000");
+    await expect(output).toHaveValue("60000");
+    await expect(dialog.locator('[data-level-chips] input[value="high"]')).not.toBeChecked();
     await dialog.locator("[data-model-cancel]").click();
     await page.route("**/api/model-settings/test", (route) =>
       route.fulfill({ json: { model: "alpha", durationMs: 50 } })
@@ -1616,4 +1631,65 @@ test("a connection check for a removed model cannot mark its replacement as work
     await expect(result).toContainText("beta 无法使用");
     await expect(result).not.toContainText("工具调用可用");
   });
+});
+
+test("provider levels bound manual choices and an unrelated edit preserves the saved subset", async ({
+  page
+}) => {
+  const config = apiConfig();
+  Object.assign(config.modelProviders.providers[0].models[0], {
+    reasoningEffort: "high",
+    reasoningLevels: ["off", "high", "max"],
+    autoReasoning: true
+  });
+  await withPrograms(
+    page,
+    async ({ panel, request }) => {
+      await openSettings(page, "models");
+      await panel.locator('[data-provider-id="relay"]').click();
+      const dialog = page.locator(".provider-dialog.is-model");
+      const high = dialog.locator('[data-level-chips] input[value="high"]');
+      const unavailable = dialog.locator('[data-level-chips] input[value="max"]');
+      await page.route("**/api/model-settings/levels", (route) =>
+        route.fulfill({
+          json: {
+            source: "endpoint",
+            endpointLevels: ["off", "high"],
+            levels: ["off", "high"],
+            reasoning: true,
+            limits: { images: true },
+            sources: { images: "endpoint", reasoning: "endpoint" }
+          }
+        })
+      );
+      const open = async () => {
+        await panel.locator('[data-model-settings="alpha"]').click();
+        await expect(unavailable).toBeDisabled();
+        await expect(unavailable).not.toBeChecked();
+      };
+      const save = async () => {
+        await dialog.locator("[data-model-save]").click();
+        await expect(dialog).toBeHidden();
+        return (await request("model-settings")).providers[0].models[0];
+      };
+      await open();
+      await expect(high).toBeEnabled();
+      await dialog.locator('[data-model-switch="supportsImages"]').click();
+      const saved = await save();
+      expect(saved.reasoningLevels).toEqual(["off", "high", "max"]);
+      expect(saved.supportsImages).toBe(false);
+      expect(saved.autoLimits).not.toContain("images");
+      await open();
+      await high.locator("..").click();
+      expect((await save()).reasoningLevels).toEqual(["off"]);
+      await open();
+      await dialog.locator("[data-model-reset]").click();
+      await expect(high).toBeChecked();
+      const reset = await save();
+      expect(reset.reasoningLevels).toBeUndefined();
+      expect(reset.autoReasoning).toBe(true);
+      expect(reset.autoLimits).toContain("images");
+    },
+    { config }
+  );
 });

@@ -198,6 +198,7 @@ test("the brain keeps one session for the owner's messages and continues it afte
 async function usageModel(reply) {
   const requests = [];
   const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") return response.end('{"data":[]}');
     const body = JSON.parse(await readFixtureRequestBody(request));
     requests.push(body);
     const { text, promptTokens } = reply(body, requests.length);
@@ -1075,6 +1076,7 @@ test("a failed turn is retried in place, and the owner's reasoning level reaches
   // The first request is refused as an expired key is; the rest answer.
   const requests = [];
   const server = createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === "/v1/models") return response.end('{"data":[]}');
     const body = JSON.parse(await readFixtureRequestBody(request));
     requests.push(body);
     if (requests.length === 1) {
@@ -1291,3 +1293,48 @@ test("a memory the brain saves is in its prompt after a restart", async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test(
+  "Queen applies refreshed provider limits only at the next message and continues the session",
+  { timeout: 90000 },
+  async () => {
+    const root = await shortRoot();
+    const home = join(root, "home");
+    const env = {
+      ...process.env,
+      FORMICAND_AGENT_HOME: home,
+      FORMICAND_AGENT_SECRET_STORE: "file",
+      FORMICAND_AGENT_MODEL_CATALOG_URL: ""
+    };
+    const models = [{ id: "queen-limits", context_window: 64000, max_output_tokens: 60000 }];
+    const model = await modelProtocolFixture("openai-completions", () => ({ text: "收到" }), { models });
+    const { child, exited } = await startService(env);
+    const address = controlAddress(home);
+    try {
+      await controlRequest(address, "/model", "PUT", {
+        baseUrl: model.baseUrl,
+        api: "openai-completions",
+        model: models[0].id,
+        apiKey: "fixture-only"
+      });
+      await chat(env, ["FIRST"]);
+      const tokens = () =>
+        model.requests.at(-1).body.max_completion_tokens ?? model.requests.at(-1).body.max_tokens;
+      assert.equal(tokens(), 32000);
+      models[0].max_output_tokens = 7200;
+      await controlRequest(address, "/model/list", "POST", {
+        baseUrl: model.baseUrl,
+        api: "openai-completions"
+      });
+      await chat(env, ["SECOND"]);
+      assert.equal(tokens(), 7200);
+      assert.equal(model.requests.length, 2);
+      assert.equal(userTexts(model.requests[1].body).length, 2);
+    } finally {
+      child.kill("SIGTERM");
+      await exited;
+      await model.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);

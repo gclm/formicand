@@ -261,6 +261,8 @@ export interface ListedModel {
   reasoning?: boolean;
   images?: boolean;
   contextWindow?: number;
+  maxTokens?: number;
+  automaticMaxTokens?: number;
 }
 
 /**
@@ -275,30 +277,15 @@ export async function listAgentModels(
   given: GivenKey
 ): Promise<{ models: ListedModel[] }> {
   const endpoint = parseEndpoint({ ...(await readAgentModel(home)), ...changes });
-  const [{ availableModels }, { modelsDevModel }] = await Promise.all([
+  const [{ availableModels }, { describeModel }] = await Promise.all([
     import("../src/kit/model/model-catalog.js"),
-    import("../src/kit/model/models-dev.js")
+    import("../src/kit/model/model-metadata.js")
   ]);
   const listed = await availableModels(
     { ...endpoint, apiKey: await modelKey(home, store, endpoint.baseUrl, given), model: "" },
     "Formicand-Queen"
   );
   return {
-    models: listed
-      .filter((entry) => entry.id)
-      .map((entry) => {
-        const known = modelsDevModel(endpoint.baseUrl, entry.id);
-        const name = entry.name ?? known?.name;
-        const facts = {
-          reasoning: entry.levels ? entry.levels.some((level) => level !== "off") : known?.reasoning,
-          images: entry.limits?.images ?? known?.images,
-          contextWindow: entry.limits?.contextWindow ?? known?.contextWindow
-        };
-        return {
-          id: entry.id,
-          ...(name && name !== entry.id ? { name } : {}),
-          ...Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined))
-        };
-      })
+    models: listed.filter((entry) => entry.id).map((entry) => describeModel(endpoint.baseUrl, entry))
   };
 }

@@ -9,7 +9,9 @@ import {
   parseConnectionProfile,
   type ConnectionProfile
 } from "../kit/model/connection-profile.js";
-import { offeredLevels } from "../kit/model/model-levels.js";
+import { currentCatalog } from "../kit/model/model-catalog.js";
+import { effectiveModel } from "../kit/model/model-metadata.js";
+import { autoLimitFields, LIMIT_FIELDS } from "../kit/model/model-limits.js";
 import { modelsDevModel } from "../kit/model/models-dev.js";
 import {
   KEY_FOR_ANOTHER_SERVER,
@@ -246,6 +248,7 @@ export function withActiveConnection(config: FormicandConfig): FormicandConfig {
   const {
     reasoningLevels: _levels,
     autoLimits: _limits,
+    autoReasoning: _autoReasoning,
     baseUrl: _baseUrl,
     apiBase: _apiBase,
     model: _model,
@@ -385,15 +388,34 @@ export function saveProviderModels(config: FormicandConfig, input: Record<string
       throw new RequestInputError("图像能力设置必须为布尔值");
     const index = models.findIndex((model) => model.id === id);
     const previous = index >= 0 ? models[index] : undefined;
-    // A new model sends reasoning settings unless models.dev says it does not reason.
-    const reasoning =
-      previous || entry.supportsReasoningEffort !== undefined
-        ? {}
-        : { supportsReasoningEffort: modelsDevModel(provider.baseUrl, id)?.reasoning !== false };
+    // Supplying a value alone pins it, even when it equals the default (notably false).
+    const auto = previous
+      ? autoLimitFields(modelProfile(provider, previous), previous.supportsImages)
+      : LIMIT_FIELDS;
+    const autoLimits =
+      entry.autoLimits === undefined
+        ? auto.filter((field) => {
+            if (field === "maxTokens")
+              return entry.mainMaxTokens === undefined && entry.subagentMaxTokens === undefined;
+            return (field === "images" ? entry.supportsImages : entry.contextWindow) === undefined;
+          })
+        : entry.autoLimits;
+    const autoReasoning =
+      entry.autoReasoning === undefined
+        ? entry.supportsReasoningEffort === undefined && (previous ? previous.autoReasoning === true : true)
+        : entry.autoReasoning;
+    const supportsReasoningEffort =
+      entry.supportsReasoningEffort ??
+      previous?.supportsReasoningEffort ??
+      modelsDevModel(provider.baseUrl, id)?.reasoning !== false;
     const name =
       entry.name === undefined ? previous?.name : typeof entry.name === "string" ? entry.name.trim() : "";
     const next: ProviderModel = {
-      ...parseModelSettings(provider, { ...entry, ...reasoning }, previous),
+      ...parseModelSettings(
+        provider,
+        { ...entry, supportsReasoningEffort, autoReasoning, autoLimits },
+        previous
+      ),
       id,
       ...(name ? { name: name.slice(0, 120) } : {}),
       supportsImages: entry.supportsImages ?? previous?.supportsImages ?? false
@@ -407,6 +429,34 @@ export function saveProviderModels(config: FormicandConfig, input: Record<string
     config,
     registry.providers.map((entry) => (entry.id === provider.id ? next : entry))
   );
+}
+
+/** Reuse discovery results for display without making a settings read depend on the network. */
+function publicModels(config: FormicandConfig, provider: ModelProvider) {
+  const entries = currentCatalog({
+    ...config,
+    model: "",
+    baseUrl: provider.baseUrl,
+    api: provider.api,
+    apiKey: provider.apiKey
+  });
+  const byId = new Map(entries?.map((entry) => [entry.id, entry]));
+  return provider.models.map((model) => {
+    const profile = { ...model, api: provider.api, supportsPromptCacheKey: provider.supportsPromptCacheKey };
+    const effective = effectiveModel(
+      { baseUrl: provider.baseUrl, model: model.id, profile, supportsImages: model.supportsImages },
+      byId.get(model.id)
+    );
+    const { api: _api, supportsPromptCacheKey: _cache, ...settings } = effective.profile;
+    return {
+      ...model,
+      ...settings,
+      autoLimits: autoLimitFields(profile, model.supportsImages),
+      supportsImages: effective.supportsImages,
+      profileId: connectionIdOf(provider.id, model.id),
+      levels: effective.levels
+    };
+  });
 }
 
 /** Redacted view for the settings API; never includes a key. */
@@ -424,11 +474,7 @@ export function publicProviders(config: FormicandConfig) {
       supportsPromptCacheKey: provider.supportsPromptCacheKey,
       enabled: provider.enabled,
       configured: Boolean(provider.apiKey),
-      models: provider.models.map((model) => ({
-        ...model,
-        profileId: connectionIdOf(provider.id, model.id),
-        levels: offeredLevels(provider.baseUrl, model.id, model)
-      }))
+      models: publicModels(config, provider)
     }))
   };
 }

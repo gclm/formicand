@@ -30,8 +30,9 @@ import { InboxStore } from "../runtime/scheduler.js";
 import { oweNotice } from "../runtime/owed-notices.js";
 import { formicandConfigPath, readFormicandConfig, readHostFormicandConfig } from "../runtime/config.js";
 import { normalizeReasoningEffort } from "../kit/model/model-settings.js";
-import { availableModels as catalogModels, selectionLimits } from "../kit/model/model-catalog.js";
-import { modelLevels, type ModelLevels } from "../kit/model/model-levels.js";
+import { availableModels as catalogModels, withEndpointLimits } from "../kit/model/model-catalog.js";
+import type { ModelLevels } from "../kit/model/model-levels.js";
+import { resolveModelMetadata } from "../kit/model/model-metadata.js";
 import { connectionProfile } from "../kit/model/connection-profile.js";
 import { formicandDataPaths } from "../../scripts/data-home.cjs";
 import { CoordinatorRuntime } from "../runtime/coordinator-runtime.js";
@@ -506,7 +507,7 @@ export function createDashboardApplication(options: DashboardOptions) {
     withTaskProjectLock: workspaces.withTaskProjectLock,
     resolveMainModel: (request) => resolveModelRole(runtimeConfig, request),
     resolveUtilityModel: () => resolveUtilityModel(runtimeConfig),
-    endpointLimits: (selection) => selectionLimits(selection, runtimeConfig),
+    applyModelMetadata: (selection) => withEndpointLimits(selection, runtimeConfig),
     // The Run's work ended: release what it held, though its process lives on.
     onRunSettled: (taskId) => computer.finishTask(taskId),
     onRunExit: (taskId) => computer.finishTask(taskId),
@@ -587,26 +588,23 @@ export function createDashboardApplication(options: DashboardOptions) {
    */
   async function availableModels(): Promise<Array<{ id: string } & ModelLevels>> {
     const baseUrl = runtimeValue("FORMICAND_API_BASE");
-    const sends = connectionProfile(runtimeConfig).supportsReasoningEffort;
+    const profile = connectionProfile(runtimeConfig);
     const catalog = await catalogModels({
       ...runtimeConfig,
+      api: profile.api,
       model: runtimeValue("FORMICAND_MODEL") ?? "glm-5.3",
       baseUrl,
       apiKey: runtimeValue("FORMICAND_API_KEY")
     });
-    return Promise.all(
-      catalog.map(async (entry) => ({
-        id: entry.id,
-        ...(sends
-          ? await modelLevels({
-              baseUrl: baseUrl ?? "",
-              model: entry.id,
-              endpoint: entry.levels,
-              manual: runtimeConfig.reasoningLevels
-            })
-          : { levels: ["off" as const], source: "manual" as const })
-      }))
-    );
+    return catalog.map((entry) => {
+      const meta = resolveModelMetadata(baseUrl ?? "", entry.id, entry, profile.reasoningLevels);
+      const sends = profile.autoReasoning
+        ? (meta.reasoning ?? profile.supportsReasoningEffort)
+        : profile.supportsReasoningEffort;
+      return sends
+        ? { id: entry.id, levels: meta.levels, source: meta.source }
+        : { id: entry.id, levels: ["off"], source: "manual" };
+    });
   }
 
   async function appendRunEvent(

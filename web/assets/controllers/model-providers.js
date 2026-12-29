@@ -1,3 +1,4 @@
+import { outputLimit } from "../../../src/kit/model/output-limit.ts";
 import { ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
 import { escapeHtml as esc } from "../ui/html.js";
@@ -731,11 +732,14 @@ export function installModelProviders({
         ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}),
         ...(model.maxTokens
           ? {
-              mainMaxTokens: Math.max(1, Math.min(model.maxTokens, 65536)),
-              subagentMaxTokens: Math.max(1, Math.min(model.maxTokens, 65536))
+              mainMaxTokens:
+                model.automaticMaxTokens ?? outputLimit(model.maxTokens, model.contextWindow ?? 256000),
+              subagentMaxTokens:
+                model.automaticMaxTokens ?? outputLimit(model.maxTokens, model.contextWindow ?? 256000)
             }
           : {}),
         supportsReasoningEffort: model.reasoning !== false,
+        autoReasoning: true,
         autoLimits: ["contextWindow", "maxTokens", "images"]
       }));
     const ok = await run(
@@ -782,8 +786,11 @@ export function installModelProviders({
   const modelDialog = createDialog("is-model", ui("模型参数"));
   let modelAuto = new Set();
   let modelLimits = {};
-  let modelSource = "manual";
+  let sources = {};
+  let endpointLevels;
+  let savedOutputs;
   let editedLevels = false;
+  let resetLevels = false;
   /** The levels the model follows when nothing is narrowed: the catalog's, else every level. */
   let modelAutoLevels = LEVELS;
   const openModel = async (modelId) => {
@@ -799,9 +806,13 @@ export function installModelProviders({
         ...(model.supportsImages ? [] : ["images"])
       ]
     );
+    if (model.autoReasoning) modelAuto.add("reasoning");
     modelLimits = {};
-    modelSource = "manual";
+    sources = {};
+    endpointLevels = undefined;
+    savedOutputs = { mainMaxTokens: model.mainMaxTokens, subagentMaxTokens: model.subagentMaxTokens };
     editedLevels = false;
+    resetLevels = false;
     modelAutoLevels = LEVELS;
     const chosen = model.reasoningLevels?.length ? model.reasoningLevels : LEVELS;
     modelDialog.subtitle(model.name || model.id);
@@ -830,7 +841,9 @@ export function installModelProviders({
           "supportsReasoningEffort",
           ui("发送推理强度参数"),
           model.supportsReasoningEffort === true,
-          info(ui("按所选强度发送 reasoning_effort 或 thinking 参数；服务不认这些参数时关闭。"))
+          info(ui("按所选强度发送 reasoning_effort 或 thinking 参数；服务不认这些参数时关闭。")) +
+            autoTag("reasoning"),
+          "reasoning"
         )}
         <div class="level-segments" role="group" aria-label="${esc(ui("可选档位"))}" data-level-chips>${LEVELS.map(
           (level) =>
@@ -854,13 +867,22 @@ export function installModelProviders({
     try {
       const result = await post("/api/model-settings/levels", { id: provider.id, model: model.id });
       if (!current()) return;
-      modelLimits = result.limits || {};
-      if (!editedLevels) modelSource = result.source;
-      if (result.catalogLevels)
-        modelAutoLevels = result.catalogLevels.filter((level) => LEVELS.includes(level));
-      if (!editedLevels && result.source !== "manual" && Array.isArray(result.levels))
-        for (const box of modelDialog.body.querySelectorAll("[data-level-chips] input"))
-          box.checked = result.levels.includes(box.value);
+      modelLimits = { ...result.limits, reasoning: result.reasoning };
+      sources = result.sources || {};
+      endpointLevels = result.endpointLevels ?? (result.source === "endpoint" ? result.levels : undefined);
+      modelAutoLevels = (endpointLevels ?? result.catalogLevels ?? LEVELS).filter((level) =>
+        LEVELS.includes(level)
+      );
+      const boxes = [...modelDialog.body.querySelectorAll("[data-level-chips] input")];
+      if (endpointLevels && editedLevels) {
+        for (const box of boxes) if (!endpointLevels.includes(box.value)) box.checked = false;
+        if (!boxes.some((box) => box.checked))
+          for (const box of boxes) box.checked = modelAutoLevels.includes(box.value);
+      } else if (!editedLevels && resetLevels) {
+        for (const box of boxes) box.checked = modelAutoLevels.includes(box.value);
+      } else if (!editedLevels && result.source !== "manual" && Array.isArray(result.levels)) {
+        for (const box of boxes) box.checked = result.levels.includes(box.value);
+      }
       showAuto();
       fitReasoning();
     } catch (error) {
@@ -888,7 +910,7 @@ export function installModelProviders({
   };
   /**
    * Levels mean nothing to a service that is sent no reasoning parameter, and
-   * the provider's own list is final; the catalog's can be changed by hand.
+   * a provider's explicit list limits which levels can be selected.
    */
   const fitReasoning = () => {
     const sends =
@@ -897,7 +919,7 @@ export function installModelProviders({
         .getAttribute("aria-checked") === "true";
     modelDialog.body.querySelector("[data-level-chips]").classList.toggle("is-off", !sends);
     for (const box of modelDialog.body.querySelectorAll("[data-level-chips] input"))
-      box.disabled = !sends || modelSource === "endpoint";
+      box.disabled = !sends || Boolean(endpointLevels && !endpointLevels.includes(box.value));
     modelDialog.body.querySelector('[data-model-field="reasoningEffort"]').disabled = !sends;
     fitEffort();
   };
@@ -906,19 +928,39 @@ export function installModelProviders({
    * an edited one offers to follow it again.
    */
   const showAuto = () => {
+    const context =
+      (modelAuto.has("contextWindow") && modelLimits.contextWindow) ||
+      Number(modelDialog.body.querySelector('[data-model-field="contextWindow"]').value);
     const values = {
       contextWindow: modelLimits.contextWindow,
-      maxTokens: modelLimits.maxOutputTokens && Math.min(modelLimits.maxOutputTokens, 65536),
+      maxTokens:
+        modelLimits.maxOutputTokens && context > 0
+          ? outputLimit(modelLimits.maxOutputTokens, context)
+          : undefined,
+      reasoning: modelLimits.reasoning,
       images: modelLimits.images
     };
     for (const input of modelDialog.body.querySelectorAll("[data-auto]")) {
       const field = input.dataset.auto;
-      if (!modelAuto.has(field) || values[field] === undefined) continue;
+      if (!modelAuto.has(field)) continue;
+      if (field === "maxTokens" && values.maxTokens === undefined && context > 0) {
+        input.value = String(outputLimit(savedOutputs[input.dataset.modelField], context));
+        continue;
+      }
+      if (values[field] === undefined) continue;
       if (input.matches("[role=switch]")) input.setAttribute("aria-checked", String(values[field] === true));
       else input.value = String(values[field]);
     }
-    for (const tag of modelDialog.body.querySelectorAll("[data-auto-tag]"))
-      tag.hidden = !(modelAuto.has(tag.dataset.autoTag) && values[tag.dataset.autoTag] !== undefined);
+    for (const tag of modelDialog.body.querySelectorAll("[data-auto-tag]")) {
+      const field = tag.dataset.autoTag;
+      tag.hidden = !(modelAuto.has(field) && values[field] !== undefined);
+      const origin =
+        sources[field] === "endpoint" ? ui("服务商接口") : sources[field] === "catalog" ? "models.dev" : "";
+      tag.title =
+        field === "maxTokens" && modelLimits.maxOutputTokens
+          ? [origin, ui`模型输出上限 ${modelLimits.maxOutputTokens} tokens`].filter(Boolean).join(" · ")
+          : origin;
+    }
     for (const reset of modelDialog.body.querySelectorAll("[data-model-reset-field]"))
       reset.hidden =
         modelAuto.has(reset.dataset.modelResetField) || values[reset.dataset.modelResetField] === undefined;
@@ -954,8 +996,13 @@ export function installModelProviders({
       showAuto();
     }
     if (event.target.closest("[data-model-reset]")) {
-      modelAuto = new Set(["contextWindow", "maxTokens", "images"]);
+      modelAuto = new Set(["contextWindow", "maxTokens", "images", "reasoning"]);
+      editedLevels = false;
+      resetLevels = true;
+      for (const box of modelDialog.body.querySelectorAll("[data-level-chips] input"))
+        box.checked = modelAutoLevels.includes(box.value);
       showAuto();
+      fitReasoning();
     }
     if (event.target.closest("[data-model-cancel]")) modelDialog.close();
     const owner = modelDialog.current();
@@ -971,19 +1018,24 @@ export function installModelProviders({
       contextWindow: number("contextWindow"),
       mainMaxTokens: number("mainMaxTokens"),
       subagentMaxTokens: number("subagentMaxTokens"),
-      reasoningEffort: body.querySelector('[data-model-field="reasoningEffort"]').value,
-      // Levels left as the model would follow anyway are not saved, so a catalog update still reaches it.
-      reasoningLevels:
-        modelSource === "endpoint" ||
-        (levels.length === modelAutoLevels.length && levels.every((level) => modelAutoLevels.includes(level)))
-          ? null
-          : levels,
+      // A temporary provider restriction must not erase a saved choice when only a limit changes.
+      ...(editedLevels || resetLevels
+        ? {
+            reasoningEffort: body.querySelector('[data-model-field="reasoningEffort"]').value,
+            reasoningLevels:
+              levels.length === modelAutoLevels.length &&
+              levels.every((level) => modelAutoLevels.includes(level))
+                ? null
+                : levels
+          }
+        : {}),
       supportsReasoningEffort:
         body.querySelector('[data-model-switch="supportsReasoningEffort"]').getAttribute("aria-checked") ===
         "true",
       supportsImages:
         body.querySelector('[data-model-switch="supportsImages"]').getAttribute("aria-checked") === "true",
-      autoLimits: [...modelAuto]
+      autoReasoning: modelAuto.has("reasoning"),
+      autoLimits: [...modelAuto].filter((field) => field !== "reasoning")
     };
     const error = modelDialog.foot.querySelector("[data-model-error]");
     error.textContent = "";

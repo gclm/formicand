@@ -153,6 +153,8 @@ export interface ResolvedModelRole {
   apiKey: string;
   model: string;
   profile: ConnectionProfile;
+  /** Original choice, before a cached catalog narrows it at role selection. */
+  requestedThinkingLevel?: PiThinkingLevel;
   thinkingLevel: PiThinkingLevel;
   supportsImages: boolean;
 }
@@ -452,6 +454,8 @@ export function resolveModelRole(
   // through the composer.
   const withLevel = (resolved: Omit<ResolvedModelRole, "thinkingLevel">): ResolvedModelRole => ({
     ...resolved,
+    requestedThinkingLevel:
+      request.thinkingLevel ?? settings.thinkingLevel ?? resolved.profile.reasoningEffort,
     thinkingLevel: fitLevel(
       request.thinkingLevel ?? settings.thinkingLevel ?? resolved.profile.reasoningEffort,
       offeredLevels(resolved.baseUrl, resolved.model, resolved.profile)

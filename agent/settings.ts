@@ -8,6 +8,7 @@ import {
   type MemoryType
 } from "../src/kit/memory/memory-store.js";
 import { RequestInputError } from "../src/kit/request-input-error.js";
+import { modelEntry } from "../src/kit/model/model-catalog.js";
 import { brainModel, brainThinking, type BrainModel } from "./brain/launch.js";
 import { memoryDirectory } from "./brain/memory.js";
 import {
@@ -83,15 +84,25 @@ const ROUTES: Record<string, Answer> = {
     brain?.reload("model");
     return ok({ model, hasKey: true, keyStore: store.kind });
   },
-  "GET /model/thinking": async ({ home }) => {
-    const model = await readAgentModel(home);
-    return ok(model ? brainThinking(model) : null);
+  "GET /model/thinking": async ({ home, store, brain }) => {
+    if (!brain) {
+      const model = await readAgentModel(home);
+      return ok(model ? brainThinking(model) : null);
+    }
+    const { model, key } = await readModelConnection(home, store);
+    return ok(
+      model ? brainThinking(model, await modelEntry({ ...model, apiKey: key }, "Formicand-Queen")) : null
+    );
   },
-  "PUT /model/thinking": async ({ home, brain }, request) => {
+  "PUT /model/thinking": async ({ home, store, brain }, request) => {
     const { level } = await request.body();
     const model = await saveAgentThinking(home, parseThinking(level));
-    await brain?.rethink(brainModel(model));
-    return ok(brainThinking(model));
+    if (!brain) return ok(brainThinking(model));
+    const saved = await readModelConnection(home, store);
+    if (!saved.model) return ok(null);
+    const entry = await modelEntry({ ...saved.model, apiKey: saved.key }, "Formicand-Queen");
+    await brain.rethink(brainModel(saved.model, entry));
+    return ok(brainThinking(saved.model, entry));
   },
   "POST /model/list": async (at, request) => {
     const { changes, given } = await modelRequest(request);

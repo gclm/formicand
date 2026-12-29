@@ -10,6 +10,7 @@ import type {
   ModelRoleSnapshot,
   ResolvedModelRole
 } from "../runtime/role-models.js";
+import { withEndpointLimits } from "../kit/model/model-catalog.js";
 import type { PiThinkingLevel } from "../kit/model/model-settings.js";
 import {
   builtinAgentSettings,
@@ -511,7 +512,7 @@ export function delegatedEnv(
     piAgentDir?: string;
   },
   resolved = resolveDelegatedModelRole(input.config, input.delegation, {})
-): { env: NodeJS.ProcessEnv; snapshot?: ModelRoleSnapshot } {
+): Promise<{ env: NodeJS.ProcessEnv; snapshot?: ModelRoleSnapshot }> {
   // The custom Agent's level, then the role's, then the bound connection's own.
   const bound = apiDelegation(resolved);
   // Unbound, the item runs on Main's connection: an Agent or role level still
@@ -525,8 +526,7 @@ export function delegatedEnv(
         ...(fallbackLevel ? { thinkingLevel: fallbackLevel } : {}),
         ...(input.delegation.projectDirectory ? { projectDirectory: input.delegation.projectDirectory } : {})
       });
-  const selection = bound ?? fallback!;
-  return {
+  return withEndpointLimits(bound ?? fallback!, input.config).then((selection) => ({
     env: {
       ...roleConnectionEnv(selection),
       FORMICAND_WORKSPACE: join(input.projectRoot, input.taskId),
@@ -542,5 +542,5 @@ export function delegatedEnv(
     // The label is recorded for every launch, not only a role-bound one: the
     // status view names the model a work item actually ran on.
     snapshot: { ...modelRoleSnapshot(selection), role: input.role }
-  };
+  }));
 }

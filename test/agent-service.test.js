@@ -161,7 +161,7 @@ test("the window reads, saves and tests the model through the service", async ()
   // A model service that lists two models and refuses every request, and remembers which key it saw.
   const seen = [];
   const models = createServer((request, response) => {
-    seen.push([request.headers.authorization, request.headers["user-agent"]]);
+    seen.push([request.method, request.url, request.headers.authorization, request.headers["user-agent"]]);
     if (request.method === "GET" && request.url === "/v1/models") {
       response
         .writeHead(200, { "content-type": "application/json" })
@@ -201,7 +201,9 @@ test("the window reads, saves and tests the model through the service", async ()
     assert.equal(tested.status, 400);
     assert.match(tested.body.error, /认证失败/);
     const expected = ["Bearer sk-window", `Formicand-Queen/${pkg.version}`];
-    assert.deepEqual(seen, [expected]);
+    const listing = ["GET", "/v1/models", ...expected];
+    const probe = ["POST", "/v1/chat/completions", ...expected];
+    assert.deepEqual(seen, [listing, probe]);
     // The listing reads the provider's models with the saved key too.
     const listed = await control(home, "POST", "/model/list", { baseUrl, api: "openai-completions" });
     assert.equal(listed.status, 200);
@@ -212,7 +214,7 @@ test("the window reads, saves and tests the model through the service", async ()
         ["m-2", "Model Two"]
       ]
     );
-    assert.deepEqual(seen, [expected, expected]);
+    assert.deepEqual(seen, [listing, probe, listing]);
     assert.equal((await control(home, "GET", "/model")).body.model.model, "m-2");
     assert.equal((await control(home, "PUT", "/model", "[]")).status, 400);
 
@@ -227,7 +229,7 @@ test("the window reads, saves and tests the model through the service", async ()
         status: 400,
         body: { error: "API 地址换到了别的服务器，请重新填写 API Key", field: "apiKey" }
       });
-    assert.deepEqual(seen, [expected, expected]);
+    assert.deepEqual(seen, [listing, probe, listing]);
     assert.equal((await control(home, "GET", "/model")).body.model.baseUrl, baseUrl);
     assert.equal(await readFile(join(home, "secrets", "model-key"), "utf8"), "sk-window");
     // Another path on the same server keeps the key.

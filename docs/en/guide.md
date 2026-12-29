@@ -572,6 +572,10 @@ In **Settings → Models**, choose Claude, Codex or Antigravity on the left. Swi
 
 Under **API providers**, search by provider or model, or filter for disabled providers. Open a provider to switch it on or off. Click **Edit** to change the connection and save. Choose **Fetch models** or **Add manually** beside the model list. For long lists, show all models or search directly.
 
+Open **Settings** beside a model to see **Model settings**. Hover over **Auto** to see where a value came from. Formicand checks the provider’s model list first and fills gaps from the local [models.dev](https://models.dev) catalog. For matching IDs at other providers, it uses only reasoning support and levels. Offline, it uses a cached or bundled copy.
+
+Automatic output is capped at the lowest of the model’s maximum, half the context window and 65,536 tokens. A model with a 64,000-token window and a 60,000-token output limit gets 32,000 tokens on Auto. Manual limits and switches you turned off stay as set. If the provider lists reasoning levels, you can select a subset. Choose **Restore all to auto** and save to follow model updates again. Updates apply to the next Maestro or Queen turn and to newly started sub-agents.
+
 In **Fetch models**, you can search or filter by **Reasoning** or **Images**. **Select all** checks every model in the current results that you haven’t added yet. Click it again to clear those selections. Models you selected outside the current results stay selected and are included when you click **Add models**.
 
 </details>

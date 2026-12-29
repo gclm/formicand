@@ -4,6 +4,7 @@ import { EventEmitter, once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { modelEntry } from "../../src/kit/model/model-catalog.js";
 import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
 import { SessionBinding, SessionProblem } from "./session-binding.js";
@@ -23,6 +24,15 @@ import { activityRecord, type ActivityRecord } from "./activity.js";
 import { PiRpc, type PiRecord } from "./pi-rpc.js";
 import { Transcript, type KeptEvent, type Notice, type TurnEvent } from "./transcript.js";
 import type { MessageFile } from "./uploads.js";
+
+function declarationChanged(a: BrainModel, b: BrainModel) {
+  return (
+    a.contextWindow !== b.contextWindow ||
+    a.maxTokens !== b.maxTokens ||
+    a.images !== b.images ||
+    a.supportsReasoningEffort !== b.supportsReasoningEffort
+  );
+}
 
 export type BrainState = "unconfigured" | "starting" | "ready" | "restarting" | "stopped";
 
@@ -112,6 +122,8 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
   private reloadAfterTurn = false;
   /** The model the running process was started with. */
   private launched: BrainModel | undefined;
+  private modelForTurn?: (choice: BrainModel["preferredThinking"]) => Promise<BrainModel>;
+  private checkingModel?: PiRpc;
   private closing = false;
   private readonly transcript: Transcript;
   private readonly unconfirmed = new Set<string>();
@@ -325,7 +337,11 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       this.setState("unconfigured");
       return;
     }
-    const declared = brainModel(model);
+    const modelForTurn = async (thinking: BrainModel["preferredThinking"]) => {
+      const entry = await modelEntry({ ...model, apiKey: key }, "Formicand-Queen");
+      return brainModel({ ...model, thinking }, entry);
+    };
+    const declared = await modelForTurn(model.thinking);
     const search = await brainSearch(this.home, this.store, model, key);
     // A program reply is rendered in chat but does not create a Pi message or session file.
     const hasHistory = this.history().some(
@@ -358,6 +374,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.child = child;
     this.rpc = rpc;
     this.launched = declared;
+    this.modelForTurn = modelForTurn;
     const startedAt = Date.now();
     let stderr = "";
     // Pi's MCP errors can echo a server's secret; the log and the exit reason never show it.
@@ -393,13 +410,15 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     if (!this.owns(child)) return;
     if (this.reloadAfterTurn) return this.stopChild();
     this.setState("ready");
-    this.pump();
+    this.pump(rpc);
   }
 
   private exited(reason: string, uptime: number) {
     this.child = undefined;
     this.rpc = undefined;
     this.launched = undefined;
+    this.modelForTurn = undefined;
+    this.checkingModel = undefined;
     clearTimeout(this.idleTimer);
     const lost = this.current;
     if (lost) this.clearSelection(lost);
@@ -715,7 +734,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
     this.settled(next);
   }
 
-  private pump() {
+  private pump(checked?: PiRpc) {
     if (this.closing || this.blocked || this.parking) return;
     if (this.state === "stopped" && this.conversationId !== MAIN_CONVERSATION && this.queue.length)
       void this.start();
@@ -730,6 +749,29 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
         }, this.idleMs);
         this.idleTimer.unref();
       }
+      return;
+    }
+    // Keep the message in the queue until the model is ready. Image tools and
+    // context budgets are registered once when the Pi child starts.
+    if (checked !== rpc && this.modelForTurn && this.launched) {
+      if (this.checkingModel === rpc) return;
+      this.checkingModel = rpc;
+      const current = this.launched;
+      this.modelForTurn(current.preferredThinking).then(
+        (next) => {
+          if (this.rpc !== rpc) return;
+          this.checkingModel = undefined;
+          if (this.launched !== current) return this.pump();
+          if (declarationChanged(current, next) || current.thinking !== next.thinking) return this.reload();
+          this.pump(rpc);
+        },
+        (error: unknown) => {
+          if (this.rpc !== rpc) return;
+          this.checkingModel = undefined;
+          console.error("[brain] 刷新模型参数失败", error);
+          this.pump(rpc);
+        }
+      );
       return;
     }
     const next = this.claim();
@@ -870,7 +912,7 @@ export class Brain extends EventEmitter<{ event: [BrainEvent] }> {
       if (this.starting) this.reload();
       return;
     }
-    if (next.supportsReasoningEffort !== launched.supportsReasoningEffort) {
+    if (this.current || declarationChanged(launched, next)) {
       this.reload();
       return;
     }

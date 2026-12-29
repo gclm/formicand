@@ -557,3 +557,74 @@ test("stock services keep keys private across host changes and reject unknown or
   assert.deepEqual(enabled().sort(), ["pixabay", "unsplash"]);
   await assertPrivateFile(f.credentials);
 });
+
+test("saved automatic fields follow a refreshed list while explicit default values survive reopening", async (t) => {
+  const f = await fixture(t);
+  const baseUrl = "https://saved-choices.example.test/v1";
+  const {
+    providers: [{ id }]
+  } = await f.settings.saveProvider({
+    name: "Saved",
+    baseUrl,
+    api: "openai-completions",
+    apiKey: "test-choice-key"
+  });
+  const model = "test-choice-model";
+  await f.settings.saveModels({ providerId: id, models: [{ id: model }] });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return Response.json({
+      data: [
+        {
+          id: model,
+          context_length: 64000,
+          max_output_tokens: 60000,
+          reasoning_levels: ["off", "high"],
+          supports_images: true
+        }
+      ]
+    });
+  });
+  const {
+    models: [listed]
+  } = await f.settings.listModels({ id });
+  assert.equal(listed.maxTokens, 60000);
+  assert.equal(listed.automaticMaxTokens, 32000);
+  const active = () => f.reopen().status().providers[0].models[0];
+  const auto = active();
+  assert.equal(auto.contextWindow, 64000);
+  assert.equal(auto.mainMaxTokens, 32000);
+  assert.equal(auto.supportsImages, true);
+  assert.deepEqual(auto.levels, ["off", "high"]);
+  assert.equal(calls, 1);
+  await f.settings.saveModels({
+    providerId: id,
+    models: [
+      {
+        id: model,
+        mainMaxTokens: 8192,
+        subagentMaxTokens: 6000,
+        supportsImages: false,
+        supportsReasoningEffort: false
+      }
+    ]
+  });
+  const pinned = active();
+  assert.deepEqual(pinned.autoLimits, ["contextWindow"]);
+  assert.equal(pinned.mainMaxTokens, 8192);
+  assert.equal(pinned.subagentMaxTokens, 6000);
+  assert.equal(pinned.supportsImages, false);
+  assert.equal(pinned.supportsReasoningEffort, false);
+  assert.deepEqual(pinned.levels, ["off"]);
+  assert.equal(calls, 1);
+  await f.settings.saveModels({
+    providerId: id,
+    models: [{ id: model, autoLimits: ["contextWindow", "maxTokens", "images"], autoReasoning: true }]
+  });
+  assert.deepEqual(active(), auto);
+  await assert.rejects(
+    f.settings.saveModels({ providerId: id, models: [{ id: model, autoReasoning: "false" }] }),
+    /布尔/
+  );
+});

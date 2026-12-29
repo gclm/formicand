@@ -1,3 +1,4 @@
+import { isRecord } from "../is-record.js";
 import { modelsDevModel } from "./models-dev.js";
 import type { PiThinkingLevel } from "./model-settings.js";
 
@@ -44,9 +45,17 @@ export function orderedLevels(values: readonly unknown[]): PiThinkingLevel[] | u
 
 /** What one `/models` entry says about reasoning, or undefined when it says nothing. */
 export function endpointLevels(entry: unknown): PiThinkingLevel[] | undefined {
-  if (!entry || typeof entry !== "object") return undefined;
-  const value = entry as Record<string, unknown>;
-  const lists = [value.reasoning_levels, value.supported_reasoning_levels].filter(Array.isArray);
+  if (!isRecord(entry)) return undefined;
+  const value = entry;
+  if (value.reasoning === false || value.supports_reasoning === false) return ["off"];
+  const options = Array.isArray(value.reasoning_options) ? value.reasoning_options.filter(isRecord) : [];
+  const effort = options.find((item) => item.type === "effort");
+  const lists = [
+    value.reasoning_levels,
+    value.supported_reasoning_levels,
+    value.reasoning_supported_efforts,
+    effort?.values
+  ].filter(Array.isArray);
   for (const list of lists) {
     const names = (list as unknown[]).map((item) =>
       item && typeof item === "object" ? (item as Record<string, unknown>).effort : item
@@ -54,22 +63,26 @@ export function endpointLevels(entry: unknown): PiThinkingLevel[] | undefined {
     const levels = orderedLevels(names.filter(known));
     if (levels) return levels;
   }
-  return value.reasoning === false ? ["off"] : undefined;
+  return undefined;
 }
 
-/** The levels for one model on one connection. */
-export async function modelLevels(input: {
-  baseUrl: string;
-  model: string;
-  /** What the connection's `/models` entry for this model said, if anything. */
-  endpoint?: PiThinkingLevel[];
-  /** The levels chosen on the connection. */
-  manual?: readonly PiThinkingLevel[];
-}): Promise<ModelLevels> {
-  if (input.endpoint?.length) return { levels: [...input.endpoint], source: "endpoint" };
-  if (input.manual?.length) return { levels: [...input.manual], source: "manual" };
-  const listed = modelsDevModel(input.baseUrl, input.model)?.levels;
-  if (listed) return { levels: [...listed], source: "catalog" };
+/** A saved subset can narrow a provider's levels, never add an unsupported one. */
+export function modelLevels(
+  input: {
+    baseUrl: string;
+    model: string;
+    endpoint?: readonly PiThinkingLevel[];
+    manual?: readonly PiThinkingLevel[];
+  },
+  catalog: readonly PiThinkingLevel[] | null | undefined = modelsDevModel(input.baseUrl, input.model)?.levels
+): ModelLevels {
+  const { endpoint, manual } = input;
+  if (endpoint?.length) {
+    const narrowed = endpoint.filter((level) => manual?.includes(level));
+    return { levels: narrowed.length ? narrowed : [...endpoint], source: "endpoint" };
+  }
+  if (manual?.length) return { levels: [...manual], source: "manual" };
+  if (catalog) return { levels: [...catalog], source: "catalog" };
   return { levels: [...DEFAULT_LEVELS], source: "manual" };
 }
 
@@ -82,10 +95,18 @@ export async function modelLevels(input: {
 export function offeredLevels(
   baseUrl: string,
   model: string,
-  settings: { supportsReasoningEffort: boolean; reasoningLevels?: readonly PiThinkingLevel[] }
+  settings: {
+    supportsReasoningEffort: boolean;
+    autoReasoning?: boolean;
+    reasoningLevels?: readonly PiThinkingLevel[];
+  }
 ): PiThinkingLevel[] {
-  if (!settings.supportsReasoningEffort) return ["off"];
-  return [...(settings.reasoningLevels ?? modelsDevModel(baseUrl, model)?.levels ?? DEFAULT_LEVELS)];
+  const metadata = modelsDevModel(baseUrl, model);
+  const sends = settings.autoReasoning
+    ? (metadata?.reasoning ?? settings.supportsReasoningEffort)
+    : settings.supportsReasoningEffort;
+  if (!sends) return ["off"];
+  return [...(settings.reasoningLevels ?? metadata?.levels ?? DEFAULT_LEVELS)];
 }
 
 /** The level itself when offered, else the next one up, else the next one down, as Pi clamps. */

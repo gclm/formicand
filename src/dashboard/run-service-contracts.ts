@@ -1,5 +1,4 @@
 import type { DirectDeletion } from "./direct-workspace-service.js";
-import { type EndpointLimits } from "../kit/model/model-limits.js";
 import { type MessageEditRequest, type EditTextFile } from "../runtime/main-message-edit.js";
 import { InputStore } from "../workspace/input-store.js";
 import type { WindowDevelopment } from "../runtime/session-handoff.js";
@@ -123,8 +122,8 @@ export interface RunServicePorts {
   resolveMainModel(request: ModelRoleRequest): ResolvedModelRole;
   /** The host's model for context summaries; absent, or returning undefined, uses Main's. */
   resolveUtilityModel?: () => ResolvedModelRole | undefined;
-  /** The chosen model's own limits from its connection's `/models` entry, when listed (#27). */
-  endpointLimits?: (selection: ResolvedModelRole) => Promise<EndpointLimits | undefined>;
+  /** The chosen connection with the model's current metadata applied. */
+  applyModelMetadata?: (selection: ResolvedModelRole) => Promise<ResolvedModelRole>;
   /**
    * The Run's work ended: its turn settled completed, failed or cancelled and
    * no delegated work is outstanding.

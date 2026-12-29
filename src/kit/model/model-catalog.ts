@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { createHttpTransport, proxyEnvironment, type HttpProxyConfig } from "./http-transport.js";
-import { endpointLevels } from "./model-levels.js";
+import { isRecord } from "../is-record.js";
+import { effectiveModel } from "./model-metadata.js";
+import { endpointLevels, fitLevel } from "./model-levels.js";
 import { modelUserAgent, type ModelClient } from "./model-client.js";
-import { applyEndpointLimits, endpointLimits, type EndpointLimits } from "./model-limits.js";
+import { endpointLimits, type EndpointLimits } from "./model-limits.js";
 import { requestBaseUrl, type ConnectionProfile } from "./connection-profile.js";
 import type { FormicandModelApi, PiThinkingLevel } from "./model-settings.js";
 
@@ -18,6 +20,7 @@ export interface CatalogModel {
   /** The provider's display name, when its listing has one. */
   name?: string;
   levels?: PiThinkingLevel[];
+  reasoning?: boolean;
   /** Context window, largest output and image input, when the entry names them. */
   limits?: EndpointLimits;
 }
@@ -27,9 +30,8 @@ export async function availableModelIds(input: CatalogInput): Promise<string[]> 
   return (await availableModels(input)).map((model) => model.id);
 }
 
-export async function availableModels(input: CatalogInput, client?: ModelClient): Promise<CatalogModel[]> {
-  const fallback: CatalogModel[] = [{ id: input.model }];
-  if (!input.baseUrl || !input.apiKey) return fallback;
+async function fetchCatalog(input: CatalogInput, client?: ModelClient): Promise<CatalogModel[] | undefined> {
+  if (!input.baseUrl || !input.apiKey) return undefined;
   const transport = createHttpTransport(proxyEnvironment(input));
   try {
     const anthropic = input.api === "anthropic-messages";
@@ -44,93 +46,138 @@ export async function availableModels(input: CatalogInput, client?: ModelClient)
       signal: AbortSignal.timeout(5000),
       redirect: "error"
     });
-    if (!response.ok) return fallback;
-    const body = (await response.json()) as {
-      data?: Array<{ id?: unknown; display_name?: unknown; supported_endpoint_types?: unknown }>;
-    };
-    if (!Array.isArray(body.data)) return fallback;
+    if (!response.ok) return undefined;
+    const body: unknown = await response.json();
+    if (!isRecord(body) || !Array.isArray(body.data)) return undefined;
     const entries = body.data
+      .filter(isRecord)
       .filter((entry) => {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- data 来自服务商 /v1/models 响应体，元素可能是 null 或非对象
-        const endpoints = entry?.supported_endpoint_types;
-        return !Array.isArray(endpoints) || endpoints.length === 0 || endpoints.includes("openai");
+        const endpoints = entry.supported_endpoint_types;
+        return (
+          !Array.isArray(endpoints) ||
+          endpoints.length === 0 ||
+          endpoints.includes(anthropic ? "anthropic" : "openai")
+        );
       })
       .map((entry): CatalogModel => {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上，模型条目来自服务商响应体，id 可能缺失
-        const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+        const id = typeof entry.id === "string" ? entry.id.trim() : "";
         const levels = endpointLevels(entry);
         const limits = endpointLimits(entry);
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- 同上，display_name 来自服务商响应体
-        const label = entry?.display_name;
+        const capability = entry.reasoning ?? entry.supports_reasoning;
+        const reasoning =
+          typeof capability === "boolean"
+            ? capability
+            : Array.isArray(entry.supported_parameters) && entry.supported_parameters.includes("reasoning")
+              ? true
+              : undefined;
+        const label = entry.display_name ?? entry.name;
         const display = typeof label === "string" ? label.trim().slice(0, 120) : "";
         return {
           id,
           ...(display && display !== id ? { name: display } : {}),
           ...(levels ? { levels } : {}),
+          ...(!levels && reasoning !== undefined ? { reasoning } : {}),
           ...(limits ? { limits } : {})
         };
       })
       .filter(({ id }) => id.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(id));
-    // The selected model keeps its place first; its own entry, when listed, supplies the levels.
-    const byId = new Map<string, CatalogModel>(fallback.map((model) => [model.id, model]));
+    const byId = new Map<string, CatalogModel>();
     for (const entry of entries)
       if (!byId.has(entry.id) || entry.levels || entry.limits) byId.set(entry.id, entry);
     return [...byId.values()];
     // eslint-disable-next-line no-restricted-syntax -- 目录发现只是可选的模型列表增强，失败时保留已选模型，请求仍按 input.model 发送
   } catch {
-    return fallback;
+    return undefined;
   } finally {
     await transport.close();
   }
 }
 
-const cache = new Map<string, { at: number; models: Promise<CatalogModel[]> }>();
+/** Cache only the provider's response. A selected id is private to its caller. */
+const cache = new Map<string, { at: number; models: CatalogModel[] }>();
+const pending = new Map<string, Promise<CatalogModel[] | undefined>>();
 const CACHE_MS = 5 * 60_000;
-/**
- * The catalog, read at most once every few minutes per address and key: the
- * composer's list and each Run's start ask the same provider question.
- */
-export function cachedAvailableModels(input: CatalogInput): Promise<CatalogModel[]> {
-  const key = `${input.api ?? ""}\n${input.baseUrl ?? ""}\n${createHash("sha256")
-    .update(input.apiKey ?? "")
-    .digest("hex")}\n${input.model}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.models;
-  const models = availableModels(input);
-  cache.set(key, { at: Date.now(), models });
-  return models;
+
+function cacheKey(input: CatalogInput, client: ModelClient = "Formicand") {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        client,
+        input.api ?? "openai-completions",
+        input.baseUrl,
+        input.apiKey,
+        input.httpProxy,
+        input.httpsProxy,
+        input.noProxy
+      ])
+    )
+    .digest("hex");
 }
 
-/**
- * What one connection's provider says about the model it names (#27).
- *
- * The launch and every later turn ask the same question, so a connection saved
- * between turns takes its new endpoint's limits rather than only the values
- * written in the host file.
- */
-export async function selectionLimits(
-  selection: { baseUrl?: string; apiKey?: string; model: string; profile?: { api?: FormicandModelApi } },
-  config: HttpProxyConfig = {}
-): Promise<EndpointLimits | undefined> {
-  const models = await cachedAvailableModels({
-    ...config,
-    api: selection.profile?.api,
-    baseUrl: selection.baseUrl,
-    apiKey: selection.apiKey,
-    model: selection.model
-  });
-  return models.find((entry) => entry.id === selection.model)?.limits;
+function withSelection(input: CatalogInput, entries: CatalogModel[] = []) {
+  if (!input.model) return entries;
+  const selected = entries.find((entry) => entry.id === input.model) ?? { id: input.model };
+  return [selected, ...entries.filter((entry) => entry.id !== input.model)];
 }
 
-/** A resolved selection with the endpoint's limits applied, as a launch and a turn both use it. */
+/** An explicit listing refreshes the same cache used at the next launch. */
+export async function availableModels(input: CatalogInput, client?: ModelClient): Promise<CatalogModel[]> {
+  const key = cacheKey(input, client);
+  let request = pending.get(key);
+  if (!request) {
+    request = fetchCatalog(input, client)
+      .then((models) => {
+        if (models) {
+          if (!cache.has(key) && cache.size >= 128) cache.delete(cache.keys().next().value ?? "");
+          cache.set(key, { at: Date.now(), models });
+        }
+        return models;
+      })
+      .finally(() => pending.delete(key));
+    pending.set(key, request);
+  }
+  return withSelection(input, await request);
+}
+
+/** For a synchronous view of saved models, never contact a provider or expose its key. */
+export function currentCatalog(input: CatalogInput, client?: ModelClient) {
+  const hit = cache.get(cacheKey(input, client));
+  return hit && Date.now() - hit.at < CACHE_MS ? hit.models : undefined;
+}
+
+export async function cachedAvailableModels(
+  input: CatalogInput,
+  client?: ModelClient
+): Promise<CatalogModel[]> {
+  const hit = currentCatalog(input, client);
+  if (hit) return withSelection(input, hit);
+  return availableModels(input, client);
+}
+
+export async function modelEntry(input: CatalogInput, client?: ModelClient) {
+  const entries = await cachedAvailableModels(input, client);
+  return entries.find((entry) => entry.id === input.model);
+}
+
+/** Resolve a fresh launch or turn without mutating the saved settings or a turn already in progress. */
 export async function withEndpointLimits<
   T extends {
-    baseUrl?: string;
-    apiKey?: string;
+    baseUrl: string;
+    apiKey: string;
     model: string;
     profile: ConnectionProfile;
     supportsImages: boolean;
+    thinkingLevel: PiThinkingLevel;
+    requestedThinkingLevel?: PiThinkingLevel;
   }
 >(selection: T, config: HttpProxyConfig = {}): Promise<T> {
-  return applyEndpointLimits(selection, await selectionLimits(selection, config));
+  const { baseUrl, model, profile, apiKey } = selection;
+  const entry = await modelEntry({ ...config, baseUrl, model, api: profile.api, apiKey });
+  const { profile: next, supportsImages, levels } = effectiveModel(selection, entry);
+  return {
+    ...selection,
+    profile: next,
+    supportsImages,
+    thinkingLevel: fitLevel(selection.requestedThinkingLevel ?? selection.thinkingLevel, levels)
+  };
 }
