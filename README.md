@@ -222,14 +222,21 @@ See the [contributing guide](CONTRIBUTING.en.md) for code rules and review requi
 
 ## Credits and license
 
-Formicand builds on these open source projects. Thank you to everyone behind them.
+Thank you to the projects and contributors behind the code, fonts and icons used in Formicand.
 
 - **Agents** — [Pi](https://github.com/earendil-works/pi)
 - **Browser and desktop control** — [Playwright](https://github.com/microsoft/playwright) · [Cua Driver](https://github.com/trycua/cua)
+- **Prototype canvas and layout** — [OpenPencil](https://github.com/open-pencil/open-pencil) · [Taffy](https://github.com/DioxusLabs/taffy)
+- **Design scripts and Queen demos** — [Acorn](https://github.com/acornjs/acorn) · [QuickJS](https://bellard.org/quickjs/) · [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten)
 - **Interactive charts** — [Vega](https://github.com/vega/vega) · [Vega-Lite](https://github.com/vega/vega-lite)
-- **Fonts** — [Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
+- **UI, text and code fonts** — [Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
+- **Prototype fonts** — [Chakra Petch](https://fontsource.org/fonts/chakra-petch) · [IBM Plex Mono](https://fontsource.org/fonts/ibm-plex-mono) · [Inter](https://fontsource.org/fonts/inter) · [Space Grotesk](https://fontsource.org/fonts/space-grotesk) via [Fontsource](https://fontsource.org/)
+- **Prototype icons** — [Iconify](https://iconify.design/) · [Lucide](https://github.com/lucide-icons/lucide) · [Feather](https://github.com/feathericons/feather) · [Phosphor](https://github.com/phosphor-icons/core) · [Material Symbols](https://github.com/google/material-design-icons)
 - **Model data and logos** — [models.dev](https://models.dev) · [Lobe Icons](https://github.com/lobehub/lobe-icons)
+- **Queen channel logos** — [Semi Icons](https://github.com/DouyinFE/semi-design/tree/main/packages/semi-icons) · [Simple Icons](https://github.com/simple-icons/simple-icons) · [QQ](https://im.qq.com/index)
 
-Formicand’s original work is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a source-available license. Section 2 excludes Anthropic, its affiliates, people acting on their behalf and covered systems operating for their benefit. Independent users may choose tools such as Claude Code for their own purposes unrelated to Anthropic. This grants Anthropic no right to retain the work or use it for training or evaluation.
+Formicand’s original work is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a source-available license. Copies of the work or substantial portions of it must include the copyright notice, permission notice and Section 2.
 
-Earlier MIT releases keep their original license. See the [third-party notices](THIRD_PARTY_NOTICES.md) for the terms covering CoworkOS code, fonts and other third-party components.
+Section 2 excludes Anthropic, its affiliates, people acting on their behalf and covered systems operating for their benefit. These restrictions also apply to redistribution, sublicensing and derivative works. Independent users may choose tools such as Claude Code for their own purposes unrelated to Anthropic. This grants Anthropic no right to retain the work or use it for training or evaluation.
+
+Earlier MIT releases keep their original license. Code from CoworkOS retains its MIT license. Formicand Fonts and the prototype fonts are licensed under the SIL Open Font License 1.1. Trademarks belong to their respective owners. See the [third-party notices](THIRD_PARTY_NOTICES.md) for sources and licenses.

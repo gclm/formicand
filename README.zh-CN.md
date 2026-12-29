@@ -223,14 +223,21 @@ npm run desktop
 
 ## 致谢与许可
 
-感谢这些开源项目：
+感谢为 Formicand 提供代码、字体和图标的项目与贡献者。
 
 - **Agent**　[Pi](https://github.com/earendil-works/pi)
 - **浏览器和桌面操作**　[Playwright](https://github.com/microsoft/playwright) · [Cua Driver](https://github.com/trycua/cua)
+- **原型画布与布局**　[OpenPencil](https://github.com/open-pencil/open-pencil) · [Taffy](https://github.com/DioxusLabs/taffy)
+- **设计脚本与 Queen 演示**　[Acorn](https://github.com/acornjs/acorn) · [QuickJS](https://bellard.org/quickjs/) · [quickjs-emscripten](https://github.com/justjake/quickjs-emscripten)
 - **交互图表**　[Vega](https://github.com/vega/vega) · [Vega-Lite](https://github.com/vega/vega-lite)
-- **字体**　[Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
+- **界面、正文和代码字体**　[Inter](https://github.com/rsms/inter) · [Iosevka](https://github.com/be5invis/Iosevka) · [Noto Sans CJK](https://github.com/notofonts/noto-cjk)
+- **原型字体**　[Chakra Petch](https://fontsource.org/fonts/chakra-petch) · [IBM Plex Mono](https://fontsource.org/fonts/ibm-plex-mono) · [Inter](https://fontsource.org/fonts/inter) · [Space Grotesk](https://fontsource.org/fonts/space-grotesk)（由 [Fontsource](https://fontsource.org/) 提供）
+- **原型图标**　[Iconify](https://iconify.design/) · [Lucide](https://github.com/lucide-icons/lucide) · [Feather](https://github.com/feathericons/feather) · [Phosphor](https://github.com/phosphor-icons/core) · [Material Symbols](https://github.com/google/material-design-icons)
 - **模型资料和标志**　[models.dev](https://models.dev) · [Lobe Icons](https://github.com/lobehub/lobe-icons)
+- **Queen 通道标志**　[Semi Icons](https://github.com/DouyinFE/semi-design/tree/main/packages/semi-icons) · [Simple Icons](https://github.com/simple-icons/simple-icons) · [QQ 官网](https://im.qq.com/index)
 
-Formicand 的原创部分采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条不向 Anthropic、其关联方、代表它们行事的人员及为其利益运行的相关系统授权。独立用户仍可使用 Claude Code 等工具完成自己的工作，前提是用途与 Anthropic 无关。Anthropic 不会因此获得保留这些内容或用其训练、评估模型的权利。
+Formicand 的原创部分采用[源码可用许可 MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。复制作品的全部或实质部分时，须保留版权声明、许可声明和第 2 条。
 
-此前按 MIT 发布的版本沿用随附的许可。CoworkOS 代码、字体和其他第三方组件的许可见[第三方软件说明](THIRD_PARTY_NOTICES.md)。
+第 2 条不向 Anthropic、其关联方、代表它们行事的人员及为其利益运行的相关系统授权。这项限制同样适用于再分发、再许可和衍生作品。独立用户仍可使用 Claude Code 等工具完成自己的工作，前提是用途与 Anthropic 无关。Anthropic 不会因此获得保留这些内容或用其训练、评估模型的权利。
+
+此前按 MIT 发布的版本沿用随附的许可。从 CoworkOS 引入的代码保留 MIT 许可，Formicand Fonts 和原型字体采用 SIL OFL 1.1。各商标归相应权利人所有。上游来源和许可见[第三方软件说明](THIRD_PARTY_NOTICES.md)。
