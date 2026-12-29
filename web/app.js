@@ -138,6 +138,7 @@ const sidebarRail = createSidebarRail({ sidebar: $("#conversation-sidebar") });
 const conversationHistory = createConversationHistory({
   back: $("#history-back"),
   forward: $("#history-forward"),
+  onNavigate: window.formicandDesktop?.onConversationHistory,
   exists: (taskId) => state.tasks.some((task) => task.taskId === taskId),
   open: openConversation
 });

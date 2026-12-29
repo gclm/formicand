@@ -393,6 +393,14 @@ contextBridge.exposeInMainWorld("formicandDesktop", {
   notify: (notice) => ipcRenderer.invoke("formicand:notify", notice),
   // The count of sessions with results not yet seen, for the app icon.
   setAttention: (value) => ipcRenderer.invoke("formicand:attention", value),
+  onConversationHistory: (handler) => {
+    if (typeof handler !== "function") return () => {};
+    const listener = (_event, step) => {
+      if (step === -1 || step === 1) handler(step);
+    };
+    ipcRenderer.on("formicand:conversation-history", listener);
+    return () => ipcRenderer.removeListener("formicand:conversation-history", listener);
+  },
   // A clicked system notification names the conversation to open, and the computer it is on when that is another one.
   onOpenTask: (handler) => {
     if (typeof handler !== "function") return () => {};

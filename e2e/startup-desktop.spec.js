@@ -99,6 +99,16 @@ test("a blocked cold start shows diagnostics, retries after a port conflict and 
         .toBe(join(root, "logs", "desktop-startup.jsonl"));
     });
     const failedView = await waitForStartupPage(native, "无法连接本地服务");
+    await expect
+      .poll(() =>
+        native.evaluate(({ webContents }) => {
+          const status = webContents
+            .getAllWebContents()
+            .find((view) => view.getURL().startsWith("data:text/html"));
+          return status.navigationHistory.length();
+        })
+      )
+      .toBe(1);
     await expect(failedView.locator("h1")).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect.poll(() => relayAnimations(failedView)).toBe(0);
     await new Promise((resolveClose) => occupied.close(resolveClose));

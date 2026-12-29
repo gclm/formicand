@@ -60,6 +60,7 @@ const { createComputerNavigationGuard } = require("./computer-navigation.cjs");
 const { createComposerDraftStore } = require("./composer-drafts.cjs");
 const { createUiPreferenceStore } = require("./ui-preferences.cjs");
 const { installEditContextMenu } = require("./edit-context-menu.cjs");
+const { applicationMenu, installWindowCommands } = require("./window-commands.cjs");
 const { connectRenderer } = require("./renderer-connection.cjs");
 const { connectBackend, replaceOutdatedBackend } = require("./backend.cjs");
 const { createStartupTrace, launchWithFeedback, showStartupView } = require("./startup-feedback.cjs");
@@ -267,12 +268,18 @@ function createWindow() {
     ...windowOptions(mainWindowPolicy, appearance.snapshot()),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+      devTools: profile.development,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   });
   if (mainWindowPolicy.hideMenuBar) mainWindow.setMenuBarVisibility(false);
+  const contents = mainWindow.webContents;
+  installWindowCommands(mainWindow, {
+    development: profile.development,
+    navigate: (step) => contents.send("formicand:conversation-history", step)
+  });
   desktopMotion.follow(mainWindow);
   if (background) showInBackground(mainWindow);
   installEditContextMenu(mainWindow, {
@@ -871,6 +878,7 @@ if (owner)
     .whenReady()
     .then(async () => {
       if (background) enterBackground(app);
+      Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(profile)));
       const { userData } = profile;
       appearance = createAppearanceHost({
         userData,

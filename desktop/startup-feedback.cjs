@@ -4,6 +4,8 @@ const { join } = require("node:path");
 const { performance } = require("node:perf_hooks");
 const { relay, relayStyle } = require("./startup-relay.cjs");
 const { paletteBackground } = require("./system-theme.cjs");
+const { loadWindowPage } = require("./renderer-connection.cjs");
+const { installPageCommands } = require("./window-commands.cjs");
 
 const copy = {
   en: {
@@ -154,10 +156,17 @@ function startupPage({ body, failed = false, english, preference, css = "" }) {
  */
 function showStartupView({ window, WebContentsView, labels, openLog, preference }) {
   const view = new WebContentsView({
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false }
+    webPreferences: {
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      javascript: false,
+      devTools: false
+    }
   });
   view.setBackgroundColor("#00000000");
   const contents = view.webContents;
+  installPageCommands(contents);
   let answer;
   let removed = false;
   const resize = () => {
@@ -179,7 +188,7 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
   };
   const render = (body, failed = false) => {
     const page = startupPage({ body, failed, english: labels === copy.en, preference });
-    void contents.loadURL(page).catch((error) => {
+    void loadWindowPage(contents, page).catch((error) => {
       if (!contents.isDestroyed() && error.code !== "ERR_ABORTED")
         console.warn("Could not show startup status", error.code);
     });

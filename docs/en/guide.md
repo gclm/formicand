@@ -38,6 +38,8 @@ You can chat as soon as you connect a model. To work with project files, start b
 
 Select a file in the reply to [read it alongside the conversation](#file-preview). When Maestro needs a decision, select **Answer** above the message box. You can collapse the options while Maestro continues work that doesn't depend on your answer.
 
+In the desktop app, use the title bar's Back and Forward buttons or your mouse's side buttons to revisit recent conversations. When focus is outside a text field, you can also press `Alt + ←` or `Alt + →`. At either end of the history, you stay in the current conversation.
+
 In **Settings → General → Appearance**, follow the system or choose Light, Dark, Ecosia or Yuna. Adjust the font size on the same page.
 
 <details>

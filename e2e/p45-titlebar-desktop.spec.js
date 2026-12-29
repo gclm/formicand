@@ -367,7 +367,7 @@ test("Windows closes to its tray, restores the same window and quits from the tr
   }
 });
 
-async function createTaskThroughHost(page) {
+async function createTaskThroughHost(page, id = taskId, title = taskGoal) {
   // The host attaches its session through the window capability once the
   // selected backend is up, so retry until authorization reports success.
   const result = await page.evaluate(
@@ -387,10 +387,68 @@ async function createTaskThroughHost(page) {
       }
       return { status: response.status, body: await response.text() };
     },
-    { taskId, goal: taskGoal }
+    { taskId: id, goal: title }
   );
   expect(result.status, result.body).toBeLessThan(300);
 }
+
+test("desktop side buttons and navigation keys walk conversations without leaving the application", async () => {
+  test.setTimeout(90_000);
+  const { native, page, root } = await bootDesktop();
+  try {
+    await createTaskThroughHost(page, "older-task", "更早的会话");
+    await createTaskThroughHost(page);
+    await createTaskThroughHost(page, "second-task", "第二个会话");
+    await page.reload();
+    await dismissModelSetup(page);
+    const title = page.locator("#topbar-task");
+    const input = page.locator("#composer-input");
+    await page.locator('.conversation-item[data-task="older-task"]').click();
+    await expect(title).toHaveText("更早的会话");
+    await page.locator(`.conversation-item[data-task="${taskId}"]`).click();
+    await expect(title).toHaveText(taskGoal);
+    await page.locator('.conversation-item[data-task="second-task"]').click();
+    await expect(title).toHaveText("第二个会话");
+    await input.fill("草稿");
+
+    // Send actual Chromium side-button events. Synthetic DOM events do not trigger browser history.
+    const session = await page.context().newCDPSession(page);
+    const pressSide = async (button) => {
+      const event = { button, x: 380, y: 210, clickCount: 1 };
+      await session.send("Input.dispatchMouseEvent", {
+        ...event,
+        type: "mousePressed",
+        buttons: button === "back" ? 8 : 16
+      });
+      await session.send("Input.dispatchMouseEvent", { ...event, type: "mouseReleased", buttons: 0 });
+    };
+    await pressSide("back");
+    await expect(title).toHaveText(taskGoal);
+    await pressSide("forward");
+    await expect(title).toHaveText("第二个会话");
+    await expect(input).toHaveValue("草稿");
+    await input.focus();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(title).toHaveText("第二个会话");
+    await title.click();
+    await page.keyboard.press("Alt+ArrowLeft");
+    await expect(title).toHaveText(taskGoal);
+    await title.click();
+    await page.keyboard.press("Alt+ArrowRight");
+    await expect(title).toHaveText("第二个会话");
+    await page.locator("#user-menu-button").click();
+    await pressSide("back");
+    await expect(page.locator("#settings-entry")).toBeVisible();
+    await page.locator("#settings-back").click();
+    await expect(title).toHaveText("第二个会话");
+    await expect(input).toHaveValue("草稿");
+    await session.detach();
+  } finally {
+    await quitDesktop(native);
+    await stopNativeBackend(root);
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
 
 test("the desktop window has no title bar, panels reach the top and traffic lights clear the brand", async () => {
   test.skip(process.platform !== "darwin", "macOS traffic lights are the acceptance target");

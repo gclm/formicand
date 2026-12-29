@@ -16,6 +16,8 @@ const { appImageEnvironment } = require("./release-updates.cjs");
 const { escape, startupPage } = require("./startup-feedback.cjs");
 const { relay } = require("./startup-relay.cjs");
 const { windowOptions, windowPolicy } = require("./window-policy.cjs");
+const { applicationMenu, installWindowCommands } = require("./window-commands.cjs");
+const { loadWindowPage } = require("./renderer-connection.cjs");
 const { installedPaths } = require("../scripts/data-home.cjs");
 
 const copy = {
@@ -147,7 +149,7 @@ function restart(app) {
  * start wait for the move instead of opening half of the data.
  */
 function openDataWindow(electron, profile) {
-  const { app, BrowserWindow, dialog, nativeTheme, powerSaveBlocker } = electron;
+  const { app, BrowserWindow, dialog, Menu, nativeTheme, powerSaveBlocker } = electron;
   const home = profile.userData;
   const background = backgroundMode();
   if (background) prepareBackgroundApp(app);
@@ -169,7 +171,7 @@ function openDataWindow(electron, profile) {
 
   function show(body, failed) {
     const page = startupPage({ body, failed, english, css, preference: appearance.snapshot().preference });
-    return window.loadURL(page).catch((error) => {
+    return loadWindowPage(window.webContents, page).catch((error) => {
       if (error.code !== "ERR_ABORTED") throw error;
     });
   }
@@ -350,6 +352,7 @@ function openDataWindow(electron, profile) {
     .whenReady()
     .then(async () => {
       if (background) enterBackground(app);
+      Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(profile)));
       const unused = { ipcMain: undefined, getWindow: () => window, getDashboardUrl: () => undefined };
       appearance = createAppearanceHost({ userData: home, nativeTheme, ...unused });
       const language = createLanguageHost({ userData: home, ...unused });
@@ -374,8 +377,14 @@ function openDataWindow(electron, profile) {
         show: false,
         title: PRODUCT_NAME,
         ...windowOptions(policy, appearance.snapshot()),
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false }
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          devTools: profile.development
+        }
       });
+      installWindowCommands(window, { development: profile.development });
       if (policy.hideMenuBar) window.setMenuBarVisibility(false);
       window.on("close", (event) => {
         if (leaving) return;

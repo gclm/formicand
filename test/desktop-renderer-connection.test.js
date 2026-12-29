@@ -5,23 +5,45 @@ import { test } from "node:test";
 const { connectRenderer } = createRequire(import.meta.url)("../desktop/renderer-connection.cjs");
 const backend = { url: "http://127.0.0.1:12345" };
 
-test("renderer navigates the live window to the selected backend", async () => {
-  const loaded = [];
+test("a successful connection drops the previous execution host from browser history", async () => {
+  const history = ["http://127.0.0.1:10000"];
+  const webContents = {
+    isDestroyed: () => false,
+    loadURL: async (url) => {
+      await Promise.resolve();
+      history.push(url);
+    },
+    navigationHistory: { clear: () => history.splice(0, history.length - 1) }
+  };
+  await connectRenderer(backend, () => ({ isDestroyed: () => false, webContents }));
+  assert.deepEqual(history, [backend.url]);
+});
+
+test("closing the main window during load does not touch a destroyed webContents", async () => {
+  let closed = false;
   await connectRenderer(backend, () => ({
     isDestroyed: () => false,
-    loadURL: async (url) => loaded.push(url)
+    webContents: {
+      isDestroyed: () => closed,
+      loadURL: async () => {
+        closed = true;
+      },
+      navigationHistory: { clear: () => assert.fail("window closed during load") }
+    }
   }));
-  assert.deepEqual(loaded, [backend.url]);
 });
 
 test("a closed renderer is not navigated and a failed navigation is reported", async () => {
   await connectRenderer(backend, () => undefined);
-  await connectRenderer(backend, () => ({ isDestroyed: () => true, loadURL: () => assert.fail("closed") }));
+  await connectRenderer(backend, () => ({ isDestroyed: () => true }));
   await assert.rejects(
     connectRenderer(backend, () => ({
       isDestroyed: () => false,
-      loadURL: async () => {
-        throw new Error("navigation failed");
+      webContents: {
+        loadURL: async () => {
+          throw new Error("navigation failed");
+        },
+        navigationHistory: { clear: () => assert.fail("failed load") }
       }
     })),
     /navigation failed/

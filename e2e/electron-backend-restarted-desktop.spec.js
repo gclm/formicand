@@ -69,6 +69,10 @@ test("desktop brings back a crashed backend by itself, and one stopped outside t
       await dismissModelSetup(page, { wait: 30_000 });
       await expect(banner).toBeHidden();
       await expect(input).toHaveValue(draft);
+      // A browser back command must never be able to reopen a dead local port.
+      const window = await native.browserWindow(page);
+      expect(await window.evaluate((win) => win.webContents.navigationHistory.length())).toBe(1);
+      await window.dispose();
     };
     const stop = async (before) => expect((await stopBackend(outside, before)).state).toBe("stopped");
     const crash = (before) => process.kill(before.pid, "SIGKILL");

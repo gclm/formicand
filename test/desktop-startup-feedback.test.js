@@ -189,6 +189,7 @@ function fakeHost({ insertCSS = async () => {} } = {}) {
     constructor() {
       this.webContents = {
         loadURL: async (url) => host.pages.push(decodeURIComponent(url.slice(url.indexOf(",") + 1))),
+        navigationHistory: { clear: () => host.pages.splice(0, host.pages.length - 1) },
         on: (event, handler) => (handlers[event] = handler),
         setWindowOpenHandler: (handler) => (handlers.open = handler),
         isDestroyed: () => host.closed > 0,

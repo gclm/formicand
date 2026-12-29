@@ -1,3 +1,5 @@
+import { visibleDialog } from "../ui/modal.js";
+
 /**
  * Back and forward through the conversations opened in this window.
  *
@@ -6,7 +8,7 @@
  * conversation after going back drops the forward entries, as a browser does.
  * Conversations that no longer exist are skipped and forgotten.
  */
-export function createConversationHistory({ back, forward, exists, open, limit = 50 }) {
+export function createConversationHistory({ back, forward, exists, open, onNavigate, limit = 50 }) {
   let entries = [],
     index = -1;
 
@@ -44,12 +46,26 @@ export function createConversationHistory({ back, forward, exists, open, limit =
     return true;
   }
 
+  const blocked = () =>
+    document.querySelector("#settings-entry:not([hidden]), .search-overlay:not([hidden])") || visibleDialog();
+  onNavigate?.((step) => {
+    if (!blocked()) go(step);
+  });
   const onKey = (event) => {
-    if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
-    if (!(event.metaKey || event.ctrlKey) || !["[", "]"].includes(event.key)) return;
-    if (event.target.closest?.("input, textarea, select, [contenteditable='true'], .modal-backdrop")) return;
-    if (document.querySelector("#settings-entry:not([hidden]), .search-overlay:not([hidden])")) return;
-    if (go(event.key === "[" ? -1 : 1)) event.preventDefault();
+    if (event.defaultPrevented || event.isComposing || event.shiftKey) return;
+    const bracket = !event.altKey && (event.metaKey || event.ctrlKey) && ["[", "]"].includes(event.key);
+    const arrow =
+      onNavigate &&
+      event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      ["ArrowLeft", "ArrowRight"].includes(event.key);
+    if (!bracket && !arrow) return;
+    if (event.target.isContentEditable || event.target.closest?.("input, textarea, select, .modal-backdrop"))
+      return;
+    // Even at either end of the list the desktop must not fall through to web history.
+    if (onNavigate) event.preventDefault();
+    if (!blocked() && go(event.key === "[" || event.key === "ArrowLeft" ? -1 : 1)) event.preventDefault();
   };
 
   back?.addEventListener("click", () => go(-1));
