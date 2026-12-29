@@ -4,6 +4,7 @@ import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
 import { fakePrograms } from "../test/fixtures/local-programs.mjs";
 import { providerConfig } from "../test/model-provider-fixture.mjs";
 import { openBuiltinAgent, leaveSettings } from "./model-provider-ui.js";
+import { uiColors } from "./settings-helper.js";
 
 async function withPrograms(page, configure, check) {
   let cleanup;
@@ -462,10 +463,9 @@ for (const theme of ["light", "dark"]) {
           const active = models.getByRole("option", { selected: true });
           await expect(active).toHaveAttribute("data-profile", profileId);
           await expect(active).toBeInViewport({ ratio: 1 });
-          await expect(menu).toHaveCSS(
-            "background-color",
-            theme === "light" ? "rgb(255, 255, 255)" : "rgb(35, 36, 39)"
-          );
+          const colors = await uiColors(page);
+          await expect(menu).toHaveCSS("background-color", colors.popoverFill);
+          await expect(active).toHaveCSS("background-color", colors.selectedFill);
           await expect(menu.getByRole("meter").first()).not.toHaveClass(/is-warning/);
           await expect(menu.getByRole("meter").last()).toHaveClass(/is-warning/);
           await sources.getByRole("option", { selected: true }).press("Tab");

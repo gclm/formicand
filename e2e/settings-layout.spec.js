@@ -1,7 +1,7 @@
 import { PNG } from "pngjs";
 import { test, expect } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
-import { openSettings } from "./settings-helper.js";
+import { chooseAppearance, openSettings } from "./settings-helper.js";
 
 test("settings sections and the Agent directory share one title origin inside the work panel", async ({
   page
@@ -225,6 +225,30 @@ async function expectSignatureAccent(entry) {
   const dot = 4 * (Math.floor(height * 0.22) * width + Math.floor(width * 0.78));
   expect(data.toString("hex", dot, dot + 3)).toBe("ff6418");
 }
+
+test("switching settings sections preserves the theme background and panel color", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(dashboard.base);
+    const entry = page.locator("#settings-entry");
+    const colors = () =>
+      entry.evaluate((node) => [
+        getComputedStyle(node).backgroundColor,
+        getComputedStyle(node.querySelector(".settings-content")).backgroundColor
+      ]);
+    for (const theme of ["light", "dark", "ecosia", "yuna"]) {
+      await chooseAppearance(page, theme);
+      const general = await colors();
+      for (const section of ["models", "agents", "tools"]) {
+        await openSettings(page, section);
+        expect.soft(await colors(), `${theme} / ${section}`).toEqual(general);
+      }
+    }
+  } finally {
+    await dashboard.stop();
+  }
+});
 
 test("system preview, signature accent and control fills follow the active theme", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();

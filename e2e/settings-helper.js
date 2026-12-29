@@ -20,6 +20,31 @@ export async function chooseAppearance(page, value) {
   await expect(page.locator(`[data-appearance-value="${value}"]`)).toHaveAttribute("aria-checked", "true");
 }
 
+/** Resolve the application palette outside any page or menu that might override it. */
+export async function uiColors(page) {
+  return page.evaluate(() => {
+    const probe = document.createElement("span");
+    probe.hidden = true;
+    document.body.append(probe);
+    const color = (name) => {
+      probe.style.color = `var(${name})`;
+      return getComputedStyle(probe).color;
+    };
+    const colors = {
+      text: color("--ui-text"),
+      muted: color("--color-text-3"),
+      line: color("--color-line"),
+      raised: color("--color-raised"),
+      panelFill: color("--panel-fill"),
+      composerFill: color("--composer-fill"),
+      popoverFill: color("--popover-fill"),
+      selectedFill: color("--selected-fill")
+    };
+    probe.remove();
+    return colors;
+  });
+}
+
 export async function closeSettings(page) {
   await page.locator("#settings-back").click();
   await expect(page.locator("#settings-entry")).toBeHidden();

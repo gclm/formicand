@@ -208,7 +208,7 @@
 }
 .agent-permission:has(input:checked) {
   font-weight: 600;
-  background: var(--agent-selected);
+  background: var(--selected-fill);
   color: var(--color-text);
 }
 .agent-permission:has(input:focus-visible) {
@@ -804,14 +804,6 @@
 }
 
 /* The directory and the overview share the same bound model control. */
-.settings-panel.agent-settings {
-  --agent-selected: light-dark(#eaeae9, #27282a);
-}
-html[data-theme="light"]:not([data-appearance="ecosia"], [data-appearance="yuna"]) .agent-settings {
-  --color-text-3: #73757c;
-  --color-line: #e4e4e2;
-  --color-line-strong: #dadbdd;
-}
 .agent-settings .agent-directory-toggle {
   gap: 7px;
   padding-inline: 10px;
@@ -843,7 +835,7 @@ html[data-theme="light"]:not([data-appearance="ecosia"], [data-appearance="yuna"
 }
 .settings-panel.agent-settings .settings-segmented button[aria-checked="true"] {
   color: var(--color-text);
-  background: var(--agent-selected);
+  background: var(--selected-fill);
   font-weight: 600;
   box-shadow: none;
 }
@@ -966,10 +958,10 @@ html[data-theme="light"]:not([data-appearance="ecosia"], [data-appearance="yuna"
   display: none;
 }
 .settings-panel.agent-settings .skill-row[aria-current="true"] {
-  background: var(--agent-selected);
+  background: var(--selected-fill);
 }
 .agent-settings .agent-chip {
-  background: var(--agent-selected);
+  background: var(--selected-fill);
 }
 .agent-settings .agent-add {
   border-color: var(--color-line-strong);

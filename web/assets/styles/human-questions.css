@@ -382,18 +382,6 @@ html[data-theme] #human-questions:not([hidden]):has(.agent-proposal) + .composer
 html[data-theme] #composer-tray:has(~ #human-questions:not([hidden]) .agent-proposal) .run-control {
   margin: 0;
 }
-html[data-theme="light"]:not([data-appearance="ecosia"], [data-appearance="yuna"])
-  #work-entry:has(#human-questions:not([hidden]) .agent-proposal) {
-  --panel-fill: #fcfcfb;
-  --reply-block-fill: var(--panel-fill);
-  --composer-edge: var(--color-line-strong);
-  --composer-fill: var(--color-card);
-  --color-raised: #f3f3f2;
-  --color-card: #fff;
-  --color-text-3: #73757c;
-  --color-line: #e4e4e2;
-  --color-line-strong: #dadbdd;
-}
 /* Keep the model, permissions and tools together as the confirmation changes. */
 .agent-proposal .human-confirm-head {
   padding-block: 11px 12px;

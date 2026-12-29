@@ -6,7 +6,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px clamp(14px, 6cqi, 40px);
   padding-block: 22px;
-  border-bottom: 1px solid var(--model-line);
+  border-bottom: 1px solid var(--color-line);
 }
 .program-limit {
   display: grid;
@@ -35,7 +35,7 @@
 }
 .program-limit time,
 .program-model-head small {
-  color: var(--model-muted);
+  color: var(--color-text-3);
   font: 400 12px/18px var(--ui-font);
 }
 .program-limit strong {
@@ -45,14 +45,14 @@
   display: block;
   width: 100%;
   height: 5px;
-  background: var(--model-edge);
+  background: var(--color-line-strong);
 }
 .program-banner {
   margin-top: 20px;
   padding: 19px;
   min-height: 83px;
   gap: 16px;
-  border: 1px solid var(--model-edge);
+  border: 1px solid var(--color-line-strong);
   border-radius: 12px;
   background: var(--color-card);
 }
@@ -83,7 +83,7 @@
 .program-models > p,
 .program-preferences > div,
 .program-location {
-  border-bottom: 1px solid var(--model-line);
+  border-bottom: 1px solid var(--color-line);
 }
 .program-model-head {
   min-height: 53px;
@@ -112,7 +112,7 @@
   overflow: hidden;
 }
 .program-model.is-muted {
-  color: var(--model-muted);
+  color: var(--color-text-3);
 }
 .program-model.is-muted .provider-logo {
   opacity: 0.45;
@@ -121,7 +121,7 @@
   flex: none;
   border-radius: 5px;
   padding: 1px 0;
-  color: var(--model-muted);
+  color: var(--color-text-3);
   font: 500 11px/16px var(--ui-font);
 }
 .program-effort {
@@ -129,7 +129,7 @@
   margin-left: auto;
 }
 .program-effort small {
-  color: var(--model-muted);
+  color: var(--color-text-3);
   font: 400 13px/20px var(--ui-font);
 }
 .program-choice {
@@ -212,10 +212,8 @@ html[data-theme] .program-choice select[data-program-permission] {
   padding: 15px;
   border-radius: 14px;
   border: 1px solid var(--popover-edge);
-  box-shadow:
-    var(--popover-shadow),
-    0 10px 28px #00000014;
-  background: light-dark(#fff, var(--popover-fill));
+  box-shadow: var(--popover-shadow);
+  background: var(--popover-fill);
   color: var(--color-text-2);
   font: 400 13px/20px var(--ui-font);
 }
@@ -275,7 +273,7 @@ html[data-theme] .program-choice select[data-program-permission] {
 }
 .provider-empty h3 {
   margin: 16px 0 10px;
-  color: var(--model-muted);
+  color: var(--color-text-3);
   font: 500 13px/20px var(--ui-font);
 }
 .provider-quick {
@@ -289,9 +287,9 @@ html[data-theme] .program-choice select[data-program-permission] {
   gap: 8px;
   padding: 0 6px;
   height: 42px;
-  border: 1px solid var(--model-edge);
+  border: 1px solid var(--color-line-strong);
   border-radius: 10px;
-  background: light-dark(#f3f3f2, var(--color-raised));
+  background: var(--color-raised);
   font: 600 13px/20px var(--ui-font);
   color: var(--color-text);
   cursor: pointer;
@@ -301,7 +299,7 @@ html[data-theme] .program-choice select[data-program-permission] {
 }
 [data-setup-programs] {
   border-radius: 14px;
-  border: 1px solid var(--model-edge);
+  border: 1px solid var(--color-line-strong);
   background: var(--color-card);
   padding: 0 17px;
 }
@@ -309,7 +307,7 @@ html[data-theme] .program-choice select[data-program-permission] {
   min-height: 66px;
 }
 .setup-program + .setup-program {
-  border-top: 1px solid var(--model-line);
+  border-top: 1px solid var(--color-line);
 }
 .setup-program button[data-open-program] {
   gap: 14px;
@@ -327,7 +325,7 @@ html[data-theme] .program-choice select[data-program-permission] {
   font-weight: 400;
 }
 .setup-program-state:has(.is-ok) {
-  color: var(--model-muted);
+  color: var(--color-text-3);
 }
 .setup-program-state .ui-icon {
   width: 16px;

@@ -1,12 +1,13 @@
 import { delimiter, join } from "node:path";
 import { test, expect, fixtureRequest } from "./renderer-test.js";
-import { startDashboard } from "../test/dashboard-fixture.mjs";
+import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { fakePrograms } from "../test/fixtures/local-programs.mjs";
 import { providerConfig } from "../test/model-provider-fixture.mjs";
 import {
   chooseAppearance,
   openSettings,
   closeSettings,
+  uiColors,
   expectNoHorizontalOverflow
 } from "./settings-helper.js";
 
@@ -185,12 +186,17 @@ test.describe("Model settings layouts", () => {
           await expect(page.locator(".provider-quick button").first()).toHaveCSS("font-size", "13px");
           await expectWeights(page.locator(".setup-program .model-setting-label > span"), 3, 600);
           await expect(page.getByRole("link", { name: "查看安装方法" })).toHaveCSS("font-weight", "600");
-          await expect(page.locator(".setup-program-state").first()).toHaveCSS("color", "rgb(115, 117, 124)");
+          const colors = await uiColors(page);
+          await expect(page.locator(".setup-program-state").first()).toHaveCSS("color", colors.muted);
+          await expect(page.locator(".provider-quick button").first()).toHaveCSS(
+            "background-color",
+            colors.raised
+          );
           await shot(page, "07-设置模型-第一次使用-浅.png");
         } else if (theme === "light") {
           await expect(roleButton(page, "executor")).toContainText("GPT-6.3-Astra");
           await expect(pagePanel(page)).toContainText("Claude Sonnet 5.6");
-          await expectWeights(page.locator(".model-default-setting .model-setting-label > span"), 6, 500);
+          await expectWeights(page.locator(".model-default-setting .model-setting-label > span"), 7, 500);
           await shot(page, "03-设置模型-默认模型-浅.png");
           await programRow(page, "claude").click();
           await expectWeights(page.locator(".program-model > span[title]"), 4, 500);
@@ -297,6 +303,61 @@ async function withPrograms(page, check, { setup, config = apiConfig() } = {}) {
     await finish();
   }
 }
+
+test("model menus and program details follow the active palette across all appearances", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await page.route("**/api/model-settings", (route) =>
+      route.fulfill({
+        json: {
+          providers: exampleProviders(),
+          modelRoles: { roles: [{ role: "main", host: { profileId: "anthropic#anthropic-0" } }] }
+        }
+      })
+    );
+    await page.route("**/api/local-programs", (route) =>
+      route.fulfill({ json: { programs: examplePrograms() } })
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(dashboard.base);
+    const panel = pagePanel(page);
+    const menu = page.locator("#default-model-menu");
+    for (const theme of ["light", "dark", "ecosia", "yuna"]) {
+      await chooseAppearance(page, theme);
+      const colors = await uiColors(page);
+      await openSettings(page, "models");
+      const defaults = panel.locator("[data-model-defaults]");
+      await defaults.click();
+      await expect(defaults).toHaveCSS("background-color", colors.selectedFill);
+      await roleButton(page, "main").click();
+      await expect(menu).toBeVisible();
+      await expect(menu).toHaveCSS("background-color", colors.popoverFill);
+      await page.keyboard.press("Escape");
+      await programRow(page, "claude").click();
+      await panel.locator("[data-entrypoint-info]").click();
+      await expect(page.getByRole("tooltip")).toHaveCSS("background-color", colors.popoverFill);
+      await page.keyboard.press("Escape");
+      const settings = await openSettings(page, "agents");
+      await expect(
+        settings.locator('.agent-settings .settings-segmented button[aria-checked="true"]').first()
+      ).toHaveCSS("background-color", colors.selectedFill);
+      await closeSettings(page);
+      await page.locator("#model-select").click();
+      const picker = page.locator("#model-menu");
+      await expect(picker).toBeVisible();
+      await expect(picker).toHaveCSS("background-color", colors.popoverFill);
+      await expect(picker.locator(".model-search")).toHaveCSS("border-bottom-color", colors.line);
+      await expect(picker.locator('.model-result[aria-selected="true"]')).toHaveCSS(
+        "background-color",
+        colors.selectedFill
+      );
+      await page.keyboard.press("Escape");
+    }
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 const programSwitch = (page, name) => page.locator(`[data-program-setting="${name}"]`);
 const programModel = (page, id) => page.locator(`[data-program-model="${id}"]`);
 const effort = (page, id) => page.locator(`[data-program-effort="${id}"]`);

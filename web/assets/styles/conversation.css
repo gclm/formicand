@@ -173,10 +173,6 @@ html[data-theme] .composer #model-select {
   border-radius: 9px;
   font-weight: 500;
 }
-html[data-theme] .composer #model-select[aria-expanded="true"] {
-  background: light-dark(#e9e9e9, var(--color-surface-2));
-  color: var(--color-text-2);
-}
 html[data-theme] .composer .model-name {
   overflow: hidden;
   text-overflow: ellipsis;

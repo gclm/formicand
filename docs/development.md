@@ -446,7 +446,9 @@ Maestro 和子代理的 shell 命令使用 `AI_AGENT=formicand`，长输出写�
 
 - 复用[菜单](../web/assets/ui/menu.js)、[下拉选择](../web/assets/ui/select-menu.js)、[弹窗](../web/assets/ui/modal.js)、[确认弹窗](../web/assets/ui/confirm-dialog.js)、[搜索框和列表空状态](../web/assets/ui/list-view.js)及[短表单](../web/assets/dialogs.css)。Agent、技能和记忆设置页的范围切换、项目选择、信任和翻页由[设置列表框架](../web/assets/controllers/settings-directory.js)提供。提供明确的控件标签、图标按钮的可访问名称和键盘焦点。危险操作写清后果。
 - [桌面外观](../desktop/appearance.cjs)保存偏好，[首屏脚本](../web/assets/controllers/appearance.js)在加载样式前设置 `data-appearance` 和 `data-theme`。前者保留用户选择，后者表示当前深浅色。Ecosia 和 Yuna 使用浅色控件，[配色样式](../web/assets/styles/formicand/color-themes.css)覆盖窗口、阅读区和图表的颜色。
-- 颜色和浮层用 [formicand.css](../web/assets/formicand.css) 的语义令牌。字体见 [fonts.css](../web/assets/fonts.css)。界面用 `--ui-font`，正文用 `--ui-text-font`，代码块、终端和设备指纹用 `--ui-mono`。更新[字库](../web/assets/fonts/)时同步许可并测试离线加载和中英文回退。
+- 桌面组件直接使用 [formicand.css](../web/assets/formicand.css) 的主题变量。浮层背景、边框和阴影分别用 `--popover-fill`、`--popover-edge` 和 `--popover-shadow`，列表选中行用 `--selected-fill`。业务组件不另设基础色板，也不在切页或展开确认卡时改写外层配色。
+- 桌面 Pen 主稿的面板、卡片、浮层、控件和辅助文字分别绑定 `$fc-ui-canvas`、`$fc-ui-surface`、`$fc-ui-menu`、`$fc-ui-control` 和 `$fc-ui-muted`。旧名称保留为别名。实现时按用途选变量，避免从截图取色。[配色回归](../e2e/model-settings.spec.js)在浅色、深色、Ecosia、Yuna 下对比组件实际颜色和[当前主题](../e2e/settings-helper.js)。
+- 字体见 [fonts.css](../web/assets/fonts.css)。界面用 `--ui-font`，正文用 `--ui-text-font`，代码块、终端和设备指纹用 `--ui-mono`。更新[字库](../web/assets/fonts/)时同步许可并测试离线加载和中英文回退。
 - 默认界面正文 15 px、控件 14 px、辅助文字 12 px、栏目标题 16 px、面板和弹窗标题 18 px。回答正文 16 px、行高 26 px。调整时一并验证用户字号缩放、文件名省略和中英文混排。
 - 时长用 [`--motion-*`](../web/assets/ui.css)，脚本动效在 [motion.js](../web/assets/ui/motion.js) 登记。[播放选择](../web/assets/ui/native-motion.js)决定使用 Web 或[桌面桥](../desktop/motion.cjs)。同一实例只走一种实现。隐藏、卸载和切换「减少动态效果」时停止或降级。
 - 标题栏安全区和拖拽范围集中在 [desktop-titlebar.css](../web/assets/styles/formicand/desktop-titlebar.css)。在浅色和深色、1440 / 1280 与 474 / 320 宽度检查菜单位置、对比度、标题截断和横向溢出。系统按钮和面板开关另跑[桌面标题栏用例](../e2e/p45-titlebar-desktop.spec.js)。

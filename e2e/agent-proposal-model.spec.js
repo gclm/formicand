@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, fixtureRequest, test } from "./renderer-test.js";
+import { uiColors } from "./settings-helper.js";
 import { startDashboard } from "../test/dashboard-fixture.mjs";
 import { providerConfig } from "../test/model-provider-fixture.mjs";
 import { fakePrograms } from "../test/fixtures/local-programs.mjs";
@@ -184,6 +185,13 @@ test("a creation card keeps the chosen local profile and effort across collapse 
   page
 }) => {
   await withProposal(page, "create", async ({ card, trigger, menu, file }) => {
+    const colors = await uiColors(page);
+    await expect(page.locator("#work-entry")).toHaveCSS("background-color", colors.panelFill);
+    await expect(page.locator("#conversation-pane .composer")).toHaveCSS(
+      "background-color",
+      colors.composerFill
+    );
+    await expect(page.locator("#human-questions")).toHaveCSS("background-color", colors.composerFill);
     await expect(trigger).toContainText("沿用 Executor");
     await expect(trigger).toContainText("GPT-6.3-Astra");
     await expect(card.locator("[data-agent-tools-summary]")).toHaveText("Codex 自带");

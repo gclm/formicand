@@ -1,16 +1,12 @@
 /* The stroke is inside the 476px surface. It does not displace either column. */
 .model-popover {
-  --picker-muted: light-dark(#73757c, var(--color-text-3));
-  --picker-rule: light-dark(#e4e4e2, var(--color-line));
-  --picker-edge: light-dark(#dadbdd, var(--color-line-strong));
-  --picker-selected: light-dark(#ededed, #343538);
   position: fixed;
   z-index: 2000;
   display: flex;
   flex-direction: column;
   width: min(476px, 100vw - 16px);
   border-radius: 16px;
-  background: light-dark(#fff, var(--popover-fill));
+  background: var(--popover-fill);
   color: var(--color-text-2);
   font:
     400 13px/1.4 "Formicand Sans",
@@ -19,15 +15,13 @@
     system-ui,
     sans-serif;
   overflow: hidden;
-  box-shadow:
-    0 2px 7px #0002,
-    0 11px 29px #0003;
+  box-shadow: var(--popover-shadow);
 }
 .model-popover::after {
   content: "";
   position: absolute;
   inset: 0;
-  border: 1px solid var(--picker-edge);
+  border: 1px solid var(--popover-edge);
   border-radius: inherit;
   pointer-events: none;
 }
@@ -54,7 +48,7 @@
   flex: none;
   width: 15px;
   height: 15px;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-popover .provider-logo {
   width: var(--logo-size);
@@ -77,7 +71,7 @@
   align-items: center;
   padding: 0 17px;
   gap: 9px;
-  border-bottom: 1px solid var(--picker-rule);
+  border-bottom: 1px solid var(--color-line);
 }
 .model-search input {
   flex: 1;
@@ -91,7 +85,7 @@
   font: inherit;
 }
 .model-search input::placeholder {
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-search input::-webkit-search-cancel-button {
   display: none;
@@ -113,7 +107,7 @@
 }
 .model-inheritance {
   flex: none;
-  border-bottom: 1px solid var(--picker-rule);
+  border-bottom: 1px solid var(--color-line);
 }
 .model-popover .model-inherit {
   display: flex;
@@ -130,7 +124,7 @@
 }
 .model-inherit small {
   font-size: 12px;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-columns {
   display: flex;
@@ -154,7 +148,7 @@
   padding: 8px;
 }
 .model-sources:not([hidden]) + .model-candidates {
-  border-left: 1px solid var(--picker-rule);
+  border-left: 1px solid var(--color-line);
 }
 .model-source-group,
 .model-source,
@@ -168,7 +162,7 @@
   flex: none;
   height: 26px;
   padding: 4px 9px 0;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
   font-size: 11px;
 }
 .model-popover .model-source,
@@ -183,7 +177,7 @@
   cursor: pointer;
 }
 .model-source.is-missing {
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-source.is-missing .program-logo {
   opacity: 0.4;
@@ -196,7 +190,7 @@
   background: var(--color-warn);
 }
 .is-missing .model-source-dot {
-  background: var(--picker-edge);
+  background: var(--color-line-strong);
 }
 .model-popover
   :is(.model-source, .model-result, .model-inherit, .model-search button, .model-effort-label button):hover {
@@ -205,7 +199,7 @@
 .model-popover :is(.model-source, .model-result)[aria-selected="true"],
 .model-inherit[aria-pressed="true"] {
   color: var(--color-text);
-  background: var(--picker-selected);
+  background: var(--selected-fill);
   font-weight: 600;
 }
 .model-source[aria-selected="true"] > .ui-icon {
@@ -238,7 +232,7 @@
 }
 .model-result-group {
   height: 28px;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
   font-size: 12px;
   font-weight: 500;
 }
@@ -259,7 +253,7 @@
 .model-result small,
 .model-effort-label small {
   flex: none;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
   font-size: 11px;
   font-weight: 400;
 }
@@ -290,7 +284,7 @@
   height: 32px;
   font-size: 12px;
   white-space: nowrap;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-quota > span:last-child {
   text-align: right;
@@ -299,7 +293,7 @@
 .model-quota-track {
   height: 4px;
   border-radius: 2px;
-  background: var(--picker-edge);
+  background: var(--color-line-strong);
 }
 .model-quota-track span {
   display: block;
@@ -319,7 +313,7 @@
   gap: 10px;
   padding: 12px 10px 10px;
   text-align: center;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
 }
 .model-empty strong {
   font-size: 15px;
@@ -341,7 +335,7 @@
   gap: 6px;
   border-radius: 9px;
   background: var(--color-raised);
-  box-shadow: inset 0 0 0 1px var(--picker-edge);
+  box-shadow: inset 0 0 0 1px var(--color-line-strong);
   color: var(--color-text);
   font-weight: 600;
 }
@@ -360,7 +354,7 @@
 .model-effort {
   flex: none;
   padding: 12px 16px 16px;
-  border-top: 1px solid var(--picker-rule);
+  border-top: 1px solid var(--color-line);
 }
 .model-effort-label {
   display: flex;
@@ -369,7 +363,7 @@
   height: 19px;
   padding-top: 4px;
   margin-bottom: 10px;
-  color: var(--picker-muted);
+  color: var(--color-text-3);
   font-size: 12px;
 }
 .model-effort-label .effort-level-name {
@@ -387,14 +381,15 @@
   height: 26px;
   border-radius: 13px;
   margin: 0;
-  background: var(--picker-edge);
+  background: var(--color-line-strong);
 }
 .model-effort .effort-rail[aria-valuenow="-1"]:not(:active, .is-dragging) :is(.effort-fill, .effort-knob) {
   visibility: hidden;
 }
 .model-effort .effort-fill {
-  background: linear-gradient(90deg, #ff65252e, #ff702e) right /
-    calc(28px + var(--span) * var(--at) / var(--den)) 100% no-repeat;
+  background-position: right;
+  background-size: calc(28px + var(--span) * var(--at) / var(--den)) 100%;
+  background-repeat: no-repeat;
   transform: translateX(calc(var(--span) * (var(--at) / var(--den) - 1) - 2px));
 }
 .model-effort .effort-knob {
@@ -409,7 +404,6 @@
 }
 .model-effort .effort-notch {
   top: 11px;
-  background: var(--picker-muted);
   transition: none;
 }
 .model-effort .effort-notch.is-passed {

@@ -4,34 +4,10 @@ import {
   chooseAppearance,
   closeSettings,
   openSettings,
+  uiColors,
   expectNoHorizontalOverflow
 } from "./settings-helper.js";
 import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
-
-async function uiColors(page) {
-  return page.evaluate(() => {
-    const probe = document.createElement("span");
-    probe.hidden = true;
-    document.body.append(probe);
-    const colors = Object.fromEntries(
-      ["bg", "panel", "text", "secondary"].map((name) => {
-        probe.style.color = `var(--ui-${name})`;
-        return [name, getComputedStyle(probe).color];
-      })
-    );
-    for (const [key, name] of [
-      ["panelFill", "--panel-fill"],
-      ["composerFill", "--composer-fill"],
-      ["popoverFill", "--popover-fill"]
-    ]) {
-      probe.style.color = "";
-      probe.style.backgroundColor = `var(${name})`;
-      colors[key] = getComputedStyle(probe).backgroundColor;
-    }
-    probe.remove();
-    return colors;
-  });
-}
 
 test("system appearance responds to OS changes while the page remains open", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
