@@ -114,7 +114,7 @@ for (const scheme of ["dark", "light"])
       const location = answer.getByRole("button", { name: "useChangeStages.ts L222" });
       await expect(location.locator(".file-icon")).toBeVisible();
       await expect(location).toHaveAttribute("data-file-line", "222");
-      await expect(answer.locator('[data-file-ref="stages.json"] .file-icon')).toBeHidden();
+      await expect(answer.locator('[data-file-ref="stages.json"] .file-icon')).toBeVisible();
 
       const table = answer.locator(".table-block");
       await expect(table.locator(".code-block-language")).toHaveText("2 行 × 3 列");
@@ -256,7 +256,7 @@ test("reply tables keep short values intact and share the reply palette at both 
     await page.locator("#send-button").click();
     const answer = page.locator('.chat-message.main[data-answer-kind="final"] .markdown-body');
     await expect(answer.locator(".table-block td")).toHaveCount(3, { timeout: 30_000 });
-    await expect(answer.locator("td .file-chip")).toHaveCount(1);
+    await expect(answer.locator("td .file-chip .file-icon")).toBeVisible();
     for (const theme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveAttribute("data-theme", theme);

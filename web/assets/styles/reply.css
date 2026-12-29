@@ -395,7 +395,6 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
       font-size-adjust: none;
       line-height: 1.25;
     }
-    & .file-chip:not([data-code-reference]) .file-icon,
     & span.file-chip .file-icon {
       display: none;
     }
@@ -420,7 +419,7 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
 
       /* A percentage in the chip's cap makes this wrapper reserve the full
          path width. Flex shrinking already fits the chip beside punctuation. */
-      & > .file-chip[data-code-reference] {
+      & > .file-chip {
         max-width: 22em;
       }
     }
@@ -443,7 +442,9 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
       flex: none;
       color: var(--reply-muted);
     }
-    & .file-chip[data-code-reference] {
+    /* Every openable file gets the same chip. Inert code locations keep
+       their path and line formatting without looking interactive. */
+    & .file-chip:where(a, button, [data-code-reference]) {
       gap: 5px;
       max-width: min(100%, 22em);
       height: auto;
@@ -492,6 +493,9 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
       & .link-chip-title {
         color: inherit;
         font: inherit;
+        text-decoration: underline;
+        text-decoration-color: color-mix(in srgb, currentColor 32%, transparent);
+        text-underline-offset: 3px;
       }
       & .link-chip-out {
         margin-inline-start: -2px;
@@ -504,6 +508,11 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
       &:is(:hover, :focus-visible) {
         anchor-scope: --reply-link;
         anchor-name: --reply-link;
+        background: var(--reply-code-fill);
+        color: var(--reply-emphasis);
+        & .link-chip-title {
+          text-decoration-color: currentColor;
+        }
         & .link-chip-host {
           display: block;
           position: fixed;
@@ -525,20 +534,6 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
           word-break: break-all;
           pointer-events: none;
           user-select: none;
-        }
-      }
-    }
-    & :is(a, button):is(.file-chip, .link-chip):not([data-code-reference]) {
-      & :is(.file-chip-name, .link-chip-title) {
-        text-decoration: underline;
-        text-decoration-color: color-mix(in srgb, currentColor 32%, transparent);
-        text-underline-offset: 3px;
-      }
-      &:is(:hover, :focus-visible) {
-        background: var(--reply-code-fill);
-        color: var(--reply-emphasis);
-        & :is(.file-chip-name, .link-chip-title) {
-          text-decoration-color: currentColor;
         }
       }
     }

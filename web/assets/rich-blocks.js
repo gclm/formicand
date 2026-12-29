@@ -478,8 +478,9 @@ export function fileChip(
     : Number.isFinite(attachment?.size ?? link?.size)
       ? formatArtifactSize(attachment?.size ?? link.size)
       : /\.([a-z0-9]{1,10})$/i.exec(path)?.[1].toUpperCase() || "";
-  const code = codeReference || (inlineCode && (Boolean(line) || CODE_FILE.test(path)));
-  const mark = code ? icon("file-code", "file-icon") : fileIcon(path, { directory: folder });
+  const source = (inlineCode || codeReference) && CODE_FILE.test(path);
+  const code = codeReference || source || (inlineCode && Boolean(line));
+  const mark = source ? icon("file-code", "file-icon") : fileIcon(path, { directory: folder });
   const content = mark + fileCaption(path, line, label, code);
   const kind = `${code ? " data-code-reference" : ""} data-file-kind="${folder ? "directory" : fileKind(path)}" data-file-detail="${esc(kindName)}"`;
   if (attachment) {

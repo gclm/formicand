@@ -1859,7 +1859,7 @@ test("Queen reply images and files open from the live answer and its history", a
   const png = await readFile("web/assets/brand/queen-icon.png");
   const text = "日落观测记录 4210";
   const reply = [
-    "已生成图片和观测记录。",
+    "已生成图片和[观测记录](Outputs/my%20day.txt)。",
     "![山间湖泊日落](Outputs/mountain-lake.png)",
     "[下载图片](Outputs/mountain-lake.png)",
     '[查看文件](Outputs/my%20day.txt "观测")',
@@ -1905,6 +1905,9 @@ test("Queen reply images and files open from the live answer and its history", a
       await expect(viewer).toHaveCount(1);
       const checkReply = async (source = /^blob:/) => {
         await expect(body).toBeVisible({ timeout: 15000 });
+        const inline = body.locator("p .file-chip", { hasText: "观测记录" });
+        await expect(inline.locator(".file-icon")).toBeVisible();
+        await expect(inline.locator(".file-chip-name")).toHaveCSS("text-decoration-line", "none");
         await expect(image).toBeVisible();
         await expect.poll(() => image.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
         await expect(body.locator("img")).toHaveCount(1);

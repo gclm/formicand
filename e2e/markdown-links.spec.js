@@ -480,6 +480,8 @@ test("file:// project links render as file chips and open the project preview at
     await mkdir(join(projectDirectory, "desktop"), { recursive: true });
     const targetFile = join(projectDirectory, "desktop", "main.cjs");
     await writeFile(join(projectDirectory, "desktop", "config.json"), '{"sample": "PROJECT_FILE_BODY"}');
+    await writeFile(join(projectDirectory, "error-messages.zh.json"), '{"message":"操作已完成"}');
+    await writeFile(join(projectDirectory, "changes.md"), "## 9.6 兜底提交");
     await writeFile(targetFile, "// line 1\nconst beforeApply = true;\n// line 3\n");
     const { project } = await (
       await fixtureRequest(page, "post", `${dashboard.base}/api/projects`, {
@@ -498,6 +500,9 @@ test("file:// project links render as file chips and open the project preview at
     await mkdir(join(projectDirectory, dirname(nested)), { recursive: true });
     await writeFile(join(projectDirectory, nested), "\n".repeat(102) + "compareDurations();");
     const reply = [
+      "- 文案在 `error-messages.zh.json` 里。",
+      "- 兜底提交（[changes.md](changes.md) §9.6）。",
+      "",
       `- 入口：[desktop/main.cjs](${url}#L2-L3)，远端：[remote](file://other-host${url.pathname})\n- 正文路径：${targetFile}:3\n- 目录外：${wrongDrivePath}`,
       "",
       "- [main.cjs:2](desktop/main.cjs#L2)：入口。",
@@ -542,8 +547,23 @@ test("file:// project links render as file chips and open the project preview at
       process.platform === "win32" ? "BUTTON" : "SPAN"
     );
 
-    await chip.click();
     const drawer = page.locator("#artifact-drawer");
+    for (const [name, type, content] of [
+      ["error-messages.zh.json", "json", "操作已完成"],
+      ["changes.md", "markdown", "9.6 兜底提交"]
+    ]) {
+      const file = final.getByRole("button", { name, exact: true });
+      await expect(file.locator(".file-icon")).toBeVisible();
+      await expect(file.locator(".file-icon use")).toHaveAttribute("href", `#i-type-${type}-small`);
+      await expect(file.locator(".file-chip-name")).toHaveCSS("text-decoration-line", "none");
+      await expect(file).toHaveCSS("border-radius", "6px");
+      await expect(file.locator(".file-chip-line")).toHaveCount(0);
+      await file.click();
+      await expect(drawer.locator(".drawer-tab.active")).toHaveText(name);
+      await expect(drawer).toContainText(content);
+    }
+    await expect(final).toContainText("（changes.md §9.6）");
+    await chip.click();
     await expect(drawer).toBeVisible();
     await expect(drawer.locator(".drawer-tab.active")).toHaveText("main.cjs");
     await expect(drawer.locator(".code-line.is-target")).toContainText("const beforeApply = true;");

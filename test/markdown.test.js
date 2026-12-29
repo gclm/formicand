@@ -67,6 +67,10 @@ test("Maestro keeps code locations in prose and preserves their labels, permissi
   );
   assert.equal(doc.querySelector("p span.file-chip .file-chip-line").textContent, "L12-L15");
   assert.equal(doc.querySelector("p a.file-chip").dataset.messageArtifact, "report.md");
+  assert.equal(
+    doc.querySelector("p a.file-chip .file-icon use").getAttribute("href"),
+    "#i-type-markdown-small"
+  );
   assert.equal(doc.querySelector("p a.file-chip .file-chip-line").textContent, "L7");
   assert.equal(doc.querySelectorAll("p code").length, 2);
   assert.equal(doc.querySelector(".reference-list .file-chip-line").textContent, ":12");
