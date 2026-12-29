@@ -6,6 +6,12 @@ import {
   sameValue
 } from "../../../src/kit/prototype/scene.ts";
 
+function resizeNeedsPaint(old, next) {
+  if (old.width === next.width && old.height === next.height) return false;
+  const surface = (paint) => paint.type === "mesh_gradient" || paint.type === "shader";
+  return next.paints?.some(surface) || next.strokePaints?.some(surface);
+}
+
 // Keep a mounted graph across saves. The document lists parents before their
 // children, but inserting one child can shift every subsequent layer's index.
 export function liveScene(scene, drawing, layout) {
@@ -63,7 +69,7 @@ export function liveScene(scene, drawing, layout) {
         graph.createNode(nodeType(layer), parent, attributes(layer), id);
         edits.set(id, animate && !fresh ? "new" : undefined);
       } else if (old !== layer) {
-        if (moved.has(id)) {
+        if (moved.has(id) && !resizeNeedsPaint(old, layer)) {
           // Geometry changes do not need to rebuild a label or control.
           const { x, y, width, height } = layer;
           graph.updateNodePreview(id, { x, y, width, height });
@@ -93,6 +99,7 @@ export function liveScene(scene, drawing, layout) {
     const moved = new Set();
     const doc = readPrototype(json, path, layers, moved);
     scene.doc = doc;
+    drawing.syncFonts?.();
     const count = boards.length;
     prune(doc);
     let changed = count !== boards.length;
@@ -120,7 +127,7 @@ export function liveScene(scene, drawing, layout) {
         if (node.x !== x || !sameValue(board, prior)) {
           graph.updateNode(board.id, boardAttributes(board, x));
           const resized = { ...prior, width: board.width, height: board.height };
-          drawing.updateBoard(node, sameValue(resized, board));
+          drawing.updateBoard(node, sameValue(resized, board) && !resizeNeedsPaint(previous, board));
           changed = true;
         }
       }

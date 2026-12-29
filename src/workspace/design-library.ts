@@ -37,15 +37,60 @@ export async function libraries(task: Task, store: Workspace, active: string) {
   for (const item of result) item.canLink = !ancestors.has(item.id);
   return result;
 }
+function isMaster(node: NodeEntry) {
+  return node.props.reusable === true || node.props.type === "variants";
+}
+
 export function components(source: Source) {
-  return source.nodes
-    .filter((n) => n.props.reusable === true || n.props.type === "variants")
-    .map((n) => ({
-      id: n.id,
-      name: n.props.name,
-      type: n.props.type,
-      ...(n.props.type === "variants" ? { axes: n.props.reusable } : {})
-    }));
+  const slots = new Map<string, NodeEntry[]>();
+  if (source.nodes.some((n) => Array.isArray(n.props.slot))) {
+    const owners = new Map<string, string>();
+    for (const node of treeOrder(source.nodes)) {
+      const owner = isMaster(node) ? node.id : owners.get(node.parent);
+      if (!owner) continue;
+      owners.set(node.id, owner);
+      if (!Array.isArray(node.props.slot)) continue;
+      const list = slots.get(owner) ?? [];
+      list.push(node);
+      slots.set(owner, list);
+    }
+  }
+  return source.nodes.filter(isMaster).map(({ id, props }) => {
+    const list = slots.get(id) ?? [];
+    return {
+      id,
+      name: props.name,
+      type: props.type,
+      ...(props.type === "variants" ? { axes: props.reusable } : {}),
+      ...(list.length ? { slots: list.slice(0, 12).map((n) => ({ id: n.id, name: n.props.name })) } : {}),
+      ...(list.length > 12 ? { slotCount: list.length } : {})
+    };
+  });
+}
+
+// Only release generated library resources owned by the replaced master.
+// Other components and detached copies can still share those names.
+export function releaseLinkedResources(source: Source, replaced: NodeEntry[]) {
+  function references(nodes: NodeEntry[], includeVariables: boolean) {
+    const refs = new Set<string>();
+    function collect(value: unknown) {
+      if (Array.isArray(value)) value.forEach(collect);
+      else if (object(value)) Object.values(value).forEach(collect);
+      else if (
+        typeof value === "string" &&
+        /^(?:lib[0-9a-f]{18}|scripts\/lib[0-9a-f]{18}\.js|shaders\/lib[0-9a-f]{18}\.glsl)$/.test(value)
+      )
+        refs.add(value);
+    }
+    for (const n of nodes) collect(n.props);
+    if (includeVariables) collect(source.variables);
+    return refs;
+  }
+  const obsolete = references(replaced, false);
+  if (!obsolete.size) return;
+  for (const name of references(source.nodes, true)) obsolete.delete(name);
+  if (source.assets) for (const path of obsolete) delete source.assets[path];
+  if (source.fonts) source.fonts = source.fonts.filter((font) => !obsolete.has(font.family));
 }
 
 export function importComponents(library: Library, selection: unknown, destination: Source, linked = false) {
@@ -93,6 +138,28 @@ export function importComponents(library: Library, selection: unknown, destinati
   for (const key of requested) include(key);
   function mapValue(value: unknown, field?: string): unknown {
     if (typeof value === "string") {
+      if (
+        (field === "scriptUri" || field === "url") &&
+        source.assets?.[value] &&
+        Object.hasOwn(source.assets, value)
+      ) {
+        const path =
+          (field === "scriptUri" ? "scripts/" : "shaders/") +
+          hash(value) +
+          (field === "scriptUri" ? ".js" : ".glsl");
+        (destination.assets ??= {})[path] = source.assets[value];
+        return path;
+      }
+      if (field === "fontFamily" && source.fonts?.some((f) => f.family === value)) {
+        const family = hash("font/" + value);
+        const fonts = (destination.fonts ??= []);
+        for (const font of source.fonts.filter((f) => f.family === value)) {
+          const existing = fonts.findIndex((f) => f.family === family && f.weight === font.weight);
+          if (existing >= 0) fonts.splice(existing, 1);
+          fonts.push({ ...structuredClone(font), family });
+        }
+        return family;
+      }
       const token = value.slice(1);
       if (value.startsWith("$") && Object.hasOwn(source.variables, token)) {
         const local = hash("var/" + token) + "_" + token.slice(0, 90);
@@ -165,6 +232,10 @@ export function importComponents(library: Library, selection: unknown, destinati
     if (!Object.hasOwn(destination.variables, local))
       destination.variables[local] = mapValue(source.variables[original]);
   }
+  if (Object.keys(destination.assets ?? {}).length > 64)
+    throw new Error("Import exceeds 64 drawing assets. Choose fewer components.");
+  if ((destination.fonts?.length ?? 0) > 8)
+    throw new Error("Import exceeds eight custom font faces. Choose fewer components.");
   if (destination.pages.length > 100 || destination.nodes.length + additions.length > 5000)
     throw new Error("Import fewer components.");
   if (linked && needed.size) {

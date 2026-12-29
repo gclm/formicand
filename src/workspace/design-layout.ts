@@ -1,10 +1,11 @@
+import { checkSurface } from "../kit/prototype/surface.js";
 import { createHash } from "node:crypto";
 import { designFormat, designTitleFileName } from "../kit/prototype/reference.js";
 import * as engine from "@open-pencil/taffy";
 import { Check, Errors } from "typebox/value";
 import { Compile } from "typebox/compile";
 import type { TSchema } from "typebox";
-import { anchorBox, boxedLayer, paintError } from "../kit/prototype/layout.js";
+import { designFonts, anchorBox, boxedLayer, paintError } from "../kit/prototype/layout.js";
 import {
   boardSchema,
   documentSchema,
@@ -131,7 +132,7 @@ const kinds: Record<string, string[]> = {
   polygon: ["polygonCount"],
   path: ["path", "geometry", "viewBox", "fillRule"],
   text: [...fontKeys, "textGrowth"],
-  button: [...fontKeys, ...iconKeys, "iconPosition"],
+  button: [...fontKeys, ...iconKeys, "iconPosition", "activeFill", "activeColor", "activeIcon"],
   icon: [...iconKeys, "color", "iconFontFamily", "iconFontName"],
   icon_font: [...iconKeys, "color", "iconFontFamily", "iconFontName"],
   input: fontKeys,
@@ -150,12 +151,25 @@ export const designOptions: Record<string, readonly string[]> = {
   textAlign: ["left", "center", "right"],
   textAlignVertical: ["top", "middle", "bottom"]
 };
-const propertyTypes: Record<string, string> = {
+const propertyTypes: Record<string, string | readonly string[]> = {
+  name: "layer name, 1–100 characters",
+  placeholder: "boolean, clear before delivery",
+  reusable: "boolean | variant axes | variant selection",
+  slot: "[] | recommended component IDs",
+  ref: "reusable ID",
+  variant: "{axis:value}",
+  descendants: "{childNameOrId:patch}",
   width: "px | fill_container | fit_content",
   height: "px | fill_container | fit_content",
   fill: "hex | paint | paint[]",
   stroke: "hex | paint | paint[]",
   strokeWidth: "px | CSS sides | {top,right,bottom,left}",
+  strokeAlignment: ["inner", "center", "outer"],
+  strokeDash: "dash and gap lengths in px[]",
+  strokeLinecap: ["butt", "round", "square"],
+  strokeLinejoin: ["miter", "round", "bevel"],
+  effect: "effect | effect[]",
+  mask: "ellipse | {geometry,viewBox}",
   cornerRadius: "px | [topLeft,topRight,bottomRight,bottomLeft]",
   padding: "px | CSS sides",
   margin: "px | CSS sides",
@@ -165,7 +179,11 @@ const propertyTypes: Record<string, string> = {
   lineHeight: "multiplier",
   lineHeightPx: "px",
   content: "string",
+  text: "alias of content",
   color: "hex",
+  activeFill: "hex",
+  activeColor: "hex",
+  activeIcon: "icon name, requires icon",
   rotation: "degrees",
   x: "px",
   y: "px",
@@ -177,18 +195,29 @@ const propertyTypes: Record<string, string> = {
   hidden: "boolean",
   focusBoard: "board ID | @name",
   toggle: "layer ID",
+  alternate: "opposite layer ID",
   icon: "icon name",
+  innerRadius: "0..1 fraction of outer radius",
+  startAngle: "-360..360 degrees, 0 right, 90 up",
+  sweepAngle: "-360..360 degrees, positive counterclockwise",
+  polygonCount: "integer 3..1024",
+  fillRule: ["nonzero", "evenodd"],
   geometry: "SVG path",
   viewBox: "[x,y,w,h]",
   url: "task artifact path from Assets() (e.g. ./hero.png) | attachment:<uploadId> | asset ID | public HTTPS",
   mode: "cover | contain | stretch"
 };
-export function fieldHelp(kind: string, compact: boolean) {
-  const keys = kind === "image" ? ["url", "mode", "width", "height", "cornerRadius"] : designFields(kind);
-  if (!keys) return {};
-  const fields = compact
-    ? keys.filter((k) => Object.hasOwn(propertyTypes, k) || Object.hasOwn(designOptions, k))
-    : keys;
+// Assembly fields are resolved before layout validation. Keep the input
+// reference separate so describing a ref never relaxes the layer schema.
+const assemblyFields: Record<string, string[]> = {
+  image: ["url", "mode", "width", "height", "cornerRadius"],
+  ref: ["name", "ref", "variant", "descendants", "width", "height"],
+  variants: ["name", "reusable", "layout", "gap", "padding", "width", "height"]
+};
+export function fieldHelp(kind: string) {
+  const fields = Object.hasOwn(assemblyFields, kind) ? assemblyFields[kind] : designFields(kind);
+  if (!fields) return;
+  if (kind === "frame") fields.push("slot");
   const defaults: Props = {};
   if (kind === "frame")
     Object.assign(defaults, { layout: "horizontal", gap: 0, alignItems: "start", justifyContent: "start" });
@@ -201,6 +230,7 @@ export function fieldHelp(kind: string, compact: boolean) {
     Object.assign(defaults, { width: 24, height: 24, library: "lucide" });
   if (["rect", "rectangle", "ellipse", "path", "polygon"].includes(kind))
     Object.assign(defaults, { size: "supply width and height", rotation: 0 });
+  if (kind === "ellipse") Object.assign(defaults, { innerRadius: 0, startAngle: 0, sweepAngle: 360 });
   const types = Object.fromEntries(
     fields
       .filter((key) => Object.hasOwn(designOptions, key) || Object.hasOwn(propertyTypes, key))
@@ -374,7 +404,11 @@ function geometry(node: NodeEntry, p: Props, isBoard: boolean, kind: string) {
     fieldError(
       missing.join(","),
       "Provide " + missing.join(" and ") + " in pixels for " + node.props.type + ".",
-      "For example {width:120,height:48}.",
+      kind === "frame" && p.layout === "none"
+        ? "Manual frames need fixed dimensions when child bounds are unknown. Set " +
+            missing.join(" and ") +
+            " on this frame."
+        : "For example {width:120,height:48}.",
       "missing_size"
     );
   return box;
@@ -384,12 +418,8 @@ function compact(p: Props) {
   return Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined));
 }
 
-// Normalize common design/CSS values to the same bounded scene vocabulary.
-// No arbitrary CSS is passed through to the viewer.
-// Apply equally to inserts, copied overrides and subsequent edits. Keep
-// intent-bearing mistakes (targets, paint, size, action, layout) actionable.
-export function normalizeProperties(p: Props, notices: Set<string>, patch = false, kind = p.type) {
-  for (const [alias, key] of [
+function aliases(kind: unknown) {
+  return [
     ["clipsContent", "clip"],
     ["clipContent", "clip"],
     ["rotate", "rotation"],
@@ -398,7 +428,12 @@ export function normalizeProperties(p: Props, notices: Set<string>, patch = fals
     ["layoutPosition", "position"],
     ["justify", "justifyContent"],
     ["align", kind === "frame" || kind === "ref" ? "alignItems" : "textAlign"]
-  ]) {
+  ] as const;
+}
+
+// Apply the same bounded vocabulary to inserts, copies and updates.
+export function normalizeProperties(p: Props, notices: Set<string>, patch = false, kind = p.type) {
+  for (const [alias, key] of aliases(kind)) {
     if (!Object.hasOwn(p, alias)) continue;
     if (Object.hasOwn(p, key) && p[key] !== p[alias])
       fieldError(alias, "Conflicting " + alias + " and " + key + ". Supply only " + key + ".");
@@ -488,7 +523,7 @@ function normalizeAppearance(p: Props, board: boolean, warnings: string[]) {
     const font = p.fontFamily.trim().toLowerCase();
     const family = /^(noto serif( sc)?|songti sc|georgia|times new roman|source han serif sc)$/.test(font)
       ? "serif"
-      : /^(sans-serif|noto sans( sc)?|inter|arial|pingfang sc|system-ui|source han sans sc)$/.test(font)
+      : /^(sans-serif|noto sans( sc)?|arial|pingfang sc|system-ui|source han sans sc)$/.test(font)
         ? "sans"
         : /^(monospace|sf mono|jetbrains mono)$/.test(font)
           ? "mono"
@@ -499,7 +534,7 @@ function normalizeAppearance(p: Props, board: boolean, warnings: string[]) {
       p.fontFamily = family;
     }
   }
-  for (const key of ["fill", "color", "stroke", "activeFill"]) {
+  for (const key of ["fill", "color", "stroke", "activeFill", "activeColor"]) {
     if (p[key] === "white") p[key] = "#FFFFFF";
     if (p[key] === "black") p[key] = "#000000";
     if (p[key] === "transparent") p[key] = "#00000000";
@@ -524,11 +559,11 @@ function normalizeAppearance(p: Props, board: boolean, warnings: string[]) {
 
 // Suggest a single field spelling only when unambiguous. The caller decides
 // whether to apply it and rollback() checks that it occurs exactly once.
-function fieldSpelling(key: string, allowed: Set<string>, p: Props) {
+function fieldSpelling(key: string, allowed: Set<string>) {
   if (!/^[a-zA-Z]\w{3,39}$/.test(key)) return;
   const lower = key.toLowerCase();
   const near = [...allowed].filter((k) => {
-    if (k.length < 4 || Object.hasOwn(p, k)) return false;
+    if (k.length < 4) return false;
     const other = k.toLowerCase();
     if (lower === other) return true;
     if (other.length >= 6 && key.endsWith(k[0].toUpperCase() + k.slice(1))) return true;
@@ -540,9 +575,25 @@ function fieldSpelling(key: string, allowed: Set<string>, p: Props) {
       other.slice(i + Number(other.length >= lower.length))
     );
   });
-  if (near.length === 1) return { find: key, replace: near[0] };
+  if (near.length === 1) return near[0];
 }
 
+function parsedWeight(input: string) {
+  const weights: Record<string, number> = {
+    thin: 100,
+    extralight: 200,
+    light: 300,
+    normal: 400,
+    regular: 400,
+    medium: 500,
+    semibold: 600,
+    bold: 700,
+    extrabold: 800,
+    black: 900
+  };
+  const name = input.replace(/[-_ ]/g, "").toLowerCase();
+  return Object.hasOwn(weights, name) ? weights[name] : Number(name);
+}
 function convert(
   node: NodeEntry,
   p: Props,
@@ -554,7 +605,8 @@ function convert(
   const board = !parent;
   const kind = p.type === "rectangle" ? "rect" : p.type === "icon_font" ? "icon" : p.type;
   if (typeof kind !== "string" || !Object.hasOwn(kinds, kind))
-    throw new Error(
+    fieldError(
+      "type",
       "Specify type: frame, rectangle, ellipse, text, path, icon, button, switch, checkbox, radio or input."
     );
   const face =
@@ -577,7 +629,10 @@ function convert(
         "Choose " + legal.join(", ") + "."
       );
   }
-  if (face && p.fontFamily === face) {
+  const bundled = face && designFonts.find((f) => f.toLowerCase() === face.toLowerCase());
+  if (bundled) p.fontFamily = bundled === "IBM Plex Mono" ? "mono" : "sans";
+  else if (face?.startsWith("FC-") || face === "-webkit-standard") p.fontFamily = "sans";
+  else if (face && p.fontFamily === face) {
     p.fontFamily = "sans";
     const warning = "Using local " + face + " when installed, with bundled sans fallback.";
     if (!warnings.includes(warning)) warnings.push(warning);
@@ -593,9 +648,24 @@ function convert(
   if (kind === "frame" && p.color !== undefined && !Check(inputLayerSchema.properties.color, p.color))
     fieldError("color", "Use a hex color for text inside this frame.");
   const allowed = new Set(board ? [...common, ...frameKeys] : designFields(kind));
+  if (kind === "frame") allowed.add("browserUrl");
   const extra = Object.keys(p).filter((k) => k !== "type" && !allowed.has(k));
   if (extra.length) {
-    const edit = extra.length === 1 ? fieldSpelling(extra[0], allowed, p) : undefined;
+    const candidate = extra.length === 1 ? fieldSpelling(extra[0], allowed) : undefined;
+    const canonical = aliases(kind).find(([alias]) => alias === candidate)?.[1] ?? candidate;
+    const advice: Partial<Problem> = {};
+    if (canonical && Object.hasOwn(p, canonical)) {
+      advice.hint = "Remove " + extra[0] + " and keep the existing " + canonical + ".";
+      advice.duplicateOf = canonical;
+    } else if (candidate) {
+      advice.hint = "Did you mean " + candidate + "?";
+      advice.edit = { find: extra[0], replace: candidate };
+    } else if (kind === "frame" && !board && p.content !== undefined) {
+      advice.hint =
+        p.icon !== undefined
+          ? "Insert defaults to a frame. For a labelled button, set type:'button' on Insert."
+          : "Insert defaults to a frame. Use type:'text' for a label or type:'button' for a button.";
+    }
     throw new DesignError([
       {
         phase: "validation",
@@ -603,7 +673,7 @@ function convert(
         path: extra.join(",").slice(0, 120),
         message:
           "Unsupported " + kind + " field " + extra.join(", ") + ". See design_help({topic:'" + kind + "'}).",
-        ...(edit ? { hint: "Did you mean " + edit.replace + "?", edit } : {})
+        ...advice
       }
     ]);
   }
@@ -650,7 +720,7 @@ function convert(
     type: kind,
     radius: p.cornerRadius ?? p.radius
   };
-  if (face) out.face = face;
+  if (face) out.face = bundled ?? face;
   if (kind === "path") {
     if (p.geometry !== undefined && p.path !== undefined)
       fieldError("geometry", "Specify one SVG path in geometry.");
@@ -712,6 +782,7 @@ function convert(
     out.radius ??= 0;
     const input = compact(out);
     if (!validBoard.Check(input)) schemaErrors(boardSchema, input);
+    checkSurface(input);
     const problem = paintError(input);
     if (problem) throw new Error(problem);
     return input;
@@ -749,22 +820,6 @@ function convert(
     out.lineHeight ??= Math.round(Number(p.fontSize ?? 14) * 1.21);
     out.textAlignVertical ??= "top";
   }
-  if (typeof p.fontWeight === "string") {
-    const weights: Record<string, number> = {
-      thin: 100,
-      extralight: 200,
-      light: 300,
-      normal: 400,
-      regular: 400,
-      medium: 500,
-      semibold: 600,
-      bold: 700,
-      extrabold: 800,
-      black: 900
-    };
-    const name = p.fontWeight.replace(/[-_ ]/g, "").toLowerCase();
-    out.fontWeight = Object.hasOwn(weights, name) ? weights[name] : Number(name);
-  }
   if (p.textGrowth !== undefined) {
     if (
       (p.textGrowth !== "auto" && p.width === undefined) ||
@@ -783,7 +838,14 @@ function convert(
   ])
     delete out[key];
   if (kind === "button") out.padding ??= { top: 10, right: 16, bottom: 10, left: 16 };
-  if (kind === "button" && !p.icon && p.iconPosition) throw new Error("iconPosition requires a button icon.");
+  if (kind === "button" && !p.icon && p.iconPosition)
+    fieldError("iconPosition", "iconPosition requires a button icon.");
+  if (kind === "button" && !p.icon && p.activeIcon)
+    fieldError(
+      "activeIcon",
+      "activeIcon requires a default button icon.",
+      "Set icon and activeIcon on the same button."
+    );
   if (kind === "icon" || (kind === "button" && p.icon)) {
     out.library = p.library ?? p.iconFontFamily ?? "lucide";
     out.icon = p.icon ?? p.iconFontName;
@@ -793,22 +855,18 @@ function convert(
     throw new Error("Provide non-empty text content.");
   const input = compact(out);
   if (!validLayer.Check(input)) schemaErrors(inputLayerSchema, input);
-  if (input.icon && input.library) {
-    const resolved = icons.resolve(input.icon, input.library);
-    if (resolved.icon !== input.icon || resolved.library !== input.library) {
-      warnings.push(
-        id +
-          " icon " +
-          input.icon +
-          " → " +
-          resolved.library +
-          "/" +
-          resolved.icon +
-          ". Search design_help({topic:'icons'})."
-      );
-      Object.assign(input, resolved);
-    }
+  for (const key of ["icon", "activeIcon"] as const) {
+    const icon = input[key];
+    if (!icon || !input.library) continue;
+    const resolved = icons.resolve(icon, input.library);
+    if (resolved.icon === icon && resolved.library === input.library) continue;
+    warnings.push(
+      `${id} ${key} ${icon} → ${resolved.library}/${resolved.icon}. Search design_help({topic:'icons'}).`
+    );
+    input[key] = resolved.icon;
+    if (key === "icon") input.library = resolved.library;
   }
+  checkSurface(input);
   const layer = boxedLayer(input, parent.layout);
   if (typeof layer === "string") throw new Error(layer);
   return layer;
@@ -884,9 +942,16 @@ const measurements = new Map<
   string,
   { signature: string; size: [number, number]; boxes: Array<[number, number, number, number]> }
 >();
-function measureBoard(doc: string, board: Board, fit?: { width: boolean; height: boolean }) {
+function measureBoard(
+  doc: string,
+  board: Board,
+  fonts: Source["fonts"],
+  fontMetrics: string,
+  fit?: { width: boolean; height: boolean }
+) {
   const key = doc + "/" + board.id;
   const signature = createHash("sha256")
+    .update(fontMetrics)
     .update(JSON.stringify([board, fit]))
     .digest("hex");
   const cached = measurements.get(key);
@@ -899,7 +964,7 @@ function measureBoard(doc: string, board: Board, fit?: { width: boolean; height:
     measurements.set(key, cached);
     return;
   }
-  layoutDesignBoard(board, fit);
+  layoutDesignBoard(board, fonts, fit);
   while (measurements.size >= 24) measurements.delete(measurements.keys().next().value!);
   measurements.set(key, {
     signature,
@@ -907,8 +972,8 @@ function measureBoard(doc: string, board: Board, fit?: { width: boolean; height:
     boxes: board.layers.map((l) => [l.x, l.y, l.width, l.height])
   });
 }
-function layoutDesignBoard(board: Board, fit?: { width: boolean; height: boolean }) {
-  layoutBoard(board, engine, fit);
+function layoutDesignBoard(board: Board, fonts: Source["fonts"], fit?: { width: boolean; height: boolean }) {
+  layoutBoard(board, engine, fit, fonts);
   if (!board.reflow || !(fit?.height || fit?.width) || !board.layers.some((l) => l.toggle)) return;
   const layers = new Map(board.layers.map((l) => [l.id, { ...l }]));
   let changed = false;
@@ -934,11 +999,11 @@ function layoutDesignBoard(board: Board, fit?: { width: boolean; height: boolean
   }
   if (!changed) return;
   const expanded = { ...board, layers: [...layers.values()] };
-  layoutBoard(expanded, engine, fit);
+  layoutBoard(expanded, engine, fit, fonts);
   if (expanded.width <= board.width && expanded.height <= board.height) return;
   board.width = Math.max(board.width, expanded.width);
   board.height = Math.max(board.height, expanded.height);
-  layoutBoard(board, engine);
+  layoutBoard(board, engine, undefined, fonts);
 }
 
 // A forced inspection reflows a disposable copy and has no event handlers.
@@ -957,7 +1022,7 @@ export function forcedDocument(doc: PrototypeDocument, state: Record<string, str
       }
     }
   }
-  for (const board of clone.boards) if (board.reflow) layoutBoard(board, engine);
+  for (const board of clone.boards) if (board.reflow) layoutBoard(board, engine, undefined, doc.fonts);
   anchors(clone);
   return clone;
 }
@@ -979,6 +1044,13 @@ export function compileDesign(
   const { expanded, origins, instances, paths, selectors, pageIds, warnings } = expandInstances(source);
   const variables = new Variables(source.variables);
   const themed = variables.apply(expanded, lines);
+  // Font advances may be extended after Bounds() and before the final compile.
+  // Hash the metrics once per compile, without hashing the font binaries.
+  const fontMetrics = source.fonts?.length
+    ? createHash("sha256")
+        .update(JSON.stringify(source.fonts.map((f) => [f.face, f.advances])))
+        .digest("hex")
+    : "";
   const inferred = manualExtents(themed);
   const pageNames = new Map(source.pages.map((p) => [p.id, p.name]));
   const boards: Board[] = [];
@@ -997,6 +1069,27 @@ export function compileDesign(
       if (node.parent !== pageRoot && (!parent || ("type" in parent && parent.type !== "frame")))
         throw new Error("Parent must be a frame.");
       const props = { ...node.props };
+      if (typeof props.fontWeight === "string") props.fontWeight = parsedWeight(props.fontWeight);
+      if (source.fonts && props.fontFamily) {
+        const weight = Number(props.fontWeight ?? (props.type === "button" ? 550 : 400)) || 400;
+        const font = source.fonts
+          .filter((f) => f.family === props.fontFamily)
+          .sort((a, b) => Math.abs(a.weight - weight) - Math.abs(b.weight - weight))
+          .at(0);
+        if (font) props.fontFamily = font.face;
+      }
+      for (const key of ["fill", "stroke"]) {
+        const resolve = (value: unknown) => {
+          if (!object(value) || value.type !== "shader") return value;
+          const fragment = typeof value.url === "string" ? source.assets?.[value.url] : undefined;
+          if (!fragment)
+            throw new Error("Use WriteAsset('shaders/name.glsl',code) before setting the shader url.");
+          return { ...value, fragment };
+        };
+        const paint = props[key];
+        if (paint && typeof paint === "object")
+          props[key] = Array.isArray(paint) ? paint.map(resolve) : resolve(paint);
+      }
       if (
         viewportWidth !== undefined &&
         node.parent === pageRoot &&
@@ -1127,6 +1220,7 @@ export function compileDesign(
     id,
     title,
     boards,
+    ...(source.fonts ? { fonts: source.fonts } : {}),
     ...(source.media ? { media: source.media } : {})
   };
   if (boards.length) {
@@ -1160,7 +1254,7 @@ export function compileDesign(
         b.layout ||
         b.layers.some((l) => l.layout || l.widthMode === "hug" || l.heightMode === "hug")
       )
-        measureBoard(id, b, fit.get(b.id));
+        measureBoard(id, b, source.fonts, fontMetrics, fit.get(b.id));
       b.x ??= nextX;
       b.y ??= 0;
       offsets.set(b.pageId!, Math.max(nextX, b.x + b.width + 104));
@@ -1186,7 +1280,8 @@ export function compileDesign(
     }
     if (boards.length && !validDocument.Check(doc)) throw new Error(invalid(documentSchema, doc));
   }
-  const issues = layoutIssues(boards, Infinity);
+  const notes: string[] = [];
+  const issues = layoutIssues(boards, Infinity, notes, source.fonts);
   for (const issue of issues) {
     const info = geometry.get(issue.split(" ")[0]);
     if (info) (info.problems ??= []).push(issue);
@@ -1202,6 +1297,7 @@ export function compileDesign(
     resolved,
     geometry,
     issues,
+    notes,
     warnings,
     pending
   };

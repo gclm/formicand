@@ -281,6 +281,23 @@ export function expandInstances(source: Source) {
       content = master;
     }
     if (props.type === "variants") props.type = "frame";
+    // browserUrl belongs to the compiled scene, including inside instances.
+    if (Object.hasOwn(props, "browserUrl"))
+      throw new Error("Use a browser node with url or pageId. browserUrl is a rendered field.");
+    if (props.type === "browser") {
+      if (content.props.type !== "browser" || props.url !== content.props.url)
+        throw new Error("Refresh the original browser node to change its destination.");
+      props.type = "frame";
+      props.layout = "none";
+      props.browserUrl = props.url;
+      delete props.url;
+    }
+    if (props.type === "script") {
+      props.type = "frame";
+      props.layout = "none";
+      delete props.scriptUri;
+      delete props.inputs;
+    }
     if (props.type === "group") {
       props.type = "frame";
       props.layout ??= "none";

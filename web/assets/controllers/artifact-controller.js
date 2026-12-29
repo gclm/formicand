@@ -122,6 +122,7 @@ export function createArtifactController({
   });
   const attachResize = createDrawerResize($("#artifact-drawer"), reader.conversation);
   const canvas = createDesignPanel({
+    api,
     $,
     state,
     panels,

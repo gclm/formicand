@@ -8,6 +8,14 @@ import { Blob, Face, Font } from "harfbuzzjs";
 export async function prototypeAdvances() {
   const tables = {};
   for (const [key, family] of [
+    ["Chakra Petch400", "DesignChakraPetch-Regular"],
+    ["Chakra Petch600", "DesignChakraPetch-SemiBold"],
+    ["IBM Plex Mono400", "DesignIBMPlexMono-Regular"],
+    ["IBM Plex Mono600", "DesignIBMPlexMono-SemiBold"],
+    ["Inter400", "DesignInter-Regular"],
+    ["Inter600", "DesignInter-SemiBold"],
+    ["Space Grotesk400", "DesignSpaceGrotesk-Regular"],
+    ["Space Grotesk600", "DesignSpaceGrotesk-SemiBold"],
     ["sans400", "Sans-Regular"],
     ["sans600", "Sans-SemiBold"],
     ["text400", "Text-Regular"],

@@ -93,8 +93,11 @@ export function tightBox(geometry) {
     canvas.remove();
   }
 }
-export function viewTransform([x, y, width, height], w, h) {
+export function viewTransform([x, y, width, height], w, h, inverse = false) {
   const sx = width ? w / width : 1,
     sy = height ? h / height : 1;
-  return `matrix(${sx} 0 0 ${sy} ${width ? -x * sx : w / 2 - x} ${height ? -y * sy : h / 2 - y})`;
+  const tx = width ? -x * sx : w / 2 - x,
+    ty = height ? -y * sy : h / 2 - y;
+  const matrix = inverse ? [1 / sx, 0, 0, 1 / sy, -tx / sx, -ty / sy] : [sx, 0, 0, sy, tx, ty];
+  return "matrix(" + matrix.join(" ") + ")";
 }

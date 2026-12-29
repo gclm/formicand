@@ -666,6 +666,24 @@ test("prototype screenshots pair the actual image with its scope and bounded lay
       { details, content: [image] },
       { id: "call", runId: "run", ...extra }
     );
+  const mixed = view(
+    "design_execute",
+    {},
+    {
+      details: {
+        screenshots: [
+          { ...shot, image: 1, mode: "initial" },
+          { image: 2, mode: "played", play: 1, step: 2 },
+          { image: 3, mode: "played", automatic: true, step: 3, failed: true }
+        ]
+      },
+      content: [image, image, image]
+    }
+  );
+  const captions = [...mixed.read().querySelectorAll("figcaption")].map((item) => item.textContent);
+  assert.match(captions[0], /初始状态/);
+  assert.match(captions[1], /第 1 次试用.*第 2 步/);
+  assert.match(captions[2], /自动试用.*第 3 步.*失败/);
   const clean = check({
     status: "read",
     screenshots: [shot],
@@ -681,6 +699,13 @@ test("prototype screenshots pair the actual image with its scope and bounded lay
   assert.match(panel.querySelector(".tool-inspection").textContent, /未检测到越界或文字截断/);
   assert.match(panel.textContent, /导出设置面板/);
   assert.doesNotMatch(panel.textContent, /替代图标|未发现布局问题|0 个/);
+  const glow = check({
+    status: "saved",
+    layoutIssues: [],
+    layoutNotes: ["n2 装饰由 n1 裁剪，上180px", "n3 装饰由 n1 裁剪，右40px"]
+  }).read();
+  assert.match(glow.textContent, /已裁剪的装饰.*n2、n3/);
+  assert.equal(glow.querySelector(".tool-note.is-warning"), null);
   const saved = view(
     "design_execute",
     { input: "TakeScreenshot()" },

@@ -1,3 +1,4 @@
+import type { BrowserUse } from "../../../dist/src/kit/browser/browser-use.js";
 import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Check, Errors } from "typebox/value";
 import type { TSchema } from "typebox";
@@ -29,7 +30,11 @@ function json(data: unknown) {
   return { content: [{ type: "text" as const, text: JSON.stringify(data) }], details: data };
 }
 
-export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolContext) {
+export function registerDesignTools(
+  pi: ExtensionAPI,
+  context: FormicandToolContext,
+  getWebBrowser: () => BrowserUse | undefined
+) {
   const browser = new PrototypeBrowser(context.workspaceRoot);
   let review: ReviewScope | undefined;
   pi.on("session_shutdown", () => browser.close());
@@ -123,7 +128,7 @@ export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolCont
     label: "Design Context",
     executionMode: "sequential",
     description:
-      "Resume an existing design or comment. Lists boards, refs, components, pending links and selection. Pass {editId,line,offset} directly to read a failed line.",
+      "Resume an edit or comment. Lists boards, named IDs, refs, components, slots, pending links and selection. Use {editId,line,offset} for a failed line.",
     parameters: contextParameters,
     async execute(_id, params) {
       const { designContext } = await import("../../../dist/src/workspace/design.js");
@@ -139,7 +144,7 @@ export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolCont
     label: "Design Help",
     executionMode: "sequential",
     description:
-      "For a specific question, request all topics together, e.g. 'views,overlay,Play' or 'variants,slot,theme,export'. Use topic:'execute' for an overview.",
+      "Query related topics together for fields and JS examples, e.g. 'ellipse,ruler,radar,paints', 'component,variants,slot' or 'views,overlay,Play'.",
     parameters: helpParameters,
     async execute(_id, params) {
       const { designHelp } = await import("../../../dist/src/workspace/design-help.js");
@@ -151,7 +156,7 @@ export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolCont
     label: "Design Style",
     executionMode: "sequential",
     description:
-      "Explore style options when the brief leaves them open. {} lists palettes and names. A name returns colors and type.",
+      "Before a new design, use topics like ['web-app','charts'] for compositions and guidance. A name returns type, colour and an example. Follow user references.",
     parameters: styleParameters,
     async execute(_id, params) {
       const { designStyle } = await import("../../../dist/src/workspace/design-help.js");
@@ -163,7 +168,7 @@ export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolCont
     label: "Design",
     executionMode: "sequential",
     description:
-      "Draw now. Short JS batches autosave. For multiple boards, use one helper to fill all destinations before polishing. Keep each call to one section or one screen. Example: home=Insert(page,{name:'Home',width:1200,layout:'vertical'}); Insert(home,{type:'text',content:'Hello'}); TakeScreenshot([home]). IDs, data and helpers persist. Use Insert, Copy, Move, Replace, Update, Delete, SetVariables and Print(Get(id,{depth:1})). Play(home) checks links. Export([home],'pdf','./exports') for requested files. Insert defaults to a frame even inside a board. Use paths from Assets() directly in fill:{type:'image',url:'./hero.png'}. Generate('stock',id,'subject') tries enabled libraries. Add {provider:'pixabay'} as a fourth argument to pick one from Assets('info').services.stock. Unsplash needs a connection. On failure, call next.tool with next.arguments. To patch use {editId,edits:[{find,replace}]}, omitting input.",
+      "Draw one section or screen per JS batch. Start with the main object in use, inspect it, then complete requested destinations. Example: home=Insert(page,{name:'Mixer',width:1200,layout:'vertical'}); Insert(home,{name:'Track',type:'text',content:'Guitar'}); TakeScreenshot([home]). Insert defaults to a frame. Edits autosave. IDs persist. Data and helpers last for this run. Use Copy, Move, Replace, Update, Delete, SetVariables, Print(Names(home)) and Get(id). Play(home) checks links. Export on request. Use paths from Assets() directly in fill.url. Generate('stock',id,'subject') tries enabled libraries. See design_help for image options. On failure call next.tool with next.arguments. To patch use {editId,edits:[{find,replace}]}, omitting input.",
     parameters: executeParameters,
     async execute(callId, params, signal, update, ctx) {
       const { executeDesign } = await import("../../../dist/src/workspace/design.js");
@@ -173,6 +178,7 @@ export function registerDesignTools(pi: ExtensionAPI, context: FormicandToolCont
         signal,
         services: designServices(context.web, await readDesignImageSettings()),
         browser,
+        webBrowser: getWebBrowser(),
         review,
         callId,
         onImage: supportsImages

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { Check } from "typebox/value";
@@ -42,7 +43,7 @@ export async function designFiles(task: Task) {
   });
 }
 
-export async function readScene(task: Task, relativePath: string) {
+export async function readScene(task: Task, relativePath: string, expectedDigest?: string) {
   const { absolutePath, stat } = await resolveTaskArtifact({ ...task, relativePath });
   if (stat.size > maxPrototypeBytes) throw new Error("Prototype exceeds 40 MiB.");
   const file = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -51,6 +52,8 @@ export async function readScene(task: Task, relativePath: string) {
     const read = await file.read(buffer, 0, stat.size, 0);
     if (read.bytesRead !== stat.size || (await file.stat()).size !== stat.size)
       throw new Error("Prototype changed while reading.");
+    if (expectedDigest && createHash("sha256").update(buffer).digest("hex") !== expectedDigest)
+      throw new Error("Design version changed.");
     return parsePrototype(buffer.toString("utf8"), relativePath);
   } finally {
     await file.close();

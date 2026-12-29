@@ -1,3 +1,4 @@
+import { captureDesignPage, interactDesignPage, type DesignCaptureOptions } from "./design-capture.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -49,6 +50,7 @@ interface Outcome {
   download?: Record<string, unknown>;
 }
 interface OperationInput {
+  viewport?: DesignCaptureOptions["viewport"];
   pageId?: string;
   url?: string;
   action?: BrowserAction;
@@ -73,6 +75,8 @@ interface Run {
   targetCheck?: TargetCheck;
   /** The page of a click inside a frame, which outlives a cancelled click. */
   framePage?: Page;
+  /** Design navigation owns just this temporary page, even before it has a viewport. */
+  design?: { page?: Page };
   frameEpoch?: number;
 }
 const MAX_SNAPSHOT_CHARS = 64_000;
@@ -156,6 +160,8 @@ export class BrowserUse {
   private nextOpenOrder = 1;
   private readonly openers = new Map<string, string>();
   private readonly frameIds = new WeakMap<Frame, string>();
+  private readonly designPages = new WeakSet<Page>();
+  private readonly designEpochs = new WeakMap<Page, number>();
   private readonly observationEpochs = new WeakMap<Page, number>();
   private readonly wheels = new FrameWheels();
   private readonly registrations = new Set<Promise<void>>();
@@ -178,6 +184,79 @@ export class BrowserUse {
       throw new Error("Invalid browser download byte limit");
   }
 
+  // Share the Task queue and page lifetime. Neither a Page handle nor an
+  // executable callback is available to the design language.
+  captureDesign(pageId: string, options: DesignCaptureOptions, signal?: AbortSignal) {
+    const generation = this.generation;
+    const queued = this.tail.then(async () => {
+      if (this.disposed || generation !== this.generation)
+        throw new BrowserUseError("session_changed", "Reopen a current Task page.");
+      const page = this.page(pageId);
+      const local = new AbortController();
+      this.active = local;
+      const bounded = AbortSignal.any([
+        local.signal,
+        AbortSignal.timeout(10000),
+        ...(signal ? [signal] : [])
+      ]);
+      this.observations.delete(pageId);
+      const abort = () => {
+        // A pageId supplied by the caller belongs to the Task and can be reused.
+        if (!this.designPages.has(page)) return;
+        void page
+          .close()
+          .catch((error: unknown) =>
+            this.event({ type: "page", status: error instanceof Error ? error.name : "close_failed" })
+          );
+      };
+      try {
+        bounded.throwIfAborted();
+        bounded.addEventListener("abort", abort, { once: true });
+        const epoch = () => this.observationEpochs.get(page) ?? 0;
+        const previous = this.designEpochs.get(page);
+        const stale =
+          !!options.interaction && options.interaction.action !== "refresh" && previous !== epoch();
+        if (!stale) await interactDesignPage(page, options, bounded);
+        // A click can commit a navigation during font layout or capture.
+        // Re-read only the pixels, never replay input on the new document.
+        for (let attempt = 0; attempt < 4; attempt++) {
+          const before = epoch();
+          try {
+            const capture = await captureDesignPage(page, options, bounded);
+            bounded.throwIfAborted();
+            if (before === epoch()) {
+              if (options.live) this.designEpochs.set(page, before);
+              return { ...capture, stale, navigated: previous !== undefined && previous !== epoch() };
+            }
+          } catch (error) {
+            bounded.throwIfAborted();
+            if (
+              page.isClosed() ||
+              !(error instanceof Error) ||
+              (before === epoch() &&
+                !/execution context was destroyed|navigation|frame was detached/i.test(error.message))
+            )
+              throw error;
+          }
+          await delay(70, undefined, { signal: bounded });
+        }
+        throw new Error("Page changed during capture. Wait for the page and refresh.");
+      } catch (error) {
+        bounded.throwIfAborted();
+        throw error;
+      } finally {
+        bounded.removeEventListener("abort", abort);
+        if (this.active === local) this.active = undefined;
+      }
+    });
+    // The caller owns this error. Keep later jobs independent.
+    this.tail = queued.then(
+      () => undefined,
+      () => undefined
+    );
+    return queued;
+  }
+
   /** Serialized public operations are also the scripting SDK's backend boundary. */
   execute(
     operation: BrowserOperation,
@@ -187,13 +266,50 @@ export class BrowserUse {
     return this.executeWithFeedback(operation, input, signal, (result) => result);
   }
 
+  openDesign(url: string, viewport: DesignCaptureOptions["viewport"], signal?: AbortSignal) {
+    return this.executeWithFeedback(
+      "browser_open",
+      { url, observation: "none" },
+      signal,
+      (result) => result,
+      { viewport }
+    );
+  }
+
+  private async releaseDesignPage(page?: Page) {
+    if (page && !page.isClosed()) {
+      await page
+        .close()
+        .catch((error: unknown) =>
+          this.event({ type: "page", status: error instanceof Error ? error.name : "close_failed" })
+        );
+    }
+    if (!this.pages.size && this.browser) await this.clear();
+  }
+
+  // Cancellation can close the page before readWeb reaches its finally block.
+  closeDesign(pageId: string) {
+    const generation = this.generation;
+    const queued = this.tail.then(async () => {
+      if (generation !== this.generation) return;
+      const page = this.pages.get(pageId);
+      if (!page || this.designPages.has(page)) await this.releaseDesignPage(page);
+    });
+    this.tail = queued.then(
+      () => undefined,
+      () => undefined
+    );
+    return queued;
+  }
+
   // Keep feedback delivery in the same queue as the input. A captured image
   // can still be cancelled or become stale while the tool prepares its reply.
   executeWithFeedback<T>(
     operation: BrowserOperation,
     input: unknown,
     signal: AbortSignal | undefined,
-    deliver: (result: Record<string, unknown>) => T | Promise<T>
+    deliver: (result: Record<string, unknown>) => T | Promise<T>,
+    design?: { viewport?: DesignCaptureOptions["viewport"] }
   ): Promise<T> {
     const schema = browserInputs[operation];
     const parsed = schema.safeParse(input);
@@ -213,7 +329,7 @@ export class BrowserUse {
       this.sequence++;
       this.active = local;
       const combined = signal ? AbortSignal.any([signal, local.signal]) : local.signal;
-      const value = parsed.data as OperationInput;
+      const value: OperationInput = { ...parsed.data, viewport: design?.viewport };
       const timeoutMs = value.timeoutMs ?? (operation === "browser_wait" ? 5000 : 10_000);
       const end = Date.now() + timeoutMs;
       let closingFrame: NodeJS.Timeout | undefined;
@@ -226,11 +342,13 @@ export class BrowserUse {
         remaining: () => Math.max(1, end - Date.now()),
         dispatched: "not_sent",
         deadlineExceeded: false,
+        design: design ? {} : undefined,
         abort: () => {
-          if (run.framePage) {
+          if (run.design && !run.design.page) return;
+          const page = run.design?.page ?? run.framePage;
+          if (page) {
             // Playwright receives the abort signal. Bound a stuck document's
             // cleanup without discarding the user's other isolated pages.
-            const page = run.framePage;
             if (closingFrame) return;
             closingFrame = setTimeout(() => {
               void page.close().catch((error: unknown) =>
@@ -256,6 +374,7 @@ export class BrowserUse {
       try {
         return await this.perform(operation, value, run, observedThrough);
       } catch (error) {
+        if (run.design) await this.releaseDesignPage(run.design.page);
         throw await this.failure(error, value, run);
       } finally {
         clearTimeout(closingFrame);
@@ -286,6 +405,8 @@ export class BrowserUse {
             );
           return response;
         } catch (error) {
+          if (design && typeof result.pageId === "string")
+            await this.releaseDesignPage(this.pages.get(result.pageId));
           if (pageId && (result.dispatchStatus === "sent" || result.observationStatus === "captured"))
             this.requireObservation(pageId);
           throw error;
@@ -338,8 +459,21 @@ export class BrowserUse {
       throw new BrowserUseError("page_limit", "Browser Use supports at most 8 pages per Task controller");
     const page = await this.context!.newPage();
     const pageId = this.registerPage(page);
+    if (run.design) {
+      run.design.page = page;
+      this.designPages.add(page);
+      // A single embedded viewport has no switcher for popups.
+      page.on("popup", (popup) => {
+        void popup
+          .close()
+          .catch((error: unknown) =>
+            this.event({ type: "popup", status: error instanceof Error ? error.name : "close_failed" })
+          );
+      });
+    }
     if (!pageId || page.isClosed()) throw new BrowserUseError("page_limit", "Browser page limit reached");
     try {
+      if (value.viewport) await page.setViewportSize(value.viewport);
       await page.goto(url, { waitUntil: "domcontentloaded", timeout: run.remaining(), signal: run.signal });
     } catch (error) {
       this.pages.delete(pageId);
@@ -636,11 +770,14 @@ export class BrowserUse {
     }
     const requiresObservation =
       certainty !== "not_sent" || Boolean(value.pageId && this.needsObservation.has(value.pageId));
-    if (run.signal.aborted) {
-      if (!run.framePage) await this.clear();
+    // Navigation may hit Playwright's timeout before the outer cleanup timer.
+    const timedOut =
+      run.deadlineExceeded || (!!run.design && error instanceof Error && error.name === "TimeoutError");
+    if (run.signal.aborted || timedOut) {
+      if (!run.design && !run.framePage) await this.clear();
       return new BrowserUseError(
-        run.deadlineExceeded ? "timeout" : "cancelled",
-        run.deadlineExceeded ? "Browser operation timed out" : "Browser operation cancelled",
+        timedOut ? "timeout" : "cancelled",
+        timedOut ? "Browser operation timed out" : "Browser operation cancelled",
         certainty,
         requiresObservation,
         run.targetCheck

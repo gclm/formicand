@@ -33,7 +33,18 @@ const sessionSchema = Type.Object(
     digest: label,
     scope: label,
     setup: Type.Optional(
-      Type.Pick(sourceSchema, ["title", "next", "pages", "variables", "refs", "resources", "images", "media"])
+      Type.Pick(sourceSchema, [
+        "title",
+        "next",
+        "pages",
+        "variables",
+        "refs",
+        "resources",
+        "images",
+        "media",
+        "assets",
+        "fonts"
+      ])
     ),
     globals: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
     helpers: Type.Optional(Type.Record(Type.String(), Type.String({ maxLength: 32768 }))),
@@ -228,9 +239,9 @@ export async function selectDocument(
 
 function sessionData(document: Document): Session {
   const { doc, run, digest, scope, globals, helpers, failedPaths } = document;
-  // Import(url) may precede the first board. Only those unattached assets
-  // are held temporarily. The first file write consumes this setup.
-  const { title, next, pages, variables, refs, resources, images, media } = document.source;
+  // Media, drawing assets and fonts can precede the first board.
+  // Keep them in the session until the first file write.
+  const { title, next, pages, variables, refs, resources, images, media, assets, fonts } = document.source;
   return {
     doc,
     run,
@@ -240,7 +251,7 @@ function sessionData(document: Document): Session {
     helpers,
     failedPaths,
     ...(!digest && !document.source.nodes.length
-      ? { setup: { title, next, pages, variables, refs, resources, images, media } }
+      ? { setup: { title, next, pages, variables, refs, resources, images, media, assets, fonts } }
       : {})
   };
 }

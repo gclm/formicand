@@ -223,9 +223,7 @@
   overflow-x: auto;
   padding: 8px 0;
   margin: 0;
-  font:
-    12px/1.7 "Formicand Mono",
-    monospace;
+  font: 12px/1.7 var(--ui-mono);
 }
 .tool-line {
   display: grid;
@@ -540,6 +538,7 @@
 .tool-view .tool-note {
   margin: 0;
   color: var(--ui-muted);
+  font-family: var(--ui-font);
   font-size: 12.5px;
 }
 
@@ -583,7 +582,7 @@
   align-items: center;
   gap: 9px;
   color: var(--ui-secondary);
-  font-size: inherit;
+  font: 13px/1.6 var(--ui-font);
   font-variant-numeric: tabular-nums;
 }
 .tool-progress progress {

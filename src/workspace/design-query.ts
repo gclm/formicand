@@ -1,6 +1,14 @@
 import { Check } from "typebox/value";
 import { Type } from "typebox";
-import { documentRoot, linkKeys, object, pageRoot, type Props, type Source } from "./design-document.js";
+import {
+  documentRoot,
+  linkKeys,
+  object,
+  pageRoot,
+  type NodeEntry,
+  type Props,
+  type Source
+} from "./design-document.js";
 import type { Compiled } from "./design-layout.js";
 
 const optionsSchema = Type.Object(
@@ -18,6 +26,42 @@ const optionsSchema = Type.Object(
 export function publicId(compiled: Compiled, id: string) {
   const origin = compiled.origins.get(id);
   return origin ? origin.instance + "/" + origin.master : id;
+}
+
+// Receipts and context describe source nodes. A scoped Names() query also
+// includes inherited layers, using editable paths instead of scene IDs.
+export function nameIndex(
+  nodes: Iterable<NodeEntry>,
+  { names, limit, compiled }: { names?: ReadonlySet<string>; limit?: number; compiled?: Compiled } = {}
+) {
+  const groups = new Map<string, string[]>();
+  for (const node of nodes) {
+    const name = node.props.name;
+    if (typeof name !== "string" || !name.trim() || (names && !names.has(name))) continue;
+    const ids = groups.get(name) ?? [];
+    ids.push(compiled ? publicId(compiled, node.id) : node.id);
+    groups.set(name, ids);
+  }
+  const named: Record<string, string> = Object.create(null);
+  const ambiguousNames: Record<string, string[]> = Object.create(null);
+  let count = 0;
+  let truncated = false;
+  for (const [name, ids] of groups) {
+    if (limit && count++ >= limit) {
+      truncated = true;
+      break;
+    }
+    if (ids.length === 1) named[name] = ids[0];
+    else {
+      if (limit && ids.length > 6) truncated = true;
+      ambiguousNames[name] = limit ? ids.slice(0, 6) : ids;
+    }
+  }
+  return {
+    ...(!limit || Object.keys(named).length ? { named } : {}),
+    ...(!limit || Object.keys(ambiguousNames).length ? { ambiguousNames } : {}),
+    ...(truncated ? { moreNames: "Inspect Names(board) or Names(instance) for all IDs in that scope." } : {})
+  };
 }
 function makeIndex(source: Source, { expanded }: Compiled, unwrap: boolean) {
   const nodes = unwrap ? expanded : source.nodes;
@@ -51,6 +95,16 @@ function queryIndex(source: Source, compiled: Compiled, unwrap: boolean) {
   const next = makeIndex(source, compiled, unwrap);
   cached.set(unwrap, next);
   return next;
+}
+
+export function scopedNames(source: Source, compiled: Compiled, id: string) {
+  const { lookup, groups } = queryIndex(source, compiled, true);
+  function* visit(key: string): Generator<NodeEntry> {
+    const node = lookup.get(key);
+    if (node) yield node;
+    for (const child of groups.get(key) ?? []) yield* visit(child);
+  }
+  return nameIndex(id === documentRoot ? compiled.expanded : visit(id), { compiled });
 }
 
 export function readNodes(
@@ -97,9 +151,12 @@ export function readNodes(
           : node.height === undefined || node.height === "fit_content"
             ? "fixed-width"
             : "fixed-width-height";
-    if (opts.fields)
+    if (opts.fields) {
+      // Project the requested alias before removing the canonical field.
+      if (opts.fields.includes("text") && node.content !== undefined) node.text = node.content;
       for (const field of Object.keys(node))
         if (!["id", "type", "parentId"].includes(field) && !opts.fields.includes(field)) delete node[field];
+    }
     for (const field of linkKeys)
       if (typeof node[field] === "string") node[field] = publicId(compiled, node[field]);
     if (node.type === "path" && !opts.includePathGeometry) {

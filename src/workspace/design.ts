@@ -16,6 +16,7 @@ import type { ReviewScope } from "../kit/prototype/review.js";
 import { readIconCatalog, type Task } from "./prototype.js";
 import { previewPrototype, type Preview } from "./prototype-snapshot.js";
 import { DesignError, type Problem } from "./design-document.js";
+import { nameIndex } from "./design-query.js";
 import {
   imageCatalog,
   prepareMedia,
@@ -34,7 +35,7 @@ import { exportDesign } from "./design-export.js";
 import { exportPlans } from "./design-export-plan.js";
 import { recordEdit, lastEdit, forgetEdit } from "./design-undo.js";
 import { DesignEditor } from "./design-editor.js";
-import { helperSignatures } from "./design-bindings.js";
+import { helperSignatures, redundantProperty } from "./design-bindings.js";
 import { runDesignScript, maxScriptBytes } from "./design-script.js";
 import { playDesign, playRoutes, playbackBoards, checkDirectActions, type Playback } from "./design-play.js";
 import { forcedDocument } from "./design-layout.js";
@@ -55,6 +56,7 @@ import {
 } from "./design-store.js";
 
 interface Options extends Preview {
+  webBrowser?: import("../kit/browser/browser-use.js").BrowserUse;
   review?: ReviewScope;
   callId?: string;
   services?: ImageServices;
@@ -64,19 +66,38 @@ interface Options extends Preview {
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
-function rollback(error: unknown, document?: Document, editId?: string, input?: string) {
+function rollback(
+  error: unknown,
+  document?: Document,
+  editId?: string,
+  input?: string,
+  editor?: DesignEditor
+) {
   const problems: Problem[] =
     error instanceof DesignError
       ? error.problems
       : [{ phase: "validation", code: "invalid_batch", message: errorMessage(error) }];
   const errors: Problem[] = [];
+  const rows = input?.split("\n");
   for (const p of problems.slice(0, 6)) {
-    const item = {
+    const item: Problem = {
       ...p,
+      ...(p.nodeId ? editor?.problemLocation(p.nodeId, p.path) : {}),
       message: p.message.slice(0, 240),
       hint: p.hint?.slice(0, 140),
       path: p.path?.slice(0, 100)
     };
+    const row = item.line ? rows?.[item.line - 1] : undefined;
+    if (row) {
+      const start = item.ref ? Math.max(0, row.indexOf(item.ref)) : 0;
+      const field = item.path?.split(/[,.]/)[0];
+      const at = item.column ? item.column - 1 : field ? Math.max(start, row.indexOf(field, start)) : start;
+      if (!item.column && at > 0) item.column = at + 1;
+      const from = Math.max(0, at - 76);
+      item.source = row.slice(from, from + 144).trim();
+    }
+    if (input && item.path && item.duplicateOf)
+      item.edit = redundantProperty(input, item.path, item.duplicateOf);
     if (item.edit) {
       // A hint is actionable only when it matches the exact submitted
       // script, including its quotes, and the replacement is unambiguous.
@@ -94,11 +115,9 @@ function rollback(error: unknown, document?: Document, editId?: string, input?: 
   }
   const line = errors[0]?.line;
   const at = Math.max(0, (errors[0]?.column ?? 1) - 1);
-  const row = input && line ? input.split("\n")[line - 1] : undefined;
+  const row = line ? rows?.[line - 1] : undefined;
   const near =
-    input && row && (Buffer.byteLength(input) > 3000 || row.length > 160)
-      ? row.slice(Math.max(0, at - 76), Math.max(0, at - 76) + 144).trim()
-      : undefined;
+    input && row && (Buffer.byteLength(input) > 3000 || row.length > 160) ? errors[0].source : undefined;
   return {
     status: "rolled_back",
     doc: document?.doc,
@@ -224,7 +243,9 @@ async function editorFor(document: Document, review?: ReviewScope) {
 }
 
 function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"]>) {
-  const { doc, pending, warnings, issues, expanded, origins } = editor.compile();
+  const { doc, pending, warnings, issues, notes, expanded, origins } = editor.compile();
+  const previousNotes = new Set(before?.notes);
+  const layoutNotes = notes.filter((note) => !previousNotes.has(note)).slice(0, 5);
   const previousIssues = new Set(before?.issues);
   const issueKey = (value: string) => value.replace(/\d+(?:\.\d+)?px/g, "*");
   const magnitude = (value: string) => [...value.matchAll(/(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
@@ -370,6 +391,7 @@ function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"
     ...(emptyBoards.length ? { emptyBoards } : {}),
     ...mediaSummary(editor.source, before ? editor.initial : undefined),
     layoutIssues: recent.slice(0, 10),
+    ...(layoutNotes.length ? { layoutNotes } : {}),
     ...(issues.length > recent.length || issues.length > 10 ? { issueCount: issues.length } : {}),
     ...(before && before.warnings.length ? { existingWarnings: warnings.length - extra.length } : {}),
     warnings: messages.slice(0, 10),
@@ -463,8 +485,13 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
       canUndo: !!lastEdit(task, document, scopeOf(options.review)),
       documents: list,
       refs: Object.fromEntries(Object.entries(refs).slice(0, 80)),
+      ...nameIndex(document.source.nodes, { limit: 32 }),
       globals: Object.keys(editor.globals),
       helpers: helperSignatures(editor.helpers),
+      ...(document.source.fonts
+        ? { fonts: document.source.fonts.map(({ family, weight }) => ({ family, weight })) }
+        : {}),
+      ...(document.source.assets ? { assets: Object.keys(document.source.assets) } : {}),
       boards: doc.boards.map(({ id, name, width, height, layers, pageId }) => ({
         pageId,
         id,
@@ -508,7 +535,7 @@ async function suggestFix(
   editor: DesignEditor,
   options: Options
 ) {
-  const result = rollback(error, document, editId, input);
+  const result = rollback(error, document, editId, input, editor);
   let problems = result.errors;
   const edits: NonNullable<ExecuteRequest["edits"]> = [];
   let code = input;
@@ -553,7 +580,7 @@ async function suggestFix(
     } catch (next) {
       options.signal?.throwIfAborted();
       if (!(next instanceof DesignError)) break;
-      problems = rollback(next, document, editId, code).errors;
+      problems = rollback(next, document, editId, code, test).errors;
       if (result.errors.length < 6 && !result.errors.some((p) => p.message === problems[0].message))
         result.errors.push(problems[0]);
     }
@@ -674,8 +701,21 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
     if (!options.review && code.some((s) => /\b(?:Libraries|Import|Link)\b/.test(s)))
       editor.libraries = await libraries(task, store, document.id);
     if (code.some((s) => /\bAssets\b/.test(s))) editor.assets = await imageCatalog(task);
-    if (input) runDesignScript(editor, input, options.signal);
+    if (input) {
+      const fonts = editor.source.fonts;
+      const finishQuery =
+        fonts?.length && code.some((s) => /\b(?:Bounds|Get|FindEmptySpace)\b/.test(s))
+          ? await (await import("./design-fonts.js")).prepareFontQueries(task, editor.source, code, options)
+          : undefined;
+      runDesignScript(editor, input, options.signal);
+      finishQuery?.(!!editor.touched.size);
+    }
+    await editor.finishDrawings(task, options.signal, options.webBrowser);
     const { source } = editor;
+    if (editor.fontJobs.length || (source.fonts && editor.touched.size)) {
+      const { prepareFonts } = await import("./design-fonts.js");
+      if (await prepareFonts(task, source, editor.fontJobs, options)) editor.refreshMedia();
+    }
     const jobs = editor.touched.size ? prepareMedia(source, editor.touched, editor.generations) : [];
     if (jobs.length || !sameValue(editor.initial.media, source.media)) editor.refreshMedia();
     const compiled = editor.compile();
@@ -709,7 +749,13 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
       changed && (compiled.doc.boards.length || document.digest)
         ? serializeDesign(next, compiled)
         : undefined;
-    if (prepared) readPrototype(prepared.content, prepared.path);
+    if (prepared) {
+      readPrototype(prepared.content, prepared.path);
+      if (source.assets) {
+        const { validateShaders } = await import("./design-recipes.js");
+        await validateShaders(compiled.doc, before.doc, task, options);
+      }
+    }
     const savedEdit = !!prepared && prepared.sha256 !== document.digest;
     const removed = savedEdit && !inverse && document.digest ? removedContent(editor, before) : undefined;
     await setImmediate();
@@ -848,6 +894,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
             .map((b) => [b.id, b.name, b.layers.length])
         }
       : {}),
+    ...(editor.webResults.length ? { web: editor.webResults } : {}),
     output: editor.output,
     ...(editor.layouts.length ? { viewports: editor.layouts } : {}),
     visualCheck: "not_run",
@@ -856,6 +903,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
   if (!compiled.doc.boards.length) return result;
   if (
     !changed &&
+    !editor.comparisons.length &&
     !editor.autoPlay &&
     !editor.plays.length &&
     !editor.shots.length &&
@@ -875,6 +923,8 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       }
     }
     for (const url of exports) targets.add(url);
+    for (const { job } of editor.comparisons)
+      for (const url of linkedPhotos(scene, [job.target], true)) targets.add(url);
     if (options.onImage) {
       for (const shot of editor.shots) {
         const view = shot.viewportWidth ? buildScene(editor.viewport(shot.viewportWidth).doc) : scene;
@@ -897,7 +947,9 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       }
     }
   }
-  const screens = [];
+  // The image stream is in capture order, not script order. Give every
+  // attached image one number, including automatic failure screenshots.
+  const screens: Record<string, unknown>[] = [];
   for (const shot of editor.shots) {
     try {
       const request = { nodeIds: shot.ids.length ? shot.ids : undefined, detail: shot.detail };
@@ -910,8 +962,9 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       const info = await previewPrototype(task.workspaceRoot, view, options, request);
       if ("screenshots" in info)
         screens.push(
-          ...info.screenshots.map((item) => ({
+          ...info.screenshots.map((item, i) => ({
             ...item,
+            image: screens.length + i + 1,
             ...(shot.viewportWidth ? { viewportWidth: shot.viewportWidth } : {}),
             mode: shot.state ? "forced" : "initial"
           }))
@@ -923,10 +976,54 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       result.screenshotError = errorMessage(error).slice(0, 220);
     }
   }
-  if (screens.length) {
-    result.screenshots = screens;
-    if (result.visualCheck !== "unavailable")
-      result.visualCheck = result.previewWarning ? "partial" : "rendered";
+  if (editor.comparisons.length) {
+    const { compareWeb } = await import("./design-web.js");
+    const comparisons = [];
+    for (const { job, capture } of editor.comparisons) {
+      try {
+        const view = job.state ? buildScene(forcedDocument(compiled.doc, job.state)) : scene;
+        let index = 0;
+        const labels = ["design", "web", "diff"];
+        if ([...linkedPhotos(view, [job.target], true)].some((url) => !options.stockPreviews?.has(url)))
+          throw new Error("Some reference photos are unavailable. Retry before comparing.");
+        const info = await compareWeb(task.workspaceRoot, view, job, capture, {
+          ...options,
+          onImage: options.onImage
+            ? (png) => {
+                options.onImage?.(png);
+                screens.push({ image: screens.length + 1, nodeId: job.target, mode: labels[index++] });
+              }
+            : undefined
+        });
+        comparisons.push({ ...info, pageId: capture.pageId });
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        comparisons.push({
+          nodeId: job.target,
+          status: "unavailable",
+          message: errorMessage(error).slice(0, 240)
+        });
+      }
+    }
+    result.comparisons = comparisons;
+  }
+  if (screens.length && result.visualCheck !== "unavailable")
+    result.visualCheck = result.previewWarning ? "partial" : "rendered";
+  function recordPlayed(steps: Record<string, unknown>[], play?: number) {
+    for (const step of steps) {
+      if (typeof step.imageNode !== "string") continue;
+      const image = screens.length + 1;
+      step.image = image;
+      screens.push({
+        image,
+        mode: "played",
+        ...(play ? { play } : { automatic: true }),
+        step: step.step,
+        nodeId: step.imageNode,
+        boardId: step.board,
+        ...(step.ok !== true ? { failed: true } : {})
+      });
+    }
   }
   const plays = [];
   const plans = [...editor.plays];
@@ -941,6 +1038,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       const view = plan.viewportWidth ? buildScene(editor.viewport(plan.viewportWidth).doc) : scene;
       const outcome = await playDesign(task.workspaceRoot, view, plan, options);
       plays.push(outcome);
+      recordPlayed(outcome.steps, plays.length);
       if (outcome.status === "needs_changes") {
         if (plan.required !== false) result.status = "needs_changes";
       } else if (required(plan)) passed.add(pathId(plan));
@@ -954,6 +1052,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
   if (editor.autoPlay) {
     try {
       const routes = await playRoutes(task.workspaceRoot, scene, editor.autoPlay, options);
+      recordPlayed(routes.failed);
       const pending = [
         ...new Set(
           compiled.pending
@@ -993,6 +1092,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
       result.routes = { status: "unavailable", message: errorMessage(error).slice(0, 220) };
     }
   }
+  if (screens.length) result.screenshots = screens;
   if (changed) {
     try {
       const direct = await checkDirectActions(

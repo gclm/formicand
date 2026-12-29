@@ -381,6 +381,13 @@ test("provider thinking envelopes, failure evidence, raw details and keyboard st
     await page.keyboard.press("Enter");
     await expect(tool).toHaveAttribute("open", "");
     await expect(tool.locator(".terminal-exit")).toHaveText("退出码 2");
+    const output = tool.locator(".terminal-line").first();
+    const outputType = (el) => {
+      const style = getComputedStyle(el);
+      return [style.fontSize, style.lineHeight, style.fontFamily];
+    };
+    const liveType = await output.evaluate(outputType);
+    expect(liveType[0]).toBe("13px");
     const raw = page.getByRole("button", { name: "原始记录" }).first();
     await raw.focus();
     await page.keyboard.press("Enter");
@@ -408,6 +415,7 @@ test("provider thinking envelopes, failure evidence, raw details and keyboard st
     const history = page.locator(".execution-history");
     await expect(history).toHaveAttribute("open", "");
     await expect(history.locator(":scope > summary > strong")).toHaveText("用时 3 分钟 1 秒");
+    expect(await output.evaluate(outputType)).toEqual(liveType);
     await expect(history.locator(":scope > summary .history-failures")).toHaveCount(0);
     await expect(page.locator(".turn-endline")).toHaveCount(0);
     await expect(page.locator(".thinking-spinner")).toHaveCount(0);

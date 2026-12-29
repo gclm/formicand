@@ -33,7 +33,9 @@ export function registerMainDomainTools(pi: ExtensionAPI, toolContext: Formicand
   registerJobsTools(pi, toolContext);
   const projectGroups = registerProjectTools(pi, toolContext);
   const memoryTool = registerMemoryTool(pi, toolContext);
-  registerWorkspaceTools(pi, toolContext);
+  let browserTools: ReturnType<typeof registerBrowserTools> | undefined;
+  // Defer browser access to keep the existing tool registration order.
+  registerWorkspaceTools(pi, toolContext, () => browserTools?.controller);
   const cuaBridge = createCuaDispatcher(pi);
   registerImageTools(cuaBridge.capturePi, toolContext);
   // Read at every call: the search setting can change between turns.
@@ -41,7 +43,6 @@ export function registerMainDomainTools(pi: ExtensionAPI, toolContext: Formicand
     offMessage: "Built-in web search is off. A suitable MCP tool may still be available.",
     readAttachment: (id) => readTaskInput(taskWorkspace, id)
   });
-  let browserTools: ReturnType<typeof registerBrowserTools> | undefined;
   registerComputerTools(cuaBridge.capturePi, taskId, taskWorkspace, (active) =>
     browserTools?.setHandoffCursorSuppressed(active)
   );

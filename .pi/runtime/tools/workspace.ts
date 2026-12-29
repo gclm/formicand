@@ -1,3 +1,4 @@
+import type { BrowserUse } from "../../../dist/src/kit/browser/browser-use.js";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { basename, join, resolve } from "node:path";
@@ -82,8 +83,12 @@ export function registerLoadSkillTool(
 }
 
 /** workspace tools depend only on explicit runtime ports. */
-export function registerWorkspaceTools(pi: ExtensionAPI, context: FormicandToolContext) {
-  registerDesignTools(pi, context);
+export function registerWorkspaceTools(
+  pi: ExtensionAPI,
+  context: FormicandToolContext,
+  getWebBrowser: () => BrowserUse | undefined
+) {
+  registerDesignTools(pi, context, getWebBrowser);
   pi.registerTool({
     name: "read_browser_page",
     label: "Read Browser Page",

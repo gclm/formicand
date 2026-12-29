@@ -46,6 +46,7 @@ import { launchKeyProblem, resolveModelRole } from "../runtime/role-models.js";
 import { resolveUtilityModel } from "../runtime/utility-model.js";
 import { createSessionTitles } from "./session-titles.js";
 import { publishTask } from "./catalog-publication.js";
+import { DesignBrowsers } from "./design-browser.js";
 import { createDashboardHandler, type DashboardRoutePorts } from "./routes.js";
 import { createDashboardRunService } from "./run-service.js";
 import { LocalAccess } from "./local-access.js";
@@ -651,6 +652,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       modelSettings
     });
   const projectFiles = createProjectFileIndex();
+  const designBrowsers = new DesignBrowsers();
   const storageSpace = createStorageSpace({
     home: data.home,
     conversations: workspaces.storedConversations,
@@ -725,6 +727,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       fileIndex: projectFiles
     }),
     projectFiles,
+    designBrowsers,
     skills: createSkillService({
       harnessRoot: projectRoot,
       home: data.home,
@@ -905,6 +908,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       // starts the next demand while the service is going away.
       await step("mainCapacity", () => mainCapacity.stop());
       await step("runs", () => runs.stop());
+      await step("designBrowsers", () => designBrowsers.dispose());
       await step("server", () => new Promise<void>((done) => server.close(() => done())));
       // After the listener is closed, so no in-flight ledger request loses its database.
       await step("projectData", () => projectData.close());

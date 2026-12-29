@@ -1,3 +1,5 @@
+import { placeWeb, readWeb, webJob, type WebJob } from "./design-web.js";
+import type { BrowserUse } from "../kit/browser/browser-use.js";
 import { helperSignatures, sessionBindings } from "./design-bindings.js";
 import { createHash } from "node:crypto";
 import { isStockId } from "../kit/prototype/stock.js";
@@ -5,8 +7,11 @@ import type { Generation } from "./design-media.js";
 import { imageCapabilities, type ImageServices } from "./design-providers.js";
 import { sameValue } from "../kit/prototype/scene.js";
 import { parseExport, type ExportRequest } from "./design-export-plan.js";
-import { Variables, setVariables } from "./design-variables.js";
-import { readNodes, publicId } from "./design-query.js";
+import { traceImage, traceSource } from "./design-trace.js";
+import type { Task } from "./prototype.js";
+import { assetPath, drawRecipe, readAsset } from "./design-recipes.js";
+import { Variables, setVariables, themeOf, type Theme } from "./design-variables.js";
+import { nameIndex, readNodes, publicId, scopedNames } from "./design-query.js";
 import { components, importComponents, type Library } from "./design-library.js";
 import { normalizeProperties, compileDesign, type Catalog, type Compiled } from "./design-layout.js";
 import {
@@ -56,6 +61,7 @@ function validateId(id: unknown) {
 }
 
 export class DesignEditor {
+  interrupted?: () => boolean;
   libraries: Library[] = [];
   assets: string[] = [];
   generations = new Map<string, Generation>();
@@ -66,6 +72,8 @@ export class DesignEditor {
   }
   private nodes = new Map<string, NodeEntry>();
   private lines = new Map<string, number>();
+  private definitions = new Map<string, number>();
+  private updates = new Map<string, Map<string, number>>();
   private computed?: Compiled;
   private cost = 0;
   private printed = 0;
@@ -136,7 +144,10 @@ export class DesignEditor {
         const fresh = this.add(
           n.pageId ? target : remapPath(n.parent, ids),
           { ...props, id: ids.get(n.id) },
-          line
+          line,
+          undefined,
+          0,
+          n.id
         );
         if (n.replaces) this.nodes.get(fresh)!.replaces = true;
       }
@@ -210,6 +221,26 @@ export class DesignEditor {
     this.viewports.clear();
     this.touched.add(id);
     this.lines.set(id, line);
+  }
+
+  // Validation runs after the batch. A later rename or text change need not
+  // be the operation that supplied an invalid field.
+  problemLocation(id: string, path?: string) {
+    const type = this.nodes.get(id)?.props.type;
+    const writes = this.updates.get(id);
+    const declaration = this.definitions.get(id);
+    const ref = Object.keys(this.source.refs).find((key) => this.source.refs[key] === id);
+    // Several fields can share one error. Start where the first offending
+    // field was supplied, even if a later update changed another one.
+    const locations = path
+      ?.split(",")
+      .map((key) => writes?.get(key.split(".")[0]) ?? declaration)
+      .filter((line) => line !== undefined);
+    return {
+      ...(typeof type === "string" ? { nodeType: type.slice(0, 64) } : {}),
+      ...(ref ? { ref } : {}),
+      ...(locations?.length ? { line: Math.min(...locations) } : {})
+    };
   }
 
   compile() {
@@ -353,10 +384,114 @@ export class DesignEditor {
     }
   }
 
-  private add(parent: string, spec: Props, line: number, keep?: string, depth = 0): string {
+  private traces: { target: string; url: string; options: Props; line: number }[] = [];
+  readonly fontJobs: { family: string; path: string; weight: number }[] = [];
+  private webJobs: WebJob[] = [];
+  readonly webResults: Props[] = [];
+  readonly comparisons: { job: WebJob; capture: Awaited<ReturnType<typeof readWeb>> }[] = [];
+  async finishDrawings(task: Task, signal?: AbortSignal, browser?: BrowserUse) {
+    const captures = new Map<string, Awaited<ReturnType<typeof readWeb>>>();
+    if (this.webJobs.length > 4) throw new Error("Use up to four page captures per batch.");
+    for (const [index, job] of this.webJobs.entries()) {
+      if (
+        job.kind === "browser" &&
+        this.webJobs.slice(index + 1).some((next) => next.kind === "browser" && next.target === job.target)
+      )
+        continue;
+      const { target, line, kind } = job;
+      if (kind !== "compare" && !this.nodes.has(target)) continue;
+      if (kind === "browser") {
+        const { width, height } = this.node(target).props;
+        if (width !== undefined || height !== undefined)
+          job.input = webJob(kind, target, { ...job.input, width, height }, line).input;
+      }
+      const key = JSON.stringify([job.kind, job.input]);
+      const capture = captures.get(key) ?? (await readWeb(browser, job, signal));
+      captures.set(key, capture);
+      if (kind === "compare") {
+        this.comparisons.push({ job, capture });
+        continue;
+      }
+      const node = this.node(target);
+      const stats = placeWeb(this.source, node.props, capture, job, (parent, spec) =>
+        this.add(parent, spec, line)
+      );
+      this.touch(target, line);
+      this.webResults.push({
+        nodeId: target,
+        pageId: capture.pageId,
+        width: capture.width,
+        height: capture.height,
+        ...stats
+      });
+    }
+    for (const { target, url, options, line } of this.traces) {
+      signal?.throwIfAborted();
+      const node = this.node(target);
+      const shapes = await traceImage(task, this.source, node.props, url, options);
+      signal?.throwIfAborted();
+      for (const shape of shapes) this.add(target, shape, line);
+    }
+  }
+  private theme(node: NodeEntry): Theme {
+    let result: Theme = {};
+    for (
+      let current: NodeEntry | undefined = node;
+      current;
+      current = this.nodes.get(current.parent.split("/")[0])
+    ) {
+      if (current.props.theme !== undefined) result = { ...themeOf(current.props.theme), ...result };
+    }
+    return result;
+  }
+  private themedScript(node: NodeEntry) {
+    return (
+      node.props.type === "script" &&
+      object(node.props.inputs) &&
+      JSON.stringify(node.props.inputs).includes("$")
+    );
+  }
+  private refreshTheme(root: NodeEntry, line: number) {
+    if (!this.source.nodes.some((n) => this.themedScript(n))) return;
+    for (const child of [root, ...treeOrder(this.source.nodes, root.id)])
+      if (this.themedScript(child)) this.redraw(child, line);
+  }
+
+  private redraw(node: NodeEntry, line: number, depth = 0) {
+    let shapes: Props[];
+    try {
+      shapes = drawRecipe(this.source, node.props, this.theme(node), this.interrupted);
+    } catch (error) {
+      if (this.interrupted?.()) throw new Error("Drawing batch cancelled or out of time.");
+      throw new Error(
+        "Script " +
+          String(node.props.scriptUri) +
+          ": " +
+          (error instanceof Error ? error.message : "could not generate layers")
+      );
+    }
+    const previous = new Set(treeOrder(this.source.nodes, node.id).map((child) => child.id));
+    for (const id of previous) {
+      this.nodes.delete(id);
+      this.touch(id, line);
+    }
+    if (previous.size) this.source.nodes = this.source.nodes.filter((n) => !previous.has(n.id));
+    for (const spec of shapes) this.add(node.id, spec, line, undefined, depth + 1);
+    this.touch(node.id, line);
+  }
+
+  private add(
+    parent: string,
+    spec: Props,
+    line: number,
+    keep?: string,
+    depth = 0,
+    snapshot?: string
+  ): string {
     if (depth > 25 || this.nodes.size >= 5000)
       throw new Error("Design exceeds 5000 nodes or 24 nested layers.");
     const { id: requested, children, ...props } = spec;
+    if (Object.hasOwn(props, "browserUrl")) throw new Error("Use type 'browser' with url or pageId.");
     if (props.truncated === true)
       throw new Error(
         "Get returned a truncated subtree. Use Update for a local edit or Get(id,{depth:26}) before Replace."
@@ -390,14 +525,35 @@ export class DesignEditor {
       return id;
     }
     const top = this.isPage(parent);
+    if (props.type === "browser" && snapshot) {
+      const pending = this.webJobs
+        .slice()
+        .reverse()
+        .find((job) => job.kind === "browser" && job.target === snapshot);
+      const original = this.nodes.get(snapshot);
+      if (props.pageId || props.url !== original?.props.url) snapshot = undefined;
+      else if (pending) this.webJobs.push({ ...pending, target: id, line });
+    }
+    if (props.type === "browser" && !snapshot) {
+      const { width, height, pageId, url } = props;
+      this.webJobs.push(webJob("browser", id, { width, height, ...(pageId ? { pageId } : { url }) }, line));
+      delete props.pageId;
+    }
     if (props.type === undefined) props.type = "frame";
     normalizeProperties(props, this.notices);
     if (!props.type) throw new Error("Insert needs a node type, e.g. type:'frame' or type:'text'.");
     const node: NodeEntry = { id, ...(top ? { parent: pageRoot, pageId: parent } : { parent }), props };
     this.nodes.set(id, node);
     this.source.nodes.push(node);
+    this.definitions.set(id, line);
+    this.updates.delete(id);
     this.touch(id, line);
     this.materialize(node, line, depth);
+    if (props.type === "script" && !snapshot) {
+      if (children !== undefined)
+        throw new Error("Script children are generated. Use ConvertToLayers first.");
+      this.redraw(node, line, depth);
+    }
     if (children !== undefined) {
       if (
         (props.type !== "frame" &&
@@ -416,6 +572,8 @@ export class DesignEditor {
     this.charge(this.nodes.size);
     for (const child of [node, ...treeOrder(this.source.nodes, node.id)]) {
       this.nodes.delete(child.id);
+      this.webJobs = this.webJobs.filter((job) => job.target !== child.id);
+      this.traces = this.traces.filter((job) => job.target !== child.id);
       this.touch(child.id, line);
     }
     this.source.nodes = this.source.nodes.filter((child) => this.nodes.has(child.id));
@@ -428,6 +586,7 @@ export class DesignEditor {
       if (ancestor.id === node.id) throw new Error("Move would create a cycle at " + node.id + ".");
       ancestor = this.nodes.get(ancestor.parent.split("/")[0]);
     }
+    const previousTheme = this.theme(node);
     const nodes = this.source.nodes.filter((n) => n !== node);
     const siblings = nodes.filter((n) => this.owner(n) === parent);
     if (
@@ -448,6 +607,7 @@ export class DesignEditor {
     delete node.replaces;
     nodes.splice(before ? nodes.indexOf(before) : nodes.length, 0, node);
     this.source.nodes = nodes;
+    if (!sameValue(previousTheme, this.theme(node))) this.refreshTheme(node, line);
     this.touch(node.id, line);
     return node.id;
   }
@@ -469,6 +629,7 @@ export class DesignEditor {
     const patches = overrideMap(descendants, node.props.type === "ref" ? undefined : overrides.descendants);
     const instanceOverrides = node.props.type === "ref" ? overrides.descendants : undefined;
     delete overrides.descendants;
+    if (node.props.type === "script") return this.add(parent, mergeProps(node.props, overrides), line);
     const all = [node, ...descendants];
     const ids = new Map<string, string>();
     for (const child of all) {
@@ -487,8 +648,25 @@ export class DesignEditor {
         if (!Object.hasOwn(overrides, "x")) delete props.x;
         if (!Object.hasOwn(overrides, "y")) delete props.y;
       }
-      this.add(child === node ? parent : remapPath(child.parent, ids), { ...props, id }, line);
+      this.add(
+        child === node ? parent : remapPath(child.parent, ids),
+        { ...props, id },
+        line,
+        undefined,
+        0,
+        child.id
+      );
       if (child !== node && child.replaces) this.nodes.get(id)!.replaces = true;
+    }
+    // Preserve snapshots for unchanged scripts. Redraw only after the full subtree exists.
+    for (const child of descendants) {
+      if (child.props.type !== "script") continue;
+      const clone = this.node(ids.get(child.id)!);
+      if (
+        ["inputs", "scriptUri", "width", "height"].some((k) => !sameValue(child.props[k], clone.props[k])) ||
+        (this.themedScript(clone) && !sameValue(this.theme(child), this.theme(clone)))
+      )
+        this.redraw(clone, line);
     }
     const target = ids.get(node.id)!;
     if (instanceOverrides !== undefined) this.update(target, { descendants: instanceOverrides }, line);
@@ -523,6 +701,7 @@ export class DesignEditor {
   }
 
   private update(target: unknown, patch: Props, line: number): string {
+    if (Object.hasOwn(patch, "browserUrl")) throw new Error("Use RefreshBrowser to update the website.");
     if (["type", "parent", "children", "id"].some((k) => Object.hasOwn(patch, k)))
       throw new Error("Use Move for parent changes or Replace for type and children.");
     if (
@@ -576,8 +755,29 @@ export class DesignEditor {
         patch.descendants = overrides;
       }
     }
+    if (node.props.type === "browser" && (patch.pageId !== undefined || patch.url !== undefined)) {
+      const { width, height } = mergeProps(node.props, patch);
+      this.webJobs.push(
+        webJob(
+          "browser",
+          node.id,
+          { width, height, ...(patch.pageId ? { pageId: patch.pageId } : { url: patch.url }) },
+          line
+        )
+      );
+      delete patch.pageId;
+    }
     node.props = mergeProps(node.props, patch);
+    const writes = this.updates.get(node.id) ?? new Map<string, number>();
+    for (const key of Object.keys(patch)) writes.set(key, line);
+    this.updates.set(node.id, writes);
     this.materialize(node, line, 0);
+    if (
+      node.props.type === "script" &&
+      ["inputs", "scriptUri", "width", "height"].some((key) => Object.hasOwn(patch, key))
+    )
+      this.redraw(node, line);
+    else if (Object.hasOwn(patch, "theme")) this.refreshTheme(node, line);
     if (node.props.type === "button" && patch.icon) {
       node.props.iconPosition ??= "left";
     }
@@ -638,16 +838,19 @@ export class DesignEditor {
     }
   }
 
+  private queryTarget(target: unknown) {
+    return typeof target === "string" && (target === documentRoot || this.isPage(target))
+      ? target
+      : this.sceneId(target);
+  }
+
   private query(target: unknown, options: unknown, visitor: boolean) {
     const compiled = this.viewport(
       object(options) && typeof options.viewportWidth === "number"
         ? widthsOf(options.viewportWidth)[0]
         : undefined
     );
-    const id =
-      typeof target === "string" && (target === documentRoot || this.isPage(target))
-        ? target
-        : this.sceneId(target);
+    const id = this.queryTarget(target);
     this.charge(compiled.expanded.length);
     return readNodes(this.source, compiled, id, options, visitor);
   }
@@ -723,6 +926,7 @@ export class DesignEditor {
     const [target, second, c] = args;
     const a = [
       "Get",
+      "Names",
       "Insert",
       "Update",
       "Delete",
@@ -733,6 +937,9 @@ export class DesignEditor {
       "Bounds",
       "Play",
       "Generate",
+      "ImportWeb",
+      "CompareWeb",
+      "RefreshBrowser",
       "TakeScreenshot"
     ].includes(op)
       ? unwrap(target)
@@ -745,7 +952,118 @@ export class DesignEditor {
     )
       return this.pageEdit(op, a, b, c, line);
     switch (op) {
+      case "ImportWeb": {
+        const { x, y, name, ...input } = record(b, "page import");
+        const target = this.add(
+          this.parent(a),
+          {
+            type: "frame",
+            layout: "none",
+            name: name ?? "Web",
+            width: input.width ?? 1280,
+            height: input.height ?? 800,
+            ...(x !== undefined ? { x } : {}),
+            ...(y !== undefined ? { y } : {})
+          },
+          line
+        );
+        this.webJobs.push(webJob("import", target, input, line));
+        return target;
+      }
+      case "RefreshBrowser": {
+        const node = this.node(a);
+        if (node.props.type !== "browser") throw new Error("Select a browser node.");
+        const { width, height } = node.props;
+        const source =
+          typeof b === "string"
+            ? { pageId: b }
+            : b === undefined
+              ? { url: node.props.url }
+              : record(b, "browser");
+        const fallback =
+          source.pageId === undefined && source.url === undefined ? { url: node.props.url } : {};
+        const job = webJob("browser", node.id, { width, height, ...fallback, ...source }, line);
+        if (job.input.width !== undefined) {
+          node.props.width = job.input.width;
+          node.props.height = job.input.height;
+          this.touch(node.id, line);
+        }
+        this.webJobs.push(job);
+        return node.id;
+      }
+      case "CompareWeb": {
+        const { state, ...input } = record(b, "comparison");
+        const resolved = state
+          ? Object.fromEntries(
+              Object.entries(record(state, "state")).map(([name, values]) => {
+                if (!["show", "hide", "check", "uncheck"].includes(name))
+                  throw new Error("Use show, hide, check or uncheck.");
+                return [name, (Array.isArray(values) ? values : [values]).map((id) => this.sceneId(id))];
+              })
+            )
+          : undefined;
+        const target = this.sceneId(a);
+        this.webJobs.push(webJob("compare", target, input, line, resolved));
+        return target;
+      }
+      case "LoadFont": {
+        const family = text(a, "family").trim(),
+          path = text(b, "file");
+        const weight = c ?? 400;
+        if (
+          !/^[A-Za-z0-9 ._-]{1,64}$/.test(family) ||
+          typeof weight !== "number" ||
+          !Number.isInteger(weight) ||
+          weight < 100 ||
+          weight > 900 ||
+          this.fontJobs.length >= 8
+        )
+          throw new Error(
+            "LoadFont(family, path, weight=400) supports eight faces, simple family names and weights 100–900."
+          );
+        this.fontJobs.push({ family, path, weight });
+        return family;
+      }
+      case "ReadAsset":
+        return readAsset(this.source, a);
+      case "WriteAsset": {
+        const path = assetPath(a);
+        if (typeof b !== "string" || !b.trim() || b.length > 49152)
+          throw new Error("WriteAsset expects up to 48 KiB of source.");
+        const assets = (this.source.assets ??= {});
+        if (assets[path] === b) return path;
+        if (!Object.hasOwn(assets, path) && Object.keys(assets).length >= 64)
+          throw new Error("Use at most 64 drawing assets.");
+        assets[path] = b;
+        for (const node of this.source.nodes.filter(
+          (n) => n.props.type === "script" && n.props.scriptUri === path
+        ))
+          this.redraw(node, line);
+        this.refreshMedia();
+        return path;
+      }
+      case "ConvertToLayers": {
+        const node = this.node(unwrap(a));
+        if (node.props.type !== "script") throw new Error("Select a script node.");
+        delete node.props.inputs;
+        delete node.props.scriptUri;
+        node.props.type = "frame";
+        node.props.layout = "none";
+        this.touch(node.id, line);
+        return node.id;
+      }
       case "Generate": {
+        if (a === "vectorize-image") {
+          if (this.traces.length >= 4) throw new Error("Trace at most four images per batch.");
+          const target = this.parent(b);
+          this.traces.push({
+            target,
+            url: traceSource(this.source, unwrap(c)),
+            options: record(args[3] ?? {}, "trace options"),
+            line
+          });
+          return target;
+        }
         if (
           (a !== "stock" && a !== "ai") ||
           typeof c !== "string" ||
@@ -916,6 +1234,11 @@ export class DesignEditor {
         return;
       case "Get":
         return this.query(a ?? this.page, b, c === true);
+      case "Names": {
+        const compiled = this.compile();
+        this.charge(compiled.expanded.length);
+        return scopedNames(this.source, compiled, this.queryTarget(a ?? this.page));
+      }
       case "Children": {
         const target = a ?? this.page;
         if (target === documentRoot) return this.source.pages.map((p) => p.id);
@@ -931,6 +1254,7 @@ export class DesignEditor {
         return { variables: this.source.variables, themes: new Variables(this.source.variables).themes };
       case "SetVariables":
         this.source.variables = setVariables(this.source.variables, record(a, "variables"), b);
+        for (const node of this.source.nodes.filter((n) => this.themedScript(n))) this.redraw(node, line);
         this.refreshMedia();
         return;
       case "FindEmptySpace":
@@ -979,14 +1303,15 @@ export class DesignEditor {
           return ids.map((id) => {
             const board = compiled.doc.boards.find((board) => board.id === id);
             if (!board) throw new Error("CheckLayout expects board IDs or a page.");
-            const issues = compiled.issues.filter(
-              (message) => compiled.geometry.get(message.split(" ")[0])?.board === id
-            );
+            const onBoard = (message: string) => compiled.geometry.get(message.split(" ")[0])?.board === id;
+            const issues = compiled.issues.filter(onBoard);
+            const notes = compiled.notes.filter(onBoard).slice(0, 5);
             return {
               id,
               width: board.width,
               height: board.height,
               issues: issues.slice(0, 6),
+              ...(notes.length ? { notes } : {}),
               issueCount: issues.length
             };
           });
@@ -1050,22 +1375,14 @@ export class DesignEditor {
         .filter(([k, v]) => this.initial.refs[k] !== v)
         .slice(0, 32)
     );
-    const allNames = new Map<string, string[]>();
-    for (const node of created) {
-      const name = node.props.name;
-      if (typeof name === "string") allNames.set(name, [...(allNames.get(name) ?? []), node.id]);
-    }
-    const unique = Object.fromEntries(
-      [...allNames]
-        .filter(([, ids]) => ids.length === 1 && !Object.values(refs).includes(ids[0]))
-        .slice(0, 20)
-        .map(([name, ids]) => [name, ids[0]])
-    );
+    const names = new Set<string>();
+    for (const { id, props } of [...created, ...updated])
+      if (typeof props.name === "string" && props.name !== before.get(id)?.props.name) names.add(props.name);
     const helpers = helperSignatures(this.helpers);
     const globals = Object.keys(this.globals);
     return {
       created: created.length,
-      ...(Object.keys(unique).length ? { named: unique } : {}),
+      ...(names.size ? nameIndex(this.source.nodes, { names, limit: 20 }) : {}),
       updated: updated.length,
       deleted: deleted.length,
       refs,

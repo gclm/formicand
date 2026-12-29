@@ -38,6 +38,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## 设计稿字体 / Prototype fonts
+
+设计画布、截图和导出使用以下 Fontsource 6.0.1 拉丁子集的原始 WOFF2 文件（400 和 600）。文件名按项目约定调整，字形未改。字体遵循各自的 SIL OFL 1.1。
+
+The design canvas, screenshots and exports use unmodified Latin WOFF2 subsets from Fontsource 6.0.1 (400 and 600). File names follow local conventions. Each face retains its own SIL OFL 1.1 license.
+
+[Chakra Petch](https://www.npmjs.com/package/@fontsource/chakra-petch/v/6.0.1) ([OFL](web/assets/fonts/DesignChakraPetch-OFL.txt)), [IBM Plex Mono](https://www.npmjs.com/package/@fontsource/ibm-plex-mono/v/6.0.1) ([OFL](web/assets/fonts/DesignIBMPlexMono-OFL.txt)), [Inter](https://www.npmjs.com/package/@fontsource/inter/v/6.0.1) ([OFL](web/assets/fonts/DesignInter-OFL.txt)), [Space Grotesk](https://www.npmjs.com/package/@fontsource/space-grotesk/v/6.0.1) ([OFL](web/assets/fonts/DesignSpaceGrotesk-OFL.txt)).
+
 ## 界面、阅读和代码字体 / UI, reading and code fonts
 
 主应用与 Queen 配对窗口在本地加载 [Formicand Fonts 0.1.2 核心字库](web/assets/fonts/)（WOFF2，400、600）。本版更新 Sans、Text 和 Mono 的带圈符号，将 ㉑–㊿ 和 ㊀–㊉ 纳入简繁中文核心字库。Windows 安装窗口内嵌由 Formicand Sans 和 Formicand UI SC 裁剪出的 TrueType 子集，许可相同。字库沿用 **SIL Open Font License 1.1**，随字体保留以下原始许可和版权声明。Formicand 的修改包括字形绘制、字宽和重心调整、字符集裁剪与分区。

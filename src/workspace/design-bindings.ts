@@ -1,6 +1,42 @@
 import { parse, parseExpressionAt, type AnyNode, type Pattern } from "acorn";
 import { object, type Props } from "./design-document.js";
 
+// Only delete a redundant key when both properties belong to the same
+// literal. Never remove a call, getter or expression with side effects.
+export function redundantProperty(source: string, key: string, keep: string) {
+  const pending: unknown[] = [];
+  try {
+    pending.push(parse(source, { ecmaVersion: "latest" }));
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+    return;
+  }
+  let find: string | undefined;
+  function name(node: AnyNode) {
+    if (node.type !== "Property" || node.computed || node.kind !== "init") return;
+    if (node.key.type === "Identifier") return node.key.name;
+    if (node.key.type === "Literal") return node.key.value;
+  }
+  while (pending.length) {
+    const value = pending.pop();
+    if (!object(value) || typeof value.type !== "string") continue;
+    const node = value as unknown as AnyNode;
+    if (node.type === "ObjectExpression" && node.properties.some((prop) => name(prop) === keep)) {
+      for (const prop of node.properties) {
+        if (prop.type !== "Property" || name(prop) !== key) continue;
+        if (find || prop.value.type !== "Literal") return;
+        const separator = /^\s*,/.exec(source.slice(prop.end))?.[0] ?? "";
+        find = source.slice(prop.start, prop.end) + separator;
+      }
+    }
+    for (const child of Object.values(value)) {
+      if (Array.isArray(child)) pending.push(...child);
+      else if (object(child)) pending.push(child);
+    }
+  }
+  if (find) return { find, replace: "" };
+}
+
 function declare(names: Set<string>, pattern: Pattern) {
   switch (pattern.type) {
     case "Identifier":

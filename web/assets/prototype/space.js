@@ -1,3 +1,4 @@
+import { browserView } from "./browser-view.js";
 import { mountLibrary } from "./library.js";
 import { liveScene } from "./live-scene.js";
 import { parsePrototype } from "../../../src/kit/prototype/scene.ts";
@@ -102,6 +103,7 @@ export function mountSpace(root, options) {
     pastMode = options.camera?.pastMode ?? "play";
   let thumbnails, commentController, inspector, pending;
   const title = root.querySelector(".prototype-head strong");
+  const web = browserView(root, ref, options, signal);
   const drawing = mountScene(world, scene, (id) => view.focus(id), signal, {
     panWithSpace: true,
     drawingArea: () => view.drawingArea()
@@ -144,6 +146,7 @@ export function mountSpace(root, options) {
 
   inspector = createInspector(root, scene, view, signal, () => setMode("play"));
   function setMode(mode) {
+    if (mode !== "play") web.close();
     if (mode !== "inspect") inspector.clear();
     if (mode !== "pan") pastMode = mode;
     root.dataset.mode = mode;
@@ -213,6 +216,7 @@ export function mountSpace(root, options) {
     pending = undefined;
     try {
       const mode = root.dataset.mode;
+      web.close();
       refresh(next.json, next.ref.path, animating && (mode === "play" || mode === "pan"));
       Object.assign(ref, next.ref);
       title.textContent = title.title = scene.doc.title;
@@ -369,6 +373,7 @@ export function mountSpace(root, options) {
           setMode(studio);
           break;
         case "restart":
+          web.close();
           inspector.clear();
           pauseDesign();
           drawing.reset();
@@ -389,7 +394,7 @@ export function mountSpace(root, options) {
     updateHeader();
   }
   function escape() {
-    if (closeMenu() || comments.close()) return true;
+    if (closeMenu() || web.close() || comments.close()) return true;
     if (root.dataset.mode === "inspect") {
       setMode("play");
       return true;

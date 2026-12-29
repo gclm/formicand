@@ -129,18 +129,30 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
   prune(source, used);
   return [...jobs.values()];
 }
-async function localImage(task: Task, url: string) {
+export async function localImage(task: Task, url: string) {
+  return localFile(task, url, "image");
+}
+export async function localFile(task: Task, url: string, kind: "image" | "font") {
+  const max = kind === "image" ? limit : 4 * 1024 * 1024;
   if (url.startsWith("attachment:")) {
     const { file, bytes } = await readTaskInput(
       join(task.workspaceRoot, task.taskId),
       url.slice("attachment:".length)
     );
-    if (file.kind !== "image") throw new Error("Choose an image attachment.");
+    if (bytes.length > max) throw new Error("Attachment exceeds the " + kind + " size limit.");
+    if (kind === "image" && file.kind !== "image") throw new Error("Choose an image attachment.");
     return bytes;
   }
-  const path = artifactName(url);
+  const path = kind === "image" ? artifactName(url) : url.replace(/^\.\//, "");
+  if (
+    kind === "font" &&
+    (!/\.(woff2|ttf|otf)$/i.test(path) ||
+      path.includes(":") ||
+      pathParts(path).some((p) => p.startsWith(".")))
+  )
+    throw new Error("Choose a WOFF2, TTF or OTF task artifact.");
   const { absolutePath, stat } = await resolveTaskArtifact({ ...task, relativePath: path });
-  if (stat.size > limit) throw new Error("Image exceeds 12 MiB.");
+  if (stat.size > max) throw new Error(kind === "image" ? "Image exceeds 12 MiB." : "Font exceeds 4 MiB.");
   const handle = await open(absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const bytes = Buffer.alloc(stat.size);

@@ -1,5 +1,7 @@
 import type { Board, InputLayer, Layer } from "./schema.js";
 
+export const designFonts = ["Chakra Petch", "IBM Plex Mono", "Inter", "Space Grotesk"] as const;
+
 // Two sibling buttons with reciprocal targets select a view. A single
 // button or switch still toggles. The player and the path planner use the
 // same pairing so an active tab never turns its own panel off.

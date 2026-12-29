@@ -43,6 +43,10 @@ export function interactions({
       if (layer.toggle) {
         const active = String(visible(layer.toggle));
         setState(el, "aria-expanded", active);
+        if (el.dataset.buttonIcon) {
+          for (const glyph of el.querySelectorAll(":scope > svg[data-expanded]"))
+            glyph.toggleAttribute("hidden", glyph.dataset.expanded !== active);
+        }
         if (layer.alternate) pairs ??= viewPairs(controls.map((item) => item.layer));
         if (pairs?.has(layer.id)) setState(el, "aria-pressed", active);
         else el.removeAttribute("aria-pressed");

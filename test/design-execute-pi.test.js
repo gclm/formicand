@@ -21,6 +21,71 @@ const result = (body) => {
   return withoutMainState(text);
 };
 const files = (runner) => listTaskArtifacts({ workspaceRoot: runner.workspace, taskId: runner.taskId });
+const screenshot = (body) => {
+  const image = body.messages
+    .slice(body.messages.findLastIndex((m) => m.role === "tool"))
+    .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+    .find((p) => p.type === "image_url");
+  return PNG.sync.read(Buffer.from(image.image_url.url.split(",")[1], "base64"));
+};
+
+test(
+  "design skill leads from a chart brief to an editable ring in the saved screenshot",
+  {
+    ...browserTestOptions,
+    timeout: 60000
+  },
+  async (t) => {
+    let arc;
+    const runner = await sessionContextFixture(t, (body, step) => {
+      if (step === 1) return call("load_skill", { name: "prototype-design" }, step);
+      const data = JSON.parse(result(body));
+      switch (step) {
+        case 2:
+          assert.match(data.content, /design_style\(\{topics/);
+          return call("design_style", { topics: ["web-app", "charts"] }, step);
+        case 3:
+          assert.ok(data.recommendations.some((s) => s.name === "Technical Phosphor 4"));
+          assert.ok(data.guides["new-design"] && data.guides.charts);
+          return call("design_help", { topic: "ellipse,paints" }, step);
+        case 4:
+          assert.ok(data.answers[0].fields.includes("innerRadius"));
+          assert.ok(data.answers[1].types.strokeAlignment.includes("inner"));
+          return call(
+            "design_execute",
+            {
+              input: data.answers[0].example + "\nTakeScreenshot([Names(page).named.Charge],'detail')"
+            },
+            step
+          );
+        case 5: {
+          assert.equal(data.status, "saved", JSON.stringify(data));
+          arc = data.named["Charge arc"];
+          assert.ok(arc);
+          const png = screenshot(body);
+          function rgb(x, y) {
+            const i =
+              4 * (Math.floor((y * png.height) / 180) * png.width + Math.floor((x * png.width) / 180));
+            return png.data.subarray(i, i + 3).toString("hex");
+          }
+          assert.equal(rgb(155, 90), "79e3a5");
+          assert.equal(rgb(58, 34), "24473b");
+          assert.equal(rgb(90, 50), "0b211b");
+          return call("design_context", {}, step);
+        }
+        case 6:
+          assert.equal(data.named["Charge arc"], arc);
+          return { text: "已检查电量环。" };
+        default:
+          throw Error("Unexpected step " + step);
+      }
+    });
+    await runner.launch("画一张显示 82% 电量的仪表，检查截图。", {
+      launchEnv: { FORMICAND_SUPPORTS_IMAGES: "1" }
+    });
+    assert.equal((await files(runner)).length, 1);
+  }
+);
 
 test(
   "bundled skill exposes compact design tools, edits and verifies a four-board portfolio in one current file",
@@ -50,6 +115,7 @@ test(
         case 3:
           assert.equal(data.variables.accent.value, "#0062FF");
           assert.ok(data.typography.heading.lineHeightPx);
+          assert.equal(data.typography.readout.fontFamily, "IBM Plex Mono");
           return run(`Title('知遥');home=Insert(page,{type:'frame',name:'首页',width:480,height:300,padding:40,gap:12,layout:'vertical'})
         Insert(home,{type:'text',content:'知遥',fontSize:30})
         next=Insert(home,{type:'button',text:'下一案例',icon:'arrow-right',iconPosition:'right',focusBoard:'@atlas'})
@@ -57,12 +123,9 @@ test(
         case 4: {
           assert.equal(data.status, "saved", JSON.stringify(data));
           assert.equal(data.pending[0].target, "@atlas");
+          assert.equal(data.named.首页, data.refs.home);
           assert.equal((await files(runner)).length, 1);
-          const image = body.messages
-            .slice(body.messages.findLastIndex((m) => m.role === "tool"))
-            .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
-            .find((p) => p.type === "image_url");
-          const png = PNG.sync.read(Buffer.from(image.image_url.url.split(",")[1], "base64"));
+          const png = screenshot(body);
           assert.equal(png.width, data.screenshots[0].width);
           assert.ok(png.width > 100 && png.width < 180);
           return run(
@@ -77,9 +140,24 @@ test(
           assert.equal(data.saved, true);
           assert.deepEqual(data.pending, []);
           return run(`for (const name of ['Forma','Tide']) { const b=Insert(page,{type:'frame',name,width:480,height:300}); Insert(b,{type:'text',content:name}) }
-          Play(home,[{click:next,expect:{board:atlas}},{click:back,expect:{board:home},shot:true}])`);
+          Play(home,[{click:next,expect:{board:atlas}},{click:back,expect:{board:home},shot:true}])
+          TakeScreenshot([atlas],'full')`);
         case 7:
           assert.equal(data.play[0].status, "passed", JSON.stringify(data));
+          assert.deepEqual(
+            data.screenshots.map(({ image, mode, step }) => [image, mode, step]),
+            [
+              [1, "initial", undefined],
+              [2, "played", 2]
+            ]
+          );
+          assert.equal(
+            body.messages
+              .slice(body.messages.findLastIndex((m) => m.role === "tool"))
+              .flatMap((m) => (Array.isArray(m.content) ? m.content : []))
+              .filter((p) => p.type === "image_url").length,
+            2
+          );
           assert.equal((await files(runner)).length, 1);
           return call("design_context", {}, step);
         case 8:
@@ -511,5 +589,68 @@ test(
       }))
     );
     assert.equal((await files(runner)).length, 1);
+  }
+);
+
+test(
+  "Main shares the operated browser page with design import and visual comparison",
+  { ...browserTestOptions, timeout: 60000 },
+  async (t) => {
+    let visits = 0;
+    const server = createServer((req, res) => {
+      if (req.url === "/") visits++;
+      res.setHeader("content-type", "text/html;charset=utf-8");
+      res.end(
+        '<body style="margin:0"><div id="swatch" style="width:160px;height:80px;background:#000"></div><button onclick="document.getElementById(\'swatch\').style.background=\'#234567\'">Change</button>'
+      );
+    });
+    const port = await listenOnFixtureHttpPort(server);
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    let pageId, compared;
+    const runner = await sessionContextFixture(t, async (body, step) => {
+      if (step === 1) return call("enable_tools", { groups: ["design", "browser"] }, step);
+      if (step === 2)
+        return call("browser_open", { url: "http://127.0.0.1:" + port + "/", observation: "none" }, step);
+      if (step === 3) {
+        pageId = JSON.parse(result(body)).pageId;
+        assert.ok(pageId);
+        return call(
+          "browser_act",
+          {
+            pageId,
+            action: { type: "click", target: { kind: "role", role: "button", name: "Change" } },
+            observation: "none"
+          },
+          step
+        );
+      }
+      if (step === 4) {
+        const target = JSON.stringify({ pageId, selector: "#swatch" });
+        return call(
+          "design_execute",
+          {
+            input:
+              "tile=ImportWeb(page," +
+              target +
+              "); board=Insert(page,{width:160,height:80,fill:'#234567'}); CompareWeb(board," +
+              target +
+              ")"
+          },
+          step
+        );
+      }
+      assert.equal(step, 5);
+      compared = JSON.parse(result(body));
+      return { text: "已核对切换后的色块。" };
+    });
+    await runner.launch("切换网页色块，导入并对比设计稿。", {
+      launchEnv: { FORMICAND_SUPPORTS_IMAGES: "1" }
+    });
+    assert.equal(compared?.status, "saved", JSON.stringify(compared));
+    assert.equal(compared.web[0].pageId, pageId);
+    assert.equal(compared.web[0].layers, 1);
+    assert.equal(compared.comparisons[0].mismatches, 0);
+    assert.equal(compared.comparisons[0].status, "passed");
+    assert.equal(visits, 1);
   }
 );

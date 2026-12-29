@@ -1,3 +1,4 @@
+import { surfaceImage } from "./surfaces.js";
 import { isUnsplashImage } from "../../../src/kit/prototype/stock.ts";
 import { outlinePath, svgNode, tightBox, viewTransform } from "./geometry.js";
 
@@ -53,10 +54,25 @@ function cssGradient(paint) {
   return `linear-gradient(${-rotation}deg,${colors})`;
 }
 
-export function svgBrush(paint, defs, w, h, media) {
+export function svgBrush(paint, defs, w, h, media, box) {
   if (paint.type === "color") return paint.color;
   const id = uid();
-  if (paint.type === "image") {
+  if (paint.type === "mesh_gradient" || paint.type === "shader") {
+    const image = svgNode("image", {
+      href: surfaceImage(paint, w, h),
+      width: w,
+      height: h,
+      preserveAspectRatio: "none"
+    });
+    // Paths are drawn in viewBox coordinates. Keep the texture in layer pixels,
+    // the same coordinates as the live canvas and the exported image.
+    const patternTransform = box ? viewTransform(box, w, h, true) : undefined;
+    defs.append(
+      svgNode("pattern", { id, patternUnits: "userSpaceOnUse", width: w, height: h, patternTransform }, [
+        image
+      ])
+    );
+  } else if (paint.type === "image") {
     const data = media?.[paint.url];
     if (!data?.startsWith("data:image/") && !isUnsplashImage(data)) {
       const pattern = svgNode("pattern", { id, width: 24, height: 24, patternUnits: "userSpaceOnUse" }, [
@@ -133,12 +149,17 @@ export function svgBrush(paint, defs, w, h, media) {
   return "url(#" + id + ")";
 }
 
-export function drawPaints(el, spec, media) {
+export function drawPaints(el, spec, media, live) {
   const { type, width: w, height: h } = spec;
   const { style } = el;
   if (spec.corners) style.borderRadius = spec.corners.map((v) => v + "px").join(" ");
   if (spec.fontStyle) style.fontStyle = spec.fontStyle;
-  if (spec.face) style.fontFamily = '"' + spec.face + '", ' + (style.fontFamily || "var(--ui-font)");
+  if (spec.face === "-webkit-standard") {
+    style.fontFamily = "initial";
+    style.fontKerning = "auto";
+    style.fontVariantLigatures = "normal";
+    style.textRendering = "auto";
+  } else if (spec.face) style.fontFamily = '"' + spec.face + '", ' + (style.fontFamily || "var(--ui-font)");
   if (spec.underline || spec.strikethrough)
     style.textDecorationLine = [spec.underline && "underline", spec.strikethrough && "line-through"]
       .filter(Boolean)
@@ -175,7 +196,8 @@ export function drawPaints(el, spec, media) {
     if (type === "text" && top && top.type !== "color") {
       const label = el.querySelector("span");
       if (label) {
-        const image = media?.[top.url];
+        const image =
+          top.type === "mesh_gradient" || top.type === "shader" ? surfaceImage(top, w, h) : media?.[top.url];
         label.style.background =
           top.type === "gradient"
             ? cssGradient(top)
@@ -202,11 +224,11 @@ export function drawPaints(el, spec, media) {
     "display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none";
   if (!vector && spec.paints) style.backgroundColor = "transparent";
   const shape = { d: outlinePath(spec), "fill-rule": spec.fillRule };
-  if (spec.viewBox || spec.fitPath)
-    shape.transform = viewTransform(spec.viewBox ?? tightBox(spec.path), w, h);
+  const box = spec.viewBox ?? (spec.fitPath ? tightBox(spec.path) : undefined);
+  if (box) shape.transform = viewTransform(box, w, h);
   const render = (paint, stroke) => {
     if (paint.enabled === false) return;
-    const color = svgBrush(paint, defs, w, h, media);
+    const color = svgBrush(paint, defs, w, h, media, box);
     const path = svgNode("path", { ...shape, opacity: paint.opacity, fill: stroke ? "none" : color });
     path.style.mixBlendMode = blend(paint.blendMode);
     if (stroke) {
@@ -270,6 +292,22 @@ export function drawPaints(el, spec, media) {
       }
     }
     svg.append(path);
+    if (live && !stroke && paint.type === "shader") {
+      const canvas = document.createElement("canvas");
+      if (!live.add(el, paint, w, h, canvas)) return;
+      canvas.style.cssText = "display:block;width:100%;height:100%";
+      const id = uid();
+      defs.append(svgNode("clipPath", { id }, [svgNode("path", { ...shape, "clip-rule": spec.fillRule })]));
+      const overlay = svgNode(
+        "foreignObject",
+        { width: w, height: h, "clip-path": "url(#" + id + ")", opacity: paint.opacity },
+        [canvas]
+      );
+      overlay.style.mixBlendMode = blend(paint.blendMode);
+      path.dataset.still = "";
+      overlay.dataset.live = "";
+      svg.append(overlay);
+    }
   };
   if (drawFill) for (const paint of spec.paints ?? solid(spec.fill)) render(paint, false);
   if (drawStroke) for (const paint of spec.strokePaints ?? solid(spec.stroke)) render(paint, true);

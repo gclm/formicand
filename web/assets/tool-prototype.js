@@ -62,6 +62,9 @@ function inspection(data, shot, checking) {
   )
     sections.push(note(ui("未检测到越界或文字截断"), "good"));
   const entries = [];
+  const clipped = strings(data.layoutNotes).map((text) => text.split(" ")[0]);
+  if (clipped.length)
+    entries.push([english ? "Clipped decoration" : "已裁剪的装饰", clipped.join(english ? ", " : "、")]);
   const blank = size(data.emptyBoards);
   const pending = count(data.mediaPending);
   const retained = size(data.failedReplacements);
@@ -86,6 +89,28 @@ function inspection(data, shot, checking) {
     if (board) entries.push([ui("画板"), board]);
     if (target && target !== board) entries.push([ui("截图范围"), target]);
     if (shot.mode === "forced") entries.push([ui("状态"), ui("指定状态")]);
+  }
+  for (const item of list(data.comparisons)) {
+    const title = (english ? "Page comparison" : "网页对比") + " · " + firstString(item.nodeId);
+    const value =
+      item.status === "size_mismatch"
+        ? english
+          ? "Dimensions differ"
+          : "尺寸不一致"
+        : Number.isFinite(item.difference)
+          ? (item.difference * 100).toFixed(2) +
+            "% " +
+            (english ? "different" : "像素不同") +
+            " · " +
+            (item.status === "passed"
+              ? english
+                ? "Passed"
+                : "通过"
+              : english
+                ? "Over threshold"
+                : "超出阈值")
+          : ui("不可用");
+    entries.push([title, value]);
   }
   const play = list(data.play);
   if (play.length) {
@@ -152,7 +177,7 @@ export function prototypeContent({ name, args, result, hint, failed, includeDeta
     };
 
   const status = firstString(data.status, hint?.designStatus);
-  const shots = list(data.screenshots);
+  const shots = list(data.screenshots).filter((item) => item.mode !== "played");
   const shot = shots.length === 1 ? shots[0] : undefined;
   const checking = Boolean(shots.length || hint?.screenshot || data.visualCheck === "unavailable");
   const viewing = name === "design_context" || status === "read";

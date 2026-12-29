@@ -18,15 +18,15 @@ export type Topic = (typeof guideTopics)[number];
 // and the examples here executable with the layer vocabulary of this renderer.
 const guides: Record<Topic, string[]> = {
   "new-design": [
-    "Name the audience, their immediate decision and one object they will examine or change. Use the supplied product, wording and brand as the source of truth. Compare different arrangements before choosing a focal region.",
-    "Follow the supplied style or choose a visual direction. Design the characteristic part first, then a subsequent state that uses it differently. For example a ruler for selecting a time window can become the time axis of the result. Align type, colours and navigation through the transition.",
-    "Build complete content, real states and a working path. Check the full composition at 400 px and important frames at up to 1440 px, trace the path, repair and inspect again. Small edits inherit the design."
+    "Before drawing, identify the audience, one decision, the object they examine and a specific moment of use. Honour supplied references, language and brand. Compare two layouts mentally. Choose the one that makes the evidence easiest to see.",
+    "Start with that object at working scale. Align the selection, supporting evidence and action. Decide which lines divide groups, which mark state and where the eye should rest. Avoid automatic card grids, repeated pill labels, glowing text and decorative washes. Keep a treatment when the subject or brief calls for it.",
+    "Check the overview at thumbnail size and the key detail at reading size. For an interactive flow carry the same selection, units and state through the result and return path. For a static view invest the space in a complete moment. Small edits inherit the existing design."
   ],
   "web-app": [
     "Open in use. Show a selected record, a live editing surface or a decision awaiting action. Give the specific thing being worked on the largest useful region. A mixer needs tracks and a playhead. A fleet operator may need a fault trace anchored to a selected host.",
     "Try one work area and one supporting area first. Add persistent navigation only for real destinations. Keep actions beside their effects and secondary details close to the selection. Give one action the strongest contrast. Use it to advance the task. Drop buttons that duplicate a tab or back arrow. Use the platform's native window and toolbar conventions when the brief specifies one.",
     "Align the title, active selection and its evidence. Try 24–32 px section gutters, 12–16 px within groups, 32–40 px desktop controls and a 14–16 px reading size. Use smaller mono text for identifiers and values. A single hairline often separates rows better than many cards.",
-    "Show consequential states with a word or symbol as well as colour. Include realistic records beyond the first three. Verify the chosen row, next step, recovery path and current location at actual size."
+    "A track on a map needs its identifier, direction and a leader tied to the selected point. A timeline needs a labelled interval, units and a current tick. Ask design_help for radar,ruler,gauge as needed. Put status text where it changes a decision. Verify selection, action, recovery and location at actual size."
   ],
   "mobile-app": [
     "Respect an explicit single-screen brief. For a flow pick the meaningful moments, often 4–6 equal device boards side by side in journey order. Start around 390 × 844. Vary the dominant region as browsing becomes selection, confirmation and result.",
@@ -42,7 +42,7 @@ const guides: Record<Topic, string[]> = {
   components: [
     "Model each reusable unit as a layout frame with a content area and any stable controls. Put a flexible text column between fixed leading and trailing actions. Size labels to content, let descriptions wrap, and reserve space for long translated names.",
     "For a button use a button layer, width:'fit_content', height 40, padding {left:16,right:16} and align center. Add icon:'arrow-right',iconPosition:'right' to pair an icon and label. Use the same insets and baseline across states.",
-    "Use Copy on a reusable frame to create linked instances. Keep reusable structure consistent across boards. Patch only the intended IDs. Toggle one frame to reveal grouped overlay content. Supply a clear way to dismiss it."
+    "Give editable parts stable names across variants. Copy a reusable master, then use Update(Names(instance).named.Label,{content:'Save'}) for one instance. Fill an empty Actions slot with Insert(Names(instance).named.Actions,spec). Use variants for authored combinations and paired toggles for live tab selection."
   ],
   table: [
     "Build a column frame containing row frames. Each row is a horizontal layout of cell frames, each containing its text or controls. Share column widths, insets and alignment between header and data rows. Let one descriptive column fill the remainder.",
@@ -51,7 +51,7 @@ const guides: Record<Topic, string[]> = {
   ],
   charts: [
     "Choose the comparison first. Derive geometry from actual values. For a line in a fixed W × H frame use x=i*W/(n-1), y=H*(max-v)/(max-min), with a middle baseline for a flat series. Keep stroke inside the plot. Use one local path, for example M 1 39 L 80 21 L 159 8.",
-    "Start magnitude bars at zero. Keep each bar and its label together in a layout column, with the label below a fixed-height bottom-aligned plot. Never lay out a moving bar independently of its annotation. Use an arc path for a ring, with segments proportional to the total.",
+    "Start magnitude bars at zero. Keep each bar and label together in one column, with a fixed-height bottom-aligned plot. Use cornerRadius:[3,3,0,0] for a rounded top. For a clockwise 82% ring use type:'ellipse',innerRadius:0.88,startAngle:90,sweepAngle:-295.2. Match track and fill bounds. See design_help({topic:'ellipse,ruler,gauge,radar'}).",
     "Write the time window, units and relevant scale. Place the important value beside its mark. Give series distinct labels or shapes. Label each threshold with its value and unit. Draw it at the right height across the entire interval it covers. Compare endpoints, peaks, intervals, totals and selection state with the source. Skip a chart that adds nothing to one readable number."
   ],
   "landing-page": [

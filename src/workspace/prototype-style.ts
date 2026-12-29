@@ -68,11 +68,11 @@ const families = {
 // Material and type should still be recognisable when colours are replaced
 // with the user's brand. Keep these notes out of the lightweight index.
 const treatments: Record<keyof typeof families, string> = {
-  grid: "Align the subject, its name and the controls that change it to the same few columns. Let one object interrupt that rhythm when it explains a choice. Repeat baselines, not boxes. Keep labels quiet and compare values at equal scale.",
+  grid: "Align the subject, its name and the controls that change it to the same few columns. Let one object interrupt that rhythm when it explains a choice. Repeat baselines across a continuous surface. Keep labels quiet and compare values at equal scale.",
   editorial:
     "Let the title set the pace, with deliberate breaks at natural phrases. Pair a single, generous reading column with an off-centre specimen and a tightly attached caption. Align further examples to that caption edge. Keep running text comfortable and use rules sparingly.",
   technical:
-    "Use solid, flat fields, fine shared edges and a clearly measured diagram or trace. Reserve mono for the short labels and changing readings that need stable widths. Align units, cursors and controls to the same scale. Give the active signal more contrast than the grid.",
+    "Build one measured diagram or trace on a flat field with shared 1 px rules. Use square seams and 2–4 px control corners. Reserve mono for IDs, time and readings. Set ordinary labels in sans. Align units, cursors and controls to the same scale. Spend signal colour on the selected mark and its linked readout. Avoid glow, floating tiles and ornamental status pills.",
   tactile:
     "Work from the size of a fingertip. Make the primary control visibly distinct from the material it sits on. Reuse the same light direction and match inner radii to the enclosing curve. A pressed or selected state should change a visible property of the subject.",
   atmosphere:
@@ -92,7 +92,7 @@ interface Direction {
   execution: string;
 }
 
-const directions: Record<string, Direction> = {
+const directions = {
   "Aerial Gravitas": {
     family: "scene",
     palette: "Forest Sage",
@@ -533,6 +533,40 @@ const directions: Record<string, Direction> = {
     execution:
       "Keep the vertical rhythm and gutters steady as the subject changes sides. End the zigzag on an unambiguous decision."
   }
+} satisfies Record<string, Direction>;
+
+// A small set of contrasting compositions fits alongside the full list of
+// lookup keys. Round-robin choices keep a second surface in the brief visible.
+const suggestions: Record<Topic, (keyof typeof directions)[]> = {
+  "new-design": ["Product Demo", "Editorial Scientific", "Technical Console 1", "Narrative Illustrated"],
+  "web-app": ["Technical Console 1", "Minimalistic Atrium 5", "Product Data Grid", "Ceramic Console"],
+  "mobile-app": ["Visual Soft 3", "Minimalistic Panel 2", "Illustrated Warm", "Product Demo"],
+  "design-system": ["Minimalistic Swiss 7", "Swiss Type Atlas", "Product Data Grid", "Ceramic Console"],
+  components: ["Ceramic Console", "Minimalistic Panel 2", "Technical Console 1", "Inline Friendly"],
+  table: ["Technical Dispatch 3", "Product Data Grid", "Minimalistic Hairline 3", "Post Internet Archive"],
+  charts: ["Technical Phosphor 4", "Technical Blueprint 2", "Editorial Scientific", "Warm Precision"],
+  "landing-page": ["Product Demo", "Cinematic Alternating", "Artisan Editorial", "Split Inverse Showcase"],
+  composition: ["Annotated Lookbook", "Aerial Gravitas", "Spatial Plus", "Monumental Editorial"],
+  logo: ["Calligraphic Atelier", "Minimalistic Swiss 7", "Playful", "Spatial Plus"],
+  slides: ["Brutalist Poster 4", "Annotated Lookbook", "Zigzag Bold Split", "Swiss Type Atlas"],
+  responsive: ["Minimalistic Panel 2", "Product Demo", "Centered Serif List", "Visual Soft 3"]
+};
+
+function shortlist(topics: Topic[] = ["new-design"]) {
+  const choices = topics.map((topic) => suggestions[topic]);
+  const names = new Set(choices[0].flatMap((_, i) => choices.map((list) => list[i])));
+  return [...names].slice(0, 4).map((name) => ({ name, composition: directions[name].composition }));
+}
+
+const defaultGuides: Record<Direction["family"], Topic[]> = {
+  technical: ["web-app", "charts"],
+  grid: ["web-app"],
+  tactile: ["components"],
+  editorial: ["composition"],
+  poster: ["composition"],
+  scene: ["composition"],
+  atmosphere: ["composition"],
+  playful: ["composition"]
 };
 
 function lookup<T extends string>(catalog: Record<T, unknown>, name: string): T | undefined {
@@ -561,6 +595,9 @@ function readable(background: string, preferred?: string) {
 function colors(name: keyof typeof palettes) {
   const [surface, subtle, inverse, ink, secondary, inverseInk, accent, border] = palettes[name];
   const muted = readable(surface, secondary) === secondary ? secondary : ink;
+  // The inverse surface can be the accent itself. Find a field on which
+  // the selected trace and the associated reading both stay legible.
+  const stage = [inverse, surface].find((bg) => readable(bg, accent) === accent) ?? readable(accent);
   return {
     name,
     surface,
@@ -570,6 +607,8 @@ function colors(name: keyof typeof palettes) {
     muted,
     onSubtle: readable(subtle, ink),
     onInverse: readable(inverse, inverseInk),
+    stage,
+    onStage: readable(stage, stage === surface ? ink : inverseInk),
     accent,
     onAccent: readable(accent),
     border
@@ -585,9 +624,10 @@ export function prototypeStyle(request: { style?: string; topics?: Topic[]; pale
     }));
     return {
       styles,
+      recommendations: shortlist(topics?.length ? topics : undefined),
       palettes: Object.keys(palettes),
       elevations: Object.keys(elevations),
-      ...(topics ? { guides: designGuides(topics) } : {}),
+      ...(topics?.length ? { guides: designGuides([...new Set<Topic>(["new-design", ...topics])]) } : {}),
       next: "Use design_style({name, palette, topics}) for a visual direction."
     };
   }
@@ -598,22 +638,26 @@ export function prototypeStyle(request: { style?: string; topics?: Topic[]; pale
   if (!palette) throw new Error(`Unknown palette. Choose from ${Object.keys(palettes).join(", ")}.`);
   const scale = families[entry.family];
   const elevation = scale.elevation;
+  const explicit = topics?.filter((t) => t !== "new-design") ?? [];
+  const guides = designGuides(["new-design", ...(explicit.length ? explicit : defaultGuides[entry.family])]);
   const mobile = topics?.includes("mobile-app");
   const display = mobile ? Math.min(36, scale.display) : scale.display;
-  const voice = entry.family === "editorial" ? "text" : "sans";
+  const voice = entry.family === "editorial" ? "text" : "Inter";
   const compact = entry.family === "technical";
   return {
     name,
+    family: entry.family,
+    guides,
     composition: entry.composition,
     execution: entry.execution,
     treatment: treatments[entry.family],
     colors: colors(palette),
     typography: {
       heading: {
-        fontFamily: voice,
+        fontFamily: compact ? "Chakra Petch" : entry.family === "editorial" ? "serif" : "Space Grotesk",
         fontSize: display,
         lineHeight: Math.ceil(display * 1.16),
-        fontWeight: 600
+        fontWeight: entry.family === "poster" ? 800 : 600
       },
       section: { fontFamily: voice, fontSize: 20, lineHeight: 28, fontWeight: 600 },
       body: {
@@ -623,8 +667,15 @@ export function prototypeStyle(request: { style?: string; topics?: Topic[]; pale
         fontWeight: 400
       },
       caption: { fontFamily: "sans", fontSize: 12, lineHeight: 18, fontWeight: 400 },
+      label: { fontFamily: "sans", fontSize: mobile ? 14 : 13, lineHeight: 20, fontWeight: 500 },
+      readout: {
+        fontFamily: compact ? "IBM Plex Mono" : "Space Grotesk",
+        fontSize: mobile ? 28 : 36,
+        lineHeight: mobile ? 36 : 44,
+        fontWeight: 600
+      },
       data: {
-        fontFamily: compact ? "mono" : "sans",
+        fontFamily: compact ? "IBM Plex Mono" : "Inter",
         fontSize: compact ? 14 : 16,
         lineHeight: 22,
         fontWeight: 600
@@ -641,7 +692,6 @@ export function prototypeStyle(request: { style?: string; topics?: Topic[]; pale
     shadow: elevations[elevation],
     library: scale.library,
     usage:
-      "Apply these values to layers, adapting to the brief and existing brand. Pair ink and muted with surface, onSubtle with subtle, onInverse with inverse and onAccent with accent. Recheck text contrast if colours change. Use shadow only for genuine depth. These references do not create layers.",
-    ...(topics ? { guides: designGuides(topics) } : {})
+      "Apply these values to layers, adapting to the brief and existing brand. Pair ink and muted with surface, onSubtle with subtle, onInverse with inverse and onAccent with accent. On a plot, use stage for the field, onStage for labels and accent for the selected trace. Use readout for the decision value, data for comparisons and label for controls. Recheck contrast after changing colours. Reserve shadow for genuine depth."
   };
 }

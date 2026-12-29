@@ -12,6 +12,7 @@ import {
   type PrototypeDocument
 } from "./schema.js";
 import { maxPrototypeBytes, prototypePath } from "./reference.js";
+import { checkSurface } from "./surface.js";
 import { clipsFrame } from "./layout.js";
 
 // Both the publishing tool and the read-only renderer compile the same restricted
@@ -198,6 +199,7 @@ export function validateStructure(doc: PrototypeDocument, reportLinks?: (links: 
   let nextX = 0;
   for (const board of doc.boards) {
     unique(board.id);
+    checkSurface(board);
     if (!board.name.trim()) throw new Error("Name each artboard.");
     const x = board.x ?? nextX;
     if (x > maxCoordinate)
@@ -208,6 +210,7 @@ export function validateStructure(doc: PrototypeDocument, reportLinks?: (links: 
     const controls = new Set<string>();
     for (const layer of board.layers) {
       unique(layer.id);
+      checkSurface(layer);
       const parent = layer.parent ?? board.id;
       const depth = parents.get(parent);
       if (depth === undefined || depth >= 24)

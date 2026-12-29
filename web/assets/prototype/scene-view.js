@@ -1,7 +1,9 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { interactions, isChoice } from "./interactions.js";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
-import { designIcon } from "./icons.js";
+import { designIcon, designIcons } from "./icons.js";
+import { browserButton } from "./browser-view.js";
+import { liveSurfaces } from "./surfaces.js";
 import { drawPaints } from "./paints.js";
 import { createDesignCursor } from "./design-cursor.js";
 
@@ -55,9 +57,19 @@ function styleBox(el, spec) {
     el.dataset.themed = "";
     style.setProperty("--prototype-active", spec.activeFill);
   }
+  if (spec.activeColor) {
+    el.dataset.activeColor = "";
+    style.setProperty("--prototype-active-color", spec.activeColor);
+  }
   if (spec.widthMode && spec.widthMode !== "fixed") el.dataset.widthMode = spec.widthMode;
   if (spec.heightMode && spec.heightMode !== "fixed") el.dataset.heightMode = spec.heightMode;
-  if (spec.fontFamily === "mono") style.fontFamily = "var(--ui-mono)";
+  if (spec.fontFamily === "mono") {
+    style.fontFamily = "var(--ui-mono)";
+    if (spec.type === "text") {
+      style.overflowWrap = "normal";
+      if (spec.widthMode === "hug") style.minWidth = "min-content";
+    }
+  }
   if (spec.fontFamily === "text") style.fontFamily = "var(--ui-text-font)";
   if (spec.fontFamily === "serif")
     style.fontFamily = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
@@ -77,7 +89,7 @@ function styleBox(el, spec) {
   }
 }
 
-function draw(node, layer, board, media) {
+function draw(node, layer, board, media, live) {
   const el = document.createElement("div");
   const type = layer?.type ?? "board";
   el.className = "prototype-layer";
@@ -126,14 +138,24 @@ function draw(node, layer, board, media) {
           : node.textAlignHorizontal === "RIGHT"
             ? "flex-end"
             : "center";
-      const glyph = designIcon(layer);
+      const glyphs = [designIcon(layer)];
+      if (layer.activeIcon) {
+        const active = designIcon({
+          ...designIcons.resolve(layer.activeIcon, layer.library),
+          weight: layer.weight
+        });
+        glyphs[0].dataset.expanded = "false";
+        active.dataset.expanded = "true";
+        active.setAttribute("hidden", "");
+        glyphs.push(active);
+      }
       if (node.text) {
         const label = document.createElement("span");
         label.textContent = node.text;
         el.append(label);
       }
-      if (layer.iconPosition === "left") el.prepend(glyph);
-      else el.append(glyph);
+      if (layer.iconPosition === "left") el.prepend(...glyphs);
+      else el.append(...glyphs);
     } else if (type === "input") {
       const input = document.createElement("input");
       input.autocomplete = "off";
@@ -152,7 +174,8 @@ function draw(node, layer, board, media) {
     }
   }
   styleBox(el, spec);
-  drawPaints(el, spec, media);
+  drawPaints(el, spec, media, live);
+  if (live && spec.browserUrl) el.append(browserButton(spec.browserUrl));
   if (layer && (isChoice(layer) || layer.toggle || layer.focusBoard || type === "button")) {
     el.setAttribute("role", isChoice(layer) ? type : "button");
     el.setAttribute("aria-label", node.name);
@@ -168,7 +191,35 @@ export function sizeThumbnail(replica, board, width, height) {
 
 export function mountScene(world, scene, focus, signal, { panWithSpace = false, drawingArea } = {}) {
   const { graph, boards, layers, specs } = scene;
+  const fonts = new Map();
+  function syncFonts() {
+    const active = new Set();
+    for (const { face, data, weight } of scene.doc.fonts ?? []) {
+      active.add(face);
+      if (fonts.has(face)) continue;
+      const bytes = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+      const loaded = new FontFace(face, bytes, { weight: String(weight) });
+      fonts.set(face, loaded);
+      document.fonts.add(loaded);
+      loaded.loaded.catch((error) => console.warn("Invalid embedded font", error.name));
+    }
+    for (const [name, font] of fonts)
+      if (!active.has(name)) {
+        document.fonts.delete(font);
+        fonts.delete(name);
+      }
+  }
+  syncFonts();
+  signal.addEventListener(
+    "abort",
+    () => {
+      for (const font of fonts.values()) document.fonts.delete(font);
+      fonts.clear();
+    },
+    { once: true }
+  );
   const mounted = new Map();
+  const live = drawingArea ? liveSurfaces(signal) : undefined;
   const opening = new Set();
   const fields = new Map();
   const revealed = new Set();
@@ -192,12 +243,12 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     onInteract: halt
   });
 
-  function build(board) {
+  function build(board, animations) {
     const elements = new Map(),
       controls = [];
     function drawTree(node) {
       const layer = layers.get(node.id);
-      const el = draw(node, layer, specs.get(board.id), scene.doc.media);
+      const el = draw(node, layer, specs.get(board.id), scene.doc.media, animations);
       elements.set(node.id, el);
       if (revealed.has(node.id)) el.hidden = false;
       if (layer && (isChoice(layer) || layer.enabledBy || layer.toggle)) controls.push({ layer, el });
@@ -230,6 +281,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
         direction: input.selectionDirection
       });
     }
+    if (live) for (const el of entry.elements.values()) live.remove(el);
     entry.caption.remove();
     entry.root.remove();
     mounted.delete(id);
@@ -285,7 +337,8 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     if (!entry) return;
     if (resizeOnly) place(entry.root.style, board);
     else {
-      const root = draw(board, undefined, specs.get(board.id), scene.doc.media);
+      live?.remove(entry.root);
+      const root = draw(board, undefined, specs.get(board.id), scene.doc.media, live);
       for (const child of [...entry.root.children]) if (child.dataset.layer) root.append(child);
       if (board.id === designing) root.setAttribute("data-designing", "");
       entry.root.replaceWith(root);
@@ -294,7 +347,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     }
   }
   function mount(board, index, next, scale) {
-    const entry = build(board);
+    const entry = build(board, live);
     const caption = document.createElement("div");
     caption.className = "prototype-caption";
     caption.innerHTML = "<span></span><b></b>";
@@ -394,6 +447,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       const { elements, controls } = entry;
       if (old) {
         if (index >= 0) controls.splice(index, 1);
+        live?.remove(old);
         elements.delete(id);
       }
       const node = graph.getNode(id);
@@ -403,7 +457,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       }
       const parent = elements.get(node.parentId);
       if (!parent) continue;
-      const el = draw(node, layer, undefined, scene.doc.media);
+      const el = draw(node, layer, undefined, scene.doc.media, live);
       elements.set(id, el);
       if (isChoice(layer) || layer.enabledBy || layer.toggle) controls.push({ layer, el });
       if (old) {
@@ -467,7 +521,8 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     replica.inert = true;
     replica.removeAttribute("data-layer");
     replica.removeAttribute("data-arrival");
-    for (const node of replica.querySelectorAll("[data-design-effect]")) node.remove();
+    for (const node of replica.querySelectorAll("[data-still]")) node.style.display = "";
+    for (const node of replica.querySelectorAll("[data-design-effect],[data-live]")) node.remove();
     for (const node of replica.querySelectorAll("[data-layer]")) {
       node.removeAttribute("data-layer");
       node.removeAttribute("data-arrival");
@@ -478,6 +533,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
   }
   return {
     paint,
+    syncFonts,
     updateBoard,
     updateLayers,
     dropBoard: unmount,

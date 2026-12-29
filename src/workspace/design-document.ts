@@ -2,7 +2,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import type { PrototypeDocument } from "../kit/prototype/schema.js";
-import { mediaSchema } from "../kit/prototype/schema.js";
+import { mediaSchema, fontAssets } from "../kit/prototype/schema.js";
 
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" });
@@ -36,6 +36,14 @@ export const sourceSchema = Type.Object(
       }
     ),
     media: Type.Optional(mediaSchema),
+    fonts: Type.Optional(fontAssets),
+    assets: Type.Optional(
+      Type.Record(
+        Type.String({ pattern: "^(scripts/[A-Za-z0-9_-]{1,64}\\.js|shaders/[A-Za-z0-9_-]{1,64}\\.glsl)$" }),
+        Type.String({ maxLength: 49152 }),
+        { maxProperties: 64 }
+      )
+    ),
     resources: Type.Optional(
       Type.Record(
         id,
@@ -90,6 +98,10 @@ export type Problem = {
   code: string;
   message: string;
   nodeId?: string;
+  nodeType?: string;
+  ref?: string;
+  source?: string;
+  duplicateOf?: string;
   line?: number;
   column?: number;
   path?: string;
@@ -153,7 +165,7 @@ export function emptySource(): Source {
 }
 
 export function encodeSource(source: Source): PrototypeDocument["authoring"] {
-  const json = JSON.stringify({ ...source, media: undefined });
+  const json = JSON.stringify({ ...source, media: undefined, fonts: undefined });
   if (Buffer.byteLength(json) > 2 * 1024 * 1024) throw new Error("The editable source exceeds 2 MiB.");
   return { codec: "gzip-base64", source: gzipSync(json).toString("base64") };
 }
@@ -166,7 +178,7 @@ export function restoreSource(doc: PrototypeDocument): Source {
   const value: unknown = JSON.parse(buffer.toString("utf8"));
   checkData(value);
   if (!Check(sourceSchema, value)) throw new Error("Invalid authoring source.");
-  return { ...value, ...(doc.media ? { media: doc.media } : {}) };
+  return { ...value, ...(doc.fonts ? { fonts: doc.fonts } : {}), ...(doc.media ? { media: doc.media } : {}) };
 }
 
 export const linkKeys = ["toggle", "alternate", "enabledBy", "focusBoard", "anchorTo", "ref"] as const;
@@ -217,6 +229,7 @@ export function mergeProps(before: Props, patch: Props): Props {
       next.descendants = overrides;
     } else next[key] = value;
     if (key === "icon" && value === null) {
+      delete next.activeIcon;
       delete next.iconPosition;
       delete next.library;
       delete next.weight;

@@ -78,6 +78,7 @@ export function registerBrowserTools(pi: ExtensionAPI, context: FormicandToolCon
       }
     });
   return {
+    controller,
     releaseHandoff: () => handoff?.close(),
     setHandoffCursorSuppressed: (suppressed: boolean) => handoff?.setCursorSuppressed(suppressed),
     dispose: () => Promise.all([handoff?.close(), controller.dispose()]),

@@ -10,6 +10,7 @@ import { createPreviewRequests } from "./preview-requests.js";
 
 /** A canvas has its own request, camera, comments and lifecycle, independent of the file tabs. */
 export function createDesignPanel({
+  api,
   $,
   state,
   panels,
@@ -73,6 +74,15 @@ export function createDesignPanel({
 
   const preview = createPrototypePreview({
     field: $(".work-field"),
+    browserRequest(backend, taskId, body, signal) {
+      if (getBackend() !== backend) throw new Error(ui("网页预览已中断"));
+      return api("/api/tasks/" + encodeURIComponent(taskId) + "/design-browser", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal
+      });
+    },
     expanded: panels.designExpanded,
     toggleFull: panels.toggleDesignSize,
     openArtifact: open,

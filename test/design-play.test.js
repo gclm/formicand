@@ -33,6 +33,63 @@ async function fixture(t) {
 }
 
 test(
+  "Play shots and initial screenshots identify the exact frame sent to the model",
+  browserTestOptions,
+  async (t) => {
+    const { run, images } = await fixture(t);
+    const result = await run(`
+    stage=Insert(page,{width:320,height:200,layout:'none'})
+    playing=Insert(stage,{type:'frame',width:320,height:100,layout:'none',fill:'#00CC00'})
+    Insert(playing,{type:'text',content:'正在播放'})
+    paused=Insert(stage,{type:'frame',width:320,height:100,layout:'none',fill:'#EE0000',hidden:true})
+    Insert(paused,{type:'text',content:'已暂停'})
+    btn=Insert(stage,{type:'button',x:10,y:120,width:140,height:60,icon:'pause',activeIcon:'play',text:'播放',fill:'#0000FF',activeFill:'#FF6600',toggle:paused,alternate:playing})
+    Play(stage,[{click:btn,expect:{visible:paused,hidden:playing},shot:stage},
+                {click:btn,expect:{visible:playing,hidden:paused}}])
+    TakeScreenshot([stage],'full')
+  `);
+    assert.equal(result.play[0].status, "passed", JSON.stringify(result));
+    const sample = (img) => {
+      const i = (Math.floor(img.height / 4) * img.width + Math.floor(img.width / 2)) * 4;
+      return [...img.data.subarray(i, i + 3)];
+    };
+    assert.deepEqual(images.map(sample), [
+      [0, 204, 0],
+      [238, 0, 0]
+    ]);
+    assert.deepEqual(
+      images.map((img) => {
+        const i = (Math.floor(img.height * 0.75) * img.width + Math.floor(img.width * 0.08)) * 4;
+        return [...img.data.subarray(i, i + 3)];
+      }),
+      [
+        [0, 0, 255],
+        [255, 102, 0]
+      ]
+    );
+    assert.deepEqual(
+      result.screenshots.map(({ image, mode, play, step }) => [image, mode, play, step]),
+      [
+        [1, "initial", undefined, undefined],
+        [2, "played", 1, 1]
+      ]
+    );
+    assert.equal(result.play[0].steps[0].image, 2);
+    assert.equal(result.play[0].steps[1].image, undefined);
+    // Leave a separate Play paused, without requesting any step images.
+    const only = await run("Play(stage,[{click:btn,expect:{visible:paused,hidden:playing}}])");
+    assert.equal(only.play[0].status, "passed");
+    assert.equal(only.screenshots, undefined);
+    const initial = await run("TakeScreenshot(stage)");
+    assert.deepEqual(
+      initial.screenshots.map((s) => [s.image, s.mode]),
+      [[1, "initial"]]
+    );
+    assert.deepEqual(sample(images[2]), [0, 204, 0]);
+  }
+);
+
+test(
   "linked Unsplash fills render in a network-isolated browser and keep credited links in HTML",
   browserTestOptions,
   async (t) => {
@@ -408,6 +465,13 @@ test(
     assert.equal(steps[4].scrollTop, 0);
     assert.equal(images[0].height, 600);
     assert.equal(result.play[1].steps[0].code, "target_clipped");
+    assert.deepEqual(
+      result.screenshots.map((s) => [s.image, s.play, s.step, Boolean(s.failed)]),
+      [
+        [1, 1, 2, false],
+        [2, 2, 1, true]
+      ]
+    );
   }
 );
 test(
@@ -548,7 +612,12 @@ test(
     assert.deepEqual(first.routes.failed[0].clicks, [mode, mail, close]);
     assert.equal(first.routes.failed[0].at, mail);
     assert.equal(first.routes.failed[0].hit, first.refs.cards);
-    assert.ok(images.length > 0);
+    assert.equal(images.length, 1);
+    assert.equal(first.routes.failed[0].image, 1);
+    assert.deepEqual(
+      first.screenshots.map((s) => [s.image, s.mode, s.automatic, s.step, s.failed]),
+      [[1, "played", true, 2, true]]
+    );
     const last = await run("Update(cards,{height:180}); Play(home)");
     assert.equal(last.routes.status, "passed", JSON.stringify(last.routes));
     assert.ok(last.routes.passed.some((row) => row.join() === [mode, mail, close].join()));
@@ -831,6 +900,70 @@ test(
 );
 
 test(
+  "monospace code keeps words together in measured rows and live flex reflow",
+  browserTestOptions,
+  async (t) => {
+    const { run, task } = await fixture(t);
+    const result = await run(`
+    home=Insert(page,{width:440,height:450,layout:'vertical',padding:20,gap:8})
+    row=Insert(home,{type:'frame',width:256,layout:'horizontal',gap:8})
+    const code={type:'text',fontFamily:'mono',fontSize:16,lineHeightPx:20}
+    keyword=Insert(row,{...code,content:'import'})
+    names=Insert(row,{...code,content:'{ parseDuration, formatDuration }'})
+    source=Insert(row,{...code,content:'from'})
+    snippet=Insert(home,{...code,width:160,content:'import { parseDuration, formatDuration } from "duration-kit";'})
+    command=Insert(home,{...code,width:88,content:'npm install\\n终端命令'})
+    narrow=Insert(home,{...code,width:56,content:'parseDuration'})
+    note=Insert(home,{type:'text',content:'OK',hidden:true})
+    Insert(home,{type:'button',text:'Show',toggle:note})
+    Print([keyword,source,names,snippet,command,narrow].map(id=>Bounds(id)))
+    Export(home,'html-css','./code.html',{includeLayerIds:true})
+  `);
+    assert.equal(result.exportError, undefined, JSON.stringify(result));
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    const p = await browser.newPage({ offline: true });
+    await p.goto(pathToFileURL(join(task.workspaceRoot, task.taskId, "artifacts", "code.html")).href);
+    await p.evaluate(() => document.fonts.ready);
+    const lines = () =>
+      p.evaluate((refs) => {
+        const range = document.createRange();
+        return ["keyword", "source", "names", "snippet", "command", "narrow"].map((key) => {
+          const el = document.querySelector('[data-layer-id="' + refs[key] + '"] > span');
+          const node = el.firstChild;
+          const rows = new Map();
+          for (let i = 0; i < node.length; i++) {
+            if (node.data[i] === "\n") continue;
+            range.setStart(node, i);
+            range.setEnd(node, i + 1);
+            const y = Math.round(range.getBoundingClientRect().y);
+            rows.set(y, (rows.get(y) ?? "") + node.data[i]);
+          }
+          return [...rows.values()].map((s) => s.trim());
+        });
+      }, result.refs);
+    const expected = [
+      ["import"],
+      ["from"],
+      ["{ parseDuration,", "formatDuration }"],
+      ["import {", "parseDuration,", "formatDuration }", 'from "duration-kit";'],
+      ["npm install", "终端命令"],
+      ["parseDuration"]
+    ];
+    assert.deepEqual(await lines(), expected);
+    const boxes = result.output[0][0];
+    assert.deepEqual(
+      boxes.map((b) => b.height),
+      expected.map((s) => s.length * 20)
+    );
+    assert.ok(boxes[0].width >= 48 && boxes[1].width >= 32);
+    assert.deepEqual(result.layoutIssues, [result.refs.narrow + " 文字被截断"]);
+    await p.getByRole("button", { name: "Show" }).click();
+    assert.deepEqual(await lines(), expected);
+  }
+);
+
+test(
   "paired view buttons stay selected when clicked twice in Play and in the exported player",
   browserTestOptions,
   async (t) => {
@@ -839,10 +972,12 @@ test(
   tabs=Insert(home,{type:'frame',gap:8})
   list=Insert(home,{type:'frame',width:340,height:90,children:[{type:'text',content:'Rows'}]})
   grid=Insert(home,{type:'frame',width:340,height:170,hidden:true,children:[{type:'text',content:'Cards'}]})
-  a=Insert(tabs,{type:'button',text:'List',toggle:list,alternate:grid})
-  b=Insert(tabs,{type:'button',text:'Grid',toggle:grid,alternate:list})
-  Play(home,[{click:a,expect:{visible:list,hidden:grid}},{click:b,expect:{visible:grid}},{click:b,expect:{visible:grid,hidden:list}},{click:a,expect:{visible:list}}])
-  Export(home,'html-css','./tabs.html')`);
+  const tabStyle={type:'button',fill:'#eeeeee',color:'#333333',activeFill:'#2563eb',activeColor:'#ffffff'}
+  a=Insert(tabs,{...tabStyle,text:'List',toggle:list,alternate:grid})
+  b=Insert(tabs,{...tabStyle,text:'Grid',icon:'play',activeIcon:'pause',toggle:grid,alternate:list})
+  Play(home,[{click:a,expect:{visible:list,hidden:grid,checked:a,unchecked:b}},{click:b,expect:{visible:grid,checked:b,unchecked:a}},{click:b,expect:{visible:grid,hidden:list}},{click:a,expect:{visible:list}}])
+  Export(home,'html-css','./tabs.html')
+  Export(home,'svg','./tabs')`);
     assert.equal(result.play?.[0].status, "passed", JSON.stringify(result.play));
     assert.deepEqual(result.directChecks.failed, []);
     const auto = await run("Play(home)");
@@ -856,12 +991,38 @@ test(
     assert.match(mistaken.warnings.join(" "), /a and b toggle the same way/);
     assert.match(mistaken.warnings.join(" "), /Update\(b,\{toggle:list,alternate:grid\}\)/);
     const select = p.getByRole("button", { name: "Grid" });
+    const list = p.getByRole("button", { name: "List" });
+    const visual = (locator) =>
+      locator.evaluate((el) => {
+        const { backgroundColor, color } = getComputedStyle(el);
+        const icons = [...el.querySelectorAll("svg[data-icon]")].filter((svg) => svg.checkVisibility());
+        return [backgroundColor, color, ...icons.map((svg) => svg.dataset.icon)];
+      });
+    const off = ["rgb(238, 238, 238)", "rgb(51, 51, 51)"];
+    const on = ["rgb(37, 99, 235)", "rgb(255, 255, 255)"];
+    const before = await select.boundingBox();
+    assert.deepEqual(await visual(list), on);
+    assert.deepEqual(await visual(select), [...off, "play"]);
+    const vector = result.exports.find((item) => item.artifactPath.endsWith(".svg"));
+    const svg = await readFile(
+      join(task.workspaceRoot, task.taskId, "artifacts", vector.artifactPath),
+      "utf8"
+    );
+    assert.match(svg, /rgb\(37, 99, 235\)/);
+    assert.match(svg, /data-icon="play"/);
+    assert.doesNotMatch(svg, /data-icon="pause"/);
     await select.click();
     await select.press("Space");
     assert.equal(await select.getAttribute("aria-pressed"), "true");
+    assert.deepEqual(await visual(list), off);
+    assert.deepEqual(await visual(select), [...on, "pause"]);
+    // Flex reflow can round the fixed scene coordinates by a fraction of a pixel.
+    const after = await select.boundingBox();
+    for (const key of ["width", "height", "x", "y"]) assert.ok(Math.abs(after[key] - before[key]) < 0.1);
     assert.equal(await p.getByText("Cards", { exact: true }).isVisible(), true);
-    await p.getByRole("button", { name: "List" }).click();
+    await list.click();
     assert.equal(await select.getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await visual(select), [...off, "play"]);
   }
 );
 
@@ -933,8 +1094,8 @@ test(
   async (t) => {
     const { run, task, images } = await fixture(t);
     const guide = await readFile(new URL("../.pi/skills/prototype-design/SKILL.md", import.meta.url), "utf8");
-    const example = guide.match(/```js\n([\s\S]+?)\n```/)?.[1];
-    assert.ok(example);
+    const [example, tabs] = [...guide.matchAll(/```js\n([\s\S]+?)\n```/g)].map((match) => match[1]);
+    assert.ok(example && tabs);
     const first = await run(example);
     assert.equal(first.status, "saved");
     const inspected = await run(`Update(title,{fontSize:68})
@@ -946,6 +1107,8 @@ test(
     assert.equal(inspected.routes.passed.length, 1);
     assert.deepEqual(inspected.output, [[["Our survey counted 41 species.", "Back"], 68]]);
     assert.equal(images.at(-1).width, 1200);
+    const selected = await run(tabs);
+    assert.equal(selected.play?.[0].status, "passed", JSON.stringify(selected));
     assert.equal((await designFiles(task)).length, 1);
   }
 );

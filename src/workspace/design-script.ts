@@ -4,7 +4,7 @@ import variant from "@jitl/quickjs-singlefile-browser-release-sync";
 import { checkData, DesignError, object, type Problem } from "./design-document.js";
 import type { DesignEditor } from "./design-editor.js";
 
-const QuickJS = await newQuickJSWASMModuleFromVariant(variant);
+export const QuickJS = await newQuickJSWASMModuleFromVariant(variant);
 const maxTraffic = 12 * 1024 * 1024;
 export const maxScriptBytes = 96 * 1024;
 
@@ -143,7 +143,15 @@ function installDesignApi(
     "CheckLayout",
     "Bounds",
     "Children",
+    "Names",
     "Assets",
+    "LoadFont",
+    "WriteAsset",
+    "ReadAsset",
+    "ImportWeb",
+    "RefreshBrowser",
+    "CompareWeb",
+    "ConvertToLayers",
     "Generate",
     "Libraries",
     "Import",
@@ -274,6 +282,7 @@ export function runDesignScript(editor: DesignEditor, source: string, signal?: A
   const deadline = performance.now() + 3500;
   const interrupted = () => !!signal?.aborted || performance.now() >= deadline;
   runtime.setInterruptHandler(interrupted);
+  editor.interrupted = interrupted;
   const vm = runtime.newContext();
   let failure: DesignError | undefined;
   const bindings = () => JSON.stringify({ ...editor.globals, ...editor.source.refs });
@@ -390,6 +399,7 @@ export function runDesignScript(editor: DesignEditor, source: string, signal?: A
       ]);
     signal?.throwIfAborted();
   } finally {
+    editor.interrupted = undefined;
     vm.dispose();
     runtime.dispose();
   }

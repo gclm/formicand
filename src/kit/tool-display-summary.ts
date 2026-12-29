@@ -184,7 +184,9 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
     if (typeof value === "string" && value) result[key] = clipText(value, 150);
   };
   if (name === "design_execute" || name === "design_context" || name === "design_style") {
-    const shots = Array.isArray(data.screenshots) ? data.screenshots : [];
+    const shots = Array.isArray(data.screenshots)
+      ? data.screenshots.filter((item: unknown) => !isRecord(item) || item.mode !== "played")
+      : [];
     const shot = shots.length === 1 && isRecord(shots[0]) ? shots[0] : undefined;
     label("designTitle", data.displayName ?? data.title ?? data.name ?? shot?.documentTitle);
     label("designBoard", shot?.boardName);

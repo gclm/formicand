@@ -44,12 +44,13 @@ textarea {
   letter-spacing: normal;
   line-height: var(--ui-line-body);
 }
-.chat-message.main .markdown-body,
+/* Live tool results share the message container until the round is archived. */
+.chat-message.main .markdown-body:where(:not(.tool-view)),
 .live-answer > .markdown-body {
   font-size: var(--ui-type-reading);
   line-height: var(--ui-line-reading);
 }
-.chat-pane .markdown-body p {
+.chat-pane .markdown-body p:where(:not(.tool-note)) {
   margin-bottom: 14px;
 }
 .chat-pane .markdown-body li {

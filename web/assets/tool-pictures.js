@@ -26,6 +26,17 @@ function pageLabel(source) {
   return url.host + url.pathname;
 }
 
+function designState(shot) {
+  if (shot?.mode === "design") return english ? "Prototype" : "原型";
+  if (shot?.mode === "web") return english ? "Website" : "实际网页";
+  if (shot?.mode === "diff") return english ? "Pixel differences" : "像素差异";
+  if (shot?.mode === "initial") return english ? "Initial state" : "初始状态";
+  if (shot?.mode === "forced") return ui("指定状态");
+  if (shot?.mode !== "played" || !Number.isSafeInteger(shot.step)) return "";
+  const run = shot.automatic ? ui("自动试用") : english ? `Play ${shot.play}` : `第 ${shot.play} 次试用`;
+  return join(run, english ? `Step ${shot.step}` : `第 ${shot.step} 步`, shot.failed && ui("失败"));
+}
+
 function caption(ctx, entry, index, amount, page) {
   const { name, args, result } = ctx;
   const data = result.data;
@@ -56,8 +67,10 @@ function caption(ctx, entry, index, amount, page) {
   const w = entry?.width,
     h = entry?.height;
   const size = Number.isSafeInteger(w) && w > 0 && Number.isSafeInteger(h) && h > 0 ? `${w} × ${h}` : "";
+  const state = name === "design_execute" ? designState(entry) : "";
   return (
-    join(label, size) || (amount > 1 ? (english ? `Image ${index + 1}` : `第 ${index + 1} 张`) : ui("图片"))
+    join(label, state, size) ||
+    (amount > 1 ? (english ? `Image ${index + 1}` : `第 ${index + 1} 张`) : ui("图片"))
   );
 }
 

@@ -305,9 +305,10 @@ export function svgView(scene, view) {
       );
       group.setAttribute("filter", "url(#" + filter + ")");
     }
-    if (!["path", "polygon", "text", "icon"].includes(type) && !spec.paints) {
+    const activeFill = type === "button" && spec.activeFill && el.getAttribute("aria-expanded") === "true";
+    if (!["path", "polygon", "text", "icon"].includes(type) && (!spec.paints || activeFill)) {
       let fill = style.backgroundColor;
-      if (spec.gradient) {
+      if (spec.gradient && !activeFill) {
         const id = "gradient-" + ++serial;
         defs.append(
           svgNode(
@@ -320,7 +321,12 @@ export function svgView(scene, view) {
       }
       group.append(svgNode("path", { d: path, fill }));
     }
-    if (art) group.append(...[...art.children].map((child) => child.cloneNode(true)));
+    if (art) {
+      for (const child of art.children) {
+        if (activeFill && child.matches('path:not([fill="none"])')) continue;
+        group.append(child.cloneNode(true));
+      }
+    }
     if (spec.stroke && !art)
       group.append(
         svgNode("path", { d: path, fill: "none", stroke: spec.stroke, "stroke-width": spec.strokeWidth ?? 1 })
@@ -338,6 +344,7 @@ export function svgView(scene, view) {
     for (const label of byTag(el, "span:not(.prototype-tick)")) vectorText(content, label, rect, brush);
     if (["checkbox", "radio", "switch"].includes(type)) vectorText(content, el, rect);
     for (const element of byTag(el, "svg:not([data-paint]),.prototype-tick,input")) {
+      if (element.hasAttribute("hidden")) continue;
       const box = element.getBoundingClientRect();
       const s = getComputedStyle(element);
       const attr = { x: box.left - rect.left, y: box.top - rect.top, width: box.width, height: box.height };

@@ -411,6 +411,143 @@ test("small style index and topical help supply runnable examples for symbols, c
   assert.equal((await run(style.example)).status, "saved");
 });
 
+test("grouped help preserves shape fields, aliases and runnable instrument recipes", async (t) => {
+  const { designHelp } = await import("../dist/src/workspace/design-help.js");
+  const { answers } = await designHelp({
+    topic: "ellipse,ring,gauge,ruler,radar,paints,frame,button"
+  });
+  for (const answer of answers) {
+    assert.deepEqual(answer, await designHelp({ topic: answer.topic }));
+    assert.ok(answer.fields.includes("strokeAlignment"), answer.topic);
+  }
+  for (const topic of ["ellipse", "ring", "arc", "圆环", "sweepAngle", "gauge"]) {
+    const help = await designHelp({ topic });
+    for (const key of ["innerRadius", "startAngle", "sweepAngle"]) {
+      assert.ok(help.fields.includes(key), topic);
+      assert.ok(help.types[key]);
+    }
+  }
+  const { run, inspect } = await fixture(t);
+  for (const answer of answers.slice(1, 6)) {
+    const result = await run(answer.example);
+    assert.equal(result.status, "saved", JSON.stringify(result));
+    assert.deepEqual(result.layoutIssues, [], answer.topic);
+    const layers = (await inspect(result)).boards.at(-1).layers;
+    if (answer.topic === "ring")
+      assert.ok(layers.some((l) => l.innerRadius > 0 && Math.abs(l.sweepAngle) === 295.2));
+    if (answer.topic === "ruler") assert.ok(layers.length > 10);
+    if (answer.topic === "radar") assert.ok(layers.some((l) => l.type === "path"));
+    if (answer.topic === "paints")
+      assert.ok(layers.some((l) => l.paints?.length === 2 && l.strokeAlignment === "inner"));
+  }
+});
+
+test("component, slot, variant and draft help each run on a fresh page", async (t) => {
+  const { designHelp } = await import("../dist/src/workspace/design-help.js");
+  const { answers } = await designHelp({ topic: "component,slot,variants,placeholder,names" });
+  for (const answer of answers) {
+    const { run } = await fixture(t);
+    assert.ok(answer.example, answer.topic);
+    const result = await run(answer.example);
+    assert.equal(result.status, "saved", JSON.stringify(result));
+    assert.deepEqual(result.layoutIssues, [], answer.topic);
+    assert.ok(!result.incomplete, JSON.stringify(result));
+  }
+});
+
+test("scoped names distinguish earlier duplicates and edit only the chosen instance", async (t) => {
+  const { run, task } = await fixture(t);
+  const first = await run(`
+    master=Insert(page,{name:"Track",width:320,reusable:true,layout:"vertical"})
+    label=Insert(master,{type:"text",name:"Title",content:"Untitled"})
+    slot=Insert(master,{name:"Actions",slot:[],width:200,height:48})
+    board=Insert(page,{name:"Mixer",width:800})
+    lead=Copy(master,board,{name:"Lead"})
+    bass=Copy(master,board,{name:"Bass"})`);
+  assert.equal(first.named.Mixer, first.refs.board);
+  assert.equal(first.named.Title, first.refs.label);
+  const next = await run(`
+    duplicate=Insert(board,{type:"text",name:"Title",content:"Mixer"})
+    Update(bass,{name:"Bass track"})`);
+  assert.equal(next.named["Bass track"], first.refs.bass);
+  assert.deepEqual(next.ambiguousNames.Title, [first.refs.label, next.refs.duplicate]);
+  task.runId = "resume";
+  const ctx = await designContext(task);
+  assert.equal(ctx.named.Title, undefined);
+  assert.equal(ctx.named.Bass, undefined);
+  assert.deepEqual(ctx.ambiguousNames.Title, next.ambiguousNames.Title);
+  assert.deepEqual(ctx.components[0].slots, [{ id: first.refs.slot, name: "Actions" }]);
+  const edited = await run(`
+    const a=Names(lead), b=Names(bass)
+    Update(a.named.Title,{content:"Vocals"})
+    Insert(b.named.Actions,{type:"button",text:"Solo",name:"Solo"})
+    Print(Names(board).ambiguousNames.Title,Get(a.named.Title).content,Get(b.named.Title).content,
+      Children(a.named.Actions).length,Children(b.named.Actions).length)`);
+  assert.deepEqual(
+    edited.output,
+    [
+      [
+        [
+          first.refs.lead + "/" + first.refs.label,
+          first.refs.bass + "/" + first.refs.label,
+          next.refs.duplicate
+        ],
+        "Vocals",
+        "Untitled",
+        0,
+        1
+      ]
+    ],
+    JSON.stringify(edited)
+  );
+});
+
+test("bounded name summaries recover all matches in a scope and remove stale collisions", async (t) => {
+  const { run, task } = await fixture(t);
+  const result = await run(`
+    board=Insert(page,{name:'Ruler',layout:'vertical',width:200})
+    for(let i=0;i<42;i++) Insert(board,{type:'rectangle',name:i<8?'Tick':'Mark '+i,width:2,height:3})
+  `);
+  assert.ok(result.moreNames);
+  assert.equal(result.ambiguousNames.Tick.length, 6);
+  const ctx = await designContext(task);
+  assert.ok(ctx.moreNames);
+  assert.ok(!ctx.named["Mark 41"]);
+  const selected = await run(`
+    const marks=Names(Get(board,{depth:0}))
+    for(const id of marks.ambiguousNames.Tick.slice(1))Delete(id)
+    Print(marks.ambiguousNames.Tick.length,Get(marks.named['Mark 41']).name,Names(document).named.Tick)
+  `);
+  assert.deepEqual(
+    selected.output,
+    [[8, "Mark 41", result.ambiguousNames.Tick[0]]],
+    JSON.stringify(selected)
+  );
+  assert.equal((await designContext(task)).named.Tick, result.ambiguousNames.Tick[0]);
+});
+
+test("style shortlist explains composition, adapts the guides and draws the suggested example", async (t) => {
+  const { designStyle } = await import("../dist/src/workspace/design-help.js");
+  const catalog = designStyle({});
+  const charts = designStyle({ topics: ["charts"] });
+  assert.ok(charts.recommendations.some((s) => s.name === "Technical Phosphor 4"));
+  for (const item of [...catalog.recommendations, ...charts.recommendations]) {
+    assert.ok(catalog.styles.includes(item.name));
+    assert.equal(item.composition, designStyle({ name: item.name }).composition);
+  }
+  const panel = designStyle({ name: "Technical Phosphor 4" });
+  assert.ok(panel.guides["new-design"] && panel.guides["web-app"] && panel.guides.charts);
+  assert.equal(panel.typography.readout.fontFamily, "IBM Plex Mono");
+  assert.ok(panel.typography.readout.fontSize > panel.typography.data.fontSize);
+  const phone = designStyle({ name: panel.name, topics: ["mobile-app"] });
+  assert.ok(phone.guides["mobile-app"] && !phone.guides["web-app"]);
+  const { run, inspect } = await fixture(t);
+  const result = await run(panel.example);
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  assert.deepEqual(result.layoutIssues, []);
+  assert.ok((await inspect(result)).boards[0].layers.some((l) => l.type === "ellipse"));
+});
+
 test("explicit node IDs settle forward links and the suggested edit matches single quoted input", async (t) => {
   const { run } = await fixture(t);
   const start = await run(`
@@ -669,6 +806,85 @@ test("flow margin, CSS padding and inherited text color work in both layouts and
   assert.ok(Math.abs(board.height - h.height - 46) < 0.01);
 });
 
+test("verified edits keep the existing corner radius and only remove a redundant literal", async (t) => {
+  const { run } = await fixture(t);
+  await run("home=Insert(page,{width:480,height:240})");
+  for (const fields of ["corRadius:8,cornerRadius:999", "cornerRadius:999,'corRadius':8"]) {
+    const bad = await run(
+      `pill=Insert(home,{type:'button',text:'corRadius',${fields}})\nPrint(Get(pill).cornerRadius)`
+    );
+    assert.equal(bad.status, "rolled_back");
+    assert.equal(bad.next.tool, "design_execute", JSON.stringify(bad));
+    assert.doesNotMatch(bad.errors[0].hint, /mean radius/);
+    const fixed = await run(bad.next.arguments);
+    assert.equal(fixed.status, "saved", JSON.stringify(fixed));
+    assert.deepEqual(fixed.output, [[999]]);
+    assert.deepEqual((await run("Print(Get(pill).text)")).output, [["corRadius"]]);
+  }
+  const unsafe = await run(
+    "Insert(home,{type:'button',text:'A',cornerRadius:999,corRadius:Print('side effect') || 4})"
+  );
+  assert.equal(unsafe.next.tool, "design_context");
+  assert.equal(unsafe.errors[0].edit, undefined);
+});
+
+test("rollback points at the offending fields even after an update to the same node", async (t) => {
+  const { run, list } = await fixture(t);
+  const create = "presetBtn=Insert(home,{fontSize:16,icon:'play',text:'A'})";
+  const error = await run(
+    "home=Insert(page,{width:320,height:180})\n" + create + "\nUpdate(presetBtn,{text:'B'})"
+  );
+  assert.equal(error.status, "rolled_back");
+  assert.equal(error.errors[0].line, 2);
+  assert.equal(error.errors[0].nodeType, "frame");
+  assert.equal(error.errors[0].source, create);
+  assert.match(error.errors[0].hint, /type:'button'/);
+  assert.equal((await list()).length, 0);
+  const fixed = await run({
+    editId: error.editId,
+    edits: [{ find: "{fontSize", replace: "{type:'button',fontSize" }]
+  });
+  assert.equal(fixed.status, "saved", JSON.stringify(fixed));
+  const missing = await run("item=Insert(home,{layout:'none',width:120})\nUpdate(item,{name:'hello'})");
+  assert.equal(missing.errors[0].line, 1);
+  assert.match(missing.errors[0].source, /Insert/);
+  assert.equal(missing.errors[0].path, "height");
+  const changed = await run("Update(presetBtn,{fonSize:20})\nUpdate(presetBtn,{name:'Later'})");
+  assert.equal(changed.errors[0].line, 1);
+  assert.match(changed.errors[0].source, /fonSize/);
+  const sameLine = await run(
+    "Insert(home,{type:'text',fontSize:16,content:'" +
+      "X".repeat(190) +
+      "'}); extraBtn=Insert(home,{content:'A',fontSize:14,icon:'play'})\nUpdate(extraBtn,{text:'B'})"
+  );
+  assert.equal(sameLine.errors[0].line, 1);
+  assert.equal(sameLine.errors[0].ref, "extraBtn");
+  assert.match(sameLine.errors[0].source, /extraBtn=Insert/);
+  const subsequent = await run(
+    "later=Insert(home,{type:'button',text:'A'})\nUpdate(later,{iconPosition:'right'})"
+  );
+  assert.equal(subsequent.errors[0].line, 2);
+});
+
+test("button and text nodes share the same label for reads, field filters and updates", async (t) => {
+  const { run } = await fixture(t);
+  const result = await run(`home=Insert(page,{width:320,height:180})
+ b=Insert(home,{type:'button',text:'Play'})
+ s=Insert(home,{type:'text',content:'Paused'})
+ Update(b,{content:'Pause'});Update(s,{text:'Playing'})
+ Print(Get(b).text,Get(s).content,Get(b,{fields:['text']}).text,Get(s,{fields:['text']}).text)
+ Print(Get(home,n=>n.text,{fields:['text']}))
+ Print(Get(b,{fields:['content']}).content)`);
+  assert.deepEqual(result.output, [
+    ["Pause", "Playing", "Pause", "Playing"],
+    [["Pause", "Playing"]],
+    ["Pause"]
+  ]);
+  const conflict = await run("Update(s,{text:'a',content:'b'})");
+  assert.equal(conflict.status, "rolled_back");
+  assert.match(conflict.errors[0].message, /only content/);
+});
+
 test("omitted node types default to frames and misspelled fields can be fixed in place", async (t) => {
   const { run } = await fixture(t);
   const made = await run(
@@ -705,6 +921,45 @@ test("manual frames infer omitted dimensions from fully specified descendants an
   assert.deepEqual(second.output, [[328]]);
   const bad = await run("Insert(home,{layout:'none',height:120})");
   assert.equal(bad.errors[0].path, "width");
+});
+
+test("clipped artwork gets notes without consuming the budget for cut text or controls", async (t) => {
+  const { run } = await fixture(t);
+  const result = await run(`
+    stage=Insert(page,{width:420,height:240,layout:'none',clip:true})
+    glow=Insert(stage,{type:'frame',x:20,y:-180,width:440,height:300,layout:'none',fill:{type:'gradient',gradientType:'radial',colors:[{position:0,color:'#2255FA'},{position:1,color:'#2255FA00'}]}})
+    mask=Insert(stage,{type:'frame',x:20,y:30,width:200,height:120,layout:'none',clip:true})
+    blur=Insert(mask,{type:'frame',x:-40,width:180,height:100,fill:'#7755FF',effect:{type:'blur',radius:32}})
+    for(let i=0;i<12;i++)Insert(stage,{type:'ellipse',x:405,y:i*10,width:40,height:40})
+    Print(Problems(stage))
+    CheckLayout(stage,[420])
+  `);
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  assert.deepEqual(result.layoutIssues, []);
+  assert.equal(result.issueCount ?? 0, 0);
+  assert.equal(result.output[0][0].length, 0);
+  assert.match(result.layoutNotes[0], new RegExp(result.refs.glow + " .*180px"));
+  assert.match(result.layoutNotes[1], new RegExp(result.refs.blur + " .*40px"));
+  assert.ok(result.layoutNotes.length <= 5);
+  assert.equal(result.viewports[0].issueCount, 0);
+  assert.deepEqual(result.viewports[0].notes, result.layoutNotes);
+  const changed = await run(`
+    caption=Insert(mask,{type:'text',x:12,y:102,width:100,height:20,fontSize:14,lineHeightPx:20,content:'横轴'})
+    control=Insert(mask,{type:'button',x:152,y:4,width:84,height:48,text:'确定'})
+    off=Insert(stage,{type:'ellipse',x:500,y:50,width:40,height:40})
+    hit=Insert(stage,{type:'ellipse',x:-10,y:50,width:40,height:40,toggle:off})
+    container=Insert(stage,{type:'frame',x:-50,y:160,width:200,height:50,effect:{type:'blur',radius:12},children:[{type:'text',content:'Title'}]})
+  `);
+  assert.equal(changed.status, "saved", JSON.stringify(changed));
+  assert.equal(changed.layoutNotes, undefined);
+  assert.match(changed.layoutIssues.join(" "), /下2px，文字被截断/);
+  for (const name of ["control", "off", "hit", "container"])
+    assert.ok(
+      changed.layoutIssues.some((issue) => issue.startsWith(changed.refs[name] + " ")),
+      name
+    );
+  const open = await run("Update(mask,{clip:false})");
+  assert.ok(open.layoutIssues.some((issue) => issue.startsWith(result.refs.blur + " ")));
 });
 
 test("implicit frame widths in a grid constrain long paragraphs to their own cells", async (t) => {
@@ -1042,12 +1297,19 @@ test("switching variants and overriding a slot that only exists in the new varia
  kit=Insert(screen,{type:'variants',reusable:{size:['sm','lg']}})
  sm=Insert(kit,{type:'frame',name:'Small',reusable:{size:'sm'},children:[{type:'text',name:'Label',content:'Small'}]})
  lg=Insert(kit,{type:'frame',name:'Large',reusable:{size:'lg'},children:[{type:'text',name:'Label',content:'Large'},{type:'frame',name:'Extra',slot:[]}]})
- card=Copy(kit,screen,{descendants:{Label:{content:'Kept'}}})`);
+ card=Copy(kit,screen,{descendants:{Label:{content:'Kept'}}})
+ Print(Names(card).named.Label,Names(card).named.Extra ?? null)`);
   assert.equal(first.status, "saved", JSON.stringify(first));
+  assert.equal(first.output[0][1], null);
   const edit =
     await run(`Update(card,{variant:{size:'lg'},descendants:{Extra:{children:[{type:'text',content:'Added'}]}}})
- Print(Get(card,n=>n.content,{resolveInstances:true}))`);
-  assert.deepEqual(edit.output, [[["Kept", "Added"]]], JSON.stringify(edit));
+ Print(Get(card,n=>n.content,{resolveInstances:true}))
+ const parts=Names(card).named
+ Update(parts.Label,{content:'New label'})
+ Print(parts.Label,Get(parts.Extra).children[0].content,Get(parts.Label).content)`);
+  assert.deepEqual(edit.output[0], [["Kept", "Added"]], JSON.stringify(edit));
+  assert.notEqual(edit.output[1][0], first.output[0][0]);
+  assert.deepEqual(edit.output[1].slice(1), ["Added", "New label"]);
 });
 test("an instance keeps its public paths and links through multiple replacements and reopen", async (t) => {
   const { run, task } = await fixture(t);

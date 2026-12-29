@@ -72,7 +72,7 @@ export const snapshotModule = origin + shell + "prototype-snapshot.js";
 const web = new URL("../../../web/", import.meta.url);
 // Nothing in a document can supply a URL, file path, script or style sheet.
 const allowed =
-  /^\/assets\/(?:fonts\.css|fonts\/Formicand(?:Sans|Text|Mono|UI[ST]C|Han[ST]C)-(?:Regular|SemiBold)\.woff2|markdown\/generated\/shell\/(?:prototype-snapshot\.(?:html|js|css)|prototype-canvas\.css|chunk-[A-Z0-9]+\.js|prototype-icons\/(?:(?:rounded|outlined|sharp)-\d+\.gz|(?:lucide|feather|phosphor)-\d+\.svg)))$/;
+  /^\/assets\/(?:fonts\.css|fonts\/Formicand(?:Sans|Text|Mono|UI[ST]C|Han[ST]C|Design(?:ChakraPetch|IBMPlexMono|Inter|SpaceGrotesk))-(?:Regular|SemiBold)\.woff2|markdown\/generated\/shell\/(?:prototype-snapshot\.(?:html|js|css)|prototype-canvas\.css|chunk-[A-Z0-9]+\.js|prototype-icons\/(?:(?:rounded|outlined|sharp)-\d+\.gz|(?:lucide|feather|phosphor)-\d+\.svg)))$/;
 
 type Shot = ReturnType<typeof plan>;
 
@@ -183,6 +183,24 @@ async function capture(page: Page, scene: Scene, boards: Board[], plans: Shot[],
   return images;
 }
 
+export async function captureAtSize(root: string, scene: Scene, nodeId: string, output: Preview) {
+  const { boardId, box } = crop(scene, nodeId);
+  const shot = {
+    boardId,
+    nodeId,
+    detail: true,
+    box,
+    width: Math.ceil(box.width),
+    height: Math.ceil(box.height),
+    scale: 1
+  };
+  const renderer = output.browser ?? new PrototypeBrowser(root, 0);
+  const images = await renderer.capture(shot, output.signal, (page) =>
+    capture(page, scene, selectedBoards(scene, [shot]), [shot], output)
+  );
+  return images[0];
+}
+
 export async function previewPrototype(
   workspaceRoot: string,
   scene: Scene,
@@ -205,7 +223,9 @@ export async function previewPrototype(
   }
   const plans = views.map((view) => plan(scene, view, bounds));
   const boards = selectedBoards(scene, plans);
-  const issues = request ? (await import("./prototype-layout.js")).layoutIssues(boards) : [];
+  const issues = request
+    ? (await import("./prototype-layout.js")).layoutIssues(boards, 10, undefined, scene.doc.fonts)
+    : [];
   const diagnostics = request
     ? { layoutChecked: true, ...(issues.length ? { layoutIssues: issues } : {}) }
     : {};

@@ -26,7 +26,7 @@ async function serialize(page: Page, kind: string, plan?: unknown) {
 
 // Use exactly the font subsets requested by this render, including CJK
 // ranges, and remove unused URLs. The export has no network dependency.
-async function fonts(page: Page) {
+async function fonts(page: Page, scene: Scene) {
   const used = new Set(
     await page.evaluate(() =>
       performance.getEntriesByType("resource").map((item) => item.name.split("/").pop())
@@ -43,8 +43,20 @@ async function fonts(page: Page) {
     const data = await readFile(new URL("fonts/" + file, assets));
     css = css.replace("./fonts/" + file, "data:font/woff2;base64," + data.toString("base64"));
   }
+  for (const { face, weight, data } of scene.doc.fonts ?? [])
+    css += '\n@font-face{font-family:"' + face + '";font-weight:' + weight + ';src:url("' + data + '")}';
   const notices = await Promise.all(
-    ["Inter", "NotoSansCJK", "Iosevka"].map((name) => read("fonts/" + name + "-OFL.txt"))
+    [
+      "Inter",
+      "NotoSansCJK",
+      "Iosevka",
+      ...new Set(
+        Array.from(used).flatMap((file) => {
+          const match = /^Formicand(Design[A-Za-z]+)-/.exec(file ?? "");
+          return match ? [match[1]] : [];
+        })
+      )
+    ].map((name) => read("fonts/" + name + "-OFL.txt"))
   );
   return "/*\n" + notices.join("\n").replaceAll("*/", "* /") + "\n*/\n" + css;
 }
@@ -60,10 +72,10 @@ nav button{font:inherit;cursor:pointer;background:transparent;border:none;border
 nav button[aria-current=true]{background:#182925;color:#fff}
 [data-view]{background:transparent;isolation:isolate}
 `;
-async function html(page: Page, title: string, plan: ExportPlan) {
+async function html(page: Page, scene: Scene, plan: ExportPlan) {
   const [body, faces, css, player] = await Promise.all([
     serialize(page, "html", plan),
-    fonts(page),
+    fonts(page, scene),
     read(shell + "prototype-canvas.css"),
     read(shell + "prototype-player.js")
   ]);
@@ -77,7 +89,7 @@ async function html(page: Page, title: string, plan: ExportPlan) {
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:${body.includes("https://images.unsplash.com/") ? " https://images.unsplash.com" : ""}; font-src data:; script-src 'sha256-${hash}'; form-action 'none'; base-uri 'none'">
-<title>${escape(title)}</title>${styles}</head>
+<title>${escape(scene.doc.title)}</title>${styles}</head>
 <body>${content}</body></html>`);
 }
 async function webp(page: Page, png: Buffer, quality: number) {
@@ -115,8 +127,8 @@ async function render(page: Page, scene: Scene, plan: ExportPlan, output: Previe
   }
   if (format === "svg" || format.startsWith("html")) {
     await serialize(page, "inline");
-    if (format !== "svg") return [await html(page, scene.doc.title, plan)];
-    const fontCSS = await fonts(page);
+    if (format !== "svg") return [await html(page, scene, plan)];
+    const fontCSS = await fonts(page, scene);
     const entries = [];
     for (const view of views) {
       const svg = await serialize(page, "svg", view);

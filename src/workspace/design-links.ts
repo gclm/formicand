@@ -3,7 +3,7 @@ import { sameValue, readPrototype } from "../kit/prototype/scene.js";
 import { publishTaskArtifact } from "./artifact-store.js";
 import { type Source, restoreSource, DesignError } from "./design-document.js";
 import { type Workspace, serializeDesign, withDesignStore, selectDocument } from "./design-store.js";
-import { importComponents } from "./design-library.js";
+import { importComponents, releaseLinkedResources } from "./design-library.js";
 import { readIconCatalog, readScene, type Task } from "./prototype.js";
 import { compileDesign } from "./design-layout.js";
 import { prepareMedia } from "./design-media.js";
@@ -15,7 +15,9 @@ function refreshMaster(source: Source, master: string, remote: Source) {
   if (at < 0 || !owned.has(master) || [...owned].some((id) => !/^lib[0-9a-f]{18}$/.test(id)))
     throw new Error("Invalid local component cache.");
   const previous = source.nodes[at];
+  const replaced = source.nodes.filter((n) => owned.has(n.id));
   source.nodes = source.nodes.filter((n) => !owned.has(n.id));
+  releaseLinkedResources(source, replaced);
   for (const name of link.variables) if (/^lib[0-9a-f]{18}_/.test(name)) delete source.variables[name];
   const { additions, result } = importComponents(
     { doc: link.doc, id: link.doc, source: remote },

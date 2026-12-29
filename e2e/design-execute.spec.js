@@ -35,7 +35,7 @@ test("分批执行只展示成功的画布，失败批次回滚，同轮只显�
           return run(`Title('知遥'); home=Insert(page,{id:'home',type:'frame',name:'首页',layout:'vertical',width:540,height:450,gap:14,padding:32});
         hero=Insert(home,{id:'hero',type:'text',content:'精选作品',fontSize:32});
         Insert(home,{type:'rect',id:'stamp',name:'旋转图章',position:'absolute',x:305,y:120,width:100,height:40,rotation:90,fill:'#A54C32'});
-        contact=Insert(home,{id:'contact',type:'button',text:'联系我',icon:'mail',toggle:'@pop'})`);
+        contact=Insert(home,{id:'contact',type:'button',text:'联系我',icon:'mail',activeIcon:'x',activeFill:'#245599',activeColor:'#FFFFCC',toggle:'@pop'})`);
         case 1:
           await first.promise;
           return run("Update(hero,{content:'错误的内容'}); Update('missing',{width:200})");
@@ -83,8 +83,14 @@ test("分批执行只展示成功的画布，失败批次回滚，同轮只显�
     await expect(layer("email")).toBeHidden();
     await layer("contact").click();
     await expect(layer("email")).toBeVisible();
+    await expect(layer("contact")).toHaveCSS("background-color", "rgb(36, 85, 153)");
+    await expect(layer("contact")).toHaveCSS("color", "rgb(255, 255, 204)");
+    await expect(layer("contact").locator("svg[data-icon=mail]")).toBeHidden();
+    await expect(layer("contact").locator("svg[data-icon=x]")).toBeVisible();
     await page.locator('[data-studio="restart"]').click();
     await expect(layer("email")).toBeHidden();
+    await expect(layer("contact").locator("svg[data-icon=mail]")).toBeVisible();
+    await expect(layer("contact").locator("svg[data-icon=x]")).toBeHidden();
     await send(page, "把首页标题改为最近的作品。");
     await expect(cards).toHaveCount(2, { timeout: 22000 });
     expect(await cards.last().getAttribute("data-message-artifact")).toBe(

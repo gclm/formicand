@@ -119,7 +119,43 @@ const layerPaint = {
     ])
   )
 };
+const uv = Type.Tuple([alpha, alpha]);
+const handle = optional(Type.Tuple([offset, offset]));
+const vertex = Type.Union([
+  uv,
+  Type.Object(
+    { position: uv, leftHandle: handle, rightHandle: handle, topHandle: handle, bottomHandle: handle },
+    strict
+  )
+]);
+const gridSize = Type.Integer({ minimum: 2, maximum: 16 });
 const brush = Type.Union([
+  Type.Object(
+    {
+      type: Type.Literal("mesh_gradient"),
+      columns: gridSize,
+      rows: gridSize,
+      colors: Type.Array(paint, { minItems: 4, maxItems: 256 }),
+      points: optional(Type.Array(vertex, { minItems: 4, maxItems: 256 })),
+      ...layerPaint
+    },
+    strict
+  ),
+  Type.Object(
+    {
+      type: Type.Literal("shader"),
+      url: Type.String({ pattern: "^shaders/[A-Za-z0-9_-]{1,64}[.]glsl$" }),
+      fragment: Type.String({ minLength: 1, maxLength: 8192 }),
+      uniforms: optional(
+        Type.Record(
+          Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$" }),
+          Type.Union([point, Type.Boolean(), paint, Type.Array(point, { minItems: 2, maxItems: 4 })])
+        )
+      ),
+      ...layerPaint
+    },
+    strict
+  ),
   Type.Object({ type: Type.Literal("color"), color: paint, ...layerPaint }, strict),
   Type.Object(
     {
@@ -217,6 +253,26 @@ const graphics = {
     ])
   )
 };
+export const fontAssets = Type.Array(
+  Type.Object(
+    {
+      family: Type.String({ pattern: "^[A-Za-z0-9 ._-]{1,64}$" }),
+      face: Type.String({ pattern: "^FC-[0-9a-f]{32}$" }),
+      weight: Type.Integer({ minimum: 100, maximum: 900 }),
+      data: Type.String({
+        pattern: "^data:font/(woff2|ttf|otf);base64,[A-Za-z0-9+/]+=*$",
+        maxLength: 5600000
+      }),
+      advances: Type.Record(
+        Type.String({ pattern: "^[0-9]{1,7}$" }),
+        Type.Number({ minimum: 0, maximum: 100 }),
+        { maxProperties: 8192 }
+      )
+    },
+    strict
+  ),
+  { maxItems: 8 }
+);
 export const mediaSchema = Type.Record(
   Type.String({ minLength: 1, maxLength: 128 }),
   Type.Union([
@@ -282,6 +338,7 @@ const designInfo = Type.Object(
   strict
 );
 const box = {
+  browserUrl: optional(Type.String({ minLength: 8, maxLength: 2048, pattern: "^https?://" })),
   designInfo: optional(designInfo),
   ...outline,
   ...graphics,
@@ -344,6 +401,8 @@ const style = {
   icon: optional(iconName),
   iconPosition: optional(Type.Enum(["left", "right"])),
   activeFill: optional(paint),
+  activeColor: optional(paint),
+  activeIcon: optional(iconName),
   anchorTo: optional(id),
   placement: optional(Type.Enum(["top", "bottom", "left", "right"])),
   offset: optional(offset),
@@ -427,6 +486,7 @@ export const documentSchema = Type.Object(
     // Offline viewers use the numeric boards only. The editor can restore the
     // authored dimensions, shared components and bindings from this payload.
     media: optional(mediaSchema),
+    fonts: optional(fontAssets),
     authoring: optional(
       Type.Object(
         {

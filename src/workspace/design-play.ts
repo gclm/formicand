@@ -265,7 +265,7 @@ async function checkState(page: Page, expect: NonNullable<Playback["steps"][numb
           right > left &&
           bottom > top;
         const disabled = el.getAttribute("aria-disabled") === "true" || !!el.querySelector(":disabled");
-        const state = el.getAttribute("aria-checked");
+        const state = el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed");
         const ok =
           key === "visible"
             ? visible
@@ -373,6 +373,7 @@ async function runPath(
       }
     }
     if ((step.shot || !ok) && output.onImage) {
+      const previous = shots.length;
       if (typeof step.shot === "string" && step.shot !== active && ok) {
         const loc = page.locator('[data-layer="' + step.shot + '"]');
         const box = await loc.boundingBox({ timeout: 1500 });
@@ -389,6 +390,12 @@ async function runPath(
           else shots.push(await page.screenshot({ animations: "disabled", clip: { x, y, width, height } }));
         }
       } else shots.push(await page.screenshot({ animations: "disabled" }));
+      // A failed step captures the viewport, even when its requested crop
+      // was a different layer. Hidden and offscreen crops emit no image.
+      if (shots.length > previous) {
+        event.board = active;
+        event.imageNode = ok && typeof step.shot === "string" ? step.shot : active;
+      }
     }
     if (!ok) break;
   }
@@ -471,6 +478,7 @@ export async function playRoutes(workspaceRoot: string, scene: Scene, start: str
           failed.push({
             clicks,
             at: error.target,
+            ...(error.imageNode ? { imageNode: error.imageNode, board: error.board, step: error.step } : {}),
             code: error.code,
             hit: error.hit,
             coveringAncestor: error.coveringAncestor,

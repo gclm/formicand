@@ -73,6 +73,8 @@ import type { LocalPrograms } from "../local-agents/programs.js";
 import { handleModelSettingsRequest } from "./model-settings-routes.js";
 import { handleTaskConversationRequest } from "./task-conversation-routes.js";
 import { handleTaskLifecycleRequest } from "./task-lifecycle-routes.js";
+import type { DesignBrowsers } from "./design-browser.js";
+import { handleDesignBrowserRequest } from "./design-browser-routes.js";
 import { handleTaskFileRequest } from "./task-file-routes.js";
 
 export interface DashboardRoutePorts {
@@ -98,6 +100,7 @@ export interface DashboardRoutePorts {
   composer?: ComposerService;
   /** The listing of project files behind `@` and file-reference lookup. */
   projectFiles: ProjectFileIndex;
+  designBrowsers?: DesignBrowsers;
   agents?: AgentService;
   /** Main's memory and Settings → Memory; absent in partial handlers. */
   memories?: MemoryService;
@@ -472,6 +475,7 @@ export function createDashboardHandler(
       if (await handleLocalProgramRequest(request, response, url, ports)) return;
       if (await handleModelSettingsRequest(request, response, url, ports)) return;
       if (await handleTaskConversationRequest(request, response, url, ports, principal)) return;
+      if (await handleDesignBrowserRequest(request, response, url, ports, principal.principalId)) return;
       if (await handleTaskFileRequest(request, response, url, ports)) return;
       await handleTaskLifecycleRequest(request, response, url, ports);
     } catch (error) {
