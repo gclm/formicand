@@ -108,9 +108,11 @@ function createMap(root, boards, all, center, signal) {
 export function createViewport(
   root,
   { boards, graph, page },
-  { signal, onView, onSelect, canSelect, camera }
+  { signal, onView, onSelect, canSelect, camera, field }
 ) {
   const canvas = root.querySelector(".prototype-canvas");
+  const stage = canvas.parentElement;
+  const cover = field?.querySelector(".work-field-cover");
   const world = root.querySelector(".prototype-world");
   const hover = root.querySelector(".prototype-hover");
   const zoomLabel = root.querySelector("[data-studio-zoom]");
@@ -143,7 +145,7 @@ export function createViewport(
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
-  let drawnScale, step, tween;
+  let drawnScale, step, tween, extension;
   function paint(time) {
     frame = undefined;
     if (tween) {
@@ -155,7 +157,10 @@ export function createViewport(
       else tween = undefined;
     }
     const rect = { x: -x / k, y: -y / k, width: width / k, height: height / k };
-    onView(rect, k);
+    // Draw into the margin too, but keep fit, hit testing and the minimap
+    // relative to the unobstructed viewport.
+    const extra = (extension?.x ?? 0) / k;
+    onView(extra ? { ...rect, x: rect.x - extra, width: rect.width + extra } : rect, k);
     world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
     // Pan by moving the surface. Replacing the dock text on each pointer
     // event would lay out the toolbar again, even with an unchanged scale.
@@ -211,18 +216,48 @@ export function createViewport(
     y += dy;
     invalidate();
   }
-  const resize = new ResizeObserver(() => {
+  function measure() {
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
-    if (!w || !h || (w === width && h === height)) return;
-    const dx = (w - width) / 2,
-      dy = (h - height) / 2;
-    width = w;
-    height = h;
-    if (autoFit) fit(autoFit);
-    else pan(dx, dy);
-  });
+    // Keep fit and pointer coordinates relative to the unobstructed canvas.
+    const prior = extension?.x;
+    if (field) {
+      const inset = parseFloat(getComputedStyle(root.parentElement).paddingLeft);
+      const sheet = field.getBoundingClientRect();
+      const view = !inset && sheet.width && canvas.getBoundingClientRect();
+      if (inset) extension = { x: inset, y: 0 };
+      else if (view && view.left <= sheet.right)
+        extension = { x: view.left - sheet.left, y: view.top - sheet.top };
+      else extension = undefined;
+      if (extension) root.dataset.grid = inset ? "rail" : "directory";
+      else delete root.dataset.grid;
+      field.toggleAttribute("data-grid", root.dataset.grid === "directory");
+      if (extension) {
+        stage.style.setProperty("--canvas-left", -extension.x + "px");
+        stage.style.setProperty("--canvas-top", -extension.y + "px");
+      } else if (prior) {
+        stage.style.removeProperty("--canvas-left");
+        stage.style.removeProperty("--canvas-top");
+      }
+    }
+    if (w && h && (w !== width || h !== height)) {
+      const dx = (w - width) / 2,
+        dy = (h - height) / 2;
+      width = w;
+      height = h;
+      if (autoFit) fit(autoFit);
+      else pan(dx, dy);
+      // The panel may already be moving. Put the camera in its final position
+      // before the first visible frame, without an extra frame at the old scale.
+      cancelAnimationFrame(frame);
+      paint();
+    } else if (prior !== extension?.x && step) invalidate();
+    const directory = root.dataset.grid === "directory" && { cover, width: extension.x };
+    return { world, x, y, k, directory };
+  }
+  const resize = new ResizeObserver(measure);
   resize.observe(canvas);
+  if (field) resize.observe(field);
 
   // A wheel gesture inside this surface must not also scroll the conversation
   // or trigger browser zoom. The visual updates are batched in invalidate().
@@ -405,6 +440,7 @@ export function createViewport(
     "abort",
     () => {
       resize.disconnect();
+      field?.removeAttribute("data-grid");
       cancelAnimationFrame(frame);
     },
     { once: true }
@@ -419,6 +455,7 @@ export function createViewport(
   } else fit();
   return {
     fit,
+    measure,
     boardsChanged(follow = false) {
       const hadBoards = all.width > 1 || all.height > 1;
       Object.assign(all, envelope(boards));

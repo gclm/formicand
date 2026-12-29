@@ -6,7 +6,83 @@
   min-height: 0;
   overflow: hidden;
   isolation: isolate;
-  background: light-dark(#edf0ef, #24282c);
+  background: var(--canvas-field, light-dark(#edf0ef, #24282c));
+}
+.prototype-canvas,
+#design-pane .prototype-space[data-grid] .prototype-canvas::before {
+  background-image: radial-gradient(
+    circle,
+    var(--grid-dot, light-dark(#bfc7c8, #485156)) 0.75px,
+    transparent 0.9px
+  );
+}
+/* The viewport keeps its usable size. Only the drawing can continue under
+   the list or rail. Clip its top edge below the directory's shortcuts. */
+@property --canvas-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --canvas-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+#design-pane .prototype-space[data-grid] .prototype-stage {
+  overflow: visible;
+  clip-path: inset(0 0 0 var(--canvas-left) round 0 0 var(--radius-panel) var(--radius-panel));
+  & .prototype-canvas {
+    --canvas-left: inherit;
+    --canvas-top: inherit;
+    contain: layout style;
+    overflow: visible;
+    /* Anchor the extra tiles at the same origin as the main grid. The
+       padding extends to the left, behind the boards, even while panning. */
+    &::before,
+    &::after {
+      --canvas-left: inherit;
+      position: absolute;
+      inset: 0 100% 0 var(--canvas-left);
+      pointer-events: none;
+    }
+    &::before {
+      content: "";
+      padding-left: calc(-1 * var(--canvas-left));
+      background-origin: content-box;
+      background-size: inherit;
+      background-position: inherit;
+      background-color: var(--canvas-field);
+    }
+  }
+}
+#design-pane .prototype-space[data-grid="directory"] .prototype-canvas {
+  /* Clip the drawing, dots and tint together around the shortcuts. */
+  clip-path: shape(
+    from 0 0,
+    line to 100% 0,
+    line to 100% 100%,
+    line to var(--canvas-left) 100%,
+    line to var(--canvas-left) var(--canvas-top),
+    line to -14px var(--canvas-top),
+    arc to 0 calc(var(--canvas-top) - 14px) of 14px ccw,
+    close
+  );
+  &::before {
+    /* These colors blend back to the main grid's colors through the tint
+       below. At 202/255 alpha the blank field also matches at the seam. */
+    --grid-dot: light-dark(#102b33, #d1edf6);
+  }
+  &::after {
+    content: "";
+    z-index: 1;
+  }
+}
+#design-pane .prototype-space[data-grid="directory"] .prototype-canvas::after,
+.sidebar-fold-tint {
+  background: color-mix(in srgb, var(--canvas-field) 79.2%, transparent);
+}
+#design-pane .prototype-space[data-grid="rail"] {
+  overflow: visible;
 }
 .prototype-canvas {
   contain: layout paint style;
@@ -15,7 +91,6 @@
   overflow: clip;
   touch-action: none;
   overscroll-behavior: contain;
-  background-image: radial-gradient(circle, light-dark(#bfc7c8, #485156) 0.75px, transparent 0.9px);
   cursor: grab;
   outline: none;
 }

@@ -135,6 +135,165 @@ test("直接点标题交换前后，连续切换时两栏留在原位，关闭�
   });
 });
 
+test("设计稿从当前分栏展开再收回，收起半途可以原地重开", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 810 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await withPanels(page, async () => {
+    const pane = page.locator("#design-pane");
+    const world = await pane.locator(".prototype-world").elementHandle();
+    const split = await pane.boundingBox();
+    const zoom = async () =>
+      pane.evaluate(async (node) => {
+        const bounds = () => {
+          const { left, right } = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          const inset =
+            style.clipPath
+              .split(" round ")[0]
+              .match(/[-.\d]+px/g)
+              ?.map(parseFloat) || [];
+          return [Math.round(left + (inset[3] ?? inset[1] ?? 0)), Math.round(right - (inset[1] ?? 0))];
+        };
+        node.querySelector("[data-studio=expand]").click();
+        const chat = document.querySelector("#conversation-pane");
+        if (!chat.getAnimations().some((a) => a.effect.getKeyframes().some((f) => f.opacity === "0")))
+          return [];
+        const motion = node.getAnimations().find((a) => a.effect.getKeyframes().some((f) => f.clipPath));
+        if (!motion) return [];
+        const frames = [];
+        motion.pause();
+        for (const fraction of [0, 0.5, 0.99]) {
+          motion.currentTime = motion.effect.getTiming().duration * fraction;
+          frames.push(bounds());
+        }
+        motion.finish();
+        await motion.finished;
+        return frames;
+      });
+    const opening = await zoom();
+    expect(opening).toHaveLength(3);
+    const full = await page.locator("#work-entry").boundingBox();
+    const edges = (box) => [Math.round(box.x), Math.round(box.x + box.width)];
+    expect(opening[0]).toEqual(edges(split));
+    expect(opening[1][0]).toBeLessThan(opening[0][0]);
+    expect(opening[1][1]).toBeGreaterThan(opening[0][1]);
+    const field = await page.locator(".work-field").boundingBox();
+    const drawing = [Math.round(field.x), Math.round(full.x + full.width)];
+    expect(opening[2]).toEqual(drawing);
+    const closing = await zoom();
+    expect(closing[0]).toEqual(drawing);
+    expect(closing[2]).toEqual(edges(split));
+    await expect.poll(() => pane.boundingBox()).toEqual(split);
+    await expect(pane).toHaveCSS("clip-path", "none");
+    await expect(pane).toBeVisible();
+    expect(await world.evaluate((el) => el.isConnected)).toBe(true);
+    await expect(page.locator("#composer-input")).toHaveValue("接着改首页");
+
+    // In a stack the heading moves vertically over the board. The close and
+    // resize controls must stay on the exposed heading throughout a reversal.
+    await page.setViewportSize({ width: 752, height: 700 });
+    await expect(page.locator("[data-raise-panel=chat]")).toBeVisible();
+    const showDesign = page.locator("[data-raise-panel=design]");
+    if (await showDesign.isVisible()) await showDesign.click();
+    await expect(pane).not.toHaveAttribute("data-raising-panel");
+    const stack = await pane.boundingBox();
+    const onTop = await pane.evaluate((node) => {
+      const button = node.querySelector("[data-studio=expand]");
+      button.click();
+      for (const a of node.getAnimations({ subtree: true })) {
+        if (!Number.isFinite(a.effect.getComputedTiming().endTime)) continue;
+        a.currentTime = a.effect.getTiming().duration * 0.2;
+      }
+      const rect = button.getBoundingClientRect();
+      const hit = document
+        .elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)
+        ?.closest("button");
+      button.click();
+      return hit === button;
+    });
+    expect(onTop).toBe(true);
+    await expect.poll(() => pane.boundingBox()).toEqual(stack);
+    await expect(pane).toHaveCSS("clip-path", "none");
+  });
+});
+
+test("放大和还原时，目录下的画板与画布同步出现和收回", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "dark"));
+  await withPanels(page, async () => {
+    const desk = page.locator("#work-entry");
+    const edge = Math.round((await desk.boundingBox()).x);
+    const cover = page.locator(".work-field-cover");
+    const sample = async () => {
+      const clip = { x: edge - 120, y: 530, width: 112, height: 8 };
+      const { data } = PNG.sync.read(await page.screenshot({ scale: "css", clip }));
+      return [data[0], data[(clip.width - 1) * 4]];
+    };
+    await page.locator("[data-studio=expand]").click();
+    await expect(desk).not.toHaveAttribute("data-design-zoom");
+    await page.locator("[data-studio-zoom]").click();
+    await expect(page.locator("[data-studio-zoom]")).toHaveText("100%");
+    // Position a blank white area across the list edge, away from its controls.
+    const board = page.locator('.prototype-world [data-layer="home"]');
+    const box = await board.boundingBox();
+    await page.mouse.move(900, 400);
+    await page.mouse.wheel(Math.round(box.x - edge + 570), Math.round(box.y - 500));
+    await expect.poll(async () => Math.abs((await board.boundingBox()).x - edge + 570)).toBeLessThan(1);
+    const full = await sample();
+    expect(full[0]).toBeGreaterThan(60);
+    expect(full[0]).toBeLessThan(120);
+    // Freeze the actual reveal. The old solid sheet hid the board even in
+    // the last frame, and replaced it immediately on the way back.
+    const freeze = (fraction) =>
+      cover.evaluate((cover, fraction) => {
+        document.querySelector("[data-studio=expand]").click();
+        const pane = document.querySelector("#design-pane");
+        for (const motion of [...pane.getAnimations({ subtree: true }), ...cover.getAnimations()]) {
+          if (motion.timeline !== document.timeline) continue;
+          motion.pause();
+          motion.currentTime = motion.effect.getTiming().duration * fraction;
+        }
+      }, fraction);
+    const finish = async () => {
+      await desk.evaluate((desk) => desk.querySelector("#design-pane").getAnimations()[0].finish());
+      await expect(desk).not.toHaveAttribute("data-design-zoom");
+    };
+    await freeze(0);
+    expect(await sample()).toEqual(full);
+    await finish();
+    const split = await sample();
+    await freeze(0.35);
+    const middle = await sample();
+    expect(middle[0]).toBeGreaterThan(split[0] + 20);
+    expect(middle[0]).toBeLessThan(full[0]);
+    expect(middle[1]).toBe(middle[0]);
+    // A reversal should preserve the exposed region and its opacity.
+    const reversal = await cover.evaluate((cover) => {
+      const panel = document.querySelector("#design-pane");
+      const button = panel.querySelector("[data-studio=expand]");
+      const read = () => [getComputedStyle(panel).clipPath, getComputedStyle(cover).opacity];
+      const before = read();
+      button.click();
+      const reversed = read();
+      button.click();
+      const resumed = read();
+      panel.getAnimations()[0].pause();
+      return [before, reversed, resumed];
+    });
+    expect(reversal[1]).toEqual(reversal[0]);
+    expect(reversal[2]).toEqual(reversal[0]);
+    await finish();
+    expect(await sample()).toEqual(full);
+    await page.addStyleTag({ content: ":root { --motion-fold: 1000000ms !important; }" });
+    await page.locator("#sidebar-toggle").click();
+    await expect(page.locator(".sidebar-fold")).toBeAttached();
+    expect(await sample()).toEqual(full);
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await expect(page.locator(".sidebar-fold")).toHaveCount(0);
+  });
+});
+
 test("放大画布时浮层可切换，收回后恢复原来的前后顺序和分栏宽度", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 800 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -186,6 +345,204 @@ test("放大画布时浮层可切换，收回后恢复原来的前后顺序和�
   });
 });
 
+test("放大设计稿时侧栏仍能连续收放和反向，画板、工具栏和目录一起移动", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await withPanels(page, async () => {
+    await page.locator("[data-studio=expand]").click();
+    await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-zoom");
+    await page.addStyleTag({ content: ":root { --motion-fold: 1600ms !important; }" });
+    const sample = (action) =>
+      page.evaluate(async (action) => {
+        const read = () =>
+          [
+            "#new-conversation .ui-icon",
+            ".prototype-head .prototype-mark",
+            ".prototype-dock",
+            ".prototype-world [data-shape=board]"
+          ].map((sel) => document.querySelector(sel).getBoundingClientRect().left);
+        const before = read();
+        if (action === "press") document.querySelector("#sidebar-toggle").click();
+        else window.dispatchEvent(new Event("resize"));
+        const after = read();
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        return {
+          before,
+          after: action === "press" ? after : read(),
+          state: document.body.dataset.layoutAnimating
+        };
+      }, action);
+    const expectContinuous = ({ before, after }) => {
+      after.forEach((x, i) => expect(Math.abs(x - before[i])).toBeLessThan(2));
+    };
+    const collapse = await sample("press");
+    expect(collapse.state).toBe("fold-in");
+    expectContinuous(collapse);
+    const rail = (await sample("finish")).after;
+    const expand = await sample("press");
+    expect(expand.state).toBe("fold-out");
+    expectContinuous(expand);
+    await expect
+      .poll(async () => (await page.locator(".prototype-dock").boundingBox()).x)
+      .toBeGreaterThan(rail[2] + 8);
+    const reverse = await sample("press");
+    expect(reverse.state).toBe("fold-in");
+    expectContinuous(reverse);
+    for (const [i, x] of reverse.before.entries()) {
+      expect(x).toBeGreaterThan(Math.min(rail[i], collapse.before[i]));
+      expect(x).toBeLessThan(Math.max(rail[i], collapse.before[i]));
+    }
+    await sample("finish");
+    await sample("press");
+    const restored = await sample("finish");
+    expectContinuous({ before: collapse.before, after: restored.after });
+    await expect(page.locator("#work-entry")).toHaveAttribute("data-panel-focus", "design");
+    await expect(page.locator(".prototype-world [data-shape=board]")).toHaveCount(4);
+    await expect(page.locator(".sidebar-fold")).toHaveCount(0);
+  });
+});
+
+async function checkDirectoryCorner(page) {
+  // Put the blank area between the heading and the project picker under the corner.
+  await page.locator("[data-studio-zoom]").click();
+  await expect(page.locator("[data-studio-zoom]")).toHaveText("100%");
+  const board = page.locator('.prototype-world [data-layer="home"]');
+  const box = await board.boundingBox();
+  const field = await page.locator(".work-field").boundingBox();
+  const x = Math.round(field.x + field.width);
+  const y = Math.round(field.y);
+  await page.mouse.move(800, 400);
+  await page.mouse.wheel(Math.round(box.x - x + 580), Math.round(box.y - y + 24));
+  await expect.poll(async () => Math.abs((await board.boundingBox()).x - x + 580)).toBeLessThan(1);
+  const { data, width } = PNG.sync.read(
+    await page.screenshot({ scale: "css", clip: { x: x - 28, y: y - 14, width: 40, height: 46 } })
+  );
+  const pixel = (dx, dy) => data.readUInt32BE(((dy + 14) * width + dx + 28) * 4);
+  const tint = pixel(-20, 4);
+  expect(tint).not.toBe(pixel(8, 4));
+  expect(pixel(-3, -3)).toBe(tint);
+  expect(pixel(-12, -12)).not.toBe(tint);
+  const colors = new Set();
+  for (let row = 0; row < 32; row++) for (let col = -28; col < 0; col++) colors.add(pixel(col, row));
+  expect([...colors]).toEqual([tint]);
+}
+
+test("画板移入会话列表时底色均匀，点阵和顶部圆角底色不盖住画板", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "ecosia"));
+  await withPanels(page, async () => {
+    await page.locator("[data-studio=expand]").click();
+    await checkDirectoryCorner(page);
+  });
+});
+
+test("多栏会话与目录无竖线，全屏点阵跨过目录边缘并跟随平移和缩放", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => {
+    localStorage.setItem("formicand.appearance", "dark");
+    localStorage.setItem("formicand.sidebar-share", String(273 / 1512));
+  });
+  const other = await startConfiguredDashboard();
+  const queen = await pairComputers(page, {
+    others: [{ id: OFFICE, name: "公司电脑", dashboard: other, system: "windows" }]
+  });
+  try {
+    await withPanels(page, async () => {
+      const pane = page.locator("#work-entry");
+      const edge = Math.round((await pane.boundingBox()).x);
+      const band = async () =>
+        PNG.sync.read(
+          await page.screenshot({ scale: "css", clip: { x: edge - 90, y: 530, width: 124, height: 115 } })
+        );
+      const checkSeam = async () => {
+        const { data } = await band();
+        const values = new Set();
+        for (let x = 84; x < 98; x++) values.add(data.readUInt32BE(x * 4));
+        expect(values.size).toBe(1);
+      };
+      const toggle = () =>
+        page.locator(".work-field-cover").evaluate((cover) => {
+          document.querySelector("[data-studio=expand]").click();
+          const [fade] = cover.getAnimations();
+          if (!fade) return [];
+          const { duration } = fade.effect.getTiming();
+          fade.pause();
+          const samples = [0, 0.1, 0.25, 0.5, 0.75, 1].map((part) => {
+            fade.currentTime = duration * part;
+            return 1 - Number(getComputedStyle(cover).opacity);
+          });
+          fade.finish();
+          return samples;
+        });
+      await checkSeam();
+      const enter = await toggle();
+      expect(enter[0]).toBe(0);
+      expect(enter.some((value) => value > 0 && value < 1)).toBe(true);
+      expect(enter).toEqual(enter.toSorted((a, b) => a - b));
+      expect(enter.at(-1)).toBe(1);
+      const grid = async () => {
+        const { data, width, height } = await band();
+        const lit = (x, y) => data[(y * width + x) * 4] > 46;
+        const rows = (start, end) =>
+          Array.from({ length: height }, (_, y) => y).filter((y) => {
+            for (let x = start; x < end; x++) if (lit(x, y)) return true;
+            return false;
+          });
+        const left = rows(0, 90);
+        const right = rows(92, width);
+        expect(left.length).toBeGreaterThan(3);
+        expect(left).toEqual(right);
+        // A grid with the right pitch but the wrong origin will have a
+        // short or long interval precisely where the two surfaces meet.
+        const columns = [];
+        for (let x = 0; x < width; x++)
+          if (left.some((y) => lit(x, y)) && x - (columns.at(-1) ?? -3) > 2) columns.push(x);
+        const gaps = columns.slice(1).map((x, i) => x - columns[i]);
+        expect(columns.length).toBeGreaterThan(4);
+        expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThanOrEqual(2);
+        return left;
+      };
+      await expect.poll(() => pane.getAttribute("data-design-zoom")).toBeNull();
+      const before = await grid();
+      await page.locator("[data-studio=minus]").click();
+      const zoomed = await grid();
+      expect(zoomed).not.toEqual(before);
+      await page.mouse.move(900, 400);
+      await page.mouse.wheel(17, 53);
+      await expect.poll(grid).not.toEqual(zoomed);
+      // Pan the actual artboard below the directory. Its pixels must remain
+      // visible but attenuated, and the list must still receive the click.
+      const board = page.locator('.prototype-world [data-layer="home"]');
+      const box = await board.boundingBox();
+      await page.mouse.wheel(Math.round(box.x - edge + 156), Math.round(box.y - 500));
+      await expect.poll(async () => (await board.boundingBox()).x).toBeLessThan(edge - 145);
+      const under = await band();
+      const channel = (x) => under.data[(under.width * 14 + x) * 4];
+      expect(channel(30)).toBeGreaterThan(46);
+      expect(channel(30)).toBeLessThan(130);
+      expect(channel(110)).toBeGreaterThan(170);
+      expect(
+        await page.evaluate(
+          (x) => Boolean(document.elementFromPoint(x, 544).closest(".sidebar-scroll")),
+          edge - 60
+        )
+      ).toBe(true);
+      await checkDirectoryCorner(page);
+      const exit = await toggle();
+      expect(exit[0]).toBe(1);
+      expect(exit.some((value) => value > 0 && value < 1)).toBe(true);
+      expect(exit).toEqual(exit.toSorted((a, b) => b - a));
+      expect(exit.at(-1)).toBe(0);
+      await expect.poll(() => pane.getAttribute("data-design-zoom")).toBeNull();
+      await checkSeam();
+    });
+  } finally {
+    queen.close();
+    await other.stop();
+  }
+});
+
 test("目录、画布底边连成一片，窄屏只露出标题，减少动态效果时直接切换", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1350, height: 777 });
@@ -200,6 +557,9 @@ test("目录、画布底边连成一片，窄屏只露出标题，减少动态�
       const canvas = page.locator("#design-pane");
       await expect(page.locator(".computer-tabs")).toBeVisible();
       await page.locator("[data-studio=expand]").click();
+      expect(
+        await page.locator(".work-field").evaluate((el) => el.getAnimations({ subtree: true }).length)
+      ).toBe(0);
       const box = await canvas.boundingBox();
       const list = await page.locator(".sidebar-scroll").boundingBox();
       const at = Math.floor(box.y + box.height);

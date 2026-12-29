@@ -65,7 +65,7 @@
      sidebar lies over the main panel, which is already as wide as it gets, and
      the title row is laid out as it is beside the rail. */
   html[data-theme] body[data-layout-animating^="fold"] {
-    .conversation-sidebar {
+    #conversation-sidebar {
       position: relative;
       z-index: 30;
     }
@@ -77,6 +77,8 @@
     }
     @media (min-width: 1024px) {
       .computer-tab-surface,
+      .app-layout[data-design-page="full"] .work-field,
+      .computer-tab[aria-selected="true"]::after,
       .computer-sheet::after {
         visibility: hidden;
       }
@@ -601,6 +603,10 @@ formicand-thinking.thinking-spinner {
 /* Apply before scripts load. An explicit app preference overrides the OS. */
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-reduced-motion="off"]) {
+    & :is(.work-field, .computer-tab) {
+      --motion-glide: 0s;
+      --motion-stagger: 0s;
+    }
     & body *,
     & body *::before,
     & body *::after {
@@ -642,6 +648,10 @@ formicand-thinking.thinking-spinner {
   }
 }
 :root[data-reduced-motion="reduce"] {
+  & :is(.work-field, .computer-tab) {
+    --motion-glide: 0s;
+    --motion-stagger: 0s;
+  }
   & body *,
   & body *::before,
   & body *::after {

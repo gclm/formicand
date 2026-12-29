@@ -6,6 +6,7 @@ import { studioMark, sessionDesigns } from "./messages.js";
 // The normal attachment index, caps, backend binding and cancellation still
 // apply. The design engine is only fetched after opening a prototype.
 export function createPrototypePreview({
+  field,
   expanded,
   toggleFull,
   openArtifact,
@@ -90,6 +91,7 @@ export function createPrototypePreview({
         if (cached.truncated || cached.previewKind !== "text") throw new Error(ui("原型文件过大或格式有误"));
         session.mountSpace = mountSpace;
         session.view = mountSpace(root, {
+          field,
           json: cached.content,
           ref,
           taskId,
@@ -145,6 +147,7 @@ export function createPrototypePreview({
   return {
     render,
     leave,
+    measure: () => active?.view?.measure(),
     escape: () => active?.view?.escape()
   };
 }

@@ -66,6 +66,7 @@ export function createDesignPanel({
   }
 
   const preview = createPrototypePreview({
+    field: $(".work-field"),
     expanded: panels.designExpanded,
     toggleFull: panels.toggleDesignSize,
     openArtifact: open,
@@ -198,6 +199,9 @@ export function createDesignPanel({
   return {
     streams,
     sync,
+    measure() {
+      return preview.measure();
+    },
     render,
     close,
     escape: preview.escape,

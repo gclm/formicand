@@ -124,6 +124,7 @@ export function mountSpace(root, options) {
   updateLibrary(designs);
   const view = createViewport(root, scene, {
     signal,
+    field: options.field,
     camera: options.camera,
     onView(rect, scale) {
       comments?.position();
@@ -400,6 +401,7 @@ export function mountSpace(root, options) {
   if (!options.camera) revealStage(0);
   return {
     library: updateLibrary,
+    measure: view.measure,
     drawing(active) {
       if (!active && animating) drawing.halt();
       animating = active;

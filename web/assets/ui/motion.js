@@ -167,6 +167,7 @@ const effects = {
   },
   panelIn: { duration: "layout" },
   panelOut: { duration: "layout", easing: "exit", fill: "forwards" },
+  designResize: { duration: "glide", easing: "glide" },
   selection: { duration: "glide", easing: "glide", fill: "both" },
   scrollShow: { duration: "fast", easing: "out" },
   scrollHide: { duration: "scroll-hide", easing: "out" },

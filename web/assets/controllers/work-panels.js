@@ -1,5 +1,6 @@
 import { captureConversationAnchor } from "./conversation-layout.js";
 import { createPanelWidths } from "./panel-widths.js";
+import { captureDesignSize, animateDesignSize } from "./design-size.js";
 import { paintDesignSize, studioMark } from "../prototype/messages.js";
 import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
@@ -13,7 +14,15 @@ const taskOpen = () => !document.body.classList.contains("output-collapsed");
  * A document stays in its own host even when covered. Only the order, exposed
  * titles and occupied columns change. Full canvas has a temporary stack of its own.
  */
-export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreReader, renderTask }) {
+export function createWorkPanels({
+  $,
+  state,
+  closeDesign,
+  measureDesign,
+  closeFiles,
+  restoreReader,
+  renderTask
+}) {
   const layout = $(".app-layout");
   const desk = $("#work-entry");
   const chat = $("#work-entry > .chat-body");
@@ -39,7 +48,7 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
   const anchor = () => captureConversationAnchor($("#conversation"));
   const widths = createPanelWidths({ desk, anchor, resize: () => paint() });
   const flights = createMotionGroup();
-  let finishSwitch;
+  let finishSwitch, sizing;
   const managed = () => layout.hasAttribute("data-work-panels");
   const designOpen = () => !design.hidden;
   const hasSide = () => taskOpen() || Boolean(fileMode);
@@ -96,6 +105,7 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
   }
 
   function clearMotion() {
+    finishDesignSize();
     flights.cancel();
     finishSwitch?.();
   }
@@ -122,25 +132,30 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
     if (designOpen()) layout.dataset.designPage = focus ? "full" : "split";
     else delete layout.dataset.designPage;
     const reader = focus || fileMode === "full" ? "full" : designOpen() ? "design" : fileMode;
-    if (reader) layout.dataset.reader = reader;
-    else delete layout.dataset.reader;
+    // A resize during a sidebar fold is not a reader switch. Even writing
+    // the same value wakes the layout observer and ends the fold.
+    if (reader !== layout.dataset.reader) {
+      if (reader) layout.dataset.reader = reader;
+      else delete layout.dataset.reader;
+    }
     const expanded = focus ? "design" : fileMode === "full" ? "files" : "";
     if (expanded && active) desk.dataset.panelFocus = expanded;
     else delete desk.dataset.panelFocus;
-    if (active) layout.setAttribute("data-work-panels", "");
-    else layout.removeAttribute("data-work-panels");
-    stacked = widths.layout({ active, design: designOpen(), side: hasSide(), expanded });
+    layout.toggleAttribute("data-work-panels", active);
+    const zooming = desk.hasAttribute("data-design-zoom");
+    stacked = widths.layout({ active, design: designOpen(), side: hasSide(), expanded: expanded || zooming });
     desk.toggleAttribute("data-stacked", stacked);
     const normal = stacked ? order : order.filter(side);
-    const stack = focus ? focus.tray : expanded ? [] : normal;
+    const stack = zooming ? normal : focus ? focus.tray : expanded ? [] : normal;
     const last = stack.at(-1);
     const offset = Math.max(0, stack.length - 1) * 44;
     for (const [name, node] of Object.entries(bodies)) {
       const index = stack.indexOf(name);
       const tucked = active && index >= 0 && name !== last;
-      const covered = active && (tucked || (expanded && name !== expanded && index < 0));
+      const covered = active && (tucked || (!zooming && expanded && name !== expanded && index < 0));
       const bar = titles[name];
       bar.hidden = !tucked;
+      bar.inert = zooming;
       if (tucked) {
         bar.style.setProperty("--card-top", index * 44 + "px");
         bar.style.order = index;
@@ -151,8 +166,8 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
         node.style.setProperty("--card-top", (normal.length - 1) * 44 + "px");
       else node.style.removeProperty("--card-top");
       node.toggleAttribute("data-covered-panel", Boolean(covered));
-      node.toggleAttribute("data-on-canvas", Boolean(focus && index >= 0));
-      node.inert = Boolean(covered);
+      node.toggleAttribute("data-on-canvas", Boolean(focus && !zooming && index >= 0));
+      node.inert = Boolean(covered || (zooming && name !== "design"));
     }
     chatHead.hidden = !active;
     desk.toggleAttribute("data-pair", active && stack.length > 1);
@@ -254,17 +269,39 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
     if (!saved.task) document.body.classList.add("output-collapsed");
     if (!saved.files && fileMode) closeFiles(false);
   }
+  function finishDesignSize() {
+    if (!sizing) return;
+    sizing.cancel();
+    sizing = undefined;
+    desk.removeAttribute("data-design-zoom");
+    paint();
+  }
   function toggleDesignSize() {
-    if (!designOpen()) return;
-    clearMotion();
-    if (focus) exitFocus();
-    else focus = { order: order.slice(), task: taskOpen(), files: Boolean(fileMode), tray: [] };
+    if (!designOpen() || design.inert) return;
+    if (!sizing) clearMotion();
+    const expanding = !focus;
+    if (!expanding) {
+      exitFocus();
+      paint();
+    }
+    // The split columns stay underneath the canvas in both directions. No
+    // conversation, sidebar or document reflow is needed on animation frames.
+    const animate = !document.hidden && !reducedMotion();
+    const split = animate && !sizing && captureDesignSize(design, measureDesign);
+    if (expanding) focus = { order: order.slice(), task: taskOpen(), files: Boolean(fileMode), tray: [] };
+    desk.toggleAttribute("data-design-zoom", animate);
     paint();
     const expand = design.querySelector('[data-studio="expand"]');
     if (expand) paintDesignSize(expand, Boolean(focus));
-    // The field fades across the old columns. Keep the actual canvas at its
-    // final aspect ratio, including while the camera fits the new viewport.
-    flights.play(design, "cardSwitch", { frames: [{ opacity: 0.25 }, { opacity: 1 }] });
+    if (!animate) return finishDesignSize();
+    if (sizing) return sizing.reverse();
+    const full = captureDesignSize(design, measureDesign);
+    const motion = animateDesignSize(split, full, expanding);
+    sizing = motion;
+    const done = () => {
+      if (sizing === motion) finishDesignSize();
+    };
+    motion.finished.then(done, done);
   }
 
   desk.addEventListener(
@@ -294,6 +331,11 @@ export function createWorkPanels({ $, state, closeDesign, closeFiles, restoreRea
     managed,
     designOpen,
     designExpanded: () => Boolean(focus),
+    captureExpandedDesign() {
+      if (!focus) return;
+      finishDesignSize();
+      return captureDesignSize(design, measureDesign);
+    },
     filesOpen: () => Boolean(fileMode),
     toggleDesignSize,
     markButtons,

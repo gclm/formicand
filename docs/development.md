@@ -545,7 +545,7 @@ TakeScreenshot([next], "detail");
 
 [生成预览](../web/assets/prototype/streams.js)通过 SSE 接收 `design_execute` 的小型保存回执，文件内容按产物索引读取。保存和文件索引可先后到达。每轮最多自动打开一次画布。用户在首批保存前关掉画布时，用已发送的消息 ID 关联稍后到达的运行事件，避免同一轮再次弹出。[会话历史](../src/runtime/conversation-history.ts)在工具中断时保留最后一次成功写入的回执。[已挂载的画布](../web/assets/prototype/live-scene.js)按文件内容更新图层，复用未变化的节点。内容摘要只用于缓存失效和写入检查。
 
-会话顶部从左到右依次为设计稿、任务面板、文件。[面板控制器](../web/assets/controllers/work-panels.js)管理前后顺序、露出的标题和放大画布时的临时浮层。[分栏尺寸](../web/assets/controllers/panel-widths.js)按目录和收起栏占用后的可用宽度决定是否叠放。宽窗口下只有任务面板和文件共用右栏。窄窗口下会话和画布也按标题切换。切换时保留内容节点，后层不接收输入。还原画布时恢复原来的面板顺序和栏宽。
+会话顶部从左到右依次为设计稿、任务面板、文件。[面板控制器](../web/assets/controllers/work-panels.js)管理前后顺序、露出的标题和放大画布时的临时浮层。[分栏尺寸](../web/assets/controllers/panel-widths.js)按目录和收起栏占用后的可用宽度决定是否叠放。宽窗口下只有任务面板和文件共用右栏。窄窗口下会话和画布也按标题切换。切换时保留内容节点，后层不接收输入。放大和还原画布时只测量起止位置。裁剪边缘到达目录时，目录底色淡出，下面的点阵和画板同时显现。还原时按相反顺序收回，恢复原来的面板顺序和栏宽。放大时，[侧栏收放](../web/assets/controllers/sidebar-fold.js)用同一组起止坐标带动画板和工具栏，途中再次点击可反向播放。[画布视口](../web/assets/prototype/viewport.js)把绘制范围延伸到会话目录下方。[画布样式](../web/assets/styles/work/prototype-canvas.css)将点阵铺在画板后面，目录下方的画面统一叠加半透明底色，沿顶部面板的圆角裁剪。目录仍接收点击，适应窗口和小地图以未遮挡的区域为准。
 
 [设计稿面板](../web/assets/controllers/design-panel.js)和[文件阅读器](../web/assets/controllers/reader-tools.js)各自管理预览请求、阅读位置和焦点。以首次加载的会话交付物索引为基线，后续新建或更新的文件显示橙点。从顶部打开优先选择最新未读稿，[画布预览](../web/assets/prototype/preview.js)成功挂载或原位更新后清除对应文件的提示。
 

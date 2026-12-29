@@ -106,6 +106,7 @@ export function createArtifactController({
     state,
     renderTask,
     closeDesign: () => canvas.close(),
+    measureDesign: () => canvas.measure(),
     restoreReader: () => reader.prepareCanvas(),
     closeFiles: (restoreFocus) => closeArtifactDrawer({ restoreFocus })
   });

@@ -125,6 +125,7 @@ createSidebarLayout($(".app-layout"), $(".conversation-sidebar"), $("#sidebar-di
 const sidebarFold = createSidebarFold({
   sidebar: $("#conversation-sidebar"),
   layout: $(".app-layout"),
+  captureDesign: () => artifacts.panels.captureExpandedDesign(),
   settleRail: () => sidebarRail.refresh()
 });
 const responsiveShell = createResponsiveShell({

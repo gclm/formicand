@@ -7,6 +7,7 @@ import {
 } from "../ui/motion.js";
 import { createFoldShape, mix, soft, win } from "../ui/sidebar-fold-shape.js";
 import { captureConversationAnchor } from "./conversation-layout.js";
+import { moveDesignContents } from "./design-size.js";
 
 /** Icons the open sidebar and the rail share: they travel from one to the other. */
 const TRAVELLERS =
@@ -47,7 +48,7 @@ const centreOf = (box) => ({ x: box.left + box.width / 2, y: box.top + box.heigh
  * the seam. A press on the way turns it around where it is; anything else that
  * lays the page out anew ends it at once.
  */
-export function createSidebarFold({ sidebar, layout, settleRail, body = document.body }) {
+export function createSidebarFold({ sidebar, layout, settleRail, captureDesign, body = document.body }) {
   let run = null;
 
   function swap(collapsed) {
@@ -57,9 +58,12 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
 
   /** Where everything is, with the sidebar open or as the rail. */
   function measure(panel) {
+    const design = panel.id === "work-entry" && captureDesign?.();
     const box = panel.getBoundingClientRect();
     const style = getComputedStyle(panel);
-    const parts = panel.id === "work-entry" ? [panel.querySelector(".chat-body")] : [...panel.children];
+    const chat = panel.querySelector(":scope > .chat-body");
+    const edge = design?.pane || (layout.hasAttribute("data-work-panels") && chat) || panel;
+    const parts = design ? [] : chat ? [chat] : [...panel.children];
     const content = new Map();
     for (const node of parts) {
       const frame = boxOf(node);
@@ -88,9 +92,11 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
       });
     }
     return {
+      design,
+      inset: style.getPropertyValue("--rail-inset"),
       box,
       pad: parseFloat(style.paddingLeft),
-      edge: style.borderTopColor,
+      edge: getComputedStyle(edge).borderTopColor,
       radius: parseFloat(style.borderTopLeftRadius),
       columns: getComputedStyle(layout).gridTemplateColumns,
       sidebar: sidebar.getBoundingClientRect(),
@@ -105,6 +111,8 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
     const surface = boxOf(sidebar.querySelector(".computer-tab-surface"));
     const sheet = boxOf(sidebar.querySelector(".sidebar-scroll"));
     const right = open.box.left + 0.5;
+    const field = open.design && boxOf(sidebar.querySelector(".work-field"));
+    if (field && !surface) return { right, bottom: field.top, radius: open.radius };
     if (!surface || !sheet || sheet.right < right)
       return { right, bottom: panel.bottom + 40, radius: open.radius };
     return {
@@ -137,11 +145,13 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
 
     // Read as it is, then as it will be. The sidebar stays, or goes back to, open.
     holdLayout(finish, body);
-    sidebar.setAttribute("data-still", "");
     const before = measure(panel);
+    // Suppress transitions with the state change, not in a separate style pass.
+    sidebar.setAttribute("data-still", "");
     swap(collapsed);
     const after = measure(panel);
     const [open, rail] = collapsed ? [before, after] : [after, before];
+    const canvas = open.design && rail.design;
     const arriving = [...sidebar.querySelectorAll(ARRIVALS)]
       .filter((node) => rail.icons.has(node))
       .map((node) => ({
@@ -154,6 +164,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
     if (collapsed) swap(false);
     layout.style.gridTemplateColumns = rail.columns;
     panel.style.borderRadius = `${rail.radius}px`;
+    if (canvas) panel.style.setProperty("--rail-inset", rail.inset);
     sidebar.style.width = `${open.sidebar.width}px`;
     hold();
 
@@ -217,6 +228,21 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
       backgroundColor,
       backgroundImage
     });
+    const listOpacity = (u) => 1 - soft(win(u, 0.05, shape.listGone));
+    // The canvas uses the rail's width throughout the fold. Carry the
+    // translucent list backing with the list until its own clip takes over.
+    if (open.design?.camera?.directory && rail.design?.canvas) {
+      const tint = document.createElement("div");
+      tint.className = "sidebar-fold-tint";
+      const view = rail.design.canvas;
+      Object.assign(tint.style, {
+        top: `${view.top - rail.box.top}px`,
+        width: `${open.design.canvas.left - rail.box.left}px`,
+        height: `${view.height}px`
+      });
+      track(tint, (u) => ({ transform: moved(-shape.aside(u), 0), opacity: listOpacity(u) }));
+      room.append(tint);
+    }
     room.append(backdrop);
     scene.append(room, picture);
 
@@ -306,6 +332,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
     })(sidebar);
     const middle = open.sidebar.left + open.sidebar.width / 2;
     for (const node of words) {
+      if (canvas && node.classList.contains("work-field")) continue;
       const list = node.matches(LISTS);
       const holder = holders.findLast((item) => item.icon && item.node.contains(node));
       const trip =
@@ -315,7 +342,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
         transform: beside
           ? moved(beside.x(u) - trip.start.x, beside.y(u) - trip.start.y)
           : moved(-shape.aside(u), 0),
-        opacity: list ? 1 - soft(win(u, 0.05, shape.listGone)) : 1 - win(u, 0, 0.3)
+        opacity: list ? listOpacity(u) : 1 - win(u, 0, 0.3)
       }));
     }
 
@@ -381,6 +408,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
     /* ------------------------------------------------ the title row and the panel's content */
 
     const shared = [...rail.title.keys()].find((node) => open.title.has(node));
+    if (canvas) moveDesignContents(open.design, rail.design, (node, start, end) => track(node, [start, end]));
     const shift = shared ? open.title.get(shared) - rail.title.get(shared) : 0;
     for (const node of rail.title.keys())
       track(node, (u) => ({
@@ -391,7 +419,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
     /** Lays the content out for where it is going. */
     function hold() {
       body.dataset.layoutAnimating = target ? "fold-in" : "fold-out";
-      panel.style.paddingLeft = `${target ? rail.pad : open.box.left - rail.box.left + open.pad}px`;
+      panel.style.paddingLeft = `${canvas || target ? rail.pad : open.box.left - rail.box.left + open.pad}px`;
     }
     /** Starts it from where it is. */
     function aim() {
@@ -488,6 +516,7 @@ export function createSidebarFold({ sidebar, layout, settleRail, body = document
       layout.style.removeProperty("grid-template-columns");
       sidebar.style.removeProperty("width");
       panel.style.removeProperty("padding-left");
+      if (canvas) panel.style.removeProperty("--rail-inset");
       panel.style.removeProperty("border-radius");
       holdLayout(null, body);
       swap(target);
