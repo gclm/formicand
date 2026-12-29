@@ -2,23 +2,50 @@ import { createHash } from "node:crypto";
 import { expandInstances } from "./design-components.js";
 import { Variables } from "./design-variables.js";
 import { localFile } from "./design-media.js";
+import { googleFont, type ImageServices } from "./design-providers.js";
 import { PrototypeBrowser } from "./prototype-browser.js";
 import type { Preview } from "./prototype-snapshot.js";
 import type { Task } from "./prototype.js";
 import type { Props, Source } from "./design-document.js";
 
-// Decode user-supplied fonts with the same offline Chromium font sanitizer
+type Options = Preview & { services?: ImageServices };
+async function loadFace(task: Task, family: string, path: string, weight: number, options: Options) {
+  if (path !== "google") return localFile(task, path, "font");
+  const { services } = options;
+  if (!services?.online)
+    throw new Error("Web access for Google Fonts is off. Use a supplied font or a bundled face.");
+  const timeout = AbortSignal.timeout(10000);
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+  try {
+    const bytes = await (services.font ?? googleFont)(family, weight, signal);
+    signal.throwIfAborted();
+    if (bytes.length > 4 * 1024 * 1024) throw new Error("Font exceeds 4 MiB.");
+    return bytes;
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (!(error instanceof Error)) throw error;
+    throw new Error(
+      "Google Fonts could not load " +
+        family +
+        " at " +
+        weight +
+        ". Choose an available weight or supply a WOFF2, TTF or OTF file."
+    );
+  }
+}
+
+// Decode supplied fonts with the same offline Chromium font sanitizer
 // and shaping engine as snapshots. Store just the advances used in the file.
 export async function prepareFonts(
   task: Task,
   source: Source,
   jobs: { family: string; path: string; weight: number }[],
-  options: Preview
+  options: Options
 ) {
   const fonts = (source.fonts ??= []);
   for (const { family, path, weight } of jobs) {
     options.signal?.throwIfAborted();
-    const bytes = await localFile(task, path, "font");
+    const bytes = await loadFace(task, family, path, weight, options);
     if (bytes.length < 4) throw new Error("Expected a complete WOFF2, TTF or OTF font file.");
     const header = bytes.toString("ascii", 0, 4);
     const format =

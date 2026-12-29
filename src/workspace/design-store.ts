@@ -32,6 +32,7 @@ const sessionSchema = Type.Object(
     run: label,
     digest: label,
     scope: label,
+    closed: Type.Optional(Type.Boolean()),
     setup: Type.Optional(
       Type.Pick(sourceSchema, [
         "title",
@@ -60,6 +61,7 @@ const retrySchema = Type.Object(
     scope: label,
     run: label,
     input: Type.String({ maxLength: 96 * 1024 }),
+    line: Type.Optional(Type.Integer({ minimum: 1 })),
     applied: Type.Optional(label),
     saved: Type.Optional(Type.Boolean())
   },
@@ -78,6 +80,17 @@ const intentSchema = Type.Object(
 );
 const stateSchema = Type.Object(
   {
+    canvas: Type.Optional(
+      Type.Object(
+        {
+          doc: id,
+          digest: label,
+          owner: label,
+          ids: Type.Array(Type.String({ maxLength: 64 }), { maxItems: 100 })
+        },
+        strict
+      )
+    ),
     sessions: Type.Array(sessionSchema, { maxItems: 32 }),
     retries: Type.Array(retrySchema, { maxItems: 12 }),
     calls: Type.Array(Type.Object({ hash: label, doc: id, saved: Type.Boolean() }, strict), { maxItems: 64 }),
@@ -88,7 +101,7 @@ const stateSchema = Type.Object(
 
 type Session = Static<typeof sessionSchema>;
 type Intent = Static<typeof intentSchema>;
-export type Document = Session & { id: string; source: Source };
+export type Document = Session & { id: string; source: Source; selection?: string[] };
 export type State = Static<typeof stateSchema>;
 type Index = Awaited<ReturnType<typeof designFiles>>;
 export type Workspace = {
@@ -125,6 +138,7 @@ async function loadState(runtime: string): Promise<State> {
 function remember(state: State, intent: Intent) {
   const { session, call, editId, key } = intent;
   const previous = state.sessions.findIndex((s) => s.run === session.run && s.doc === session.doc);
+  if (intent.background && state.sessions[previous]?.closed) session.closed = true;
   if (previous >= 0) state.sessions.splice(previous, 1);
   // An image may arrive after the user has picked another document.
   if (intent.background && previous >= 0) state.sessions.splice(previous, 0, session);
@@ -183,7 +197,7 @@ export async function withDesignStore<T>(task: Task, work: (store: Workspace) =>
       else delete state.writing;
       await save();
     }
-    const active = [...state.sessions].reverse().find((s) => s.run === task.runId)?.doc;
+    const active = [...state.sessions].reverse().find((s) => s.run === task.runId && !s.closed)?.doc;
     return work({ state, index, save, active });
   });
 }
@@ -194,6 +208,15 @@ export function newDocument(task: Task, source = emptySource()): Document {
   const doc = randomBytes(10).toString("hex");
   return { doc, id: doc, digest: "", run: task.runId, scope: "", source };
 }
+export function selectDocumentId(task: Task, store: Workspace, handle?: string, review?: ReviewScope) {
+  const only = store.index.length === 1 ? store.index[0].id : undefined;
+  return (
+    review?.id ??
+    handle ??
+    store.active ??
+    (store.state.sessions.some((s) => s.run === task.runId && s.doc === only && s.closed) ? undefined : only)
+  );
+}
 export async function selectDocument(
   task: Task,
   store: Workspace,
@@ -201,10 +224,10 @@ export async function selectDocument(
   review?: ReviewScope
 ): Promise<Document> {
   const { state, index } = store;
-  const chosen = review?.id ?? handle ?? store.active ?? (index.length === 1 ? index[0].id : undefined);
+  const chosen = selectDocumentId(task, store, handle, review);
   if (review && handle && handle !== review.id)
     throw new Error("Edit only the document named in the review. Call design_context().");
-  if (!chosen && index.length > 1)
+  if (!chosen && index.length > 0)
     throw new Error("Choose a doc from design_context(): " + JSON.stringify(documents(store).slice(0, 10)));
   if (!chosen || chosen === "new") return newDocument(task);
   const ref = index.find((i) => i.id === chosen);
@@ -228,6 +251,10 @@ export async function selectDocument(
         : undefined;
   return {
     ...previous,
+    selection:
+      !review && state.canvas?.doc === chosen && state.canvas.digest === digest
+        ? state.canvas.ids
+        : undefined,
     doc: chosen,
     id: chosen,
     digest,

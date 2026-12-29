@@ -383,3 +383,87 @@ test("组件页的变体和深色插槽在实时画布、成稿和离线导出�
     await provider.close();
   }
 });
+
+test("采样材质随玻璃位置和背景显隐更新，降低动效时显示最新首帧", async ({ page }) => {
+  test.setTimeout(75000);
+  const move = Promise.withResolvers();
+  let step = 0;
+  const provider = await startLocalProvider({
+    model: "browser-fixture",
+    async handle(body, requests) {
+      const has = (name) => body.tools?.some((t) => t.function.name === name);
+      if (has("formicand_connection_check"))
+        return {
+          name: "formicand_connection_check",
+          arguments: { status: "connected", color: "none", code: "none" }
+        };
+      if (!has("design_execute")) return { name: "enable_tools", arguments: { groups: ["design"] } };
+      const run = (input) => ({
+        name: "design_execute",
+        arguments: { input, description: "制作玻璃效果" },
+        callId: "glass_" + requests.length
+      });
+      switch (step++) {
+        case 0:
+          return run(`
+          WriteAsset("fx/live.glsl","uniform sampler2D photo; uniform vec2 u_resolution; uniform float u_time; void main(){vec4 c=texture2D(photo,gl_FragCoord.xy/u_resolution);gl_FragColor=vec4(c.rg,abs(sin(u_time*4.)),1.);}")
+          board=Insert(page,{width:360,height:200,layout:"none",fill:"#000"})
+          const shape={type:"rectangle",width:160,height:100}
+          Insert(board,{...shape,fill:"#f00"})
+          Insert(board,{...shape,x:180,id:"green",fill:"#0f0"})
+          glass=Insert(board,{...shape,id:"glass",fill:{type:"shader",url:"fx/live.glsl",uniforms:{photo:"pencil:background"}}})
+          Insert(board,{id:"toggle",type:"button",text:"切换底色",width:150,height:50,y:120,toggle:"@green"})
+        `);
+        case 1:
+          await move.promise;
+          return run("Update(glass,{x:180})");
+        default:
+          return { text: "已完成。" };
+      }
+    }
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(dashboard.base);
+    await send(page, "移动玻璃观察背景。");
+    const layer = page.locator(".prototype-world [data-layer=glass]");
+    const canvas = layer.locator("canvas");
+    const pixel = () => canvas.evaluate((el) => [...el.getContext("2d").getImageData(40, 40, 1, 1).data]);
+    const rg = async () => (await pixel()).slice(0, 2);
+    await expect(canvas).toBeVisible({ timeout: 24000 });
+    await expect.poll(rg).toEqual([255, 0]);
+    const original = await canvas.elementHandle();
+    const blue = (await pixel())[2];
+    await expect.poll(async () => (await pixel())[2]).not.toBe(blue);
+    move.resolve();
+    await expect.poll(rg, { timeout: 18000 }).toEqual([0, 255]);
+    expect(await original.evaluate((el) => el.isConnected)).toBe(true);
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 15000 });
+    const toggle = page.locator(".prototype-world [data-layer=toggle]");
+    await toggle.click();
+    await expect.poll(rg).toEqual([0, 0]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(canvas).toHaveCSS("visibility", "hidden");
+    await toggle.click();
+    await expect
+      .poll(() =>
+        layer.locator("pattern image").evaluate(async (el) => {
+          const img = new Image();
+          img.src = el.getAttribute("href");
+          await img.decode();
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          return [...ctx.getImageData(40, 40, 1, 1).data];
+        })
+      )
+      .toEqual([0, 255, 0, 255]);
+    expect(errors).toEqual([]);
+  } finally {
+    move.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});

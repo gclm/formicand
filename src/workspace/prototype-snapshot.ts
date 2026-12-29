@@ -80,12 +80,12 @@ type Shot = ReturnType<typeof plan>;
 // the boards that own the selected layers, even when those boards overlap.
 function selectedBoards(scene: Scene, plans: Shot[]) {
   const ids = new Set(plans.map((p) => p.boardId));
-  if (ids.has(undefined)) return scene.doc.boards;
+  const all = ids.has(undefined);
   return scene.doc.boards
-    .filter((b) => ids.has(b.id))
+    .filter((b) => !b.hidden && (all || ids.has(b.id)))
     .map((b) => {
       // Preserve world coordinates when earlier boards are left out.
-      const { x, y } = scene.graph.getAbsoluteBounds(b.id);
+      const { x, y } = visualBounds(scene.graph, b.id);
       return { ...b, x, y };
     });
 }
@@ -208,7 +208,9 @@ export async function previewPrototype(
   request?: { boardId?: string; nodeIds?: string[]; detail?: boolean },
   affected?: ReadonlySet<string>
 ) {
-  const bounds = envelope(scene.boards);
+  const visible = scene.boards.filter((b) => b.visible);
+  if (!visible.length) throw new Error("Enable a board before taking a screenshot.");
+  const bounds = envelope(visible);
   const views: View[] = [];
   if (request) {
     if (request.boardId && request.nodeIds) throw new Error("Use either boardId or nodeIds.");
@@ -217,8 +219,8 @@ export async function previewPrototype(
     for (const nodeId of ids) views.push({ nodeId, detail: request.detail ?? false });
   } else {
     views.push({ detail: false });
-    const board = scene.boards.find((b) => affected?.has(b.id)) ?? scene.boards[0];
-    if (scene.boards.length > 1 || Math.max(board.width, board.height) > 400)
+    const board = visible.find((b) => affected?.has(b.id)) ?? visible[0];
+    if (visible.length > 1 || Math.max(board.width, board.height) > 400)
       views.push({ nodeId: board.id, detail: true });
   }
   const plans = views.map((view) => plan(scene, view, bounds));

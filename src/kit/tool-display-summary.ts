@@ -183,7 +183,12 @@ function activityTitle(name: unknown, data: Record<string, unknown>): Record<str
   const label = (key: string, value: unknown) => {
     if (typeof value === "string" && value) result[key] = clipText(value, 150);
   };
-  if (name === "design_execute" || name === "design_context" || name === "design_style") {
+  if (
+    name === "design_execute" ||
+    name === "design_context" ||
+    name === "design_style" ||
+    name === "design_document"
+  ) {
     const shots = Array.isArray(data.screenshots)
       ? data.screenshots.filter((item: unknown) => !isRecord(item) || item.mode !== "played")
       : [];

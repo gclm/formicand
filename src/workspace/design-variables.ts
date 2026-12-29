@@ -150,7 +150,10 @@ export class Variables {
         return token(value.slice(1));
       }
       if (Array.isArray(value)) return value.map(walk);
-      return object(value) ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, walk(v)])) : value;
+      if (!object(value)) return value;
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => [k, k === "context" || k === "metadata" ? v : walk(v)])
+      );
     };
     return record(walk(props), "resolved properties");
   }

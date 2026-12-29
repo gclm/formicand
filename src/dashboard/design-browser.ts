@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { BrowserUse } from "../kit/browser/browser-use.js";
 import { browserUrl } from "../kit/browser/browser-contracts.js";
-import { designInput } from "../kit/browser/design-capture.js";
+import { designInput, designViewport } from "../kit/browser/design-capture.js";
 import { HttpError } from "./http.js";
 
 const open = z.strictObject({
@@ -61,7 +61,7 @@ export class DesignBrowsers {
     const owner = JSON.stringify([principal, workspaceRoot, taskId]);
     const id = body.action === "open" ? randomUUID() : body.session;
     let viewer = this.viewers.get(id);
-    let start: { url: string; width: number; height: number } | undefined;
+    let start: { url: string; width: number; height: number; scrollX?: number; scrollY?: number } | undefined;
     if (body.action === "open") {
       const [{ readScene }, { BrowserUse }] = await Promise.all([
         import("../workspace/prototype.js"),
@@ -97,12 +97,26 @@ export class DesignBrowsers {
         width * height > 8_000_000
       )
         throw new HttpError(400, "网页图层尺寸或地址无效");
+      // Keep the interactive page in the same CSS pixels as the offline snapshot.
+      // Apply initial scroll once. Subsequent input owns the page position.
+      let viewport;
+      try {
+        viewport = designViewport({ width, height }, layer.browserFrame?.zoom);
+      } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        throw new HttpError(400, "网页图层尺寸或地址无效");
+      }
       signal.throwIfAborted();
       if (this.closed || this.viewers.size >= 4) throw new HttpError(429, "请先关闭一个网页预览");
       const controller = new BrowserUse({ taskDirectory: join(workspaceRoot, taskId) });
-      viewer = { owner, width, height, controller, pageId: "", sequence: 0, busy: false };
+      viewer = { owner, ...viewport, controller, pageId: "", sequence: 0, busy: false };
       this.viewers.set(id, viewer);
-      start = { url: url.href, width, height };
+      start = {
+        url: url.href,
+        ...viewport,
+        scrollX: layer.browserFrame?.scrollX,
+        scrollY: layer.browserFrame?.scrollY
+      };
     }
     if (!viewer || viewer.owner !== owner) throw new HttpError(404, "网页预览已结束");
     if (body.action === "close") {
@@ -133,7 +147,12 @@ export class DesignBrowsers {
         viewer.pageId,
         {
           live: true,
-          ...(start ? { viewport: { width: start.width, height: start.height } } : {}),
+          ...(start
+            ? {
+                viewport: { width: start.width, height: start.height },
+                frame: { restore: false, scrollX: start.scrollX, scrollY: start.scrollY }
+              }
+            : {}),
           ...(body.action === "input" ? { interaction: body.input } : {})
         },
         signal

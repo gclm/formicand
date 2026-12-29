@@ -33,10 +33,11 @@ import { imageCapabilities, type ImageServices } from "./design-providers.js";
 import { components, libraries } from "./design-library.js";
 import { exportDesign } from "./design-export.js";
 import { exportPlans } from "./design-export-plan.js";
-import { recordEdit, lastEdit, forgetEdit } from "./design-undo.js";
+import { recordEdit, lastEdit } from "./design-undo.js";
 import { DesignEditor } from "./design-editor.js";
 import { helperSignatures, redundantProperty } from "./design-bindings.js";
-import { runDesignScript, maxScriptBytes } from "./design-script.js";
+import { checkBatchSize, patch } from "./design-patch.js";
+import { runDesignScript } from "./design-script.js";
 import { playDesign, playRoutes, playbackBoards, checkDirectActions, type Playback } from "./design-play.js";
 import { forcedDocument } from "./design-layout.js";
 import {
@@ -56,6 +57,8 @@ import {
 } from "./design-store.js";
 
 interface Options extends Preview {
+  expectedDigest?: string;
+  canvas?: (editor: DesignEditor) => void;
   webBrowser?: import("../kit/browser/browser-use.js").BrowserUse;
   review?: ReviewScope;
   callId?: string;
@@ -93,8 +96,8 @@ function rollback(
       const field = item.path?.split(/[,.]/)[0];
       const at = item.column ? item.column - 1 : field ? Math.max(start, row.indexOf(field, start)) : start;
       if (!item.column && at > 0) item.column = at + 1;
-      const from = Math.max(0, at - 76);
-      item.source = row.slice(from, from + 144).trim();
+      const from = Math.max(0, Math.min(row.length - 480, at - 220));
+      item.source = row.slice(from, from + 480).trim();
     }
     if (input && item.path && item.duplicateOf)
       item.edit = redundantProperty(input, item.path, item.duplicateOf);
@@ -130,7 +133,7 @@ function rollback(
             "Patch this batch with design_execute({editId,edits:[{find,replace}]}). Use next.arguments directly in next.tool.",
           next: {
             tool: "design_context",
-            arguments: { editId, line: line || 1, offset: Math.max(0, at - 250) }
+            arguments: { editId, line: line || 1, count: 8, offset: Math.max(0, at - 250) }
           }
         }
       : {}),
@@ -140,54 +143,6 @@ function rollback(
 function invalid(code: string, message: string) {
   return new DesignError([{ phase: "input", code, message }]);
 }
-function size(input: string) {
-  if (!input.trim() || Buffer.byteLength(input) > maxScriptBytes)
-    throw invalid("input_size", "Send one non-empty batch up to 96 KiB.");
-}
-
-function patch(original: string, edits: NonNullable<ExecuteRequest["edits"]>) {
-  let source = original;
-  for (const [index, { find, replace, all }] of edits.entries()) {
-    const at = source.indexOf(find);
-    if (!find || at < 0) {
-      const prefix = /^\s*[\w.]+\s*[:(]/.exec(find)?.[0].trim();
-      const pos = prefix ? original.indexOf(prefix) : -1;
-      const nearby = pos < 0 ? undefined : original.slice(0, pos).split("\n");
-      throw new DesignError([
-        {
-          phase: "input",
-          code: "edit_not_found",
-          path: "edits[" + index + "].find",
-          line: nearby?.length,
-          column: nearby ? nearby.at(-1)!.length + 1 : undefined,
-          message:
-            "No exact match for " +
-            JSON.stringify(find.slice(0, 90)) +
-            ". No edits applied. Correct or remove this entry and resend the edit list."
-        }
-      ]);
-    }
-    const second = source.indexOf(find, at + 1);
-    if (!all && second >= 0)
-      throw invalid(
-        "ambiguous_edit",
-        "Match unique text or set all:true. Matches near " +
-          [at, second].map((pos) => source.slice(Math.max(0, pos - 18), pos + 40)).join(" … ")
-      );
-    if (
-      all &&
-      replace.length > find.length &&
-      source.length + (source.split(find).length - 1) * (replace.length - find.length) > maxScriptBytes
-    )
-      throw invalid("input_size", "Replacement exceeds the batch size limit.");
-    source = all
-      ? source.replaceAll(find, () => replace)
-      : source.slice(0, at) + replace + source.slice(at + find.length);
-    size(source);
-  }
-  return source;
-}
-
 function required(plan: Playback) {
   return plan.required ?? plan.steps.some((step) => !!step.expect);
 }
@@ -238,7 +193,7 @@ async function editorFor(document: Document, review?: ReviewScope) {
     prototypeIcons(await readIconCatalog()),
     structuredClone(document.globals),
     structuredClone(document.helpers),
-    review?.targets?.map((target) => target.layerId ?? target.boardId)
+    review?.targets?.map((target) => target.layerId ?? target.boardId) ?? document.selection
   );
 }
 
@@ -404,7 +359,7 @@ function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"
 
 export async function designContext(task: Task, params: ContextRequest = {}, options: Options = {}) {
   if (!Check(contextParameters, params))
-    throw new Error("Use design_context({}) or design_context({editId,line,offset}).");
+    throw new Error("Use design_context({}) or design_context({editId,line,count,offset}).");
   return withDesignStore(task, async (store) => {
     if (params.editId !== undefined) {
       const failed = store.state.retries.find(
@@ -418,7 +373,7 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
         (options.review && options.review.id !== failed.doc)
       )
         return { error: "missing_edit", message: "Use an active editId from design_context().retries." };
-      const line = params.line ?? 1,
+      const line = params.line ?? failed.line ?? 1,
         offset = params.offset ?? 0;
       const rows = failed.input.split("\n"),
         row = rows.at(line - 1);
@@ -428,8 +383,16 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
           lines: rows.length,
           message: "Lines start at 1 and character offsets at 0."
         };
-      const text = row.slice(offset, offset + 1200);
-      const next = offset + text.length;
+      const count = params.count ?? 1;
+      const excerpt = rows
+        .slice(line - 1, line - 1 + count)
+        .join("\n")
+        .slice(offset);
+      const text = excerpt.slice(0, count === 1 ? 1200 : 8192);
+      const parts = text.split("\n");
+      const endLine = line + parts.length - 1;
+      const next = (endLine === line ? offset : 0) + parts[parts.length - 1].length;
+      const more = next < rows[endLine - 1].length;
       return {
         editId: failed.editId,
         doc: failed.doc,
@@ -437,14 +400,32 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
         lines: rows.length,
         offset,
         text,
-        ...(next < row.length ? { nextOffset: next } : {})
+        ...(count > 1 ? { endLine } : {}),
+        ...(more
+          ? { nextLine: endLine, nextOffset: next }
+          : endLine < rows.length
+            ? { nextLine: endLine + 1 }
+            : {})
       };
     }
-    if (params.line !== undefined || params.offset !== undefined)
+    if (params.line !== undefined || params.offset !== undefined || params.count !== undefined)
       throw new Error("Provide the failed batch editId to inspect a line.");
     const list = documents(store);
-    if (!params.doc && !options.review && !store.active && list.length > 1)
-      return { documents: list, select: "Pass doc to open one of these designs." };
+    const selected = store.state.canvas;
+    const selectionHint =
+      !options.review &&
+      selected &&
+      store.index.some((d) => d.id === selected.doc && d.sha256 === selected.digest)
+        ? { selectedDoc: selected.doc }
+        : {};
+    if (
+      !params.doc &&
+      !options.review &&
+      !store.active &&
+      (list.length > 1 ||
+        store.state.sessions.some((s) => s.run === task.runId && s.closed && s.doc === list[0]?.doc))
+    )
+      return { documents: list, ...selectionHint, select: "Pass doc to open one of these designs." };
     const target = options.review?.id ?? params.doc ?? store.active;
     if (
       target &&
@@ -483,6 +464,9 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
       imageServices: imageCapabilities(options.services),
       saved: !!document.digest,
       canUndo: !!lastEdit(task, document, scopeOf(options.review)),
+      ...selectionHint,
+      ...(document.selection?.length ? { selection: editor.run("Selection", [], 1) } : {}),
+      canRedo: !!lastEdit(task, document, scopeOf(options.review), "redo"),
       documents: list,
       refs: Object.fromEntries(Object.entries(refs).slice(0, 80)),
       ...nameIndex(document.source.nodes, { limit: 32 }),
@@ -592,6 +576,14 @@ type Batch = {
   editor: DesignEditor;
   before: ReturnType<DesignEditor["compile"]>;
   jobs: ImageJob[];
+  artwork?: {
+    kind: string;
+    nodes: string[];
+    status: string;
+    method?: string;
+    error?: string;
+    paths?: string[][];
+  }[];
   original: Document;
   sync: boolean;
   doc: string;
@@ -659,7 +651,7 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
       document
     );
   const seen = state.sessions.find((s) => s.run === task.runId && s.doc === document.id);
-  if (seen && seen.digest !== document.digest)
+  if ((options.expectedDigest ?? seen?.digest ?? document.digest) !== document.digest)
     return {
       ...rollback(
         invalid(
@@ -677,17 +669,18 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
     source.title = source.title.slice(0, 57) + " Copy";
     document = newDocument(task, source);
   }
-  const inverse = request.undo && lastEdit(task, document, scope);
-  if (request.undo && !inverse)
+  const direction = request.undo ? "undo" : request.redo ? "redo" : undefined;
+  const inverse = direction && lastEdit(task, document, scope, direction);
+  if (direction && !inverse)
     return rollback(
-      invalid("undo_unavailable", "No unchanged last edit in this session and scope."),
+      invalid(direction + "_unavailable", "No matching edit in this session and scope."),
       document
     );
   let input = "";
   try {
-    if (!inverse && (request.input !== undefined || !request.duplicate)) {
+    if (!options.canvas && !inverse && (request.input !== undefined || !request.duplicate)) {
       input = failed ? patch(failed.input, request.edits!) : request.input!;
-      size(input);
+      checkBatchSize(input);
     }
   } catch (error) {
     return rollback(error, document, failed?.editId, failed?.input);
@@ -697,6 +690,7 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
   let batch: Batch;
   editor.services = options.services ?? {};
   try {
+    options.canvas?.(editor);
     const code = [input, ...Object.values(editor.helpers)];
     if (!options.review && code.some((s) => /\b(?:Libraries|Import|Link)\b/.test(s)))
       editor.libraries = await libraries(task, store, document.id);
@@ -717,8 +711,26 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
       if (await prepareFonts(task, source, editor.fontJobs, options)) editor.refreshMedia();
     }
     const jobs = editor.touched.size ? prepareMedia(source, editor.touched, editor.generations) : [];
+    for (const artwork of editor.artwork) {
+      jobs.push({
+        kind: "ai",
+        key: "artwork_" + randomBytes(12).toString("hex"),
+        request: artwork.prompt,
+        nodes: new Set(artwork.targets.map((t) => t.id)),
+        artwork
+      });
+    }
+    if (options.expectedDigest && jobs.length)
+      throw invalid("canvas_media", "Use design_execute to fetch new media.");
     if (jobs.length || !sameValue(editor.initial.media, source.media)) editor.refreshMedia();
     const compiled = editor.compile();
+    if (
+      options.review &&
+      editor.artwork.some((a) =>
+        a.targets.some((t) => !options.review?.boards.has(compiled.geometry.get(t.id)?.board ?? ""))
+      )
+    )
+      throw invalid("review_scope", "Only generate artwork inside a reviewed board.");
     const changed = !!request.duplicate || !!inverse || !sameValue(document.source, source);
     const before = changed ? (await editorFor(document)).compile() : compiled;
     if (changed) {
@@ -790,7 +802,7 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
       (error instanceof DesignError && error.problems[0].code === "empty_batch")
     )
       return rollback(error, document);
-    const retry = failed ?? {
+    const retry: Workspace["state"]["retries"][number] = failed ?? {
       doc: document.doc,
       run: task.runId,
       scope,
@@ -800,14 +812,15 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
     };
     if (!failed) state.retries = [...state.retries.slice(-11), retry];
     retry.input = input;
+    const reported = error instanceof DesignError ? error.problems[0].line : undefined;
+    retry.line = reported && reported > 0 && reported <= input.split("\n").length ? reported : undefined;
     if (!state.sessions.some((s) => s.doc === document.doc && s.run === task.runId))
       activate(store, document);
     await store.save();
     return suggestFix(error, document, retry.editId, input, editor, options);
   }
   if (batch.changed && batch.saved) {
-    if (inverse) forgetEdit(task, document.id);
-    else if (document.digest) recordEdit(task, document, editor.source, batch.saved.sha256, scope);
+    if (document.digest) recordEdit(task, document, editor.source, batch.saved.sha256, scope, direction);
     options.onSaved?.(editor.compile().doc, batch.saved);
   }
   return batch;
@@ -825,11 +838,27 @@ async function finishImages(task: Task, batch: Batch, options: Options) {
       return false;
     const current = await selectDocument(task, store, batch.doc, options.review);
     const same = current.digest === (batch.saved?.sha256 ?? "");
-    const editor = await editorFor(current, options.review);
+    const editor = same ? batch.editor : await editorFor(current, options.review);
     const kept: KeptImage[] = [];
     const touched = applyImages(editor.source, results, batch.original.source, kept, selected);
+    editor.refreshMedia();
+    // A vector replacement inserts a subtree, so require the complete
+    // validated snapshot. A stale response cannot cover a user's new layers.
+    for (const { job, vector, error } of results) {
+      if (!job.artwork) continue;
+      const { kind, targets, line } = job.artwork;
+      const nodes = [...job.nodes];
+      batch.artwork ??= [];
+      if (!same || !vector) {
+        batch.artwork.push({ kind, nodes, status: same ? "failed" : "superseded", error });
+        continue;
+      }
+      const paths = targets.map((t, i) => editor.placeArtwork(t.id, vector.layers[i], line));
+      batch.artwork.push({ kind, nodes, status: "ready", method: vector.method, paths });
+      for (const id of nodes) touched.add(id);
+    }
     if (kept.length) batch.kept = kept.slice(0, 12);
-    if (!touched.size) return false;
+    if (!touched.size) return same && batch.artwork ? "current" : false;
     const after = editor.compile();
     if (options.review)
       assertScope(options.review, (await editorFor(current)).compile(), after, current.source, editor.source);
@@ -838,14 +867,19 @@ async function finishImages(task: Task, batch: Batch, options: Options) {
     if (prepared) readPrototype(prepared.content, prepared.path);
     const saved = await persist(task, store, next, prepared, { key: "", background: true }, options.signal);
     if (saved) {
+      if (same && current.digest !== saved.sha256) batch.changed = true;
       batch.saved = saved;
       options.onSaved?.(after.doc, saved);
       if (same && batch.original.digest)
-        recordEdit(task, batch.original, editor.source, saved.sha256, scopeOf(options.review));
-    }
-    if (same) {
-      applyImages(batch.editor.source, results, batch.original.source);
-      batch.editor.refreshMedia();
+        recordEdit(
+          task,
+          batch.original,
+          editor.source,
+          saved.sha256,
+          scopeOf(options.review),
+          undefined,
+          current.digest
+        );
     }
     return same ? "current" : "merged";
   });
@@ -880,6 +914,7 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
     doc,
     status: changed ? "saved" : "read",
     ...feedback,
+    ...(batch.artwork ? { artwork: batch.artwork } : {}),
     ...(batch.kept ? { failedReplacements: batch.kept } : {}),
     ...(changed ? { saved: true, ...saved } : {}),
     ...(batch.removed
@@ -916,11 +951,12 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
     const targets = new Set<string>();
     const exports = new Set<string>();
     for (const plan of editor.exports) {
-      const linked = plan.format === "svg" || plan.format.startsWith("html");
-      for (const url of linkedPhotos(scene, plan.ids)) {
-        if (linked) result.linkedImages = "Unsplash images in SVG and HTML need an internet connection.";
-        else exports.add(url);
-      }
+      const html = plan.format.startsWith("html");
+      const external = plan.format === "svg" || html ? new Set<string>() : undefined;
+      for (const url of linkedPhotos(scene, plan.ids, false, { external, includeHidden: html }))
+        exports.add(url);
+      if (external?.size)
+        result.linkedImages = "Unsplash images in SVG and HTML need an internet connection.";
     }
     for (const url of exports) targets.add(url);
     for (const { job } of editor.comparisons)
@@ -1131,11 +1167,51 @@ async function checkDesign(task: Task, batch: Batch, options: Options) {
   return result;
 }
 
+/** The canvas uses the same version lock, compilation, history, and atomic
+ * artifact write as scripted edits. It never accepts JS or runs a preview. */
+export async function editCanvas(
+  task: Task,
+  doc: string,
+  digest: string,
+  edit: "undo" | "redo" | ((editor: DesignEditor) => void),
+  signal?: AbortSignal
+) {
+  const batch = await withDesignStore(task, (store) =>
+    saveBatch(
+      task,
+      store,
+      { doc, undo: edit === "undo", redo: edit === "redo" },
+      { expectedDigest: digest, canvas: typeof edit === "function" ? edit : undefined, signal }
+    )
+  );
+  if (!("editor" in batch)) {
+    const problem = "errors" in batch ? batch.errors[0] : undefined;
+    return { error: problem?.code ?? "canvas_edit", message: problem?.message };
+  }
+  let notices: string[] = [];
+  if (batch.changed && batch.sync) {
+    try {
+      notices = await updateLinks(task, doc, signal);
+    } catch (error) {
+      console.warn(
+        "Design saved, linked copies need a refresh",
+        error instanceof Error ? error.name : "unknown"
+      );
+      notices.push("Check linked copies.");
+    }
+  }
+  return { saved: batch.changed, notices };
+}
+
 export async function executeDesign(task: Task, request: unknown, options: Options = {}) {
   if (
     !Check(executeParameters, request) ||
-    !(request.undo
-      ? request.input === undefined && !request.editId && !request.edits && !request.duplicate
+    !(request.undo || request.redo
+      ? !(request.undo && request.redo) &&
+        request.input === undefined &&
+        !request.editId &&
+        !request.edits &&
+        !request.duplicate
       : request.input !== undefined || request.duplicate
         ? request.editId === undefined && request.edits === undefined
         : !!request.editId && !!request.edits?.length && !request.duplicate)
@@ -1193,6 +1269,7 @@ export async function executeDesign(task: Task, request: unknown, options: Optio
       status: "saved",
       saved: Boolean(batch.saved),
       ...batch.saved,
+      ...(batch.artwork ? { artwork: batch.artwork } : {}),
       ...(batch.kept ? { failedReplacements: batch.kept } : {}),
       message: "Saved matching images on the updated canvas. Use design_context to check the latest content."
     };

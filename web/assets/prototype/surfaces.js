@@ -9,7 +9,7 @@ function rgba(hex) {
     .map((v) => parseInt(v, 16));
 }
 
-function dimensions(w, h, limit) {
+export function dimensions(w, h, limit) {
   const scale = Math.min(1, limit / Math.max(w, h));
   return [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
 }
@@ -105,10 +105,36 @@ function mesh({ points, colors, rows, columns }, w, h) {
 let gl;
 const programLimit = 12;
 const programs = new Map();
+
+// Parse once per program. Only a complete comment immediately preceding a
+// validated, non-system float or vec2 declaration can set a numeric default.
+function shaderDefaults(fragment, inputs) {
+  if (!fragment.includes("@default")) return;
+  for (const comment of fragment.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g)) {
+    const hint = /^\/\*\s*@default\s+([^*]+)\*\/$/.exec(comment[0]);
+    if (!hint) continue;
+    const following = fragment.slice(comment.index + comment[0].length);
+    const declaration =
+      /^\s*uniform\s+(?:(?:lowp|mediump|highp)\s+)?(float|vec2)\s+([a-zA-Z_]\w{0,63})\s*;/.exec(following);
+    if (!declaration) continue;
+    const input = inputs.get(declaration[2]);
+    if (!input || input.binding || input.kind !== declaration[1]) continue;
+    const values = hint[1].trim().split(/\s+/);
+    if (
+      values.length !== (input.kind === "float" ? 1 : 2) ||
+      !values.every((v) => /^-?\d+(?:\.\d+)?$/.test(v))
+    )
+      continue;
+    const numbers = values.map((v) => Math.fround(Number(v)));
+    if (numbers.every(Number.isFinite)) input.defaultValue = input.kind === "float" ? numbers[0] : numbers;
+  }
+}
+
 function program(fragment) {
   const existing = programs.get(fragment);
   if (existing) return existing;
   const inputs = shaderInputs(fragment);
+  shaderDefaults(fragment, inputs);
   const handle = gl.createProgram();
   function attach(kind, source) {
     const shader = gl.createShader(kind);
@@ -144,8 +170,69 @@ function program(fragment) {
   return result;
 }
 
+// Textures belong to a render, never to a cached program. A single program
+// can draw several nodes with different photos, including in the same frame.
+function releaseTextures(item) {
+  const uploaded = item.uploaded;
+  if (!uploaded) return;
+  for (const handle of uploaded.handles) uploaded.context.deleteTexture(handle);
+  item.uploaded = undefined;
+}
+
+function textureSize(source) {
+  const width = source?.naturalWidth ?? source?.width;
+  const height = source?.naturalHeight ?? source?.height;
+  return width && height ? dimensions(width, height, 1024) : [0, 0];
+}
+
+function upload(source, key) {
+  const [width, height] = textureSize(source);
+  if (!width || !height) throw new Error("Missing shader texture " + key);
+  // ImageBitmap ignores WebGL's unpack flags. Copy through a canvas so a
+  // top-left image always maps to (0,1), also for cropped or resized inputs.
+  if (
+    (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) ||
+    width !== (source.naturalWidth ?? source.width) ||
+    height !== (source.naturalHeight ?? source.height)
+  ) {
+    const scaled = document.createElement("canvas");
+    scaled.width = width;
+    scaled.height = height;
+    scaled.getContext("2d").drawImage(source, 0, 0, width, height);
+    source = scaled;
+  }
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  // WebGL 1 requires these parameters for non-power-of-two textures.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  if (gl.getError() !== gl.NO_ERROR) throw new Error("Cannot upload shader texture " + key);
+}
+
+function bindTexture(item, key, unit, location) {
+  if (unit >= 4) throw new Error("Use up to four shader textures.");
+  if (item.uploaded?.context !== gl) {
+    releaseTextures(item);
+    item.uploaded = { context: gl, handles: [] };
+  }
+  const { handles } = item.uploaded;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  if (handles[unit]) gl.bindTexture(gl.TEXTURE_2D, handles[unit]);
+  else {
+    const texture = gl.createTexture();
+    if (!texture) throw new Error("Cannot create shader texture " + key);
+    handles.push(texture);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    upload(item.textures?.[key], key);
+  }
+  gl.uniform1i(location, unit);
+}
+
 // All live layers and static captures share a single bounded rendering surface.
-function shader({ fragment, uniforms }, w, h, time = 0, mouse = [0, 0]) {
+function shader({ fragment, uniforms }, w, h, item, time = 0, mouse = [0, 0]) {
   if (!gl || gl.isContextLost()) {
     gl = document.createElement("canvas").getContext("webgl", {
       alpha: true,
@@ -167,9 +254,15 @@ function shader({ fragment, uniforms }, w, h, time = 0, mouse = [0, 0]) {
   gl.viewport(0, 0, width, height);
   gl.useProgram(handle);
   const system = { resolution: [width, height], time, mouse: [mouse[0] * width, mouse[1] * height] };
-  for (const [key, { kind, binding, location }] of inputs) {
+  let unit = 0;
+  for (const [key, { kind, binding, location, defaultValue }] of inputs) {
+    if (kind === "sampler2D") {
+      if (!item?.textures?.[key]) throw new Error("Missing shader texture " + key);
+      if (location) bindTexture(item, key, unit++, location);
+      continue;
+    }
     if (!location) continue;
-    const value = binding ? system[binding] : uniforms?.[key];
+    const value = binding ? system[binding] : (uniforms?.[key] ?? defaultValue);
     if (kind === "float") gl.uniform1f(location, value ?? 0);
     else if (kind === "int" || kind === "bool") gl.uniform1i(location, Number(value ?? 0));
     else {
@@ -188,9 +281,32 @@ function shader({ fragment, uniforms }, w, h, time = 0, mouse = [0, 0]) {
   return gl.canvas;
 }
 
+function shaderValues(fragment) {
+  return [...(programs.get(fragment)?.inputs ?? shaderInputs(fragment)).values()];
+}
+
+export function sampled(paint) {
+  return (
+    paint.type === "shader" &&
+    paint.fragment.includes("sampler2D") &&
+    shaderValues(paint.fragment).some((v) => v.kind === "sampler2D")
+  );
+}
+
 const stills = new Map();
 let cachedBytes = 0;
-export function surfaceImage(paint, w, h) {
+export function surfaceImage(paint, w, h, textures) {
+  // Object and background pixels change independently of the paint. Never
+  // reuse a URL keyed only by paint, or obscure the original on a failed draw.
+  // An explicit empty input map requests the same failure handling for effects.
+  if ((paint.type === "shader" && textures !== undefined) || sampled(paint)) {
+    const item = { textures };
+    try {
+      return shader(paint, w, h, item).toDataURL();
+    } finally {
+      releaseTextures(item);
+    }
+  }
   const key = JSON.stringify([paint, w, h]);
   const prior = stills.get(key);
   if (prior) return prior;
@@ -223,8 +339,12 @@ export function liveSurfaces(world, signal) {
   let player;
   return {
     add(...args) {
+      if (signal.aborted) return false;
       player ??= createPlayer(world, signal);
       return player.add(...args);
+    },
+    setTextures(...args) {
+      return player?.setTextures(...args) ?? false;
     },
     remove(el) {
       player?.remove(el);
@@ -234,6 +354,7 @@ export function liveSurfaces(world, signal) {
 
 function createPlayer(world, signal) {
   const watched = new Map();
+  const targets = new WeakMap();
   const visible = new Set();
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const epoch = performance.now();
@@ -246,13 +367,20 @@ function createPlayer(world, signal) {
   let covered = inCoveredPanel(world);
   const visibility = new MutationObserver(() => {
     covered = inCoveredPanel(world);
-    schedule();
+    visibilityChanged();
   });
   if (panel) visibility.observe(panel, { attributeFilter: ["data-covered-panel", "data-leaving-panel"] });
-  function showStill(canvas) {
+  function visibilityChanged() {
+    if (covered || document.hidden)
+      for (const el of visible) for (const item of watched.get(el) ?? []) releaseTextures(item);
+    schedule();
+  }
+  function showStill(item) {
+    releaseTextures(item);
+    const { canvas } = item;
     if (!canvas.width) return;
     const path = canvas.parentElement?.previousElementSibling;
-    if (path) path.style.display = "";
+    if (path?.hasAttribute("data-still")) path.style.display = "";
     canvas.style.visibility = "hidden";
     canvas.width = canvas.height = 0;
   }
@@ -274,6 +402,7 @@ function createPlayer(world, signal) {
     // many layers using different uniforms on the same shader.
     const active = new Set();
     let pixels = 4 * 1024 * 1024,
+      texturePixels = 8 * 1024 * 1024,
       slots = 32;
     for (const el of visible) {
       const items = watched.get(el);
@@ -287,14 +416,17 @@ function createPlayer(world, signal) {
         const [width, height] = dimensions(w, h, 1024);
         if (
           item.failed ||
+          (item.sampled && !item.textures) ||
+          item.texturePixels > texturePixels ||
           !slots ||
           width * height > pixels ||
           (active.size >= programLimit && !active.has(paint.fragment))
         ) {
-          showStill(canvas);
+          showStill(item);
           continue;
         }
         active.add(paint.fragment);
+        texturePixels -= item.texturePixels;
         pixels -= width * height;
         slots--;
         if (interactive && pointer && !mouse) {
@@ -305,20 +437,21 @@ function createPlayer(world, signal) {
               : [0, 0];
         }
         try {
-          const bitmap = shader(paint, w, h, (now - epoch) / 1000, mouse);
+          const bitmap = shader(paint, w, h, item, (now - epoch) / 1000, mouse);
           if (canvas.width !== bitmap.width) canvas.width = bitmap.width;
           if (canvas.height !== bitmap.height) canvas.height = bitmap.height;
           const ctx = canvas.getContext("2d");
           ctx.globalCompositeOperation = "copy";
           ctx.drawImage(bitmap, 0, 0);
-          const still = canvas.parentElement.previousElementSibling;
-          if (still.style.display !== "none") still.style.display = "none";
+          const still = canvas.parentElement?.previousElementSibling;
+          if (still?.hasAttribute("data-still") && still.style.display !== "none")
+            still.style.display = "none";
           canvas.style.visibility = "";
           looping ||= animated;
         } catch (error) {
           console.warn("Live shader paused", error.message);
           item.failed = true;
-          showStill(canvas);
+          showStill(item);
         }
       }
     }
@@ -329,25 +462,53 @@ function createPlayer(world, signal) {
       if (isIntersecting && watched.has(target)) visible.add(target);
       else {
         visible.delete(target);
-        for (const { canvas } of watched.get(target) ?? []) showStill(canvas);
+        for (const item of watched.get(target) ?? []) showStill(item);
       }
     }
     schedule();
   });
   function remove(el) {
-    for (const { canvas } of watched.get(el) ?? []) showStill(canvas);
+    for (const item of watched.get(el) ?? []) {
+      showStill(item);
+      targets.delete(item.canvas);
+    }
     if (!watched.delete(el)) return;
     observer.unobserve(el);
     visible.delete(el);
   }
-  function add(el, paint, w, h, canvas) {
-    const values = [...shaderInputs(paint.fragment).values()];
+  // The owner resolves image capture asynchronously. Rebinding the same
+  // canvas is a real update too: its bytes may have changed in place.
+  function setTextures(canvas, textures, w, h) {
+    const item = targets.get(canvas);
+    if (!item || !item.sampled || signal.aborted) return false;
+    releaseTextures(item);
+    item.failed = false;
+    if (w && h) Object.assign(item, { w, h });
+    item.textures = textures;
+    item.texturePixels = 0;
+    if (!textures) showStill(item);
+    else
+      for (const source of Object.values(textures)) {
+        const [width, height] = textureSize(source);
+        item.texturePixels += width * height;
+      }
+    schedule();
+    return true;
+  }
+  function add(el, paint, w, h, canvas, textures) {
+    const values = shaderValues(paint.fragment);
     const animated = values.some((v) => v.binding === "time");
     const interactive = values.some((v) => v.binding === "mouse");
     if (!animated && !interactive) return false;
     canvas.width = canvas.height = 0;
     const items = watched.get(el) ?? [];
-    items.push({ paint, w, h, canvas, animated, interactive });
+    const sampled = values.some((v) => v.kind === "sampler2D");
+    const item = { paint, w, h, canvas, animated, interactive, sampled, texturePixels: 0 };
+    items.push(item);
+    if (sampled) {
+      targets.set(canvas, item);
+      if (textures) setTextures(canvas, textures);
+    }
     watched.set(el, items);
     observer.observe(el);
     return true;
@@ -365,23 +526,22 @@ function createPlayer(world, signal) {
   reduce.addEventListener(
     "change",
     () => {
-      if (reduce.matches)
-        for (const el of visible) for (const { canvas } of watched.get(el) ?? []) showStill(canvas);
+      if (reduce.matches) for (const el of visible) for (const item of watched.get(el) ?? []) showStill(item);
       schedule();
     },
     { signal }
   );
-  document.addEventListener("visibilitychange", schedule, { signal });
+  document.addEventListener("visibilitychange", visibilityChanged, { signal });
   signal.addEventListener(
     "abort",
     () => {
       observer.disconnect();
       visibility.disconnect();
-      watched.clear();
+      for (const el of watched.keys()) remove(el);
       visible.clear();
       cancelAnimationFrame(frame);
     },
     { once: true }
   );
-  return { add, remove };
+  return { add, remove, setTextures };
 }

@@ -33,6 +33,7 @@ async function cover(slot, readDesign, signal) {
       resize.observe(slot);
       signal.addEventListener("abort", () => resize.disconnect());
       slot.replaceChildren(replica);
+      await drawing.ready();
     } finally {
       controller.abort();
     }

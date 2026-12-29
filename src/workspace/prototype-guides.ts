@@ -18,9 +18,9 @@ export type Topic = (typeof guideTopics)[number];
 // and the examples here executable with the layer vocabulary of this renderer.
 const guides: Record<Topic, string[]> = {
   "new-design": [
-    "Before drawing, identify the audience, one decision, the object they examine and a specific moment of use. Honour supplied references, language and brand. Compare two layouts mentally. Choose the one that makes the evidence easiest to see.",
-    "Start with that object at working scale. Align the selection, supporting evidence and action. Decide which lines divide groups, which mark state and where the eye should rest. Avoid automatic card grids, repeated pill labels, glowing text and decorative washes. Keep a treatment when the subject or brief calls for it.",
-    "Check the overview at thumbnail size and the key detail at reading size. For an interactive flow carry the same selection, units and state through the result and return path. For a static view invest the space in a complete moment. Small edits inherit the existing design."
+    "Read design_read_skill({path:'new-design.md'}) with the relevant surface guide. Start from the audience, format, language, material and actual subject. Honour supplied references and brand. Try two different relationships between the subject and the message. Choose one and see how it develops in a second passage.",
+    "Build the most distinctive part at the intended size early. This might be an image, a bold play of type, a revealing comparison or a working tool. Give pictures coherent lighting, crop and medium. Keep labels, controls and quantitative marks editable. A colour request leaves the composition open. Avoid automatic card grids, pills and glows.",
+    "Check first impression and reading detail. On a long page use TakeScreenshot([opening,later],'detail') together. Give both sections a reason to belong to this subject. Check the end of each line and the smallest labels. For a flow verify selection, result and return. Repair and reshoot the changed area."
   ],
   "web-app": [
     "Open in use. Show a selected record, a live editing surface or a decision awaiting action. Give the specific thing being worked on the largest useful region. A mixer needs tracks and a playhead. A fleet operator may need a fault trace anchored to a selected host.",
@@ -55,7 +55,7 @@ const guides: Record<Topic, string[]> = {
     "Write the time window, units and relevant scale. Place the important value beside its mark. Give series distinct labels or shapes. Label each threshold with its value and unit. Draw it at the right height across the entire interval it covers. Compare endpoints, peaks, intervals, totals and selection state with the source. Skip a chart that adds nothing to one readable number."
   ],
   "landing-page": [
-    "Lead with the actual offer and the evidence that explains it. A tool can show a completed operation. A course can show a concrete lesson. Align the opening statement with the strongest detail of that subject.",
+    "Make the first screen one composition. Show a completed operation, the scale of a real place or the way a material catches light. Connect the headline to the strongest edge, crop or detail. Plan what a visitor understands before scrolling. Use guide/landing-page.md for visual development.",
     "Plan an ordered reading path. Follow the first impression with a closer demonstration, comparison, terms or proof that helps a visitor decide. Position the main action where a person has enough information to take it. Use real supplied claims and assets. Do not invent endorsements.",
     "Carry the same alignment through later sections while varying scale. Avoid interchangeable feature tiles. Set deliberate headline breaks at desktop and mobile widths. Inspect the first screen and a later evidence section side by side."
   ],
@@ -77,7 +77,7 @@ const guides: Record<Topic, string[]> = {
   responsive: [
     "Build distinct boards for requested widths. Find the first region that stops working at the narrow width. Change its structure there. Preserve information priority and source order while moving filters to a sheet or turning columns into stacked sections.",
     "Keep headings and main actions recognisable. Use width:'fill_container' on flexible groups and height:'fit_content' on wrapping content. Recompose dense plots, labels and navigation for the smaller space. Keep IDs distinct across boards.",
-    "Compare both sizes with realistic long text. Check that the same action is reachable and that selected values match. These boards represent chosen widths; they do not imply runtime breakpoints."
+    "Compare both sizes with realistic long text. Check that the same action is reachable and that selected values match. For code, check the widths immediately above and below each transition in the built-in browser."
   ]
 };
 

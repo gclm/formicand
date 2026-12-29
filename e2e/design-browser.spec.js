@@ -11,7 +11,7 @@ test("在设计稿内操作网页，切换模式释放会话且保留离线稿�
     res.setHeader("content-type", "text/html;charset=utf-8");
     if (req.url === "/next")
       return res.end(
-        "<body style=\"margin:0;background:red\"><input style=\"width:100%;height:60px\" oninput=\"document.body.style.background=this.value==='hello'?'green':'orange'\">"
+        "<body style=\"margin:0;background:red\"><input style=\"width:30%;height:60px\" oninput=\"document.body.style.background=this.value==='hello'?'green':'orange'\">"
       );
     if (req.url === "/") opened++;
     res.end(
@@ -40,7 +40,10 @@ test("在设计稿内操作网页，切换模式释放会话且保留离线稿�
  WriteAsset("shaders/live.glsl","uniform float u_time; void main(){gl_FragColor=vec4(0.5+0.45*sin(u_time*4.),0.,0.,1.);}")
  b=Insert(page,{width:400,height:400,layout:"none"})
  Insert(b,{id:"material",type:"rectangle",width:400,height:100,fill:{type:"shader",url:"shaders/live.glsl"}})
- Insert(b,{id:"website",type:"browser",url:"http://127.0.0.1:${port}/",width:400,height:300,y:100})`
+ WriteAsset("shaders/keep.glsl","uniform sampler2D u_image; uniform vec2 u_resolution; void main(){gl_FragColor=texture2D(u_image,gl_FragCoord.xy/u_resolution);}")
+ const effect={type:"shader",url:"shaders/keep.glsl"}
+ web=Insert(b,{id:"webFrame",type:"frame",layout:"none",width:400,height:300,y:100,effect})
+ Insert(web,{id:"website",type:"browser",effect,url:"http://127.0.0.1:${port}/",width:400,height:300,flipX:true,zoom:2})`
         },
         callId: "web_" + requests.length
       };
@@ -56,6 +59,13 @@ test("在设计稿内操作网页，切换模式释放会话且保留离线稿�
     await page.locator("#send-button").click();
     const play = page.locator(".prototype-world .prototype-open-web");
     await expect(play).toBeVisible({ timeout: 32000 });
+    for (const id of ["website", "webFrame"]) {
+      const host = page.locator(".prototype-world [data-layer=" + id + "]");
+      await expect(host.locator(":scope > img[data-shader-output]")).toHaveCount(1);
+      await expect(host.locator(":scope > img[data-shader-output]")).toHaveCSS("display", "none");
+      await expect(host).toHaveCSS("opacity", "1");
+    }
+    await expect(play).toHaveCSS("opacity", "1");
     const shader = page.locator(".prototype-world [data-layer=material] canvas");
     const red = () => shader.evaluate((el) => el.getContext("2d").getImageData(50, 50, 1, 1).data[0]);
     const before = await red();
@@ -93,7 +103,17 @@ test("在设计稿内操作网页，切换模式释放会话且保留离线稿�
     await frame.click();
     await expect.poll(color).toEqual([255, 0, 0]);
     const box = await frame.boundingBox();
-    await frame.click({ position: { x: box.width / 2, y: box.height / 12 } });
+    // A mirrored frame draws the leftmost input on the right, even at 2x CSS zoom.
+    expect(await frame.evaluate((el) => [el.naturalWidth, el.naturalHeight])).toEqual([200, 150]);
+    const wheel = page.waitForRequest(
+      (r) => r.url().endsWith("/design-browser") && r.postDataJSON()?.input?.action === "scroll"
+    );
+    await page.mouse.move(box.x + box.width * 0.87, box.y + box.height / 12);
+    await page.mouse.wheel(0, 25);
+    const scroll = (await wheel).postDataJSON().input;
+    expect(Math.abs(scroll.x - 26)).toBeLessThan(3);
+    expect(Math.abs(scroll.y - 12)).toBeLessThan(3);
+    await page.mouse.click(box.x + box.width * 0.87, box.y + box.height / 12);
     await page.keyboard.type("hello");
     await expect.poll(color).toEqual([0, 128, 0]);
     const closed = page.waitForResponse(

@@ -282,21 +282,45 @@ export function expandInstances(source: Source) {
     }
     if (props.type === "variants") props.type = "frame";
     // browserUrl belongs to the compiled scene, including inside instances.
-    if (Object.hasOwn(props, "browserUrl"))
+    if (Object.hasOwn(props, "browserUrl") || Object.hasOwn(props, "browserFrame"))
       throw new Error("Use a browser node with url or pageId. browserUrl is a rendered field.");
     if (props.type === "browser") {
-      if (content.props.type !== "browser" || props.url !== content.props.url)
+      if (
+        content.props.type !== "browser" ||
+        ["url", "deviceId", "zoom", "scrollX", "scrollY"].some((key) => props[key] !== content.props[key])
+      )
         throw new Error("Refresh the original browser node to change its destination.");
       props.type = "frame";
       props.layout = "none";
       props.browserUrl = props.url;
-      delete props.url;
+      const frame = Object.fromEntries(
+        ["zoom", "scrollX", "scrollY"].filter((k) => props[k] !== undefined).map((k) => [k, props[k]])
+      );
+      if (Object.keys(frame).length) props.browserFrame = frame;
+      for (const key of ["url", "deviceId", "zoom", "scrollX", "scrollY"]) delete props[key];
     }
     if (props.type === "script") {
       props.type = "frame";
       props.layout = "none";
       delete props.scriptUri;
       delete props.inputs;
+    }
+    if (props.type === "note") {
+      const { content = "", color = "#FEE484" } = props;
+      delete props.content;
+      delete props.color;
+      Object.assign(props, { type: "frame", layout: "vertical", padding: 12, fill: color, cornerRadius: 4 });
+      props.width ??= 200;
+      props.height ??= "fit_content";
+      const label = derived(path + "/content");
+      paths.set(path + "/content", label);
+      expanded.push({ id, parent, props, ...(parent === pageRoot ? { pageId } : {}) });
+      expanded.push({
+        id: label,
+        parent: id,
+        props: { type: "text", name: "Note", fontSize: 14, content, width: "fill_container", fill: "#29251A" }
+      });
+      return;
     }
     if (props.type === "group") {
       props.type = "frame";

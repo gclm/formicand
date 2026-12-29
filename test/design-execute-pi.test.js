@@ -96,12 +96,16 @@ test(
       if (step === 1) return call("load_skill", { name: "prototype-design" }, step);
       const tools = body.tools.filter((t) => t.function.name.startsWith("design_")).map((t) => t.function);
       assert.deepEqual(tools.map((t) => t.name).sort(), [
+        "design_browser",
+        "design_comments",
         "design_context",
+        "design_document",
         "design_execute",
         "design_help",
+        "design_read_skill",
         "design_style"
       ]);
-      assert.ok(Buffer.byteLength(JSON.stringify(tools)) < 3500);
+      assert.ok(Buffer.byteLength(JSON.stringify(tools)) < 6500);
       const data = JSON.parse(result(body));
       const run = (input) => call("design_execute", { input }, step);
       switch (step) {
@@ -624,13 +628,26 @@ test(
           step
         );
       }
-      if (step === 4) {
+      if (step === 4)
+        return call("design_browser", { action: "return-element", pageId, selector: "#swatch" }, step);
+      if (step === 5) {
+        const reference = JSON.parse(result(body));
+        assert.equal(reference.pageId, pageId);
+        assert.equal(reference.elements[0].background.toLowerCase(), "#234567ff");
+        return call("design_browser", { action: "return-screenshot", pageId, selector: "#swatch" }, step);
+      }
+      if (step === 6) {
+        const png = screenshot(body);
+        assert.equal(png.width, 160);
+        assert.equal(png.height, 80);
         const target = JSON.stringify({ pageId, selector: "#swatch" });
         return call(
           "design_execute",
           {
             input:
-              "tile=ImportWeb(page," +
+              "snapshot=ScreenshotWeb(page," +
+              target +
+              ");tile=ImportWeb(page," +
               target +
               "); board=Insert(page,{width:160,height:80,fill:'#234567'}); CompareWeb(board," +
               target +
@@ -639,7 +656,7 @@ test(
           step
         );
       }
-      assert.equal(step, 5);
+      assert.equal(step, 7);
       compared = JSON.parse(result(body));
       return { text: "已核对切换后的色块。" };
     });
@@ -649,8 +666,82 @@ test(
     assert.equal(compared?.status, "saved", JSON.stringify(compared));
     assert.equal(compared.web[0].pageId, pageId);
     assert.equal(compared.web[0].layers, 1);
+    assert.equal(compared.web[1].pageId, pageId);
     assert.equal(compared.comparisons[0].mismatches, 0);
     assert.equal(compared.comparisons[0].status, "passed");
     assert.equal(visits, 1);
+  }
+);
+
+test(
+  "Pi reads guides, opens a named design, pins a comment and reopens the same saved file",
+  { timeout: 40000 },
+  async (t) => {
+    const section = "// section annotation for the next edit\n".repeat(130);
+    let doc,
+      threadId,
+      finished = false;
+    const runner = await sessionContextFixture(t, async (body, step) => {
+      if (step === 1) return call("enable_tools", { groups: ["design"] }, step);
+      if (step === 2)
+        return call("design_read_skill", { paths: ["guide/components.md", "pen-schema.md"] }, step);
+      const data = JSON.parse(result(body));
+      switch (step) {
+        case 3:
+          assert.deepEqual(
+            data.guides.map((g) => g.path),
+            ["guide/components.md", "pen-schema.md"]
+          );
+          return call("design_document", { action: "new", name: "Field guide" }, step);
+        case 4:
+          doc = data.doc;
+          return call(
+            "design_execute",
+            {
+              doc,
+              input:
+                section +
+                "frame=Insert(page,{width:300,height:240,name:'Sample'}); label=Insert(frame,{type:'text',content:'Note'})"
+            },
+            step
+          );
+        case 5:
+          assert.equal(data.doc, doc);
+          assert.ok(
+            JSON.parse(
+              body.messages.findLast((m) => m.tool_calls).tool_calls[0].function.arguments
+            ).input.startsWith(section)
+          );
+          return call(
+            "design_comments",
+            { action: "create", doc, nodeId: data.refs.label, body: "Check label" },
+            step
+          );
+        case 6:
+          threadId = data.threads[0].threadId;
+          assert.equal(data.threads[0].messages[0].body, "Check label");
+          return call("design_document", { action: "save", doc }, step);
+        case 7:
+          assert.equal(data.title, "Field guide");
+          return call("design_document", { action: "close", doc }, step);
+        case 8:
+          assert.equal(data.closed, true);
+          return call("design_document", { action: "open", doc }, step);
+        case 9:
+          assert.equal(data.doc, doc);
+          return call("design_comments", { action: "resolve", threadId }, step);
+        case 10:
+          assert.equal(data.threads[0].status, "resolved");
+          finished = true;
+          return { text: "The note has been resolved." };
+        default:
+          throw Error("Unexpected step " + step);
+      }
+    });
+    await runner.launch(
+      "Read the component guide, create the Field guide design and resolve its label comment."
+    );
+    assert.equal(finished, true);
+    assert.equal((await files(runner)).length, 1);
   }
 );

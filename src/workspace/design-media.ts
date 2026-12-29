@@ -1,10 +1,15 @@
+import { localSampler } from "../kit/prototype/surface.js";
+import type { Board, Layer } from "../kit/prototype/schema.js";
+import { shaderProgram } from "./design-samplers.js";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { createHash, randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { imageSize } from "image-size";
 import { isUnsplashImage, type StockId } from "../kit/prototype/stock.js";
-import { designRaster } from "../kit/attachments/image.js";
+import { visualBounds } from "../kit/prototype/visual-bounds.js";
+import { convertToPng, designRaster } from "../kit/attachments/image.js";
+import { PNG } from "pngjs";
 import { listTaskArtifacts, resolveTaskArtifact } from "./artifact-store.js";
 import { readTaskInput, taskImageIds } from "./input-store.js";
 import { pathParts } from "./contained-path.js";
@@ -13,11 +18,17 @@ import { imageAddress, downloadImage, availableLibraries, type ImageServices } f
 import type { PhotoOrientation, StockPhoto } from "./design-stock.js";
 import type { buildScene } from "../kit/prototype/scene.js";
 import type { Task } from "./prototype.js";
+import type { Artwork, drawArtwork } from "./design-artwork.js";
 
 const imageName = /\.(png|jpe?g|webp|avif)$/i;
 const limit = 12 * 1024 * 1024;
 type ImageInfo = NonNullable<Source["images"]>[string];
-export type Generation = { kind: "stock" | "ai"; query: string; provider?: StockId };
+export type Generation = {
+  kind: "stock" | "ai" | "remove-background" | "replace-background";
+  query: string;
+  provider?: StockId;
+  source?: string;
+};
 export type ImageJob = {
   orientation?: PhotoOrientation;
   provider?: StockId;
@@ -25,6 +36,8 @@ export type ImageJob = {
   nodes: Set<string>;
   request: string;
   kind: ImageInfo["kind"];
+  input?: { path: string; embedded?: string };
+  artwork?: Artwork;
 };
 
 export async function imageCatalog(task: Task) {
@@ -36,14 +49,65 @@ export async function imageCatalog(task: Task) {
     )
   ].slice(0, 100);
 }
-function scan(value: unknown, visit: (item: Props, url: string) => void) {
-  if (Array.isArray(value)) for (const item of value) scan(item, visit);
+function scan(
+  source: Source,
+  value: unknown,
+  visit: (item: Props, url: string, priorSampler?: string) => void,
+  prior?: unknown,
+  scope: "node" | "paint" | "overrides" | "other" = "node"
+) {
+  if (Array.isArray(value))
+    for (const [i, item] of value.entries())
+      scan(source, item, visit, Array.isArray(prior) ? prior[i] : undefined, scope);
   else if (object(value)) {
     if (value.type === "image" && typeof value.url === "string") visit(value, value.url);
-    else for (const item of Object.values(value)) scan(item, visit);
+    else if (value.type === "shader") {
+      if (scope !== "paint") return;
+      const { uniforms, samplers } = shaderProgram(source, value);
+      const previous =
+        object(prior) && prior.type === "shader" && prior.url === value.url && object(prior.uniforms)
+          ? prior.uniforms
+          : undefined;
+      for (const name of samplers) {
+        const url = uniforms[name];
+        if (typeof url !== "string" || localSampler(url) || url.startsWith("$")) continue;
+        const image = { url };
+        const asset = previous?.[name];
+        visit(image, url, typeof asset === "string" ? asset : undefined);
+        if (image.url !== url) uniforms[name] = image.url;
+      }
+    } else
+      for (const [key, item] of Object.entries(value)) {
+        if (key === "metadata" || key === "context") continue;
+        // A script input, annotation or arbitrary data object cannot request textures.
+        const next =
+          scope === "overrides" || (scope === "node" && key === "children")
+            ? "node"
+            : scope === "node" && key === "descendants"
+              ? "overrides"
+              : scope === "node" && ["fill", "stroke", "effect"].includes(key)
+                ? "paint"
+                : "other";
+        scan(source, item, visit, object(prior) ? prior[key] : undefined, next);
+      }
   }
 }
 function prune(source: Source, used: Set<string>) {
+  // Keep embedded choices for inactive themes and the inputs of a script
+  // even when its current output has no layer using that image.
+  function keep(value: unknown) {
+    if (typeof value === "string" && source.media && Object.hasOwn(source.media, value)) used.add(value);
+    else if (Array.isArray(value)) value.forEach(keep);
+    else if (object(value)) Object.values(value).forEach(keep);
+  }
+  keep(source.variables);
+  for (const node of source.nodes) if (node.props.type === "script") keep(node.props.inputs);
+  // A transformed image can replace its only source layer. Keep its original
+  // reachable for another crop or edit, but never pin unrelated assets.
+  for (const key of used) {
+    const original = source.images?.[key]?.original;
+    if (original) used.add(original);
+  }
   for (const field of ["media", "images"] as const) {
     const items = source[field];
     if (!items) continue;
@@ -68,7 +132,7 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
   const jobs = new Map<string, ImageJob>();
   const resources = Object.entries(source.resources ?? {}).map(([id, props]) => ({ id, props }));
   for (const node of [...resources, ...source.nodes])
-    scan(node.props, (paint, url) => {
+    scan(source, node.props, (paint, url) => {
       if (paint.mode === "fill") paint.mode = "cover";
       if (paint.mode === "fit") paint.mode = "contain";
       const pinned =
@@ -89,6 +153,8 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
           "Use an image from Assets() such as ./hero.png or attachment:<uploadId>, an asset ID or a public HTTPS URL."
         );
       const generation = generations.get(url);
+      if (!generation && url.startsWith("generation:"))
+        throw new Error("Use the resolved image fill from Get(id). Temporary URLs expire after the batch.");
       const kind =
         generation?.kind ??
         (url.startsWith("attachment:") ? "attachment" : /^[a-z]+:/i.test(url) ? "https" : "artifact");
@@ -108,15 +174,24 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
               : "square"
           : undefined;
       const provider = generation?.provider;
-      const token = JSON.stringify([kind, provider, orientation, request]);
+      const token = JSON.stringify([kind, provider, orientation, request, generation?.source]);
       let job = jobs.get(token);
       if (!job) {
         const key = "pending_" + randomBytes(12).toString("hex");
         job = { kind, key, request, provider, orientation, nodes: new Set() };
+        const path = generation?.source;
+        if (path) {
+          const embedded = Object.hasOwn(source.media ?? {}, path) ? source.media?.[path] : undefined;
+          if (embedded && !embedded.startsWith("data:image/"))
+            throw new Error("Choose an embedded image or task image for background edits.");
+          if (!embedded && !/^attachment:upload-[a-f0-9-]{36}$/.test(path)) artifactName(path);
+          job.input = { path, embedded };
+        }
         source.images ??= {};
         source.images[key] = {
           kind,
           provider,
+          ...(job.input?.embedded ? { original: job.input.path } : {}),
           status: "pending",
           source: kind === "https" ? externalName(url) : request
         };
@@ -167,7 +242,7 @@ export async function localFile(task: Task, url: string, kind: "image" | "font")
   }
 }
 
-async function raster(bytes: Buffer) {
+function rasterType(bytes: Buffer) {
   if (!bytes.length || bytes.length > limit) throw new Error("Image exceeds 12 MiB.");
   const { width, height, type } = imageSize(bytes);
   if (
@@ -178,7 +253,13 @@ async function raster(bytes: Buffer) {
     width * height > 32_000_000
   )
     throw new Error("Use PNG, JPEG, WebP or AVIF up to 32 megapixels.");
-  const decoded = await designRaster(bytes, "image/" + (type === "jpg" ? "jpeg" : type));
+  return "image/" + (type === "jpg" ? "jpeg" : type);
+}
+export async function sanitizedPng(bytes: Buffer) {
+  return convertToPng(bytes, rasterType(bytes));
+}
+async function raster(bytes: Buffer) {
+  const decoded = await designRaster(bytes, rasterType(bytes));
   const data = "data:" + decoded.mimeType + ";base64," + decoded.data.toString("base64");
   if (data.length > 8388608) throw new Error("Encoded image exceeds 6 MiB.");
   const asset = "asset_" + createHash("sha256").update(decoded.data).digest("hex");
@@ -187,6 +268,7 @@ async function raster(bytes: Buffer) {
 export type Selected = { onUse?: StockPhoto["onUse"]; preview?: string };
 type Outcome = Selected & {
   job: ImageJob;
+  vector?: Awaited<ReturnType<typeof drawArtwork>>;
   image?: Awaited<ReturnType<typeof raster>>;
   error?: string;
   credit?: string;
@@ -213,12 +295,45 @@ async function fetchOne(
   outer?: AbortSignal
 ): Promise<Outcome> {
   const { kind, request } = job;
-  const timeout = AbortSignal.timeout(kind === "ai" ? 90000 : 16000);
+  const timeout = AbortSignal.timeout(kind === "ai" || job.input ? 90000 : 16000);
   const signal = outer ? AbortSignal.any([outer, timeout]) : timeout;
   signal.throwIfAborted();
   try {
     if (kind === "artifact" || kind === "attachment")
       return { job, image: await raster(await localImage(task, request)) };
+    if (kind === "remove-background" || kind === "replace-background") {
+      if (!services.edit || !job.input)
+        return {
+          job,
+          error:
+            services.problem ?? "Image editing is not configured. Select a model supporting Images edits."
+        };
+      const { embedded, path } = job.input;
+      const bytes = embedded
+        ? Buffer.from(embedded.slice(embedded.indexOf(",") + 1), "base64")
+        : await localImage(task, path);
+      const png = await sanitizedPng(bytes);
+      if (png.length > limit) return { job, error: "Image exceeds 12 MiB. Choose a smaller subject." };
+      signal.throwIfAborted();
+      const output = await services.edit(png, kind === "replace-background" ? request : undefined, signal);
+      signal.throwIfAborted();
+      if (kind === "remove-background") {
+        const { data } = PNG.sync.read(await sanitizedPng(output));
+        let transparent = false,
+          visible = false;
+        for (let i = 3; i < data.length && !(transparent && visible); i += 4) {
+          if (data[i] < 32) transparent = true;
+          if (data[i] >= 128) visible = true;
+        }
+        if (!(transparent && visible))
+          return { job, error: "Image edit did not return a visible subject on transparency." };
+      }
+      return {
+        job,
+        image: await raster(output),
+        provider: services.model?.slice(0, 120) ?? "configured Images edits"
+      };
+    }
     if (kind === "ai") {
       if (!services.generate)
         return {
@@ -227,11 +342,22 @@ async function fetchOne(
             services.problem ??
             "AI image generation is not configured. Choose an Image generation model in Settings > Models, or use stock or Assets()."
         };
-      return {
-        job,
-        provider: services.model?.slice(0, 120) ?? "configured AI",
-        image: await raster(await services.generate(request, signal))
-      };
+      const bytes = await services.generate(request, signal);
+      signal.throwIfAborted();
+      const provider = services.model?.slice(0, 120) ?? "configured AI";
+      if (job.artwork) {
+        const { drawArtwork } = await import("./design-artwork.js");
+        try {
+          return { job, provider, vector: await drawArtwork(job.artwork, bytes) };
+        } catch (error) {
+          if (!(error instanceof Error)) throw error;
+          return {
+            job,
+            error: "Cannot extract editable paths. Use simpler solid shapes and a clear background."
+          };
+        }
+      }
+      return { job, provider, image: await raster(bytes) };
     }
     if ((kind === "stock" ? (services.stockOnline ?? services.online) : services.online) === false)
       return { job, error: "Web access for images is off. Use Assets()." };
@@ -322,14 +448,22 @@ export async function loadImages(
   return outcomes;
 }
 
-// Resolve just the requested artwork. A single-layer export clones that
-// subtree. A screenshot also sees its background and any overlapping layers.
-export function linkedPhotos(scene: ReturnType<typeof buildScene>, ids: string[], screenshot = false) {
+// The offline viewer mounts complete boards before clipping a layer export.
+// A shader can read its underpaint, its whole subtree, or the visible layers
+// painted before it. HTML/SVG preserve ordinary image links, but these inputs
+// must already have pixels when the browser bakes the shader.
+export function linkedPhotos(
+  scene: ReturnType<typeof buildScene>,
+  ids: string[],
+  screenshot = false,
+  options?: { external?: Set<string>; includeHidden: boolean }
+) {
   const photos = new Set<string>();
   const { doc, graph } = scene;
   if (!doc.media) return photos;
+  const media = doc.media;
   const selected = new Set(ids);
-  const regions = new Map<string, ReturnType<typeof graph.getAbsoluteBounds>[]>();
+  const regions = new Map<string, ReturnType<typeof visualBounds>[]>();
   if (screenshot)
     for (const id of ids) {
       if (!scene.layers.has(id)) continue;
@@ -337,37 +471,68 @@ export function linkedPhotos(scene: ReturnType<typeof buildScene>, ids: string[]
       while (node?.parentId && !scene.specs.has(node.id)) node = graph.getNode(node.parentId);
       if (node) {
         const rects = regions.get(node.id) ?? [];
-        rects.push(graph.getAbsoluteBounds(id));
+        rects.push(visualBounds(graph, id));
         regions.set(node.id, rects);
       }
     }
   for (const board of doc.boards) {
+    if (board.hidden) continue;
     const whole = !ids.length || selected.has(board.id);
+    if (!whole && !board.layers.some((layer) => selected.has(layer.id))) continue;
     const rects = regions.get(board.id);
-    for (const node of [board, ...board.layers]) {
-      if ("parent" in node && node.parent && selected.has(node.parent)) selected.add(node.id);
-      for (const paints of [node.paints, node.strokePaints])
-        for (const paint of paints ?? []) {
-          if (paint.type !== "image" || paint.enabled === false) continue;
-          const url = doc.media[paint.url];
-          if (!isUnsplashImage(url)) continue;
-          if (!whole && !selected.has(node.id)) {
-            if (!rects) continue;
-            const box = graph.getAbsoluteBounds(node.id);
-            if (
-              !rects.some(
-                (r) =>
-                  box.x < r.x + r.width &&
-                  box.x + box.width > r.x &&
-                  box.y < r.y + r.height &&
-                  box.y + box.height > r.y
-              )
-            )
-              continue;
-          }
-          photos.add(url);
-        }
+    const prior = new Set<string>();
+    function overlaps(id: string) {
+      if (!rects) return false;
+      const box = visualBounds(graph, id);
+      return rects.some(
+        (r) =>
+          box.x < r.x + r.width &&
+          box.x + box.width > r.x &&
+          box.y < r.y + r.height &&
+          box.y + box.height > r.y
+      );
     }
+    function visit(node: Board | Layer, included: boolean, capture: boolean) {
+      if (node.hidden && options && !options.includeHidden) return;
+      included ||= selected.has(node.id);
+      const underpaint = new Set<string>();
+      for (const group of [node.paints, node.strokePaints, node.effects]) {
+        for (const paint of group ?? []) {
+          if (paint.enabled === false) continue;
+          if (paint.type === "image") {
+            const url = media[paint.url];
+            if (isUnsplashImage(url)) underpaint.add(url);
+          }
+          if (paint.type !== "shader") continue;
+          const effect = group === node.effects;
+          if (effect && ((paint.opacity ?? 1) < 1 || (paint.blendMode ?? "normal") !== "normal"))
+            capture = true;
+          for (const input of Object.values(paint.uniforms ?? {})) {
+            if (typeof input !== "string") continue;
+            if (input === "pencil:background") {
+              for (const url of prior) photos.add(url);
+              prior.clear();
+            } else if (input === "pencil:object") {
+              if (effect) capture = true;
+              else for (const url of underpaint) photos.add(url);
+            } else if (isUnsplashImage(media[input])) photos.add(media[input]);
+          }
+        }
+      }
+      if (underpaint.size) {
+        const visible = included || overlaps(node.id);
+        for (const url of underpaint) {
+          if (visible) (options?.external ?? photos).add(url);
+          if (capture) photos.add(url);
+          prior.add(url);
+        }
+      }
+      for (const child of graph.getChildren(node.id)) {
+        const layer = scene.layers.get(child.id);
+        if (layer) visit(layer, included, capture);
+      }
+    }
+    visit(board, whole, false);
   }
   return photos;
 }
@@ -443,7 +608,7 @@ export function applyImages(
   const touched = new Set<string>();
   const used = new Set<string>();
   const byKey = new Map(outcomes.map((o) => [o.job.key, o]));
-  const previous = new Map(before?.nodes.map((node) => [node.id, node.props.fill]));
+  const previous = new Map(before?.nodes.map((node) => [node.id, node.props]));
   // A single lookup can feed several paints. Its first failed target must
   // not mask the rest of the group when deciding which old photos to keep.
   const pending = new Set(
@@ -451,8 +616,8 @@ export function applyImages(
   );
   let bytes = Object.values(source.media ?? {}).reduce((n, data) => n + data.length, 0);
   const resources = Object.entries(source.resources ?? {}).map(([id, props]) => ({ id, props }));
-  for (const node of [...resources, ...source.nodes])
-    scan(node.props, (paint, key) => {
+  for (const node of [...resources, ...source.nodes]) {
+    const apply = (paint: Props, key: string, priorSampler?: string) => {
       const result = byKey.get(key);
       const info = source.images?.[key];
       if (!result || !result.job.nodes.has(node.id) || !pending.has(key) || !info || !source.images) {
@@ -480,20 +645,24 @@ export function applyImages(
           fallback
         });
         paint.url = asset;
+        if ((info.kind === "ai" || info.kind === "stock") && "placeholder" in node.props)
+          node.props.placeholder = false;
         used.add(asset);
       } else {
         const error = result.error ?? "Images exceed 32 MiB. Use fewer images.";
-        // A failed replacement must not erase an already usable photo. Only
-        // restore an exact, single-image fill on this still-pending target.
-        const prior = previous.get(node.id);
-        if (
-          "fill" in node.props &&
+        // Restore only an exact single-image fill or a matching input of
+        // the same shader, keeping any other parameter edits from this call.
+        const prior = previous.get(node.id)?.fill;
+        const asset =
+          priorSampler ??
+          ("fill" in node.props &&
           node.props.fill === paint &&
           object(prior) &&
           prior.type === "image" &&
           typeof prior.url === "string"
-        ) {
-          const asset = prior.url;
+            ? prior.url
+            : undefined);
+        if (asset) {
           const original = before?.images?.[asset];
           const data = before?.media?.[asset];
           if (
@@ -505,16 +674,27 @@ export function applyImages(
             if (!source.media[asset]) bytes += data.length;
             source.media[asset] = data;
             recordImage(source, asset, original);
-            node.props.fill = structuredClone(prior);
+            if (priorSampler) paint.url = asset;
+            else if ("fill" in node.props) node.props.fill = structuredClone(prior);
             used.add(asset);
             kept?.push({ node: node.id, error, asset });
             return;
           }
         }
+        // New targets can fall back to the edit input. Existing targets
+        // above keep their own fill, including its crop and placement.
+        if (info.original && source.media?.[info.original]) {
+          paint.url = info.original;
+          kept?.push({ node: node.id, error, asset: info.original });
+          used.add(info.original);
+          return;
+        }
         source.images[key] = { ...info, status: "failed", error };
         used.add(key);
       }
-    });
+    };
+    scan(source, node.props, apply, previous.get(node.id));
+  }
   prune(source, used);
   return touched;
 }
@@ -528,7 +708,7 @@ export function mediaSummary(source: Source, prior?: Source) {
     .slice(0, 10);
   if (!recent.length) return { mediaPending: missing.length };
   const targets = new Map(recent.map(([key]) => [key, new Set<string>()]));
-  for (const node of source.nodes) scan(node.props, (_, key) => targets.get(key)?.add(node.id));
+  for (const node of source.nodes) scan(source, node.props, (_, key) => targets.get(key)?.add(node.id));
   for (const [id, res] of Object.entries(source.resources ?? {})) targets.get(res.url)?.add(id);
   return {
     mediaPending: missing.length,

@@ -112,6 +112,7 @@ export function boxedLayer(layer: InputLayer, parent: Board["layout"]): Layer | 
     (widthMode === "hug" || heightMode === "hug") &&
     !layer.layout &&
     !layer.text &&
+    type !== "text" &&
     !(type === "button" && layer.iconPosition && layer.icon) &&
     !["checkbox", "radio", "switch"].includes(type)
   )

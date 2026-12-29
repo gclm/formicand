@@ -146,17 +146,15 @@ export function browserView(root, ref, options, signal) {
       }
     }
     function point(event) {
-      const r = frame.getBoundingClientRect();
-      if (!r.width || !r.height) return;
+      // Click and wheel both target the image. Its local coordinates undo
+      // the entire transform chain, including rotated and reflected parents.
+      const { clientWidth, clientHeight } = frame;
+      if (!clientWidth || !clientHeight) return;
+      const pixel = (offset, length, extent) =>
+        Math.max(0, Math.min(extent - 1, Math.floor((offset * extent) / length)));
       return {
-        x: Math.min(
-          state.width - 1,
-          Math.max(0, Math.floor(((event.clientX - r.left) / r.width) * state.width))
-        ),
-        y: Math.min(
-          state.height - 1,
-          Math.max(0, Math.floor(((event.clientY - r.top) / r.height) * state.height))
-        )
+        x: pixel(event.offsetX, clientWidth, state.width),
+        y: pixel(event.offsetY, clientHeight, state.height)
       };
     }
     function tool(name, glyph, action) {

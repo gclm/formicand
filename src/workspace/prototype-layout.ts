@@ -51,7 +51,12 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
       return { chars, space: word === " ", width };
     })
   );
+  // A fractional fit width can round down when a float32 layout is painted
+  // on Chromium's subpixel grid. Round only the intrinsic size, never an
+  // imposed column width or the threshold used to diagnose clipped text.
   const width = Math.max(...lines.map((line) => line.reduce((sum, t) => sum + t.width, 0))) + extra;
+  const intrinsic =
+    layer.type === "text" && layer.widthMode === "hug" && !checkFit && !custom ? Math.ceil(width) : width;
   const measure: MeasureFunction = (known, available) => {
     const constraint = known.width ?? (typeof available.width === "number" ? available.width : Infinity);
     const wrap = layer.type !== "input" && (layer.widthMode !== "hug" || layer.type === "text");
@@ -83,8 +88,8 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
       }
     }
     return {
-      width: checkFit && max < width - extra ? widest + extra : width,
-      height: Math.max(layer.text ? rows * leading : 0, tickHeight, glyph)
+      width: checkFit && max < width - extra ? widest + extra : Math.max(1, intrinsic),
+      height: Math.max(layer.text || layer.type === "text" ? rows * leading : 0, tickHeight, glyph)
     };
   };
   return { measure, minWidth };

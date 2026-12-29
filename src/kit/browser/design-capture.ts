@@ -63,7 +63,24 @@ export const designInput = z.discriminatedUnion("action", [
   }),
   z.strictObject({ action: z.literal("refresh") })
 ]);
+export const defaultDesignViewport = { width: 1280, height: 800 };
+
+export function designViewport(size: { width: number; height: number }, zoom = 1) {
+  const width = Math.round(size.width / zoom);
+  const height = Math.round(size.height / zoom);
+  if (
+    !Number.isFinite(zoom) ||
+    zoom <= 0 ||
+    Math.min(width, height) < 1 ||
+    Math.max(width, height) > 4096 ||
+    width * height > 8_000_000
+  )
+    throw new Error("Choose a positive zoom with a CSS viewport up to 4096 per side and 8 megapixels.");
+  return { width, height };
+}
+
 export interface DesignCaptureOptions {
+  frame?: { zoom?: number; scrollX?: number; scrollY?: number; restore: boolean };
   live?: boolean;
   interaction?: z.infer<typeof designInput>;
   selector?: string;
@@ -258,6 +275,33 @@ function sample(options: DesignCaptureOptions & { restricted: string }) {
   return { clip, elements, truncated };
 }
 
+// Snapshot and restore a borrowed tab inside BrowserUse's serial queue. Opening
+// a new page instead would lose the Task's navigation and interactive state.
+export async function prepareDesignFrame(page: Page, options: DesignCaptureOptions) {
+  const original = page.viewportSize();
+  const frame = options.frame;
+  if (!original || !frame) return;
+  const size = options.viewport ?? original;
+  const viewport = designViewport(size, frame.zoom);
+  const resized = viewport.width !== original.width || viewport.height !== original.height;
+  const reposition = frame.scrollX !== undefined || frame.scrollY !== undefined;
+  const before =
+    frame.restore && (resized || reposition)
+      ? await page.evaluate(() => ({ x: scrollX, y: scrollY }))
+      : undefined;
+  const url = page.url();
+  return {
+    size,
+    viewport,
+    async restore() {
+      if (!before || page.isClosed()) return;
+      if (resized) await page.setViewportSize(original);
+      if (page.url() === url)
+        await page.evaluate(({ x, y }) => window.scrollTo({ left: x, top: y, behavior: "instant" }), before);
+    }
+  };
+}
+
 export async function interactDesignPage(page: Page, options: DesignCaptureOptions, signal: AbortSignal) {
   signal.throwIfAborted();
   browserUrl(page.url());
@@ -290,10 +334,13 @@ export async function captureDesignPage(
   signal.throwIfAborted();
   await page.waitForLoadState("domcontentloaded", { timeout: 4500 });
   const url = new URL(browserUrl(page.url()));
-  await page.evaluate(async () => {
+  await page.evaluate(async (frame) => {
     await Promise.race([document.fonts.ready, new Promise((resolve) => setTimeout(resolve, 1200))]);
+    if (frame && (frame.scrollX !== undefined || frame.scrollY !== undefined)) {
+      window.scrollTo({ left: frame.scrollX ?? scrollX, top: frame.scrollY ?? scrollY, behavior: "instant" });
+    }
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  });
+  }, options.frame);
   signal.throwIfAborted();
   const { clip, elements, truncated } = reading.parse(
     await page.evaluate(sample, {

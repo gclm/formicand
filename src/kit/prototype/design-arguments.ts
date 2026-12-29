@@ -21,7 +21,16 @@ export function argumentFailure(message: string) {
 export function compactDesignCall(call: Record<string, unknown>) {
   if (
     typeof call.argumentsError !== "string" ||
-    !["design_execute", "design_context", "design_style", "design_help"].includes(String(call.name))
+    ![
+      "design_execute",
+      "design_context",
+      "design_style",
+      "design_help",
+      "design_document",
+      "design_read_skill",
+      "design_browser",
+      "design_comments"
+    ].includes(String(call.name))
   )
     return call;
   return { ...call, arguments: {}, argumentsError: argumentFailure(call.argumentsError) };

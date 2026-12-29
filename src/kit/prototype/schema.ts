@@ -5,6 +5,11 @@ import { Type, type Static } from "typebox";
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" });
 const name = Type.String({ minLength: 1, maxLength: 100 });
+// Embedded keys are portable document paths. They are never resolved against the host.
+const assetStem =
+  "^(?=.{1,128}$)(?:[a-zA-Z0-9_\u3400-\u9fff-][a-zA-Z0-9_. \u3400-\u9fff-]*/)*[a-zA-Z0-9_\u3400-\u9fff-][a-zA-Z0-9_. \u3400-\u9fff-]*[.]";
+export const assetPattern = assetStem + "(?:glsl|frag|js|mjs|json|svg|txt)$";
+export const maxAssetBytes = 1024 * 1024;
 export const maxCoordinate = 1_000_000;
 const point = Type.Number({ minimum: -maxCoordinate, maximum: maxCoordinate });
 const length = Type.Number({ exclusiveMinimum: 0, maximum: 16384 });
@@ -47,7 +52,7 @@ const layout = Type.Object(
   {
     direction: Type.Union([Type.Literal("row"), Type.Literal("column")]),
     columns: optional(Type.Integer({ minimum: 1, maximum: 100 })),
-    gap: optional(spacing),
+    gap: optional(Type.Number({ minimum: -8192, maximum: 8192 })),
     padding: optional(padding),
     justify: optional(
       Type.Union(
@@ -129,6 +134,30 @@ const vertex = Type.Union([
   )
 ]);
 const gridSize = Type.Integer({ minimum: 2, maximum: 16 });
+// The renderer only accepts resolved image keys and local compositor sources.
+// External paths are prepared in the task's image pipeline before validation.
+const shader = Type.Object(
+  {
+    type: Type.Literal("shader"),
+    url: Type.String({ pattern: assetStem + "(?:glsl|frag)$" }),
+    fragment: Type.String({ minLength: 1, maxLength: 8192 }),
+    uniforms: optional(
+      Type.Record(
+        Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$" }),
+        Type.Union([
+          point,
+          Type.Boolean(),
+          paint,
+          Type.String({ pattern: "^(?:pencil:(?:object|background)|[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})$" }),
+          Type.Array(point, { minItems: 2, maxItems: 4 })
+        ]),
+        strict
+      )
+    ),
+    ...layerPaint
+  },
+  strict
+);
 const brush = Type.Union([
   Type.Object(
     {
@@ -141,21 +170,7 @@ const brush = Type.Union([
     },
     strict
   ),
-  Type.Object(
-    {
-      type: Type.Literal("shader"),
-      url: Type.String({ pattern: "^shaders/[A-Za-z0-9_-]{1,64}[.]glsl$" }),
-      fragment: Type.String({ minLength: 1, maxLength: 8192 }),
-      uniforms: optional(
-        Type.Record(
-          Type.String({ pattern: "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$" }),
-          Type.Union([point, Type.Boolean(), paint, Type.Array(point, { minItems: 2, maxItems: 4 })])
-        )
-      ),
-      ...layerPaint
-    },
-    strict
-  ),
+  shader,
   Type.Object({ type: Type.Literal("color"), color: paint, ...layerPaint }, strict),
   Type.Object(
     {
@@ -186,6 +201,7 @@ const brush = Type.Union([
 const composite = Type.Array(brush, { maxItems: 24 });
 const enable = { enabled: optional(Type.Boolean()) };
 const effect = Type.Union([
+  shader,
   Type.Object(
     { type: Type.Enum(["blur", "background_blur"]), radius: optional(strength), ...enable },
     strict
@@ -322,6 +338,9 @@ const designInfo = Type.Object(
   {
     path: optional(Type.String({ maxLength: 2048 })),
     component: optional(name),
+    pageY: optional(point),
+    note: optional(Type.Boolean()),
+    reusable: optional(Type.Boolean()),
     variant: optional(Type.String({ maxLength: 512 })),
     theme: optional(Type.String({ maxLength: 512 })),
     credits: optional(
@@ -338,7 +357,20 @@ const designInfo = Type.Object(
   strict
 );
 const box = {
+  flipX: optional(Type.Boolean()),
+  flipY: optional(Type.Boolean()),
+  hidden: optional(Type.Boolean()),
   browserUrl: optional(Type.String({ minLength: 8, maxLength: 2048, pattern: "^https?://" })),
+  browserFrame: optional(
+    Type.Object(
+      {
+        zoom: optional(Type.Number({ exclusiveMinimum: 0 })),
+        scrollX: optional(Type.Number({ minimum: 0, maximum: 1_000_000 })),
+        scrollY: optional(Type.Number({ minimum: 0, maximum: 1_000_000 }))
+      },
+      strict
+    )
+  ),
   designInfo: optional(designInfo),
   ...outline,
   ...graphics,
@@ -390,7 +422,6 @@ const style = {
     })
   ),
   letterSpacing: optional(Type.Number({ minimum: -10, maximum: 100, description: "Pixels per character." })),
-  hidden: optional(Type.Boolean()),
   checked: optional(Type.Boolean()),
   group: optional(id),
   toggle: optional(Type.String({ ...id, description: "Toggle another layer on the same board." })),

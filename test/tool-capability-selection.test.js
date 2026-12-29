@@ -22,6 +22,10 @@ const optional = [
   "project_ledger",
   "read_attachment",
   "publish_artifact",
+  "design_document",
+  "design_read_skill",
+  "design_browser",
+  "design_comments",
   "design_execute",
   "design_style",
   "design_context",
@@ -113,7 +117,16 @@ test("optional groups are discoverable, explicitly loadable, and durable across 
       .getActiveTools()
       .filter((name) => name.startsWith("design_"))
       .sort(),
-    ["design_context", "design_execute", "design_help", "design_style"]
+    [
+      "design_browser",
+      "design_comments",
+      "design_context",
+      "design_document",
+      "design_execute",
+      "design_help",
+      "design_read_skill",
+      "design_style"
+    ]
   );
   assert.ok(main.pi.getActiveTools().includes("publish_artifact"));
   assert.equal(main.pi.getActiveTools().includes("read_attachment"), false);

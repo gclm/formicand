@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { imageEndpoint } from "../kit/model/image-endpoint.js";
-import { fetch, type Response as HttpResponse } from "undici";
+import { fetch, FormData, type Response as HttpResponse } from "undici";
 import { publicPageTransport } from "../kit/web/page-reader.js";
 import { validatePublicUrl } from "../kit/web/public-url.js";
 import type { DesignImageSettings } from "../runtime/image-settings.js";
@@ -23,6 +23,8 @@ export interface ImageServices {
   model?: string;
   problem?: string;
   generate?: (prompt: string, signal: AbortSignal) => Promise<Buffer>;
+  edit?: (png: Buffer, background: string | undefined, signal: AbortSignal) => Promise<Buffer>;
+  font?: (family: string, weight: number, signal: AbortSignal) => Promise<Buffer>;
   // The injection point is host-only. A drawing script can only supply an HTTPS URL.
   download?: (url: string, signal: AbortSignal) => Promise<Buffer>;
 }
@@ -107,6 +109,36 @@ async function publicData(input: string, signal: AbortSignal, json = false) {
 }
 export function downloadImage(url: string, signal: AbortSignal) {
   return publicData(url, signal);
+}
+
+// Fetch a face only for an explicit LoadFont request. No document text is
+// sent, and the CSS response is never interpreted by the renderer.
+export async function googleFont(
+  family: string,
+  weight: number,
+  signal: AbortSignal,
+  connect = publicPageTransport
+) {
+  const transport = await connect();
+  try {
+    const css = new URL("https://fonts.googleapis.com/css2");
+    css.searchParams.set("family", family + ":wght@" + weight);
+    const init = { signal, redirect: "error", headers } as const;
+    const response = await transport.fetch(css.href, init);
+    const sheet = (await body(response, 256 * 1024)).toString("utf8");
+    const faces = sheet.match(/@font-face\s*\{[^}]+\}/g) ?? [];
+    // A provider can return one whole TTF or a WOFF2 per script. Avoid
+    // silently picking a different script when multiple subsets exist.
+    const block =
+      faces.length === 1 ? faces[0] : /\/\*\s*latin\s*\*\/\s*(@font-face\s*\{[^}]+\})/.exec(sheet)?.[1];
+    const src =
+      block && /url\(\s*['"]?(https:\/\/fonts\.gstatic\.com\/s\/[a-zA-Z0-9/_.-]+)['"]?\s*\)/.exec(block)?.[1];
+    if (!src || new URL(src).origin !== "https://fonts.gstatic.com")
+      throw new Error("No embeddable Latin face returned.");
+    return await body(await transport.fetch(src, init), 4 * 1024 * 1024);
+  } finally {
+    await transport.close();
+  }
 }
 function metadata(data: unknown, name: string) {
   const item = object(data) ? data[name] : undefined;
@@ -273,6 +305,44 @@ async function generateImage(
     headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
     body: JSON.stringify({ model, prompt, n: 1 })
   });
+  return generatedBytes(reply, signal);
+}
+
+// Never send a local path, attachment ID or source URL to the editing service.
+// Only the sanitized pixels reach the configured Images endpoint.
+async function editImage(
+  image: NonNullable<DesignImageSettings["image"]>,
+  png: Buffer,
+  background: string | undefined,
+  signal: AbortSignal
+) {
+  const url = new URL("edits", imageEndpoint(image.baseUrl));
+  const form = new FormData();
+  form.set("model", image.model);
+  form.set("image", new Blob([new Uint8Array(png)], { type: "image/png" }), "subject.png");
+  form.set("n", "1");
+  form.set(
+    "prompt",
+    background === undefined
+      ? "Remove only the background. Retain the original subject and silhouette, including interior holes and fine edges. Output genuine alpha transparency."
+      : "Keep the original subject, scale, pose, detail and framing. Replace only the background with: " +
+          background
+  );
+  if (background === undefined) {
+    form.set("background", "transparent");
+    form.set("output_format", "png");
+  }
+  const reply = await fetch(url, {
+    method: "POST",
+    signal,
+    redirect: "error",
+    headers: image.apiKey ? { authorization: "Bearer " + image.apiKey } : {},
+    body: form
+  });
+  return generatedBytes(reply, signal);
+}
+
+async function generatedBytes(reply: HttpResponse, signal: AbortSignal) {
   const value: unknown = JSON.parse((await body(reply, 17 * 1024 * 1024)).toString("utf8"));
   const item: unknown = object(value) && Array.isArray(value.data) ? value.data[0] : undefined;
   if (object(item)) {
@@ -315,6 +385,7 @@ export function designServices(
     services.model = image.model;
     services.generate = (prompt, signal) =>
       generateImage(image.baseUrl, image.model, image.apiKey, prompt, signal);
+    services.edit = (png, background, signal) => editImage(image, png, background, signal);
   }
   return services;
 }
@@ -330,6 +401,9 @@ export function imageCapabilities(services: ImageServices = {}) {
   const stock = availableLibraries(services).map((source) => source.id);
   return {
     https: services.online !== false,
+    fonts: services.online ? ["task", "google"] : ["task"],
+    vectors: services.generate ? "svg and icons via generated image tracing" : "vectorize-image only",
+    background: services.edit ? "Images edits endpoint required (may incur charges)" : "not configured",
     stock,
     ...(stock.includes("unsplash") ? { onlineOnly: ["unsplash"] } : {}),
     ai: services.generate

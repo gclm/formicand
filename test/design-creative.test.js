@@ -749,3 +749,191 @@ test(
     assert.deepEqual(errors, []);
   }
 );
+test(
+  "shader inputs sample originals, preceding fills, children and only lower siblings",
+  browserTestOptions,
+  async (t) => {
+    const { task, run, images, file } = await fixture(t);
+    for (const [relativePath, top, bottom] of [
+      ["first.png", [255, 0, 0], [0, 0, 255]],
+      ["second.png", [0, 255, 0], [255, 255, 0]]
+    ]) {
+      const png = new PNG({ width: 16, height: 16 });
+      for (let i = 0; i < 256; i++) png.data.set([...(i < 128 ? top : bottom), 255], 4 * i);
+      await publishTaskArtifact({
+        ...task,
+        producerAgentId: "main",
+        relativePath,
+        content: PNG.sync.write(png)
+      });
+    }
+    const result = await run(`
+    WriteAsset("fx/invert.glsl","uniform sampler2D u_image; uniform vec2 u_resolution; void main(){vec4 c=texture2D(u_image,gl_FragCoord.xy/u_resolution);gl_FragColor=vec4(1.-c.rgb,c.a);}")
+    const fx={type:"shader",url:"fx/invert.glsl"}
+    const invert=(u_image)=>({...fx,uniforms:{u_image}})
+    b=Insert(page,{width:240,height:120,layout:"none",fill:"#fff"})
+    const rect={type:"rectangle",width:60,height:60}
+    pic=Insert(b,{...rect,fill:invert("./first.png")})
+    under=Insert(b,{...rect,x:60,fill:[{type:"image",url:"./first.png",mode:"stretch"},invert("pencil:object")]})
+    group=Insert(b,{type:"frame",layout:"none",x:120,width:60,height:60,fill:"#0f0",effect:fx})
+    child=Insert(group,{...rect,width:30,fill:"#f00"})
+    chain=Insert(b,{...rect,x:180,fill:"#f00",effect:[fx,fx]})
+    floor1=Insert(b,{...rect,y:60,fill:"#f00"})
+    floor2=Insert(b,{...rect,type:"button",x:60,y:60,fill:"#0f0",toggle:"@hiddenFx"})
+    glass=Insert(b,{...rect,y:60,fill:invert("pencil:background")})
+    front=Insert(b,{...rect,y:60,fill:"#00f",opacity:0.2})
+    const tile={...rect,width:30,fill:{type:"image",url:"./first.png",mode:"stretch"}}
+    const pair=Insert(b,{type:"frame",layout:"none",width:60,height:60,x:120,y:60,flipX:true})
+    Insert(pair,tile)
+    Insert(pair,{...tile,x:30})
+    Insert(pair,{...rect,rotation:90,fill:invert("pencil:background")})
+    Insert(b,{...rect,type:"ellipse",x:180,y:60,effect:invert("./first.png")})
+    Insert(b,{...rect,id:"hiddenFx",fill:"#0f0",effect:fx,hidden:true})
+    TakeScreenshot(b,"detail")
+    Export(b,"svg","./inputs")
+    Export(b,"html-css","./inputs.html")
+    Export(b,"png","./images")
+  `);
+    assert.equal(result.status, "saved", JSON.stringify(result));
+    assert.equal(images.length, 1, JSON.stringify(result));
+    const check = (png, x, y, expected) => {
+      const k = png.width / 240;
+      const i = (y * png.width + x) * 4 * k;
+      const pixel = [...png.data.subarray(i, i + 3)];
+      assert.ok(
+        pixel.every((c, index) => Math.abs(c - expected[index]) <= 2),
+        JSON.stringify({ x, y, pixel, expected })
+      );
+    };
+    function verify(png) {
+      assert.ok([240, 480].includes(png.width));
+      for (const x of [30, 90]) {
+        check(png, x, 12, [0, 255, 255]);
+        check(png, x, 45, [255, 255, 0]);
+      }
+      check(png, 135, 30, [0, 255, 255]);
+      check(png, 165, 30, [255, 0, 255]);
+      check(png, 210, 30, [255, 0, 0]);
+      check(png, 30, 90, [0, 204, 255]);
+      check(png, 90, 90, [0, 255, 0]);
+      for (const x of [135, 165, 210]) {
+        check(png, x, 72, [0, 255, 255]);
+        check(png, x, 105, [255, 255, 0]);
+      }
+      check(png, 182, 62, [255, 255, 255]);
+    }
+    verify(images[0]);
+    assert.equal(result.exports?.length, 3, JSON.stringify(result));
+    const host = await chromium.launch();
+    t.after(() => host.close());
+    const preview = await host.newPage({ offline: true });
+    for (const item of result.exports) {
+      const bytes = await readFile(file(item));
+      if (item.artifactPath.endsWith(".png")) verify(PNG.sync.read(bytes));
+      else {
+        const text = bytes.toString();
+        assert.match(text, /data:image\/png/);
+        assert.doesNotMatch(text, /gl_FragColor|sampler2D/);
+        await preview.goto(pathToFileURL(file(item)).href);
+        const view = preview.locator(item.artifactPath.endsWith(".svg") ? "svg:root" : "[data-view]");
+        verify(PNG.sync.read(await view.screenshot()));
+        if (item.artifactPath.endsWith(".html")) {
+          for (const expected of [
+            [255, 0, 255],
+            [0, 255, 255],
+            [255, 0, 255]
+          ]) {
+            await view.locator("[data-shape=button]").click();
+            check(PNG.sync.read(await view.screenshot()), 30, 12, expected);
+          }
+        }
+      }
+    }
+    const updated = await run(`
+    Update(pic,{fill:{type:"shader",url:"fx/invert.glsl",uniforms:{u_image:"./second.png"}}})
+    Update(glass,{x:60})
+    Update(child,{fill:"#00f"})
+    TakeScreenshot(b,"detail")`);
+    assert.equal(images.length, 2, JSON.stringify(updated));
+    check(images[1], 30, 12, [255, 0, 255]);
+    check(images[1], 30, 45, [0, 0, 255]);
+    check(images[1], 90, 90, [255, 0, 255]);
+    check(images[1], 135, 30, [255, 255, 0]);
+  }
+);
+
+test(
+  "object sampling retains the bundled typeface and transparent glyph edges",
+  browserTestOptions,
+  async (t) => {
+    const { run, images } = await fixture(t);
+    const result = await run(`
+    WriteAsset("fx/keep.glsl","uniform sampler2D u_image;uniform vec2 u_resolution;void main(){gl_FragColor=texture2D(u_image,gl_FragCoord.xy/u_resolution);}")
+    b=Insert(page,{width:440,height:160,layout:"none",fill:"#fff"})
+    const label={type:"text",content:"AFFI 123.7",fontFamily:"Chakra Petch",fontWeight:600,fontSize:56,width:440,height:80,fill:"#000"}
+    Insert(b,label)
+    Insert(b,{...label,y:80,effect:{type:"shader",url:"fx/keep.glsl"}})
+    TakeScreenshot(b,"detail")
+  `);
+    assert.equal(images.length, 1, JSON.stringify(result));
+    const { width, height, data } = images[0];
+    let diff = 0,
+      ink = 0;
+    for (let i = 0; i < width * height * 2; i += 4) {
+      ink += 255 - data[i];
+      diff += Math.abs(data[i] - data[i + width * height * 2]);
+    }
+    assert.ok(ink > 255 * 500);
+    assert.ok(diff / ink < 0.08, "Relative ink difference " + diff / ink);
+  }
+);
+
+test(
+  "one fragment combines photo, object and changing background inputs in playback",
+  browserTestOptions,
+  async (t) => {
+    const { task, run, images } = await fixture(t);
+    const png = new PNG({ width: 1, height: 1 });
+    png.data.set([203, 12, 51, 255]);
+    await publishTaskArtifact({
+      ...task,
+      producerAgentId: "main",
+      relativePath: "sample.png",
+      content: PNG.sync.write(png)
+    });
+    const result = await run(`
+    WriteAsset("trio.frag","uniform sampler2D photo; uniform sampler2D content; uniform sampler2D behind; void main(){vec2 uv=vec2(.5);gl_FragColor=vec4(texture2D(photo,uv).r,texture2D(content,uv).g,texture2D(behind,uv).b,1.);}")
+    WriteAsset("source.frag","uniform sampler2D ink; void main(){gl_FragColor=texture2D(ink,vec2(.5));}")
+    b=Insert(page,{layout:"none",width:320,height:100,fill:"#fff"})
+    const rect={type:"rectangle",width:80,height:100}
+    ground=Insert(b,{...rect,fill:"#000073"})
+    const trio={type:"shader",url:"trio.frag",uniforms:{photo:"./sample.png",content:"pencil:object",behind:"pencil:background"}}
+    const source={type:"shader",url:"source.frag",uniforms:{ink:"./sample.png"}}
+    Insert(b,{...rect,fill:["#005400",trio]})
+    Insert(b,{...rect,x:80,stroke:source,strokeWidth:10})
+    Insert(b,{type:"icon",icon:"check",x:160,width:80,height:80,fill:source})
+    toggle=Insert(b,{type:"button",x:240,y:10,width:75,height:50,text:"Toggle",toggle:ground})
+    Play(b,[{click:toggle,shot:b},{click:toggle,shot:b}])
+  `);
+    assert.equal(result.play?.[0]?.status, "passed", JSON.stringify(result));
+    assert.equal(images.length, 2, JSON.stringify(result));
+    const rgb = (image, x, y) => [
+      ...image.data.subarray((image.width * y + x) * 4, (image.width * y + x) * 4 + 3)
+    ];
+    assert.deepEqual(
+      images.map((image) => rgb(image, 40, 50)),
+      [
+        [203, 84, 255],
+        [203, 84, 115]
+      ]
+    );
+    for (const image of images) {
+      assert.deepEqual(rgb(image, 85, 30), [203, 12, 51]);
+      assert.deepEqual(rgb(image, 110, 30), [255, 255, 255]);
+      let ink = 0;
+      for (let y = 0; y < 80; y++)
+        for (let x = 160; x < 240; x++) if (rgb(image, x, y)[1] < 30 && rgb(image, x, y)[0] > 180) ink++;
+      assert.ok(ink > 80 && ink < 2000, "Expected a red check, got " + ink + " pixels");
+    }
+  }
+);

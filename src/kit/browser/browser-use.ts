@@ -1,4 +1,10 @@
-import { captureDesignPage, interactDesignPage, type DesignCaptureOptions } from "./design-capture.js";
+import {
+  captureDesignPage,
+  defaultDesignViewport,
+  interactDesignPage,
+  prepareDesignFrame,
+  type DesignCaptureOptions
+} from "./design-capture.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";
@@ -202,13 +208,14 @@ export class BrowserUse {
       this.observations.delete(pageId);
       const abort = () => {
         // A pageId supplied by the caller belongs to the Task and can be reused.
-        if (!this.designPages.has(page)) return;
+        if (options.frame?.restore || !this.designPages.has(page)) return;
         void page
           .close()
           .catch((error: unknown) =>
             this.event({ type: "page", status: error instanceof Error ? error.name : "close_failed" })
           );
       };
+      let frame: Awaited<ReturnType<typeof prepareDesignFrame>>;
       try {
         bounded.throwIfAborted();
         bounded.addEventListener("abort", abort, { once: true });
@@ -216,6 +223,8 @@ export class BrowserUse {
         const previous = this.designEpochs.get(page);
         const stale =
           !!options.interaction && options.interaction.action !== "refresh" && previous !== epoch();
+        if (options.frame) frame = await prepareDesignFrame(page, options);
+        if (frame) options = { ...options, viewport: frame.viewport };
         if (!stale) await interactDesignPage(page, options, bounded);
         // A click can commit a navigation during font layout or capture.
         // Re-read only the pixels, never replay input on the new document.
@@ -226,7 +235,12 @@ export class BrowserUse {
             bounded.throwIfAborted();
             if (before === epoch()) {
               if (options.live) this.designEpochs.set(page, before);
-              return { ...capture, stale, navigated: previous !== undefined && previous !== epoch() };
+              return {
+                ...capture,
+                ...(frame ? { frameSize: frame.size } : {}),
+                stale,
+                navigated: previous !== undefined && previous !== epoch()
+              };
             }
           } catch (error) {
             bounded.throwIfAborted();
@@ -246,7 +260,11 @@ export class BrowserUse {
         throw error;
       } finally {
         bounded.removeEventListener("abort", abort);
-        if (this.active === local) this.active = undefined;
+        try {
+          await frame?.restore();
+        } finally {
+          if (this.active === local) this.active = undefined;
+        }
       }
     });
     // The caller owns this error. Keep later jobs independent.
@@ -956,7 +974,7 @@ export class BrowserUse {
             timeout
           });
           const context = await browser.newContext({
-            viewport: { width: 1280, height: 800 },
+            viewport: defaultDesignViewport,
             deviceScaleFactor: 1,
             acceptDownloads: true,
             serviceWorkers: "block"

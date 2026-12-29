@@ -239,6 +239,27 @@
     width: 100%;
     display: block;
   }
+  /* Keep the underlying controls available to hit testing and accessibility.
+     The post-processed image already includes their visible pixels. */
+  /* The browser and focused inputs always show their live content. Never
+     let a frozen bitmap cover a control operating on an external site. */
+  & > [data-shader-output] {
+    display: none;
+  }
+  &[data-sampled-effect]:not(:has(.prototype-open-web, .prototype-web-frame, input:focus)) {
+    background: transparent !important;
+    & > :not([data-shader-output]) {
+      opacity: 0 !important;
+    }
+    & > [data-shader-output] {
+      display: block;
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+  }
   &[data-button-icon] {
     gap: 0.5em;
     & > svg:not([data-paint]) {
@@ -406,6 +427,8 @@
   & [data-layout] {
     & > .prototype-layer:not([data-absolute]) {
       position: relative;
+      --prototype-leading-x: 0px;
+      --prototype-leading-y: 0px;
       &[data-margin] {
         margin: var(--prototype-margin);
       }
@@ -414,6 +437,16 @@
       min-width: 0;
       min-height: 0;
       flex: none;
+    }
+    &[data-overlap][data-layout="row"]
+      > .prototype-layer:not([hidden], [data-absolute])
+      ~ .prototype-layer:not([data-absolute]) {
+      margin-left: calc(var(--prototype-gap) + var(--prototype-leading-x, 0px));
+    }
+    &[data-overlap][data-layout="column"]
+      > .prototype-layer:not([hidden], [data-absolute])
+      ~ .prototype-layer:not([data-absolute]) {
+      margin-top: calc(var(--prototype-gap) + var(--prototype-leading-y, 0px));
     }
     &[data-layout="row"] > [data-shape="text"][data-width-mode="hug"] {
       flex-shrink: 1;
@@ -767,4 +800,92 @@
     text-overflow: ellipsis;
     font-size: 12px;
   }
+}
+#design-pane .prototype-inspector .canvas-properties {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-line);
+  & fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    display: grid;
+    gap: 8px;
+  }
+  & fieldset:disabled {
+    opacity: 0.62;
+  }
+  & label {
+    display: grid;
+    gap: 3px;
+    color: var(--muted);
+    min-width: 0;
+  }
+  & input,
+  & select,
+  & textarea {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    padding: 4px 6px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 6px;
+    user-select: text;
+    font-variant-numeric: tabular-nums;
+  }
+  & textarea {
+    resize: vertical;
+  }
+  & .canvas-values {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 9px;
+  }
+  & .canvas-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  & .canvas-actions:empty {
+    display: none;
+  }
+  & .canvas-actions select {
+    flex: 1;
+    min-width: 78px;
+  }
+  & button {
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    font-size: 11px;
+  }
+  & button:hover {
+    background: color-mix(in srgb, var(--ink) 12%, transparent);
+  }
+  & button[type="submit"] {
+    padding: 5px 8px;
+    background: var(--ink);
+    color: var(--paper);
+  }
+  & button[data-canvas-action="confirm"] {
+    color: var(--color-hot);
+  }
+}
+#design-pane .prototype-world [data-edit-selection] {
+  outline: 2px solid #4566fc;
+}
+#design-pane .canvas-resize {
+  position: absolute;
+  inset: auto -7px -7px auto;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #365fe0;
+  border-radius: 3px;
+  background: var(--paper);
+  cursor: nwse-resize;
+  pointer-events: auto;
+  touch-action: none;
 }

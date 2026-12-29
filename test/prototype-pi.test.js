@@ -27,9 +27,13 @@ test(
         return call("enable_tools", { groups: ["design"] });
       }
       assert.deepEqual(toolNames.filter((n) => n.startsWith("design_")).sort(), [
+        "design_browser",
+        "design_comments",
         "design_context",
+        "design_document",
         "design_execute",
         "design_help",
+        "design_read_skill",
         "design_style"
       ]);
       if (step === 2) return call("design_help", { topic: "icons", query: "layout-dashboard" });

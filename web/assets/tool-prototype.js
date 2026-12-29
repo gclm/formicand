@@ -159,6 +159,31 @@ export function prototypeContent({ name, args, result, hint, failed, includeDeta
   const data = result.data;
   const label = header.title || header.subject;
   const fallback = header.title ? header.subject : "";
+  if (name === "design_read_skill") {
+    const entries = data.path ? [data] : list(data.guides);
+    return {
+      title: label,
+      subject: fallback,
+      hasDetails: entries.length > 0,
+      sections: includeDetails ? entries.map((g) => article(g.content)) : []
+    };
+  }
+  if (name === "design_comments" || name === "design_document" || name === "design_browser") {
+    const items =
+      name === "design_comments"
+        ? list(data.threads).map((thread) =>
+            join(firstString(thread.target), firstString(list(thread.messages).at(-1)?.body))
+          )
+        : name === "design_document"
+          ? list(data.documents).map((file) => firstString(file.title, file.doc))
+          : list(data.elements).map((el) => firstString(el.content, el.name, el.tag));
+    return {
+      title: label,
+      subject: fallback,
+      hasDetails: items.length > 0,
+      sections: includeDetails && items.length ? [{ kind: "list", items }] : []
+    };
+  }
   if (name === "design_help") {
     const examples = list(data.answers).map((item) =>
       join(firstString(item.topic), firstString(item.usage, item.error))

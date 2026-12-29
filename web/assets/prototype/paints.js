@@ -1,7 +1,10 @@
-import { surfaceImage } from "./surfaces.js";
+import { sampled, surfaceImage } from "./surfaces.js";
+import { registerEffects, registerPaint } from "./surface-inputs.js";
 import { isUnsplashImage } from "../../../src/kit/prototype/stock.ts";
 import { outlinePath, svgNode, tightBox, viewTransform } from "./geometry.js";
 
+// The offline SVG exporter reuses the exact first frame of a sampled text fill.
+export const textTextures = new WeakMap();
 let sequence = 0;
 const uid = () => "paint-" + ++sequence;
 const angle = (a) => (a * Math.PI) / 180;
@@ -54,12 +57,12 @@ function cssGradient(paint) {
   return `linear-gradient(${-rotation}deg,${colors})`;
 }
 
-export function svgBrush(paint, defs, w, h, media, box) {
+export function svgBrush(paint, defs, w, h, media, box, resolved) {
   if (paint.type === "color") return paint.color;
   const id = uid();
   if (paint.type === "mesh_gradient" || paint.type === "shader") {
     const image = svgNode("image", {
-      href: surfaceImage(paint, w, h),
+      href: sampled(paint) ? resolved : surfaceImage(paint, w, h),
       width: w,
       height: h,
       preserveAspectRatio: "none"
@@ -173,6 +176,9 @@ export function drawPaints(el, spec, media, live) {
   if (vector || spec.strokeAlignment === "outer" || spec.strokeAlignment === "center")
     style.overflow = "visible";
   if (spec.effects?.length) effects(el, spec, vector);
+  const top = spec.paints?.findLast((paint) => paint.enabled !== false);
+  const iconFill = type === "icon" && top && sampled(top) ? top : undefined;
+  if (spec.effects?.length || iconFill) registerEffects(el, spec, live, blend, iconFill);
   let defs;
   if (spec.mask) {
     if (spec.mask === "ellipse") style.clipPath = "ellipse(50% 50% at 50% 50%)";
@@ -191,21 +197,50 @@ export function drawPaints(el, spec, media, live) {
   }
   const text = type === "text" || type === "icon";
   if (text && spec.paints) {
-    const top = spec.paints.findLast((p) => p.enabled !== false);
     if (top?.type === "color") style.color = top.color;
+    if (iconFill)
+      style.color =
+        spec.paints.findLast((paint) => paint.enabled !== false && paint.type === "color")?.color ??
+        style.color;
     if (type === "text" && top && top.type !== "color") {
       const label = el.querySelector("span");
       if (label) {
-        const image =
-          top.type === "mesh_gradient" || top.type === "shader" ? surfaceImage(top, w, h) : media?.[top.url];
-        label.style.background =
-          top.type === "gradient"
-            ? cssGradient(top)
-            : image?.startsWith("data:image/") || isUnsplashImage(image)
-              ? `url("${image}") center/cover`
-              : "transparent";
-        label.style.backgroundClip = "text";
-        label.style.color = "transparent";
+        const apply = (paint, resolved) => {
+          const image =
+            resolved ??
+            (paint.type === "mesh_gradient" || paint.type === "shader"
+              ? surfaceImage(paint, w, h)
+              : media?.[paint.url]);
+          label.style.background =
+            paint.type === "gradient"
+              ? cssGradient(paint)
+              : image?.startsWith("data:image/") || isUnsplashImage(image)
+                ? 'url("' + image + '") center/cover'
+                : (paint.color ?? "transparent");
+          label.style.backgroundClip = "text";
+          label.style.color = "transparent";
+        };
+        if (sampled(top)) {
+          const enabled = spec.paints.filter((paint) => paint.enabled !== false);
+          let previous;
+          for (const paint of enabled) {
+            if (sampled(paint)) {
+              const base = previous;
+              registerPaint(el, {
+                paint,
+                prepare: () => {
+                  if (!base || !sampled(base)) apply(base ?? { type: "color", color: style.color });
+                },
+                apply: (data) => {
+                  textTextures.set(el, data);
+                  apply(paint, data);
+                },
+                clear: () => textTextures.delete(el)
+              });
+            }
+            previous = paint;
+          }
+        } else apply(top);
       }
     }
   }
@@ -228,7 +263,20 @@ export function drawPaints(el, spec, media, live) {
   if (box) shape.transform = viewTransform(box, w, h);
   const render = (paint, stroke) => {
     if (paint.enabled === false) return;
+    const defCount = defs.children.length;
     const color = svgBrush(paint, defs, w, h, media, box);
+    let job;
+    if (sampled(paint)) {
+      const image = defs.lastElementChild.firstElementChild;
+      job = {
+        paint,
+        defCount,
+        paintCount: svg.children.length,
+        apply: (data) => image.setAttribute("href", data),
+        clear: () => image.removeAttribute("href")
+      };
+      registerPaint(el, job);
+    }
     const path = svgNode("path", { ...shape, opacity: paint.opacity, fill: stroke ? "none" : color });
     path.style.mixBlendMode = blend(paint.blendMode);
     if (stroke) {
@@ -295,6 +343,7 @@ export function drawPaints(el, spec, media, live) {
     if (live && !stroke && paint.type === "shader") {
       const canvas = document.createElement("canvas");
       if (!live.add(el, paint, w, h, canvas)) return;
+      if (job) job.canvas = canvas;
       canvas.style.cssText = "display:block;width:100%;height:100%";
       const id = uid();
       defs.append(svgNode("clipPath", { id }, [svgNode("path", { ...shape, "clip-rule": spec.fillRule })]));

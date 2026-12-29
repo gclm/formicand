@@ -1,14 +1,17 @@
-import { placeWeb, readWeb, webJob, type WebJob } from "./design-web.js";
+import { browserFields, browserSettings, placeWeb, readWeb, webJob, type WebJob } from "./design-web.js";
 import type { BrowserUse } from "../kit/browser/browser-use.js";
 import { helperSignatures, sessionBindings } from "./design-bindings.js";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { isStockId } from "../kit/prototype/stock.js";
 import type { Generation } from "./design-media.js";
 import { imageCapabilities, type ImageServices } from "./design-providers.js";
 import { sameValue } from "../kit/prototype/scene.js";
 import { parseExport, type ExportRequest } from "./design-export-plan.js";
 import { traceImage, traceSource } from "./design-trace.js";
+import { planArtwork, type Artwork } from "./design-artwork.js";
 import type { Task } from "./prototype.js";
+import { editAsset } from "./design-patch.js";
+import { maxAssetBytes } from "../kit/prototype/schema.js";
 import { assetPath, drawRecipe, readAsset } from "./design-recipes.js";
 import { Variables, setVariables, themeOf, type Theme } from "./design-variables.js";
 import { nameIndex, readNodes, publicId, scopedNames } from "./design-query.js";
@@ -246,7 +249,16 @@ export class DesignEditor {
   compile() {
     if (!this.computed) {
       this.charge(20 * this.nodes.size);
-      this.computed = compileDesign(this.source, this.id, this.icons, this.lines);
+      const compiled = compileDesign(
+        this.source,
+        this.id,
+        this.icons,
+        this.lines,
+        undefined,
+        !!this.interrupted
+      );
+      if (compiled.provisional) return compiled;
+      this.computed = compiled;
     }
     return this.computed;
   }
@@ -257,8 +269,15 @@ export class DesignEditor {
     if (previous) return previous;
     if (this.viewports.size >= 8) throw new Error("Compare up to eight viewport widths in a batch.");
     this.charge(20 * this.nodes.size);
-    const result = compileDesign(structuredClone(this.source), this.id, this.icons, this.lines, width);
-    this.viewports.set(width, result);
+    const result = compileDesign(
+      structuredClone(this.source),
+      this.id,
+      this.icons,
+      this.lines,
+      width,
+      !!this.interrupted
+    );
+    if (!result.provisional) this.viewports.set(width, result);
     return result;
   }
 
@@ -385,8 +404,22 @@ export class DesignEditor {
   }
 
   private traces: { target: string; url: string; options: Props; line: number }[] = [];
+  readonly artwork: Artwork[] = [];
   readonly fontJobs: { family: string; path: string; weight: number }[] = [];
   private webJobs: WebJob[] = [];
+  private pendingBrowser(id: string) {
+    return this.webJobs
+      .slice()
+      .reverse()
+      .find((job) => job.kind === "browser" && job.target === id);
+  }
+  private browserSource(node: NodeEntry, patch: Props) {
+    if (patch.pageId !== undefined) return { pageId: patch.pageId };
+    if (patch.url !== undefined) return { url: patch.url };
+    // A Task page ID lasts only for this batch, never in the saved document.
+    const pending = this.pendingBrowser(node.id)?.input;
+    return pending?.pageId ? { pageId: pending.pageId } : { url: pending?.url ?? node.props.url };
+  }
   readonly webResults: Props[] = [];
   readonly comparisons: { job: WebJob; capture: Awaited<ReturnType<typeof readWeb>> }[] = [];
   async finishDrawings(task: Task, signal?: AbortSignal, browser?: BrowserUse) {
@@ -430,8 +463,31 @@ export class DesignEditor {
       const node = this.node(target);
       const shapes = await traceImage(task, this.source, node.props, url, options);
       signal?.throwIfAborted();
-      for (const shape of shapes) this.add(target, shape, line);
+      if (node.props.layout !== "none" && this.source.nodes.some((n) => n.parent === target))
+        throw new Error("Use an empty fixed-size frame or a manual frame for vector tracing.");
+      this.placeArtwork(target, shapes, line);
     }
+    for (const job of this.artwork) {
+      for (const { id, width, height } of job.targets) {
+        const node = this.node(id);
+        if (
+          node.props.type !== "frame" ||
+          node.props.width !== width ||
+          node.props.height !== height ||
+          node.props.placeholder !== true ||
+          this.source.nodes.some((n) => n.parent === id)
+        )
+          throw new Error("Keep generated frames empty and at the requested size until the artwork arrives.");
+      }
+    }
+  }
+
+  placeArtwork(id: string, shapes: Props[], line: number) {
+    const node = this.node(id);
+    node.props.layout = "none";
+    node.props.placeholder = false;
+    this.touch(id, line);
+    return shapes.map((shape) => this.add(id, shape, line));
   }
   private theme(node: NodeEntry): Theme {
     let result: Theme = {};
@@ -467,7 +523,9 @@ export class DesignEditor {
         "Script " +
           String(node.props.scriptUri) +
           ": " +
-          (error instanceof Error ? error.message : "could not generate layers")
+          (object(error) && typeof error.message === "string"
+            ? error.message.slice(0, 512)
+            : "could not generate layers")
       );
     }
     const previous = new Set(treeOrder(this.source.nodes, node.id).map((child) => child.id));
@@ -526,17 +584,24 @@ export class DesignEditor {
     }
     const top = this.isPage(parent);
     if (props.type === "browser" && snapshot) {
-      const pending = this.webJobs
-        .slice()
-        .reverse()
-        .find((job) => job.kind === "browser" && job.target === snapshot);
+      const pending = this.pendingBrowser(snapshot);
       const original = this.nodes.get(snapshot);
       if (props.pageId || props.url !== original?.props.url) snapshot = undefined;
-      else if (pending) this.webJobs.push({ ...pending, target: id, line });
+      else if (browserFields.some((key) => props[key] !== original?.props[key])) {
+        if (original) Object.assign(props, this.browserSource(original, {}));
+        snapshot = undefined;
+      } else if (pending) this.webJobs.push({ ...pending, target: id, line });
     }
     if (props.type === "browser" && !snapshot) {
       const { width, height, pageId, url } = props;
-      this.webJobs.push(webJob("browser", id, { width, height, ...(pageId ? { pageId } : { url }) }, line));
+      this.webJobs.push(
+        webJob(
+          "browser",
+          id,
+          { width, height, ...browserSettings(props), ...(pageId ? { pageId } : { url }) },
+          line
+        )
+      );
       delete props.pageId;
     }
     if (props.type === undefined) props.type = "frame";
@@ -755,16 +820,24 @@ export class DesignEditor {
         patch.descendants = overrides;
       }
     }
-    if (node.props.type === "browser" && (patch.pageId !== undefined || patch.url !== undefined)) {
-      const { width, height } = mergeProps(node.props, patch);
-      this.webJobs.push(
-        webJob(
-          "browser",
-          node.id,
-          { width, height, ...(patch.pageId ? { pageId: patch.pageId } : { url: patch.url }) },
-          line
-        )
+    if (
+      node.props.type === "browser" &&
+      (patch.pageId !== undefined ||
+        patch.url !== undefined ||
+        browserFields.some((key) => Object.hasOwn(patch, key)))
+    ) {
+      const merged = mergeProps(node.props, patch);
+      const changing =
+        patch.deviceId && patch.deviceId !== "responsive" && patch.deviceId !== node.props.deviceId;
+      const { width, height } = changing ? patch : merged;
+      const job = webJob(
+        "browser",
+        node.id,
+        { width, height, ...browserSettings(merged), ...this.browserSource(node, patch) },
+        line
       );
+      if (changing) Object.assign(patch, { width: job.input.width, height: job.input.height });
+      this.webJobs.push(job);
       delete patch.pageId;
     }
     node.props = mergeProps(node.props, patch);
@@ -905,7 +978,15 @@ export class DesignEditor {
   private views(value: unknown) {
     const list: unknown[] = Array.isArray(value) ? value : [value ?? this.page];
     return list.flatMap((item) => {
-      if (this.isPage(item)) return this.source.nodes.filter((n) => n.pageId === item).map((n) => n.id);
+      if (this.isPage(item)) {
+        const boards = this.source.nodes.filter((n) => n.pageId === item);
+        const resolved = boards.some((n) => typeof n.props.enabled === "string" || n.props.type === "ref")
+          ? this.compile().resolved
+          : undefined;
+        const visible = boards.filter((n) => (resolved?.get(n.id) ?? n.props).enabled !== false);
+        if (boards.length && !visible.length) throw new Error("Enable a board before viewing the page.");
+        return visible.map((n) => n.id);
+      }
       return [this.sceneId(item)];
     });
   }
@@ -938,6 +1019,7 @@ export class DesignEditor {
       "Play",
       "Generate",
       "ImportWeb",
+      "ScreenshotWeb",
       "CompareWeb",
       "RefreshBrowser",
       "TakeScreenshot"
@@ -952,6 +1034,7 @@ export class DesignEditor {
     )
       return this.pageEdit(op, a, b, c, line);
     switch (op) {
+      case "ScreenshotWeb":
       case "ImportWeb": {
         const { x, y, name, ...input } = record(b, "page import");
         const target = this.add(
@@ -967,22 +1050,24 @@ export class DesignEditor {
           },
           line
         );
-        this.webJobs.push(webJob("import", target, input, line));
+        this.webJobs.push(webJob(op === "ImportWeb" ? "import" : "screenshot", target, input, line));
         return target;
       }
       case "RefreshBrowser": {
         const node = this.node(a);
         if (node.props.type !== "browser") throw new Error("Select a browser node.");
         const { width, height } = node.props;
-        const source =
-          typeof b === "string"
-            ? { pageId: b }
-            : b === undefined
-              ? { url: node.props.url }
-              : record(b, "browser");
-        const fallback =
-          source.pageId === undefined && source.url === undefined ? { url: node.props.url } : {};
-        const job = webJob("browser", node.id, { width, height, ...fallback, ...source }, line);
+        const source = typeof b === "string" ? { pageId: b } : b === undefined ? {} : record(b, "browser");
+        const fallback = this.browserSource(node, source);
+        const changing =
+          source.deviceId && source.deviceId !== "responsive" && source.deviceId !== node.props.deviceId;
+        const job = webJob(
+          "browser",
+          node.id,
+          { ...(changing ? {} : { width, height }), ...browserSettings(node.props), ...fallback, ...source },
+          line
+        );
+        Object.assign(node.props, browserSettings(job.input));
         if (job.input.width !== undefined) {
           node.props.width = job.input.width;
           node.props.height = job.input.height;
@@ -1019,22 +1104,24 @@ export class DesignEditor {
           this.fontJobs.length >= 8
         )
           throw new Error(
-            "LoadFont(family, path, weight=400) supports eight faces, simple family names and weights 100–900."
+            "LoadFont(family, taskPath or 'google', weight=400) supports eight faces, simple family names and weights 100–900."
           );
         this.fontJobs.push({ family, path, weight });
         return family;
       }
       case "ReadAsset":
         return readAsset(this.source, a);
+      case "EditAsset":
       case "WriteAsset": {
         const path = assetPath(a);
-        if (typeof b !== "string" || !b.trim() || b.length > 49152)
-          throw new Error("WriteAsset expects up to 48 KiB of source.");
+        const content = op === "EditAsset" ? editAsset(readAsset(this.source, path), b, this.interrupted) : b;
+        if (typeof content !== "string" || Buffer.byteLength(content) > maxAssetBytes)
+          throw new Error("WriteAsset expects up to 1 MiB of text.");
         const assets = (this.source.assets ??= {});
-        if (assets[path] === b) return path;
+        if (assets[path] === content) return path;
         if (!Object.hasOwn(assets, path) && Object.keys(assets).length >= 64)
           throw new Error("Use at most 64 drawing assets.");
-        assets[path] = b;
+        assets[path] = content;
         for (const node of this.source.nodes.filter(
           (n) => n.props.type === "script" && n.props.scriptUri === path
         ))
@@ -1053,9 +1140,42 @@ export class DesignEditor {
         return node.id;
       }
       case "Generate": {
+        const url = "generation:" + randomBytes(12).toString("hex");
+        if (a === "svg" || a === "icons") {
+          if (args.length !== 3 || this.artwork.length >= 12)
+            throw new Error(
+              "Generate vector artwork with a target and style prompt. Use at most 12 requests per batch."
+            );
+          const plan = planArtwork(a, b, c, line, (id) => this.node(id));
+          for (const item of plan.targets) {
+            if (this.artwork.some((j) => j.targets.some((t) => t.id === item.id)))
+              throw new Error("Use one generation per frame.");
+            this.update(item.id, { placeholder: true }, line);
+          }
+          this.artwork.push(plan);
+          return;
+        }
+        if (a === "remove-background" || a === "replace-background") {
+          if (args.length !== (a === "remove-background" ? 2 : 3))
+            throw new Error(
+              "Use Generate('remove-background',sourceUrl) or Generate('replace-background',sourceUrl,prompt)."
+            );
+          const query = a === "remove-background" ? a : text(c, "background").trim();
+          if (!query || query.length > 4096)
+            throw new Error("Describe the new background in 1–4096 characters.");
+          const source = traceSource(this.source, b);
+          if (/^(generation:|pending_)/.test(source))
+            throw new Error(
+              "Wait until the source image is ready and read its resolved fill URL in the next batch."
+            );
+          this.generations.set(url, { kind: a, source, query });
+          return url;
+        }
         if (a === "vectorize-image") {
           if (this.traces.length >= 4) throw new Error("Trace at most four images per batch.");
           const target = this.parent(b);
+          if (this.node(target).props.type !== "frame")
+            throw new Error("Use a fixed-size frame for vector tracing.");
           this.traces.push({
             target,
             url: traceSource(this.source, unwrap(c)),
@@ -1070,8 +1190,9 @@ export class DesignEditor {
           !c.trim() ||
           c.length > (a === "stock" ? 500 : 4096)
         )
-          throw new Error("Use Generate('stock',id,'short query') or Generate('ai',id,'prompt').");
-        const url = "generation:" + this.generations.size;
+          throw new Error(
+            "See design_help({topic:'generate'}) for stock, ai, svg, icons, vectorize-image, remove-background and replace-background."
+          );
         const options = args[3];
         if (
           args.length > 4 ||

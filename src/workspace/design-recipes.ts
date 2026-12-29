@@ -1,21 +1,31 @@
+import { requireLocalSamplers } from "./design-samplers.js";
+import { assetPattern } from "../kit/prototype/schema.js";
+import { shaderLibrary } from "./design-shader-library.js";
+import { scriptLibrary } from "./design-script-library.js";
 import type { PrototypeDocument } from "../kit/prototype/schema.js";
 import { checkData, object, record, type Props, type Source } from "./design-document.js";
 import { QuickJS } from "./design-script.js";
 import { Variables, type Theme } from "./design-variables.js";
 
+const assetName = new RegExp(assetPattern);
 export function assetPath(path: unknown) {
-  if (
-    typeof path !== "string" ||
-    !/^(?:scripts\/[A-Za-z0-9_-]{1,64}\.js|shaders\/[A-Za-z0-9_-]{1,64}\.glsl)$/.test(path)
-  )
-    throw new Error("Use scripts/name.js or shaders/name.glsl within this design.");
+  if (typeof path !== "string" || !assetName.test(path))
+    throw new Error(
+      "Choose a relative .js, .mjs, .glsl, .frag, .json, .svg or .txt asset with no hidden folders."
+    );
   return path;
 }
 
 export function readAsset(source: Source, name: unknown) {
+  if (typeof name === "string" && name.startsWith("pencil://")) {
+    const key = name.slice("pencil://".length);
+    for (const library of [scriptLibrary, shaderLibrary])
+      if (Object.hasOwn(library, key)) return library[key];
+    throw new Error("Unknown built-in asset. Read goodies.md to choose an available script or shader.");
+  }
   const path = assetPath(name);
   const code = source.assets?.[path];
-  if (!code) throw new Error("Missing " + path + ". Use WriteAsset first.");
+  if (code === undefined) throw new Error("Missing " + path + ". Use WriteAsset first.");
   return code;
 }
 
@@ -23,8 +33,8 @@ export function readAsset(source: Source, name: unknown) {
 // its output. Never expose the editor bridge, a file path or network IO to it.
 export function drawRecipe(source: Source, props: Props, theme: Theme, interrupted?: () => boolean) {
   if (interrupted?.()) throw new Error("Drawing batch cancelled or out of time.");
-  const code = readAsset(source, props.scriptUri);
-  if (!String(props.scriptUri).endsWith(".js")) throw new Error("Use a .js asset on a script node.");
+  const code = readAsset(source, assetPath(props.scriptUri));
+  if (!/[.]m?js$/.test(String(props.scriptUri))) throw new Error("Use a .js or .mjs asset on a script node.");
   const { width, height } = props;
   if (typeof width !== "number" || typeof height !== "number" || width <= 0 || height <= 0)
     throw new Error("Script nodes need positive pixel width and height.");
@@ -57,6 +67,7 @@ export function drawRecipe(source: Source, props: Props, theme: Theme, interrupt
   function check(value: unknown) {
     if (Array.isArray(value)) for (const v of value) check(v);
     else if (object(value)) {
+      if (value.type === "shader") requireLocalSamplers(source, value);
       if (
         value.type === "script" ||
         value.type === "browser" ||
@@ -78,7 +89,7 @@ function activeShaders(doc: PrototypeDocument) {
   const programs = new Map<string, string>();
   for (const board of doc.boards)
     for (const item of [board, ...board.layers])
-      for (const paints of [item.paints, item.strokePaints])
+      for (const paints of [item.paints, item.strokePaints, item.effects])
         for (const paint of paints ?? [])
           if (paint.type === "shader") programs.set(paint.fragment, paint.url);
   return programs;

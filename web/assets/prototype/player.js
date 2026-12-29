@@ -45,6 +45,22 @@ function focus(id) {
   fit();
   window.scrollTo(0, 0);
 }
+// Exports store shader pixels, not source code. Once a control changes,
+// expose its updated content instead of covering it with an old still.
+function revealChanges(el) {
+  for (let node = el; node && node !== world; node = node.parentElement)
+    node.removeAttribute("data-sampled-effect");
+}
+const changed = new MutationObserver((events) => {
+  for (const { target, attributeName } of events)
+    if (target.hasAttribute("data-layer"))
+      revealChanges(attributeName === "hidden" ? target.parentElement : target);
+});
+changed.observe(world, {
+  subtree: true,
+  attributeFilter: ["hidden", "aria-checked", "aria-expanded", "aria-disabled"]
+});
+world.addEventListener("input", (event) => revealChanges(event.target));
 const visibility = new Map();
 interactions({
   world,

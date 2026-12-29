@@ -6,6 +6,8 @@ import { studioMark, sessionDesigns } from "./messages.js";
 // The normal attachment index, caps, backend binding and cancellation still
 // apply. The design engine is only fetched after opening a prototype.
 export function createPrototypePreview({
+  editRequest,
+  commentRequest,
   browserRequest,
   field,
   expanded,
@@ -48,6 +50,7 @@ export function createPrototypePreview({
         active.cached = cached;
         if (cached.status !== "ready" || cached.previewKind !== "text" || cached.truncated) {
           active.view.drawing(false);
+          active.view.failedEdit();
           showToast(ui("无法打开原型"));
           return true;
         }
@@ -123,6 +126,8 @@ export function createPrototypePreview({
           taskId,
           backend,
           drawing: session.drawing,
+          editRequest: editRequest && ((body, signal) => editRequest(backend, taskId, body, signal)),
+          commentRequest: (body, signal) => commentRequest(backend, taskId, body, signal),
           browserRequest: (body, signal) => browserRequest(backend, taskId, body, signal),
           camera: cameras.get(key(session)),
           items: session.items,

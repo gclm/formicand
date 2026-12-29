@@ -2,7 +2,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import type { PrototypeDocument } from "../kit/prototype/schema.js";
-import { mediaSchema, fontAssets } from "../kit/prototype/schema.js";
+import { mediaSchema, fontAssets, assetPattern, maxAssetBytes } from "../kit/prototype/schema.js";
 
 const strict = { additionalProperties: false };
 const id = Type.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_-]{0,63}$" });
@@ -38,11 +38,10 @@ export const sourceSchema = Type.Object(
     media: Type.Optional(mediaSchema),
     fonts: Type.Optional(fontAssets),
     assets: Type.Optional(
-      Type.Record(
-        Type.String({ pattern: "^(scripts/[A-Za-z0-9_-]{1,64}\\.js|shaders/[A-Za-z0-9_-]{1,64}\\.glsl)$" }),
-        Type.String({ maxLength: 49152 }),
-        { maxProperties: 64 }
-      )
+      Type.Record(Type.String({ pattern: assetPattern }), Type.String({ maxLength: maxAssetBytes }), {
+        ...strict,
+        maxProperties: 64
+      })
     ),
     resources: Type.Optional(
       Type.Record(
@@ -55,7 +54,16 @@ export const sourceSchema = Type.Object(
         Type.String({ maxLength: 128 }),
         Type.Object(
           {
-            kind: Type.Enum(["stock", "ai", "https", "artifact", "attachment"]),
+            kind: Type.Enum([
+              "stock",
+              "ai",
+              "https",
+              "artifact",
+              "attachment",
+              "remove-background",
+              "replace-background"
+            ]),
+            original: Type.Optional(Type.String({ maxLength: 128 })),
             status: Type.Enum(["pending", "failed", "ready"]),
             source: Type.String({ maxLength: 8192 }),
             provider: Type.Optional(Type.String({ maxLength: 120 })),
@@ -178,6 +186,8 @@ export function restoreSource(doc: PrototypeDocument): Source {
   const value: unknown = JSON.parse(buffer.toString("utf8"));
   checkData(value);
   if (!Check(sourceSchema, value)) throw new Error("Invalid authoring source.");
+  if (value.assets && Object.values(value.assets).some((text) => Buffer.byteLength(text) > maxAssetBytes))
+    throw new Error("Invalid authoring source. Asset exceeds 1 MiB.");
   return { ...value, ...(doc.fonts ? { fonts: doc.fonts } : {}), ...(doc.media ? { media: doc.media } : {}) };
 }
 

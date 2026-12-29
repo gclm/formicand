@@ -3,6 +3,7 @@ import { reducedMotion } from "../ui/motion.js";
 import { ui } from "../ui/language.js";
 
 export function envelope(boards) {
+  boards = boards.filter((b) => b.visible !== false);
   if (!boards.length) return { x: 0, y: 0, width: 1, height: 1 };
   const x = Math.min(...boards.map((b) => b.x));
   const y = Math.min(...boards.map((b) => b.y));
@@ -48,7 +49,13 @@ function createMap(root, boards, all, center, signal) {
     scale = Math.min(92 / all.width, 78 / all.height);
     ({ x, y } = middle(all));
     while (view.previousSibling) view.previousSibling.remove();
-    view.insertAdjacentHTML("beforebegin", boards.map(rect).join(""));
+    view.insertAdjacentHTML(
+      "beforebegin",
+      boards
+        .filter((b) => b.visible !== false)
+        .map(rect)
+        .join("")
+    );
   }
   update();
   function drag(event) {
@@ -284,7 +291,12 @@ export function createViewport(
 
   function hit(point) {
     const board = boards.findLast(
-      (b) => point.x >= b.x && point.y >= b.y && point.x <= b.x + b.width && point.y <= b.y + b.height
+      (b) =>
+        b.visible !== false &&
+        point.x >= b.x &&
+        point.y >= b.y &&
+        point.x <= b.x + b.width &&
+        point.y <= b.y + b.height
     );
     if (!board) return;
     const leaf = graph.hitTestDeep(point.x, point.y, page.id);
@@ -399,6 +411,10 @@ export function createViewport(
       if (drag.kind === "pan") {
         if (dx || dy) pan(dx, dy);
         drag.p = p;
+      } else if (root.dataset.mode === "inspect" && (Math.hypot(dx, dy) > 5 || drag.offset)) {
+        drag.offset = { x: Math.round(dx / k), y: Math.round(dy / k) };
+        const box = drag.target.box;
+        highlight({ ...box, x: box.x + drag.offset.x, y: box.y + drag.offset.y }, false);
       } else if (root.dataset.mode === "comment" && (Math.hypot(dx, dy) > 5 || drag.box)) {
         drag.box = selectionBox(drag.pos, toWorld(p), drag.target.board);
         highlight(drag.box, true);
@@ -416,13 +432,16 @@ export function createViewport(
     if (done.kind !== "select" || event.type !== "pointerup") return;
     const { board, node, box } = done.target;
     const region = done.box && done.box.width * k >= 3 && done.box.height * k >= 3;
-    onSelect({
-      boardId: board.id,
-      board: board.name,
-      layerId: region ? undefined : node.id,
-      target: region ? ui("框选区域") : node.name,
-      bounds: localBox(region ? done.box : box, board)
-    });
+    onSelect(
+      {
+        boardId: board.id,
+        board: board.name,
+        layerId: region ? undefined : node.id,
+        target: region ? ui("框选区域") : node.name,
+        bounds: localBox(region ? done.box : box, board)
+      },
+      { extend: event.shiftKey, offset: done.offset }
+    );
   }
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"])
     canvas.addEventListener(event, finish, { signal });

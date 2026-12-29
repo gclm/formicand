@@ -1,3 +1,4 @@
+import { layerEditor } from "./layer-editor.js";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
 import { visualBounds } from "../../../src/kit/prototype/visual-bounds.js";
 import { escapeHtml as esc } from "../ui/html.js";
@@ -30,7 +31,7 @@ function details(node, spec, info) {
     if (value) rows.push(`<dt>${label}</dt><dd>${value}</dd>`);
   };
   row(ui("图层路径"), `<code data-node-path>${esc(info.path ?? node.id)}</code>`);
-  row(ui("位置"), `X ${number(node.x)} · Y ${number(node.y)}`);
+  row(ui("位置"), `X ${number(node.x)} · Y ${number(info.pageY ?? node.y)}`);
   row(ui("尺寸"), `${number(node.width)} × ${pixels(node.height)}`);
   if (node.rotation) row(ui("旋转"), number(node.rotation) + "°");
   row(ui("组件"), esc(info.component));
@@ -95,13 +96,18 @@ function details(node, spec, info) {
 
 // The inspector reads the same visible graph as the pointer and the same
 // resolved paints as the renderer. It never loads the compressed source.
-export function createInspector(root, scene, view, signal, exit) {
+export function createInspector(root, scene, view, signal, exit, options) {
   const drawer = root.querySelector(".prototype-inspector");
   const border = root.querySelector(".prototype-inspected");
   const canvas = root.querySelector(".prototype-canvas");
   const lookup = (id) => scene.layers.get(id) ?? scene.specs.get(id);
   let current;
+  const editor =
+    options &&
+    scene.doc.authoring &&
+    layerEditor({ root, scene, drawer, canvas, signal, lookup, select, border, position, ...options });
   function clear() {
+    editor?.clear();
     current = undefined;
     drawer.hidden = border.hidden = true;
     drawer.replaceChildren();
@@ -113,7 +119,9 @@ export function createInspector(root, scene, view, signal, exit) {
     border.style.height = box.height + "px";
     border.style.transform = `translate(${box.x}px,${box.y}px)`;
   }
-  function select(id) {
+  function select(id, gesture) {
+    if (editor && lookup(scene.graph.getNode(id)?.parentId)?.designInfo?.note)
+      id = scene.graph.getNode(id).parentId;
     const node = scene.graph.getNode(id);
     const spec = lookup(id);
     if (!node || !spec) return clear();
@@ -143,6 +151,7 @@ export function createInspector(root, scene, view, signal, exit) {
     drawer.innerHTML = `<header>${up}<strong title="${esc(node.name)}">${esc(node.name)}</strong><button type="button" aria-label="${ui("关闭检查器")}" data-inspect-close>${icon("close")}</button></header><dl>${details(node, spec, info)}</dl>`;
     current = id;
     drawer.hidden = border.hidden = false;
+    editor?.show(node, spec, info, gesture);
     drawer.scrollTop = 0;
     position();
   }
@@ -158,8 +167,15 @@ export function createInspector(root, scene, view, signal, exit) {
     select,
     clear,
     position,
+    get dirty() {
+      return editor?.dirty;
+    },
+    ready() {
+      editor?.ready();
+    },
     refresh() {
-      if (current) select(current);
+      editor?.ready();
+      if (current) select(editor?.refreshed(current) ?? current, { refresh: true });
     }
   };
 }

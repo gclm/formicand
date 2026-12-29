@@ -1,11 +1,10 @@
 import { PNG } from "pngjs";
-import { imageSize } from "image-size";
-import { convertToPng } from "../kit/attachments/image.js";
-import { localImage } from "./design-media.js";
+import { localImage, sanitizedPng } from "./design-media.js";
 import { object, type Props, type Source } from "./design-document.js";
 import type { Task } from "./prototype.js";
 
 type Swatch = { rgba: number[]; count: number };
+export class TraceLimit extends Error {}
 
 // Weighted median cut keeps a small accent even when a logo has a large flat field.
 function palette(bins: Swatch[], limit: number) {
@@ -79,10 +78,11 @@ function outline(pixels: Int16Array, w: number, h: number, color: number) {
         step = next - at;
         at = next;
       } while (at !== start);
-      if (ring.length > 47000) throw new Error("Contour too complex. Reduce detail.");
+      if (ring.length > 47000) throw new TraceLimit("Contour too complex. Reduce detail.");
       // Keep all loops in the same compound path for the even-odd fill rule.
       path += ring + "Z";
-      if (path.length > 48000) throw new Error("Trace exceeds path budget. Reduce detail or palette size.");
+      if (path.length > 48000)
+        throw new TraceLimit("Trace exceeds path budget. Reduce detail or palette size.");
     }
   }
   return path ? [path] : [];
@@ -107,10 +107,11 @@ export async function traceImage(task: Task, source: Source, target: Props, url:
   const bytes = media
     ? Buffer.from(media.slice(media.indexOf(",") + 1), "base64")
     : await localImage(task, url);
-  const info = imageSize(bytes);
-  if (!info.type || !["png", "jpg", "webp", "avif"].includes(info.type))
-    throw new Error("Trace PNG, JPEG, WebP or AVIF artwork.");
-  const png = PNG.sync.read(await convertToPng(bytes, "image/" + (info.type === "jpg" ? "jpeg" : info.type)));
+  const png = PNG.sync.read(await sanitizedPng(bytes));
+  return tracePixels(png, target, colors, detail);
+}
+
+export function tracePixels(png: PNG, target: Props, colors: number, detail: number) {
   const scale = Math.min(1, detail / Math.max(png.width, png.height));
   const w = Math.max(1, Math.round(png.width * scale)),
     h = Math.max(1, Math.round(png.height * scale));
@@ -145,8 +146,8 @@ export async function traceImage(task: Task, source: Source, target: Props, url:
   points.forEach((p, i) => {
     pixels[i] = nearest.get(p)!;
   });
-  if (typeof target.width !== "number" || typeof target.height !== "number" || target.layout !== "none")
-    throw new Error("Use a fixed-size layout:'none' frame for vector tracing.");
+  if (typeof target.width !== "number" || typeof target.height !== "number")
+    throw new Error("Use a fixed-size frame for vector tracing.");
   return inks.flatMap((ink, i) => {
     const fill = "#" + Buffer.from(ink).toString("hex");
     return outline(pixels, w, h, i).map((geometry) => ({
@@ -168,6 +169,9 @@ export function traceSource(source: Source, input: unknown) {
   if (typeof input !== "string")
     throw new Error("Pass an image node ID, embedded image ID or path from Assets().");
   const fill = source.nodes.find((n) => n.id === input)?.props.fill;
-  const image = (Array.isArray(fill) ? fill : [fill]).find((p) => object(p) && p.type === "image");
-  return object(image) && typeof image.url === "string" ? image.url : input;
+  const image = (Array.isArray(fill) ? [...fill].reverse() : [fill]).find(
+    (p) => object(p) && p.type === "image" && p.enabled !== false
+  );
+  if (object(image) && typeof image.url === "string") return image.url;
+  return source.resources && Object.hasOwn(source.resources, input) ? source.resources[input].url : input;
 }

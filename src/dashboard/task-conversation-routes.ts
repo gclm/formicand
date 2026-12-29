@@ -21,6 +21,7 @@ import {
 import { normalizeReasoningEffort } from "../kit/model/model-settings.js";
 
 import type { DashboardRoutePorts } from "./routes.js";
+import { saveAcceptedReview } from "./design-comments-routes.js";
 import { answerHumanRequest } from "./human-answer.js";
 import { publishTask, unarchiveOnMessage } from "./catalog-publication.js";
 
@@ -347,6 +348,7 @@ async function runTask({ request, response, ports }: Ask, taskId: string): Promi
     origin: "http",
     queueWhenFull: true
   });
+  await saveAcceptedReview(request, ports, taskId, prompt);
   await unarchiveOnMessage(ports, taskId);
   sendJson(response, 202, launched);
 }
@@ -412,7 +414,10 @@ async function interject({ request, response, ports }: Ask, taskId: string): Pro
       body.browserReference
     );
   const result = await ports.queueInterjection(taskId, target, message, delivery);
-  if (!result.error) await unarchiveOnMessage(ports, taskId);
+  if (!result.error) {
+    await saveAcceptedReview(request, ports, taskId, message);
+    await unarchiveOnMessage(ports, taskId);
+  }
   sendJson(response, result.error ? 409 : 202, result);
 }
 

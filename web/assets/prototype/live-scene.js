@@ -9,7 +9,7 @@ import {
 function resizeNeedsPaint(old, next) {
   if (old.width === next.width && old.height === next.height) return false;
   const surface = (paint) => paint.type === "mesh_gradient" || paint.type === "shader";
-  return next.paints?.some(surface) || next.strokePaints?.some(surface);
+  return next.paints?.some(surface) || next.strokePaints?.some(surface) || next.effects?.some(surface);
 }
 
 // Keep a mounted graph across saves. The document lists parents before their
@@ -98,6 +98,7 @@ export function liveScene(scene, drawing, layout) {
   return function refresh(json, path, animate) {
     const moved = new Set();
     const doc = readPrototype(json, path, layers, moved);
+    const assetsChanged = !sameValue(scene.doc.media, doc.media) || !sameValue(scene.doc.fonts, doc.fonts);
     scene.doc = doc;
     drawing.syncFonts?.();
     const count = boards.length;
@@ -134,6 +135,7 @@ export function liveScene(scene, drawing, layout) {
       updateLayers(board, !previous, animate, moved);
     }
     graph.updateNode(page.id, { name: doc.title });
+    if (assetsChanged) drawing.resample?.();
     if (changed) layout(animate);
     if (!animate) drawing.halt();
   };

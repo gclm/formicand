@@ -74,6 +74,8 @@ import { handleModelSettingsRequest } from "./model-settings-routes.js";
 import { handleTaskConversationRequest } from "./task-conversation-routes.js";
 import { handleTaskLifecycleRequest } from "./task-lifecycle-routes.js";
 import type { DesignBrowsers } from "./design-browser.js";
+import { handleDesignCanvasRequest } from "./design-canvas-routes.js";
+import { handleDesignCommentsRequest } from "./design-comments-routes.js";
 import { handleDesignBrowserRequest } from "./design-browser-routes.js";
 import { handleTaskFileRequest } from "./task-file-routes.js";
 
@@ -475,6 +477,8 @@ export function createDashboardHandler(
       if (await handleLocalProgramRequest(request, response, url, ports)) return;
       if (await handleModelSettingsRequest(request, response, url, ports)) return;
       if (await handleTaskConversationRequest(request, response, url, ports, principal)) return;
+      if (await handleDesignCanvasRequest(request, response, url, ports, principal.principalId)) return;
+      if (await handleDesignCommentsRequest(request, response, url, ports)) return;
       if (await handleDesignBrowserRequest(request, response, url, ports, principal.principalId)) return;
       if (await handleTaskFileRequest(request, response, url, ports)) return;
       await handleTaskLifecycleRequest(request, response, url, ports);

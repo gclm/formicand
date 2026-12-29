@@ -1,4 +1,5 @@
-import { checkSurface } from "../kit/prototype/surface.js";
+import { checkSurface, surfaceImages } from "../kit/prototype/surface.js";
+import { shaderResolver } from "./design-samplers.js";
 import { createHash } from "node:crypto";
 import { designFormat, designTitleFileName } from "../kit/prototype/reference.js";
 import * as engine from "@open-pencil/taffy";
@@ -18,6 +19,7 @@ import { prototypeIcons } from "../kit/prototype/icons.js";
 import { buildScene, validateStructure, maxPrototypeBytes } from "../kit/prototype/scene.js";
 import { visualBounds } from "../kit/prototype/visual-bounds.js";
 import { layoutBoard, layoutIssues } from "./prototype-layout.js";
+import { accessibilityIssues } from "./design-accessibility.js";
 import {
   pageRoot,
   childrenOf,
@@ -61,6 +63,7 @@ const frameKeys = [
   "justifyContent",
   "clip"
 ];
+const entityFields = ["context", "metadata", "enabled", "flipX", "flipY"];
 const common = [
   "name",
   "x",
@@ -77,7 +80,7 @@ const common = [
   "effect",
   "mask",
   "theme",
-  "enabled",
+  ...entityFields,
   "cornerRadius",
   "radius",
   "shadow",
@@ -148,11 +151,16 @@ export const designOptions: Record<string, readonly string[]> = {
   position: ["flow", "absolute"],
   placement: ["top", "bottom", "left", "right"],
   iconPosition: ["left", "right"],
-  textAlign: ["left", "center", "right"],
+  textAlign: ["left", "center", "right", "justify"],
   textAlignVertical: ["top", "middle", "bottom"]
 };
 const propertyTypes: Record<string, string | readonly string[]> = {
   name: "layer name, 1–100 characters",
+  context: "authoring context string, retained by Get",
+  metadata: "JSON object retained by Get, never executed or rendered",
+  enabled: "boolean, false hides the node and its descendants",
+  flipX: "boolean, mirror horizontally about the local center",
+  flipY: "boolean, mirror vertically about the local center",
   placeholder: "boolean, clear before delivery",
   reusable: "boolean | variant axes | variant selection",
   slot: "[] | recommended component IDs",
@@ -190,7 +198,7 @@ const propertyTypes: Record<string, string | readonly string[]> = {
   opacity: "0..1",
   clip: "boolean",
   columns: "integer 1..100",
-  gap: "px",
+  gap: "px, negative overlaps adjacent children",
   wrap: "boolean",
   hidden: "boolean",
   focusBoard: "board ID | @name",
@@ -210,12 +218,18 @@ const propertyTypes: Record<string, string | readonly string[]> = {
 // Assembly fields are resolved before layout validation. Keep the input
 // reference separate so describing a ref never relaxes the layer schema.
 const assemblyFields: Record<string, string[]> = {
+  group: ["name", "x", "y", "width", "height", "children"],
+  script: ["name", "scriptUri", "inputs", "width", "height"],
+  browser: ["name", "url", "pageId", "width", "height", "deviceId", "zoom", "scrollX", "scrollY"],
+  note: ["name", "x", "y", "width", "height", "color", "content"],
   image: ["url", "mode", "width", "height", "cornerRadius"],
   ref: ["name", "ref", "variant", "descendants", "width", "height"],
   variants: ["name", "reusable", "layout", "gap", "padding", "width", "height"]
 };
 export function fieldHelp(kind: string) {
-  const fields = Object.hasOwn(assemblyFields, kind) ? assemblyFields[kind] : designFields(kind);
+  const fields = Object.hasOwn(assemblyFields, kind)
+    ? [...assemblyFields[kind], ...entityFields]
+    : designFields(kind);
   if (!fields) return;
   if (kind === "frame") fields.push("slot");
   const defaults: Props = {};
@@ -225,6 +239,8 @@ export function fieldHelp(kind: string) {
     defaults.textGrowth = "auto without width, fixed-width with width, fixed-width-height with both";
   if (kind === "button") Object.assign(defaults, { iconPosition: "left", padding: [10, 16] });
   if (kind === "image") defaults.mode = "cover";
+  if (kind === "browser")
+    Object.assign(defaults, { deviceId: "responsive", zoom: 1, scrollX: 0, scrollY: 0 });
   if (kind === "input") Object.assign(defaults, { width: 240, height: 40 });
   if (kind === "icon" || kind === "icon_font")
     Object.assign(defaults, { width: 24, height: 24, library: "lucide" });
@@ -236,6 +252,13 @@ export function fieldHelp(kind: string) {
       .filter((key) => Object.hasOwn(designOptions, key) || Object.hasOwn(propertyTypes, key))
       .map((key) => [key, Object.hasOwn(designOptions, key) ? designOptions[key] : propertyTypes[key]])
   );
+  if (kind === "browser")
+    Object.assign(types, {
+      deviceId: ["responsive", "phone", "tablet-landscape"],
+      zoom: "positive scale",
+      scrollX: "CSS pixels",
+      scrollY: "CSS pixels"
+    });
   return { fields, defaults, types };
 }
 export function designFields(kind: string) {
@@ -440,6 +463,10 @@ export function normalizeProperties(p: Props, notices: Set<string>, patch = fals
     p[key] = p[alias];
     delete p[alias];
   }
+  if (kind === "text" && Object.hasOwn(p, "href")) {
+    delete p.href;
+    notices.add("Text href is ignored. Use focusBoard for a prototype destination.");
+  }
   if (p.type === "image") {
     if (typeof p.url !== "string" || p.fill !== undefined)
       fieldError("url", "Use {type:'image',url,mode:'fill',width,height} or an image fill.");
@@ -475,6 +502,14 @@ export function normalizeProperties(p: Props, notices: Set<string>, patch = fals
       if (object(value)) normalizeProperties(value, notices, true);
 }
 function normalizeAppearance(p: Props, board: boolean, warnings: string[]) {
+  if (p.context !== undefined && typeof p.context !== "string")
+    fieldError("context", "Use a string for node context.");
+  if (p.metadata !== undefined && !object(p.metadata))
+    fieldError("metadata", "Use a JSON object for node metadata.");
+  // Get, copy and component overrides read these annotations from the source.
+  // Keep them out of the renderer and exported documents.
+  delete p.context;
+  delete p.metadata;
   for (const key of linkKeys) if (p[key] === null) delete p[key];
   if (board && (p.hidden !== undefined || p.visible !== undefined))
     fieldError(
@@ -599,7 +634,8 @@ function convert(
   p: Props,
   parent: Board | Layer | undefined,
   icons: Catalog,
-  warnings: string[]
+  warnings: string[],
+  media: PrototypeDocument["media"]
 ) {
   const { id } = node;
   const board = !parent;
@@ -648,7 +684,7 @@ function convert(
   if (kind === "frame" && p.color !== undefined && !Check(inputLayerSchema.properties.color, p.color))
     fieldError("color", "Use a hex color for text inside this frame.");
   const allowed = new Set(board ? [...common, ...frameKeys] : designFields(kind));
-  if (kind === "frame") allowed.add("browserUrl");
+  if (kind === "frame") allowed.add("browserUrl").add("browserFrame");
   const extra = Object.keys(p).filter((k) => k !== "type" && !allowed.has(k));
   if (extra.length) {
     const candidate = extra.length === 1 ? fieldSpelling(extra[0], allowed) : undefined;
@@ -774,6 +810,8 @@ function convert(
   } else if (p.padding !== undefined) out.padding = padding(p.padding);
   if (board) {
     if (p.clip === false) throw new Error("Boards always clip. Use a nested frame for overflow.");
+    if (p.enabled === false) out.hidden = true;
+    delete out.enabled;
     delete out.clip;
     delete out.type;
     out.name = p.name ?? "Frame " + id;
@@ -782,7 +820,7 @@ function convert(
     out.radius ??= 0;
     const input = compact(out);
     if (!validBoard.Check(input)) schemaErrors(boardSchema, input);
-    checkSurface(input);
+    checkSurface(input, media);
     const problem = paintError(input);
     if (problem) throw new Error(problem);
     return input;
@@ -851,8 +889,10 @@ function convert(
     out.icon = p.icon ?? p.iconFontName;
     if (kind === "button") out.iconPosition = p.iconPosition ?? "left";
   }
-  if (kind === "text" && (typeof out.text !== "string" || !out.text.trim()))
-    throw new Error("Provide non-empty text content.");
+  if (kind === "text") {
+    out.text ??= "";
+    if (typeof out.text !== "string") fieldError("content", "Provide a text string.");
+  }
   const input = compact(out);
   if (!validLayer.Check(input)) schemaErrors(inputLayerSchema, input);
   for (const key of ["icon", "activeIcon"] as const) {
@@ -866,7 +906,7 @@ function convert(
     input[key] = resolved.icon;
     if (key === "icon") input.library = resolved.library;
   }
-  checkSurface(input);
+  checkSurface(input, media);
   const layer = boxedLayer(input, parent.layout);
   if (typeof layer === "string") throw new Error(layer);
   return layer;
@@ -877,7 +917,9 @@ function bounds(node: Layer | Board, x = 0, y = 0) {
 }
 function positions(doc: PrototypeDocument) {
   const { boards } = doc;
-  const transformed = boards.some((b) => b.layers.some((l) => l.rotation))
+  const transformed = boards.some(
+    (b) => b.flipX || b.flipY || b.layers.some((l) => l.rotation || l.flipX || l.flipY)
+  )
     ? buildScene(doc).graph
     : undefined;
   const result = new Map<string, Geometry>();
@@ -1038,8 +1080,10 @@ export function compileDesign(
   id: string,
   icons: Catalog,
   lines: Map<string, number>,
-  viewportWidth?: number
+  viewportWidth?: number,
+  draft = false
 ) {
+  const shaders = shaderResolver(source, draft);
   treeOrder(source.nodes);
   const { expanded, origins, instances, paths, selectors, pageIds, warnings } = expandInstances(source);
   const variables = new Variables(source.variables);
@@ -1051,6 +1095,7 @@ export function compileDesign(
         .update(JSON.stringify(source.fonts.map((f) => [f.face, f.advances])))
         .digest("hex")
     : "";
+  const notesById = new Set(source.nodes.filter((n) => n.props.type === "note").map((n) => n.id));
   const inferred = manualExtents(themed);
   const pageNames = new Map(source.pages.map((p) => [p.id, p.name]));
   const boards: Board[] = [];
@@ -1078,18 +1123,6 @@ export function compileDesign(
           .at(0);
         if (font) props.fontFamily = font.face;
       }
-      for (const key of ["fill", "stroke"]) {
-        const resolve = (value: unknown) => {
-          if (!object(value) || value.type !== "shader") return value;
-          const fragment = typeof value.url === "string" ? source.assets?.[value.url] : undefined;
-          if (!fragment)
-            throw new Error("Use WriteAsset('shaders/name.glsl',code) before setting the shader url.");
-          return { ...value, fragment };
-        };
-        const paint = props[key];
-        if (paint && typeof paint === "object")
-          props[key] = Array.isArray(paint) ? paint.map(resolve) : resolve(paint);
-      }
       if (
         viewportWidth !== undefined &&
         node.parent === pageRoot &&
@@ -1105,13 +1138,23 @@ export function compileDesign(
         const inherited = resolved.get(node.parent)?.color;
         if (inherited !== undefined) props.color = inherited;
       }
+      // Get(resolveVariables) must return reusable authoring values, never the
+      // compiled fragment or an in-flight placeholder used only by the viewer.
       resolved.set(node.id, { ...props });
+      for (const key of ["fill", "stroke", "effect"]) {
+        const resolve = (value: unknown) => shaders.resolve(value, key === "effect");
+        const paint = props[key];
+        if (paint && typeof paint === "object")
+          props[key] = Array.isArray(paint) ? paint.map(resolve) : resolve(paint);
+      }
       delete props.theme;
       delete props.slot;
       if (props.enabled !== undefined) {
         if (typeof props.enabled !== "boolean") throw new Error("Use a boolean for enabled.");
-        if (node.parent !== pageRoot || !props.enabled) props.visible = props.enabled;
-        delete props.enabled;
+        if (node.parent !== pageRoot) {
+          props.visible = props.enabled;
+          delete props.enabled;
+        }
       }
       for (const field of linkKeys) {
         const ref = props[field];
@@ -1142,13 +1185,21 @@ export function compileDesign(
           },
           undefined,
           icons,
-          warnings
+          warnings,
+          shaders.media
         );
         if (!("layers" in wrapper)) throw new Error("Failed to create a drawing surface.");
-        const child = convert({ ...node, id: derived("art/" + node.id) }, shape, wrapper, icons, warnings);
+        const child = convert(
+          { ...node, id: derived("art/" + node.id) },
+          shape,
+          wrapper,
+          icons,
+          warnings,
+          shaders.media
+        );
         if ("layers" in child) throw new Error("Invalid loose artwork.");
         item = { ...wrapper, standalone: true, layers: [child] };
-      } else item = convert(node, props, parent, icons, warnings);
+      } else item = convert(node, props, parent, icons, warnings, shaders.media);
       const instance = instances.get(node.id);
       const origin = origins.get(node.id);
       const tokens = variables.tokens.get(node.id);
@@ -1156,15 +1207,26 @@ export function compileDesign(
         node.props.theme !== undefined || node.parent === pageRoot
           ? variables.inherited.get(node.id)
           : undefined;
-      const credits = item.paints?.flatMap((paint) => {
-        if (paint.type !== "image") return [];
-        const asset = source.images?.[paint.url];
+      const credits = surfaceImages(item).flatMap((key) => {
+        const asset = source.images?.[key];
         if (!asset || asset.status !== "ready" || asset.kind !== "stock") return [];
         return [{ text: asset.credit || asset.provider || asset.source.slice(0, 160), href: asset.href }];
       });
-      if (credits?.length || instance || origin || tokens || (theme && Object.keys(theme).length)) {
+      const note = notesById.has(node.id);
+      const reusable = !instance && !origin && node.props.reusable === true;
+      if (
+        note ||
+        reusable ||
+        credits.length ||
+        instance ||
+        origin ||
+        tokens ||
+        (theme && Object.keys(theme).length)
+      ) {
         const info: NonNullable<Board["designInfo"]> = {};
-        if (credits?.length) info.credits = credits.slice(0, 16);
+        if (note) info.note = true;
+        if (reusable) info.reusable = true;
+        if (credits.length) info.credits = credits.slice(0, 16);
         if (instance) {
           info.component = instance.component;
           if (instance.variant) info.variant = axisLabel(instance.variant);
@@ -1221,7 +1283,7 @@ export function compileDesign(
     title,
     boards,
     ...(source.fonts ? { fonts: source.fonts } : {}),
-    ...(source.media ? { media: source.media } : {})
+    ...(shaders.media ? { media: shaders.media } : {})
   };
   if (boards.length) {
     if (!validDocument.Check(doc)) throw new Error(invalid(documentSchema, doc));
@@ -1274,6 +1336,7 @@ export function compileDesign(
       const offset = end === undefined ? 0 : end + 180 - top;
       for (const [index, b] of row.entries()) {
         geometry.get(b.id)!.index = index;
+        b.designInfo = { ...b.designInfo, pageY: b.y ?? 0 };
         b.y = (b.y ?? 0) + offset;
       }
       end = Math.max(...row.map((b) => (b.y ?? 0) + b.height));
@@ -1281,13 +1344,16 @@ export function compileDesign(
     if (boards.length && !validDocument.Check(doc)) throw new Error(invalid(documentSchema, doc));
   }
   const notes: string[] = [];
-  const issues = layoutIssues(boards, Infinity, notes, source.fonts);
+  const visible = boards.filter((b) => !b.hidden);
+  const issues = layoutIssues(visible, Infinity, notes, source.fonts);
+  issues.push(...accessibilityIssues(visible));
   for (const issue of issues) {
     const info = geometry.get(issue.split(" ")[0]);
     if (info) (info.problems ??= []).push(issue);
   }
   return {
     doc,
+    provisional: shaders.provisional,
     expanded,
     origins,
     paths,

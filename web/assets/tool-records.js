@@ -323,6 +323,13 @@ function records({ name, args, result, hint }) {
       subject: firstString(args.description, data.doc),
       sections: []
     };
+  if (name === "design_document")
+    return { title: ui("管理设计稿"), subject: firstString(data.title, args.name), sections: [] };
+  if (name === "design_browser")
+    return { title: ui("查看网页参考"), subject: firstString(args.selector, data.url), sections: [] };
+  if (name === "design_comments") return flat(ui("设计稿评论"));
+  if (name === "design_read_skill")
+    return { title: ui("查阅设计指南"), subject: firstString(data.path, args.path), sections: [] };
   if (name === "design_context") return flat(ui("查看原型"));
   if (name === "design_help")
     return { title: ui("查阅设计规范"), subject: firstString(args.topic), sections: [] };

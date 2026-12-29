@@ -1,32 +1,18 @@
+import { getNodeLocalMatrix, getWorldMatrix } from "@open-pencil/scene-graph/coordinate";
 import { outlinePath, svgNode } from "./geometry.js";
-import { svgBrush } from "./paints.js";
+import { svgBrush, textTextures } from "./paints.js";
 
 const root = (id) => document.querySelector('.prototype-world [data-layer="' + id + '"]');
 const lookup = (scene, id) => scene.specs.get(id) ?? scene.layers.get(id);
 const byTag = (el, tag) => [...el.children].filter((child) => child.matches(tag));
 let serial = 0;
 
-// Resolve only bundled icon sprites that were already used by the trusted
-// renderer. No URL from authored data is followed by the export process.
-export async function inlineGlyphs() {
-  const files = new Map();
-  for (const use of document.querySelectorAll(".prototype-world svg use")) {
-    const url = new URL(use.getAttribute("href"), document.baseURI);
-    if (
-      url.origin !== location.origin ||
-      !url.pathname.includes("/prototype-icons/") ||
-      !/^#g\d+$/.test(url.hash)
-    )
-      throw Error("Missing offline icon.");
-    if (!files.has(url.pathname)) {
-      const data = await (await fetch(url.pathname)).text();
-      files.set(url.pathname, new DOMParser().parseFromString(data, "image/svg+xml"));
-    }
-    const symbol = files.get(url.pathname).getElementById(url.hash.slice(1));
-    const svg = use.ownerSVGElement;
-    svg.setAttribute("viewBox", symbol.getAttribute("viewBox"));
-    use.replaceWith(...[...symbol.children].map((el) => document.importNode(el, true)));
-  }
+// A detached subtree keeps the orientation of its ancestors. Cropping
+// supplies the translation, so only the two transformed axes are needed.
+function orientation(scene, id, world) {
+  const node = scene.graph.getNode(id);
+  const [a, c, , b, d] = world ? getWorldMatrix(node, scene.graph) : getNodeLocalMatrix(node);
+  return `matrix(${a},${b},${c},${d},0,0)`;
 }
 
 function positioned(scene, view) {
@@ -48,6 +34,12 @@ function positioned(scene, view) {
   }
   const spec = lookup(scene, view.id);
   const { width, height } = view.box;
+  if (scene.layers.has(view.id)) {
+    node.style.rotate = "none";
+    node.style.scale = "none";
+    node.style.transformOrigin = "center";
+    node.style.transform = orientation(scene, view.id, true);
+  }
   Object.assign(node.style, {
     left: (width - spec.width) / 2 + "px",
     top: (height - spec.height) / 2 + "px"
@@ -253,22 +245,34 @@ export function svgView(scene, view) {
   const { width, height } = view.box;
   const defs = svgNode("defs");
   const out = svgNode("svg", { width, height, viewBox: `0 0 ${width} ${height}` }, [defs]);
+  const transformed = [];
+  // Label and icon measurements need untransformed boxes. SVG groups
+  // below apply the scene orientation exactly once to their whole subtree.
+  function neutralize(el) {
+    const { rotate, scale } = el.style;
+    if (!rotate && !scale) return;
+    transformed.push({ el, rotate, scale });
+    el.style.rotate = "none";
+    el.style.scale = "none";
+  }
   function draw(el, parent, top = false) {
     const id = el.dataset.layer;
     const spec = lookup(scene, id);
     if (el.hidden) return;
-    const { width: w, height: h, rotation = 0 } = spec;
+    const { width: w, height: h } = spec;
     const x = top ? (width - w) / 2 : spec.x,
       y = top ? (height - h) / 2 : spec.y;
     const group = svgNode("g", {
       "data-layer": id,
       opacity: spec.opacity,
-      transform: `translate(${x} ${y}) rotate(${rotation} ${w / 2} ${h / 2})`
+      transform:
+        top || spec.rotation || spec.flipX || spec.flipY
+          ? `translate(${x + w / 2} ${y + h / 2}) ${orientation(scene, id, top)} translate(${-w / 2} ${-h / 2})`
+          : `translate(${x} ${y})`
     });
     parent.append(group);
     const type = el.dataset.shape;
-    const original = el.style.rotate;
-    el.style.rotate = "none";
+    neutralize(el);
     const rect = el.getBoundingClientRect();
     const style = getComputedStyle(el);
     const path = outlinePath({ ...spec, radius: spec.radius ?? parseFloat(style.borderTopLeftRadius) });
@@ -305,6 +309,16 @@ export function svgView(scene, view) {
       );
       group.setAttribute("filter", "url(#" + filter + ")");
     }
+    const output = el.querySelector(":scope > img[data-shader-output]");
+    if (output) {
+      if (art && style.clipPath.startsWith("url("))
+        defs.append(...[...art.firstElementChild.children].map((child) => child.cloneNode(true)));
+      const image = svgNode("image", { href: output.src, width: w, height: h, preserveAspectRatio: "none" });
+      if (style.overflow === "hidden" && type !== "path")
+        vectorClip(defs, image, svgNode("path", { d: path }));
+      group.append(image);
+      return;
+    }
     const activeFill = type === "button" && spec.activeFill && el.getAttribute("aria-expanded") === "true";
     if (!["path", "polygon", "text", "icon"].includes(type) && (!spec.paints || activeFill)) {
       let fill = style.backgroundColor;
@@ -339,7 +353,8 @@ export function svgView(scene, view) {
     const paint = type === "text" ? spec.paints?.filter((p) => p.enabled !== false).at(-1) : undefined;
     const brush =
       paint && paint.type !== "color"
-        ? (width, height) => svgBrush(paint, defs, width, height, scene.doc.media)
+        ? (width, height) =>
+            svgBrush(paint, defs, width, height, scene.doc.media, undefined, textTextures.get(el))
         : undefined;
     for (const label of byTag(el, "span:not(.prototype-tick)")) vectorText(content, label, rect, brush);
     if (["checkbox", "radio", "switch"].includes(type)) vectorText(content, el, rect);
@@ -389,9 +404,14 @@ export function svgView(scene, view) {
           );
       }
     }
-    el.style.rotate = original;
   }
-  draw(root(view.id), out, true);
+  const selected = root(view.id);
+  try {
+    for (let el = selected.parentElement; el?.dataset.layer; el = el.parentElement) neutralize(el);
+    draw(selected, out, true);
+  } finally {
+    for (const { el, rotate, scale } of transformed) Object.assign(el.style, { rotate, scale });
+  }
   return new XMLSerializer().serializeToString(out);
 }
 

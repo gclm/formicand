@@ -1,3 +1,4 @@
+import { requireLocalSamplers } from "./design-samplers.js";
 import { createHash } from "node:crypto";
 import { type Workspace } from "./design-store.js";
 import { readScene, type Task } from "./prototype.js";
@@ -138,6 +139,18 @@ export function importComponents(library: Library, selection: unknown, destinati
   for (const key of requested) include(key);
   function mapValue(value: unknown, field?: string): unknown {
     if (typeof value === "string") {
+      // Sampler keys can occur in overrides, script inputs and themed
+      // variables too. Copy only media already owned by the source file.
+      if (source.media && Object.hasOwn(source.media, value)) {
+        if (["__proto__", "constructor", "prototype"].includes(value))
+          throw new Error("Invalid imported media key.");
+        destination.media ??= {};
+        if (Object.hasOwn(destination.media, value) && destination.media[value] !== source.media[value])
+          throw new Error("The imported image conflicts with an existing media key.");
+        destination.media[value] = source.media[value];
+        if (source.images?.[value]) recordImage(destination, value, structuredClone(source.images[value]));
+        return value;
+      }
       if (
         (field === "scriptUri" || field === "url") &&
         source.assets?.[value] &&
@@ -179,21 +192,7 @@ export function importComponents(library: Library, selection: unknown, destinati
       return value;
     }
     if (Array.isArray(value)) return value.map((item) => mapValue(item, field));
-    if (
-      object(value) &&
-      value.type === "image" &&
-      typeof value.url === "string" &&
-      source.media &&
-      Object.hasOwn(source.media, value.url)
-    ) {
-      const url = value.url;
-      destination.media ??= {};
-      destination.media[url] = source.media[value.url];
-      if (source.images?.[url]) {
-        recordImage(destination, url, structuredClone(source.images[url]));
-      }
-      return { ...value, url };
-    }
+    if (object(value) && value.type === "shader") requireLocalSamplers(source, value);
     if (object(value))
       return Object.fromEntries(
         Object.entries(value).map(([k, v]) => [

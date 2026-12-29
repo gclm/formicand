@@ -375,7 +375,8 @@ test("small style index and topical help supply runnable examples for symbols, c
   const { run } = await fixture(t);
   const index = designStyle({});
   assert.ok(index.styles.includes("Technical Console 1"));
-  assert.ok(Buffer.byteLength(JSON.stringify(index)) < 3000);
+  assert.equal(Object.keys(index.compositions).length, index.styles.length);
+  assert.ok(Buffer.byteLength(JSON.stringify(index)) < 10240);
   const style = designStyle({
     name: "Technical Console 1",
     palette: "Electric Cobalt",
@@ -408,7 +409,11 @@ test("small style index and topical help supply runnable examples for symbols, c
     const made = await run(help.example);
     assert.equal(made.status, "saved", topic + " " + JSON.stringify(made));
   }
-  assert.equal((await run(style.example)).status, "saved");
+  const title = { ...style.typography.heading, type: "text", content: "Input 01", fill: style.colors.ink };
+  const result = await run(
+    `Insert(page,{width:640,fill:"${style.colors.surface}",children:[${JSON.stringify(title)}]})`
+  );
+  assert.equal(result.status, "saved", JSON.stringify(result));
 });
 
 test("grouped help preserves shape fields, aliases and runnable instrument recipes", async (t) => {
@@ -526,7 +531,7 @@ test("bounded name summaries recover all matches in a scope and remove stale col
   assert.equal((await designContext(task)).named.Tick, result.ambiguousNames.Tick[0]);
 });
 
-test("style shortlist explains composition, adapts the guides and draws the suggested example", async (t) => {
+test("style shortlist explains composition and adapts the guides, with instrument examples on demand", async (t) => {
   const { designStyle } = await import("../dist/src/workspace/design-help.js");
   const catalog = designStyle({});
   const charts = designStyle({ topics: ["charts"] });
@@ -542,7 +547,9 @@ test("style shortlist explains composition, adapts the guides and draws the sugg
   const phone = designStyle({ name: panel.name, topics: ["mobile-app"] });
   assert.ok(phone.guides["mobile-app"] && !phone.guides["web-app"]);
   const { run, inspect } = await fixture(t);
-  const result = await run(panel.example);
+  assert.equal(panel.example, undefined);
+  const { designHelp } = await import("../dist/src/workspace/design-help.js");
+  const result = await run((await designHelp({ topic: "gauge" })).example);
   assert.equal(result.status, "saved", JSON.stringify(result));
   assert.deepEqual(result.layoutIssues, []);
   assert.ok((await inspect(result)).boards[0].layers.some((l) => l.type === "ellipse"));

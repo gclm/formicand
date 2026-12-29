@@ -6,6 +6,11 @@ const root = "/assets/markdown/generated/shell/prototype-icons/";
 const ns = "http://www.w3.org/2000/svg";
 const pages = new Map();
 const loading = new Map();
+const pending = new WeakMap();
+
+export function pendingIcons(root) {
+  return Promise.all([...root.querySelectorAll("[data-pending-icon]")].map((svg) => pending.get(svg)));
+}
 
 async function readPage(file) {
   const response = await fetch(root + file);
@@ -73,7 +78,7 @@ export function designIcon({ library, icon, weight }) {
   svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
   svg.dataset.pendingIcon = "";
   // Resolve into this exact SVG. A replacement layer has its own element.
-  void materialPage(file)
+  const task = materialPage(file)
     .then((group) => {
       const path = document.createElementNS(ns, "path");
       path.setAttribute("fill", "currentColor");
@@ -88,5 +93,6 @@ export function designIcon({ library, icon, weight }) {
       svg.removeAttribute("viewBox");
       sprite(svg, "lucide", designIcons.index("lucide", "square"));
     });
+  pending.set(svg, task);
   return svg;
 }

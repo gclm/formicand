@@ -2,13 +2,17 @@ import { isUnsplashImage } from "../../../src/kit/prototype/stock.ts";
 import { buildScene } from "../../../src/kit/prototype/scene.ts";
 import { mountScene } from "./scene-view.js";
 import "./snapshot.css";
-import { htmlViews, inlineGlyphs, pdfSheets, showRaster, svgView } from "./export-view.js";
-let rendered;
+import { inlineGlyphs } from "./inline-glyphs.js";
+import { htmlViews, pdfSheets, showRaster, svgView } from "./export-view.js";
+let rendered, drawing;
 export async function serialize(kind, plan) {
-  if (kind === "inline") return inlineGlyphs();
+  if (kind === "inline") return inlineGlyphs(document.querySelector(".prototype-world"));
   if (kind === "svg") return svgView(rendered, plan);
   if (kind === "pdf") return pdfSheets(rendered, plan);
-  if (kind === "html") return htmlViews(rendered, plan);
+  if (kind === "html") {
+    await drawing.prepareHidden();
+    return htmlViews(rendered, plan);
+  }
   if (kind === "raster") return showRaster(rendered, plan);
 }
 
@@ -21,7 +25,7 @@ export function render(doc, bounds) {
   // The viewer normally owns this signal. Each offline page owns one scene.
   const lifetime = new AbortController();
   window.addEventListener("pagehide", () => lifetime.abort(), { once: true });
-  const drawing = mountScene(
+  drawing = mountScene(
     world,
     scene,
     (id) => {
@@ -44,7 +48,7 @@ export function render(doc, bounds) {
       if (!remote || error.name !== "EncodingError") throw error;
     });
   });
-  return Promise.all([document.fonts.ready, ...images]).then(() => {
+  return Promise.all([document.fonts.ready, drawing.ready(), ...images]).then(() => {
     if ([...document.fonts].some((face) => face.status === "error"))
       throw new Error("Prototype font unavailable.");
   });

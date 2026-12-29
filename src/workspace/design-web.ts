@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { PNG } from "pngjs";
 import { z } from "zod";
 import { browserUrl } from "../kit/browser/browser-contracts.js";
+import type { DesignBrowserRequest } from "../kit/prototype/design-tools.js";
 import type { BrowserUse } from "../kit/browser/browser-use.js";
-import type { PageCapture } from "../kit/browser/design-capture.js";
+import { defaultDesignViewport, designViewport, type PageCapture } from "../kit/browser/design-capture.js";
 import { pageRoot, type Props, type Source } from "./design-document.js";
 import type { buildScene } from "../kit/prototype/scene.js";
 import { captureAtSize, crop, type Preview } from "./prototype-snapshot.js";
@@ -18,11 +19,27 @@ const options = z.strictObject({
   tolerance: z.number().int().min(0).max(255).optional(),
   maxDifference: z.number().min(0).max(1).optional()
 });
+const devices = {
+  phone: { width: 390, height: 844 },
+  "tablet-landscape": { width: 1024, height: 768 }
+};
+export const browserFields = ["deviceId", "zoom", "scrollX", "scrollY"] as const;
+const browserOptions = options.extend({
+  deviceId: z.enum(["responsive", "phone", "tablet-landscape"]).optional(),
+  zoom: z.number().positive().optional(),
+  scrollX: z.number().min(0).max(1_000_000).optional(),
+  scrollY: z.number().min(0).max(1_000_000).optional()
+});
+export function browserSettings(props: Props) {
+  return Object.fromEntries(
+    browserFields.filter((key) => props[key] !== undefined).map((key) => [key, props[key]])
+  );
+}
 export type WebJob = {
   target: string;
   line: number;
-  kind: "browser" | "import" | "compare";
-  input: z.infer<typeof options>;
+  kind: "browser" | "import" | "screenshot" | "compare";
+  input: z.infer<typeof browserOptions>;
   state?: Record<string, string[]>;
 };
 export function webJob(
@@ -32,7 +49,11 @@ export function webJob(
   line: number,
   state?: WebJob["state"]
 ): WebJob {
-  const input = options.parse(raw);
+  const input: WebJob["input"] = kind === "browser" ? browserOptions.parse(raw) : options.parse(raw);
+  if (input.deviceId && input.deviceId !== "responsive") {
+    input.width ??= devices[input.deviceId].width;
+    input.height ??= devices[input.deviceId].height;
+  }
   if (!!input.pageId === !!input.url) throw new Error("Supply a browser_open pageId or an HTTP(S) url.");
   if (input.url) browserUrl(input.url);
   if (input.selector && input.fullPage) throw new Error("Pick a selector or fullPage.");
@@ -53,10 +74,26 @@ export async function readWeb(
 ) {
   if (!browser) throw new Error("This session has no isolated browser.");
   const { width, height, selector, fullPage, url } = input;
-  const viewport = width && height ? { width, height } : undefined;
+  const viewport =
+    width && height ? { width, height } : kind === "browser" && url ? defaultDesignViewport : undefined;
+  const frame =
+    kind === "browser"
+      ? {
+          zoom: input.zoom,
+          scrollX: input.scrollX ?? (url ? 0 : undefined),
+          scrollY: input.scrollY ?? (url ? 0 : undefined),
+          restore: !url
+        }
+      : input.pageId && viewport
+        ? { restore: true }
+        : undefined;
   let pageId = input.pageId;
   if (url) {
-    const opened = await browser.openDesign(url, viewport, signal);
+    const opened = await browser.openDesign(
+      url,
+      viewport && frame ? designViewport(viewport, frame.zoom) : viewport,
+      signal
+    );
     if (typeof opened.pageId !== "string") throw new Error("Browser did not open the page.");
     pageId = opened.pageId;
   }
@@ -64,10 +101,11 @@ export async function readWeb(
   try {
     const result = await browser.captureDesign(
       pageId,
-      { selector, fullPage, editable: kind === "import", viewport },
+      { selector, fullPage, editable: kind === "import", viewport, frame },
       signal
     );
-    return { ...result, pageId: input.pageId };
+    // The embedded image stretches the CSS viewport into the original outer frame.
+    return { ...result, ...(kind === "browser" ? result.frameSize : undefined), pageId: input.pageId };
   } finally {
     if (url) await browser.closeDesign(pageId);
   }
@@ -92,9 +130,9 @@ export function placeWeb(
 ) {
   const { width, height, png, url, elements } = capture;
   Object.assign(target, { width, height });
-  if (job.kind === "browser") {
+  if (job.kind === "browser" || job.kind === "screenshot") {
     target.fill = embed(source, png);
-    target.url = url;
+    if (job.kind === "browser") target.url = url;
     return { layers: 1 };
   }
   const parents = new Map(source.nodes.map((n) => [n.id, n.parent]));
@@ -254,4 +292,35 @@ export async function compareWeb(
     difference,
     ...(mismatches ? { bounds: { x: left, y: top, width: right - left + 1, height: bottom - top + 1 } } : {})
   };
+}
+
+// A design reads only the browser's validated display list. Form values,
+// scripts, raw page HTML and browser handles stay on the browser side.
+export async function inspectDesignPage(
+  browser: BrowserUse | undefined,
+  request: DesignBrowserRequest,
+  signal?: AbortSignal
+) {
+  const { action, pageId, selector, fullPage, offset = 0 } = request;
+  if (!browser) throw new Error("Open a task page with browser_open.");
+  if (selector && fullPage) throw new Error("Pick a selector or fullPage.");
+  if (action === "return-screenshot" && offset) throw new Error("Use offset only for elements.");
+  const { url, width, height, png, elements, truncated } = await browser.captureDesign(
+    pageId,
+    { selector, fullPage, editable: action === "return-element" },
+    signal
+  );
+  const info = { pageId, url, width, height };
+  if (action === "return-screenshot") return { ...info, png };
+  const rows = [];
+  let bytes = 0;
+  for (let i = offset; i < elements.length; i++) {
+    const { backdrop: _path, ...display } = elements[i];
+    const item = { index: i, ...display };
+    bytes += Buffer.byteLength(JSON.stringify(item));
+    if (rows.length && bytes > 24000) break;
+    rows.push(item);
+  }
+  const next = offset + rows.length;
+  return { ...info, elements: rows, truncated, ...(next < elements.length ? { nextOffset: next } : {}) };
 }

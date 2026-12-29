@@ -185,6 +185,10 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await review.locator("button").last().click();
     await expect(editor).toContainText("把「回复」按钮移到两个选项旁边。");
     await expect(review.locator("button").last()).toHaveAttribute("aria-pressed", "true");
+    await editor.locator('[data-note="thread"]').click();
+    await expect(editor.locator(".prototype-thread")).toContainText(payload.comments[1].text);
+    await note("cancel").click();
+    await review.locator("button").last().click();
     await tool("history").click();
     await expect(drawer.locator(".prototype-pin")).toHaveCount(0);
     await expect(drawer.locator("[data-version]")).toHaveCount(0);

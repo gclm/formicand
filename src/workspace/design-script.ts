@@ -148,6 +148,8 @@ function installDesignApi(
     "LoadFont",
     "WriteAsset",
     "ReadAsset",
+    "EditAsset",
+    "ScreenshotWeb",
     "ImportWeb",
     "RefreshBrowser",
     "CompareWeb",
@@ -303,8 +305,14 @@ export function runDesignScript(editor: DesignEditor, source: string, signal?: A
         line = vm.getNumber(location);
         const json = vm.getString(body);
         traffic += Buffer.byteLength(json);
-        if (traffic > maxTraffic || json.length > (op === "bindings" ? 2 * 1024 * 1024 : 256 * 1024))
-          throw new Error("Design operation too large.");
+        // Asset operations carry a full text file plus JSON escaping and edit metadata.
+        const limit =
+          op === "WriteAsset" || op === "EditAsset"
+            ? 2 * 1024 * 1024 + 4096
+            : op === "bindings"
+              ? 2 * 1024 * 1024
+              : 256 * 1024;
+        if (traffic > maxTraffic || json.length > limit) throw new Error("Design operation too large.");
         const args: unknown = JSON.parse(json);
         if (!Array.isArray(args)) throw new Error("Expected operation arguments.");
         checkData(args);

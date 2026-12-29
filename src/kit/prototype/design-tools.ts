@@ -18,6 +18,7 @@ export const executeParameters = Type.Object(
       })
     ),
     undo: optional(Type.Boolean({ description: "Undo this session's last saved edit. Use alone." })),
+    redo: optional(Type.Boolean({ description: "Redo an undone edit. Use alone." })),
     input: optional(
       Type.String({
         description:
@@ -44,7 +45,10 @@ export const executeParameters = Type.Object(
 export const contextParameters = Type.Object(
   {
     doc,
-    editId: optional(Type.String({ description: "Read one source line of a failed batch." })),
+    editId: optional(
+      Type.String({ description: "Inspect a failed batch, starting at the error unless line is supplied." })
+    ),
+    count: optional(Type.Integer({ minimum: 1, maximum: 40 })),
     line: optional(Type.Integer({ minimum: 1 })),
     offset: optional(Type.Integer({ minimum: 0 }))
   },
@@ -62,9 +66,38 @@ export const styleParameters = Type.Object(
   {
     name: optional(Type.String()),
     palette: optional(Type.String()),
+    params: optional(Type.Record(Type.String(), Type.String({ maxLength: 120 }))),
     topics: optional(Type.Array(Type.String()))
   },
   strict
 );
 
 export type ExecuteRequest = Static<typeof executeParameters>;
+
+export const skillParameters = Type.Object(
+  {
+    path: optional(Type.String()),
+    paths: optional(Type.Array(Type.String(), { minItems: 1, maxItems: 4 }))
+  },
+  strict
+);
+export const documentParameters = Type.Object(
+  {
+    action: Type.Enum(["list", "open", "new", "save", "close"]),
+    doc,
+    name: optional(Type.String({ minLength: 1, maxLength: 64 }))
+  },
+  strict
+);
+export const designBrowserParameters = Type.Object(
+  {
+    action: Type.Enum(["return-element", "return-screenshot"]),
+    pageId: Type.String({ minLength: 1, maxLength: 256 }),
+    selector: optional(Type.String({ minLength: 1, maxLength: 512 })),
+    fullPage: optional(Type.Boolean()),
+    offset: optional(Type.Integer({ minimum: 0, maximum: 1000 }))
+  },
+  strict
+);
+export type DocumentRequest = Static<typeof documentParameters>;
+export type DesignBrowserRequest = Static<typeof designBrowserParameters>;

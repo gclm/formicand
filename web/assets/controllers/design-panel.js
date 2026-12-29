@@ -140,6 +140,50 @@ export function createDesignPanel({
 
   const preview = createPrototypePreview({
     field: $(".work-field"),
+    async editRequest(backend, taskId, body, signal) {
+      const clearing = body.edit.select?.length === 0;
+      if (getBackend() !== backend || (!clearing && state.selected !== taskId))
+        throw new Error(ui("编辑已中断"));
+      const seen = new Map(state.detail?.artifacts?.map((a) => [a.relativePath, a.sha256]));
+      const result = await api("/api/tasks/" + encodeURIComponent(taskId) + "/design-edit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+        ...(clearing ? { keepalive: true } : {})
+      });
+      if (!result.files || signal.aborted || getBackend() !== backend || state.selected !== taskId) return;
+      let changed = false;
+      for (const file of result.files) {
+        const item = state.detail?.artifacts?.find(
+          (entry) => entry.relativePath === file.path && entry.taskId === taskId
+        );
+        if (!item || item.sha256 === file.sha256 || item.sha256 !== seen.get(file.path)) continue;
+        Object.assign(item, {
+          artifactId: file.artifactId,
+          displayName: file.title,
+          sha256: file.sha256,
+          boardCount: file.count
+        });
+        fileEntry({ kind: "attachment", path: file.path }).cache.delete(file.path);
+        changed = true;
+      }
+      if (changed) {
+        sync(state.detail.artifacts);
+        render();
+      }
+      if (result.notices?.length) showToast(result.notices[0]);
+      return result;
+    },
+    commentRequest(backend, taskId, body, signal) {
+      if (getBackend() !== backend) throw new Error(ui("评论已中断"));
+      return api("/api/tasks/" + encodeURIComponent(taskId) + "/design-comments", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal
+      });
+    },
     browserRequest(backend, taskId, body, signal) {
       if (getBackend() !== backend) throw new Error(ui("网页预览已中断"));
       return api("/api/tasks/" + encodeURIComponent(taskId) + "/design-browser", {

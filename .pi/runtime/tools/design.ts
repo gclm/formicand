@@ -3,11 +3,15 @@ import type { ContextEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent
 import { Check, Errors } from "typebox/value";
 import type { TSchema } from "typebox";
 import {
+  documentParameters,
+  designBrowserParameters,
+  skillParameters,
   contextParameters,
   executeParameters,
   helpParameters,
   styleParameters
 } from "../../../dist/src/kit/prototype/design-tools.js";
+import { designCommentParameters } from "../../../dist/src/kit/prototype/design-comments.js";
 import { argumentFailure } from "../../../dist/src/kit/prototype/design-arguments.js";
 import { PrototypeBrowser } from "../../../dist/src/workspace/prototype-browser.js";
 import { readDesignImageSettings } from "../../../dist/src/runtime/image-settings.js";
@@ -20,6 +24,10 @@ const truncatedEdit =
   "This design call was truncated and not executed. Earlier saved edits are intact. Split the work into smaller calls. Send only the first self-contained section now, reusing saved IDs and helpers.";
 
 const schemas = new Map<string, TSchema>([
+  ["design_document", documentParameters],
+  ["design_read_skill", skillParameters],
+  ["design_comments", designCommentParameters],
+  ["design_browser", designBrowserParameters],
   ["design_execute", executeParameters],
   ["design_context", contextParameters],
   ["design_help", helpParameters],
@@ -88,6 +96,28 @@ export function registerDesignTools(
     if (!completed.size) return;
     // Pi skips tool execution and generates its own retry on a length stop.
     // Override that retry only in provider context for the matching design call.
+    // Preserve a recent multi-line section for the next correction. Bound
+    // the combined replay cost and omit oversized single-line payloads.
+    const recent = new Set<string>();
+    let remaining = 16 * 1024;
+    for (const m of messages.slice().reverse()) {
+      if (m.role !== "assistant" || m.stopReason === "length") continue;
+      for (const part of m.content) {
+        if (part.type !== "toolCall" || part.name !== "design_execute" || !completed.has(part.id)) continue;
+        const size = Buffer.byteLength(JSON.stringify(part.arguments));
+        if (size <= 4096) continue;
+        const source = part.arguments.input;
+        if (
+          size <= remaining &&
+          typeof source === "string" &&
+          source.split("\n").every((line) => line.length <= 4096)
+        ) {
+          remaining -= size;
+          recent.add(part.id);
+        }
+      }
+      if (remaining <= 4096) break;
+    }
     const truncated = new Set<string>();
     const compact: ContextEvent["messages"] = messages.map((m) => {
       if (
@@ -107,13 +137,17 @@ export function registerDesignTools(
         }
         const args = part.arguments;
         const bytes = Buffer.byteLength(JSON.stringify(args));
-        if (bytes <= 4096) return part;
+        if (bytes <= 4096 || recent.has(part.id)) return part;
         const description = typeof args.description === "string" ? args.description.slice(0, 120) : undefined;
         const doc = typeof args.doc === "string" ? args.doc.slice(0, 32) : undefined;
         // Do not put placeholders in the script field. Models can copy them
         // as the next batch even when they are only a comment.
         const summary: Record<string, string> = {
-          description: description || "Earlier batch (" + bytes + " bytes). See its result for IDs."
+          description:
+            (description ? description + " — " : "") +
+            "History only. " +
+            bytes +
+            " bytes omitted. Use result IDs, or read failed source with design_context({editId,count:12})."
         };
         if (doc) summary.doc = doc;
         return { ...part, arguments: summary };
@@ -124,11 +158,74 @@ export function registerDesignTools(
   });
 
   pi.registerTool({
+    name: "design_document",
+    label: "Design document",
+    executionMode: "sequential",
+    description:
+      "List task designs, create a named draft, open by doc, confirm autosave or close a saved document.",
+    parameters: documentParameters,
+    async execute(callId, params) {
+      const { designDocument } = await import("../../../dist/src/workspace/design-documents.js");
+      return json(await designDocument(task, params, review, callId));
+    }
+  });
+  pi.registerTool({
+    name: "design_comments",
+    label: "Design comments",
+    executionMode: "sequential",
+    description:
+      "Read local review threads. Pin a question to nodeId or x,y. Reply, resolve or reopen by threadId.",
+    parameters: designCommentParameters,
+    async execute(callId, params, _signal, _update, ctx) {
+      const { designComments } = await import("../../../dist/src/workspace/design-comments.js");
+      const { images, ...data } = await designComments(task, params, { review, callId });
+      const show = ctx.model?.input.includes("image") ?? context.supportsImages;
+      return { content: [...json(data).content, ...(show ? images : [])], details: data };
+    }
+  });
+  pi.registerTool({
+    name: "design_browser",
+    label: "Design reference",
+    executionMode: "sequential",
+    description:
+      "Use the same browser_open pageId after browser_act. Return visible elements with computed styles or pixels. Place via ImportWeb or ScreenshotWeb in design_execute.",
+    parameters: designBrowserParameters,
+    async execute(_id, params, signal, _update, ctx) {
+      const { inspectDesignPage } = await import("../../../dist/src/workspace/design-web.js");
+      if (
+        params.action === "return-screenshot" &&
+        !(ctx.model?.input.includes("image") ?? context.supportsImages)
+      )
+        throw new Error("Use return-element with a text model.");
+      const result = await inspectDesignPage(getWebBrowser(), params, signal);
+      if (!("png" in result)) return json(result);
+      const { png, ...info } = result;
+      return {
+        content: [
+          ...json(info).content,
+          { type: "image" as const, mimeType: "image/png", data: png.toString("base64") }
+        ],
+        details: info
+      };
+    }
+  });
+  pi.registerTool({
+    name: "design_read_skill",
+    label: "Design guides",
+    executionMode: "sequential",
+    description: "Read the design skill index or up to four of its reference paths.",
+    parameters: skillParameters,
+    async execute(_id, params) {
+      const { readDesignSkill } = await import("../../../dist/src/workspace/design-help.js");
+      return json(await readDesignSkill(params, context.harnessRoot));
+    }
+  });
+  pi.registerTool({
     name: "design_context",
     label: "Design Context",
     executionMode: "sequential",
     description:
-      "Resume an edit or comment. Lists boards, named IDs, refs, components, slots, pending links and selection. Use {editId,line,offset} for a failed line.",
+      "Resume an edit or comment. Lists boards, named IDs, refs, components, slots, pending links and selection. Read failed source with {editId,line,count,offset}.",
     parameters: contextParameters,
     async execute(_id, params) {
       const { designContext } = await import("../../../dist/src/workspace/design.js");
@@ -156,7 +253,7 @@ export function registerDesignTools(
     label: "Design Style",
     executionMode: "sequential",
     description:
-      "Before a new design, use topics like ['web-app','charts'] for compositions and guidance. A name returns type, colour and an example. Follow user references.",
+      "Before a new design, use topics like ['web-app','charts'] for compositions and guidance. Choose by subject. Load a name and optional params for art direction, type, imagery and colour. Follow user references.",
     parameters: styleParameters,
     async execute(_id, params) {
       const { designStyle } = await import("../../../dist/src/workspace/design-help.js");
@@ -168,7 +265,7 @@ export function registerDesignTools(
     label: "Design",
     executionMode: "sequential",
     description:
-      "Draw one section or screen per JS batch. Start with the main object in use, inspect it, then complete requested destinations. Example: home=Insert(page,{name:'Mixer',width:1200,layout:'vertical'}); Insert(home,{name:'Track',type:'text',content:'Guitar'}); TakeScreenshot([home]). Insert defaults to a frame. Edits autosave. IDs persist. Data and helpers last for this run. Use Copy, Move, Replace, Update, Delete, SetVariables, Print(Names(home)) and Get(id). Play(home) checks links. Export on request. Use paths from Assets() directly in fill.url. Generate('stock',id,'subject') tries enabled libraries. See design_help for image options. On failure call next.tool with next.arguments. To patch use {editId,edits:[{find,replace}]}, omitting input.",
+      "Compose in sections after design_style. Compare the opening and later sections with TakeScreenshot([opening,later],'detail'). Example: home=Insert(page,{name:'Mixer',width:1200,layout:'vertical'}); Insert(home,{name:'Track',type:'text',content:'Guitar'}); TakeScreenshot([home]). Insert defaults to a frame. Edits autosave. IDs persist. Data and helpers last for this run. Use Copy, Move, Replace, Update, Delete, SetVariables, Print(Names(home)) and Get(id). Play(home) checks links. Export on request. Use paths from Assets() directly in fill.url. Generate('stock',id,'subject') tries enabled libraries. See design_help for image options. On failure call next.tool with next.arguments. To patch use {editId,edits:[{find,replace}]}, omitting input.",
     parameters: executeParameters,
     async execute(callId, params, signal, update, ctx) {
       const { executeDesign } = await import("../../../dist/src/workspace/design.js");

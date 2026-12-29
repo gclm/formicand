@@ -2,6 +2,7 @@ import { Type, type Static } from "typebox";
 import { Check, Errors } from "typebox/value";
 import type { Page } from "playwright-core";
 import { viewPairs } from "../kit/prototype/layout.js";
+import { visualBounds } from "../kit/prototype/visual-bounds.js";
 import { object } from "./design-document.js";
 import { designRoutes } from "./design-routes.js";
 import { PrototypeBrowser } from "./prototype-browser.js";
@@ -123,7 +124,8 @@ type Scene = ReturnType<typeof buildScene>;
 
 async function focusBoard(page: Page, scene: Scene, id: string, viewportHeight?: number) {
   if (!scene.specs.has(id)) throw new Error("Unknown Play board " + id);
-  const { x, y, width, height } = scene.graph.getAbsoluteBounds(id);
+  if (scene.specs.get(id)?.hidden) throw new Error("Enable " + id + " before playback.");
+  const { x, y, width, height } = visualBounds(scene.graph, id);
   const visibleHeight = Math.min(viewportHeight ?? height, height);
   const scale = Math.min(1, 1600 / Math.max(width, visibleHeight));
   await page.setViewportSize({ width: Math.ceil(width * scale), height: Math.ceil(visibleHeight * scale) });
@@ -373,6 +375,7 @@ async function runPath(
       }
     }
     if ((step.shot || !ok) && output.onImage) {
+      await page.waitForFunction(() => !document.querySelector(".prototype-world [data-sampling]"));
       const previous = shots.length;
       if (typeof step.shot === "string" && step.shot !== active && ok) {
         const loc = page.locator('[data-layer="' + step.shot + '"]');

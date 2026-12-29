@@ -45,8 +45,17 @@ const GROUPS = {
   },
   design: {
     description:
-      "Design interactive prototypes with visual styles, surface guides, screenshots and comment revisions.",
-    tools: ["design_execute", "design_context", "design_help", "design_style"]
+      "Design pages, artwork and interactive prototypes. Includes style guides, browser references and local review threads.",
+    tools: [
+      "design_execute",
+      "design_context",
+      "design_help",
+      "design_style",
+      "design_document",
+      "design_read_skill",
+      "design_browser",
+      "design_comments"
+    ]
   },
   delivery: {
     description: "Publish an existing verified file as a downloadable Task artifact.",

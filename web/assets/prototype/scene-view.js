@@ -3,6 +3,7 @@ import { interactions, isChoice } from "./interactions.js";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
 import { designIcon, designIcons } from "./icons.js";
 import { browserButton } from "./browser-view.js";
+import { surfaceInputs } from "./surface-inputs.js";
 import { liveSurfaces } from "./surfaces.js";
 import { drawPaints } from "./paints.js";
 import { createDesignCursor } from "./design-cursor.js";
@@ -37,7 +38,11 @@ function styleBox(el, spec) {
     if (layout.columns) style.gridTemplateColumns = "repeat(" + layout.columns + ",minmax(0,1fr))";
     style.flexDirection = layout.direction;
     style.flexWrap = layout.wrap ? "wrap" : "nowrap";
-    style.gap = (layout.gap ?? 0) + "px";
+    if (layout.gap < 0) {
+      // CSS gap clamps negative values. Keep the same signed spacing when a
+      // hidden panel changes the set of participating flex children.
+      el.dataset.overlap = String(layout.gap);
+    } else style.gap = (layout.gap ?? 0) + "px";
     style.justifyContent = layout.justify ?? "start";
     style.alignItems = layout.align ?? "start";
     style.alignContent = "start";
@@ -50,6 +55,8 @@ function styleBox(el, spec) {
   if (spec.margin !== undefined) {
     const { top, right, bottom, left } = insets(spec.margin);
     el.dataset.margin = "";
+    style.setProperty("--prototype-leading-x", left + "px");
+    style.setProperty("--prototype-leading-y", top + "px");
     style.setProperty("--prototype-margin", [top, right, bottom, left].map((n) => n + "px").join(" "));
   }
   if (spec.position === "absolute") el.dataset.absolute = "";
@@ -100,9 +107,12 @@ function draw(node, layer, board, media, live) {
   const stroke = cssColor(node.strokes[0]);
   const style = el.style;
   place(style, node);
-  if (node.rotation) {
+  if (node.flipX || node.flipY || node.rotation) {
     style.transformOrigin = "center";
-    style.rotate = node.rotation + "deg";
+    // SceneGraph reflects the rotated axes. CSS individual transforms
+    // rotate the reflected axes, so a single reflection reverses the angle.
+    if (node.flipX || node.flipY) style.scale = (node.flipX ? -1 : 1) + " " + (node.flipY ? -1 : 1);
+    if (node.rotation) style.rotate = (node.flipX !== node.flipY ? -node.rotation : node.rotation) + "deg";
   }
   if (type === "board" && board.standalone) style.boxShadow = "none";
   if (type === "frame" && !node.clipsContent) style.overflow = "visible";
@@ -187,6 +197,11 @@ function draw(node, layer, board, media, live) {
 export function sizeThumbnail(replica, board, width, height) {
   const k = Math.min(width / board.width, height / board.height);
   Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
+  if (board.flipX || board.flipY) {
+    // Apply the reflection inside the translation, keeping its center fixed.
+    replica.style.scale = "none";
+    replica.style.transform += ` scale(${board.flipX ? -1 : 1},${board.flipY ? -1 : 1})`;
+  }
 }
 
 export function mountScene(world, scene, focus, signal, { panWithSpace = false, drawingArea } = {}) {
@@ -220,6 +235,10 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
   );
   const mounted = new Map();
   const live = drawingArea ? liveSurfaces(world, signal) : undefined;
+  const inputs = surfaceInputs(scene, live, signal);
+  function resample() {
+    for (const { root } of mounted.values()) inputs.schedule(root);
+  }
   const opening = new Set();
   const fields = new Map();
   const revealed = new Set();
@@ -240,7 +259,10 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     focus,
     visible: (id) => graph.getNode(id)?.visible === true,
     setVisible: (id, visible) => graph.updateNode(id, { visible }),
-    onInteract: halt
+    onInteract() {
+      halt();
+      resample();
+    }
   });
 
   function build(board, animations) {
@@ -259,7 +281,12 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
           el.firstChild.setSelectionRange(value.start, value.end, value.direction);
         }
       }
-      for (const child of graph.getChildren(node.id)) el.append(drawTree(child));
+      for (const child of graph.getChildren(node.id)) {
+        const item = drawTree(child);
+        if (el.hasAttribute("data-overlap"))
+          item.style.setProperty("--prototype-gap", el.dataset.overlap + "px");
+        el.append(item);
+      }
       return el;
     }
     const root = drawTree(board);
@@ -282,6 +309,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       });
     }
     if (live) for (const el of entry.elements.values()) live.remove(el);
+    inputs.cancel(entry.root);
     entry.caption.remove();
     entry.root.remove();
     mounted.delete(id);
@@ -289,7 +317,8 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
 
   function sizeCaption(caption, board, scale) {
     const width = Math.floor(board.width * scale);
-    if (caption.hidden !== width < 64) caption.hidden = width < 64;
+    const hide = !board.visible || width < 64;
+    if (caption.hidden !== hide) caption.hidden = hide;
     if (!caption.hidden) {
       caption.style.maxWidth = width + "px";
       caption.style.scale = String(1 / scale);
@@ -341,10 +370,12 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       const root = draw(board, undefined, specs.get(board.id), scene.doc.media, live);
       for (const child of [...entry.root.children]) if (child.dataset.layer) root.append(child);
       if (board.id === designing) root.setAttribute("data-designing", "");
+      inputs.cancel(entry.root);
       entry.root.replaceWith(root);
       entry.root = root;
       entry.elements.set(board.id, root);
     }
+    inputs.schedule(entry.root);
   }
   function mount(board, index, next, scale) {
     const entry = build(board, live);
@@ -356,6 +387,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     world.insertBefore(caption, next);
     world.insertBefore(entry.root, next);
     mounted.set(board.id, { ...entry, caption });
+    inputs.schedule(entry.root);
     if (restoreFocus && entry.elements.has(restoreFocus)) {
       const el = entry.elements.get(restoreFocus);
       if (!world.inert && document.activeElement === document.body)
@@ -474,6 +506,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     }
     motion?.commit();
     refresh(entry.controls);
+    inputs.schedule(entry.root);
   }
 
   function reset() {
@@ -492,9 +525,11 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       }
       refresh(controls);
       reflow(root, elements);
+      inputs.schedule(root);
     }
   }
   function reveal(id) {
+    const wasRevealed = revealed.size;
     for (const key of revealed) {
       const el = world.querySelector(`[data-layer="${key}"]`);
       if (el) el.hidden = !graph.getNode(key).visible;
@@ -511,13 +546,16 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
       const el = world.querySelector(`[data-layer="${node.id}"]`);
       if (el) el.hidden = false;
     }
+    if (wasRevealed || revealed.size) resample();
   }
 
   function thumbnail(board) {
     const current = mounted.get(board.id)?.root;
     // cloneNode does not copy a pending symbol's load callback.
-    const replica =
-      current && !current.querySelector("[data-pending-icon]") ? current.cloneNode(true) : build(board).root;
+    const ready =
+      current && !current.hasAttribute("data-sampling") && !current.querySelector("[data-pending-icon]");
+    const replica = ready ? current.cloneNode(true) : build(board).root;
+    if (!ready) inputs.schedule(replica);
     replica.inert = true;
     replica.removeAttribute("data-layer");
     replica.removeAttribute("data-arrival");
@@ -533,6 +571,14 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
   }
   return {
     paint,
+    ready: inputs.ready,
+    async prepareHidden() {
+      for (const { root } of mounted.values())
+        if (root.querySelector("[hidden][data-sampler], [hidden] [data-sampler]"))
+          inputs.schedule(root, true);
+      await inputs.ready();
+    },
+    resample,
     syncFonts,
     updateBoard,
     updateLayers,

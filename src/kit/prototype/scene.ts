@@ -126,6 +126,8 @@ export function attributes(layer: Layer): Partial<SceneNode> {
     x: layer.x,
     y: layer.y,
     rotation: layer.rotation ?? 0,
+    flipX: layer.flipX ?? false,
+    flipY: layer.flipY ?? false,
     width: layer.width,
     height: layer.height,
     name: layer.name?.trim() || layer.text?.trim().slice(0, 80) || layer.id,
@@ -153,6 +155,9 @@ export function boardAttributes(board: Board, x: number): Partial<SceneNode> {
     y: board.y ?? 0,
     width: board.width,
     height: board.height,
+    visible: !board.hidden,
+    flipX: board.flipX ?? false,
+    flipY: board.flipY ?? false,
     clipsContent: true,
     fills: [colorToFill(board.fill ?? "#FFFFFF")],
     strokes: strokes(board),
@@ -199,7 +204,7 @@ export function validateStructure(doc: PrototypeDocument, reportLinks?: (links: 
   let nextX = 0;
   for (const board of doc.boards) {
     unique(board.id);
-    checkSurface(board);
+    checkSurface(board, doc.media);
     if (!board.name.trim()) throw new Error("Name each artboard.");
     const x = board.x ?? nextX;
     if (x > maxCoordinate)
@@ -210,7 +215,7 @@ export function validateStructure(doc: PrototypeDocument, reportLinks?: (links: 
     const controls = new Set<string>();
     for (const layer of board.layers) {
       unique(layer.id);
-      checkSurface(layer);
+      checkSurface(layer, doc.media);
       const parent = layer.parent ?? board.id;
       const depth = parents.get(parent);
       if (depth === undefined || depth >= 24)
