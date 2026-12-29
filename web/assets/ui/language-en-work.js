@@ -1,5 +1,6 @@
 export default {
   正在设计: "Designing",
+  正在准备画布: "Preparing canvas",
   正在修改: "Revising",
   设计失败: "Design failed",
   交互原型: "Interactive prototype",

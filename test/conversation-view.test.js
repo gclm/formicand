@@ -720,6 +720,21 @@ test("between steps the segment's own summary says it is thinking, with one thin
   assert.equal(document.querySelectorAll("[data-thinking-key]").length, 0);
 });
 
+test("only a running design batch changes the existing process summary to drawing", () => {
+  const { document, state, render } = fixture("design-progress", "");
+  for (const toolName of ["design_context", "design_execute", "design_help"]) {
+    const call = { toolCallId: toolName, toolName };
+    state.detail.runtimeEvents.push({ type: "tool_execution_start", ...call });
+    render();
+    const label = toolName === "design_execute" ? "正在绘制设计稿" : "执行操作中";
+    assert.equal(document.querySelector(".process-live-state").textContent, label);
+    assert.equal(document.querySelectorAll(".process-segment formicand-thinking").length, 1);
+    state.detail.runtimeEvents.push({ type: "tool_execution_end", ...call, result: { content: [] } });
+    render();
+    assert.equal(document.querySelector(".process-live-state").textContent, "思考中");
+  }
+});
+
 test("a parked or unfinished round folds its steps without a turn endline or active spinners", () => {
   const { document, state, render } = fixture("parked-run", "本轮变化已核实。\n准备进入等待状态。");
   state.detail.runtimeEvents.push(

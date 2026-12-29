@@ -68,9 +68,13 @@ export function createPrototypePreview({
       leave();
       return false;
     }
+    // Keep the live save through the initial file, stylesheet and module
+    // requests. A stopped run or a later manual open must not replay it.
+    const finishing = !drawing && completed && same && active.drawing && !active.failed;
     if (same && cached === active.cached && !(active.failed && intent)) {
       active.items = items;
-      active.drawing = drawing;
+      active.drawing = drawing || finishing;
+      active.finishing = finishing;
       if (intent) active.intent = intent;
       return true;
     }
@@ -82,14 +86,29 @@ export function createPrototypePreview({
     leave();
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
-    const root = document.createElement("section");
+    // Keep the open canvas and its controls through the first file and CSS
+    // requests. mountSpace replaces the preparation view in the same panel.
+    const preparing = drawer.querySelector(".design-preparing")?.parentElement;
+    const root = preparing ?? document.createElement("section");
     root.className = "prototype-space";
     root.setAttribute("aria-label", ui("交互原型"));
     const placeholder = (message) =>
       `<header class="prototype-head">${studioMark}<strong>${esc(ref.title)}</strong><span class="prototype-spacer"></span></header><div class="drawer-state" role="status">${message}</div>`;
-    root.innerHTML = placeholder(ui("正在加载原型…"));
-    drawer.replaceChildren(root);
-    const session = { drawing, items, taskId, backend, ref, cached, intent: pending, tab };
+    if (!preparing) {
+      root.innerHTML = placeholder(ui("正在加载原型…"));
+      drawer.replaceChildren(root);
+    }
+    const session = {
+      drawing: drawing || finishing,
+      finishing,
+      items,
+      taskId,
+      backend,
+      ref,
+      cached,
+      intent: pending,
+      tab
+    };
     active = session;
     if (cached.status === "ready") {
       const mount = (mountSpace) => {
@@ -118,6 +137,7 @@ export function createPrototypePreview({
           toggleFull
         });
         viewed(ref);
+        if (session.finishing) session.view.drawing(false, true);
         session.intent = undefined;
       };
       const fail = (error) => {

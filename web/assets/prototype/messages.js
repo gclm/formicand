@@ -76,6 +76,19 @@ export function prototypeReceipt(event) {
     return info;
 }
 
+// History links follow the document across revisions. A newly opened canvas
+// also checks the version it is waiting for before showing this artifact.
+export function savedPrototypeArtifact(receipt, taskId, artifacts) {
+  return artifacts.find(
+    (item) =>
+      item?.taskId === taskId &&
+      item.producerAgentId === "main" &&
+      item.artifactId === receipt.artifactId &&
+      item.relativePath === receipt.artifactPath &&
+      Number.isInteger(item.boardCount)
+  );
+}
+
 // The model may see only an archive notice. The projected tool event keeps
 // the small save receipt. Resolve it against this task's current index,
 // never a path in model output, an inspection result or a different round.
@@ -88,14 +101,7 @@ export function savedPrototypes(events, taskId, artifacts) {
     const event = record?.type === "runtime_event" ? record.payload : record;
     const receipt = prototypeReceipt(event);
     if (!receipt) continue;
-    const artifact = artifacts.find(
-      (item) =>
-        item?.taskId === taskId &&
-        item.producerAgentId === "main" &&
-        item.artifactId === receipt.artifactId &&
-        item.relativePath === receipt.artifactPath &&
-        Number.isInteger(item.boardCount)
-    );
+    const artifact = savedPrototypeArtifact(receipt, taskId, artifacts);
     if (artifact && !links.has(artifact.relativePath))
       links.set(artifact.relativePath, indexedArtifactLink(artifact));
   }

@@ -102,9 +102,12 @@ export function mountSpace(root, options) {
     pastMode = options.camera?.pastMode ?? "play";
   let thumbnails, commentController, inspector, pending;
   const title = root.querySelector(".prototype-head strong");
-  const drawing = mountScene(world, scene, (id) => view.focus(id), signal, { panWithSpace: true });
+  const drawing = mountScene(world, scene, (id) => view.focus(id), signal, {
+    panWithSpace: true,
+    drawingArea: () => view.drawingArea()
+  });
   let animating = options.drawing;
-  if (animating && !options.camera) drawing.mark(boards[0].id, true);
+  if (animating && !options.camera) for (const board of boards) drawing.mark(board.id, true);
   let designs = options.items;
   const currentDesign = () => ref.id;
   function updateLibrary(items) {

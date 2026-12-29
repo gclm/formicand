@@ -270,6 +270,17 @@ for (const locale of ["zh_CN", "en"]) {
       await expect(summary).toContainText(/读取网页中|Reading pages/);
       await expect(summary).toContainText(/3 次调用未成功|3 failed/);
       await expect(progress.locator(".action")).toHaveCount(0);
+      await page.evaluate(() =>
+        window.renderActivity([
+          { name: "design_context", state: "done", count: 10 },
+          { name: "design_execute", state: "failed", count: 3 },
+          { name: "design_execute", state: "running", count: 1 }
+        ])
+      );
+      const phase = summary.locator(".phase");
+      await expect(phase).toHaveText(locale === "en" ? "Drawing the design" : "正在绘制设计稿");
+      expect(await phase.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy();
+      await page.evaluate(() => window.renderActivity());
       const motion = () =>
         page
           .locator(".thinking-spinner")

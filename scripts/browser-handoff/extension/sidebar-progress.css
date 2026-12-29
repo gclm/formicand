@@ -129,6 +129,12 @@ summary.process-summary:focus-visible {
 .action-count:empty {
   display: none;
 }
+@media (max-width: 340px) {
+  .is-live .process-summary:has(.action-failures:not(:empty)) {
+    gap: 4px;
+    font-size: 12px;
+  }
+}
 .workflow-rail {
   list-style: none;
   margin: 5px 0 10px 7px;

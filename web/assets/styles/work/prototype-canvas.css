@@ -440,7 +440,8 @@
     0 0 0 2px var(--color-hot),
     0 3px 12px rgb(190 84 40 / 13%) !important;
 }
-/* Artboards keep their own colors in either theme, so the cursor does too. */
+/* Each tip and its tap share a color. The white edge separates them from
+   the artboard's own colors in either theme. */
 .prototype-cursor,
 .prototype-ripple {
   position: absolute;
@@ -456,52 +457,50 @@
     position: absolute;
     top: -4px;
     left: -4px;
-    width: 27px;
-    height: 27px;
+    width: 30px;
+    height: 30px;
     overflow: visible;
     transform-origin: 4px 4px;
-    filter: drop-shadow(0 2px 4px rgb(90 34 8 / 28%));
-  }
-  & > b {
-    position: absolute;
-    top: 20px;
-    left: 18px;
-    display: flex;
-    gap: 3px;
-    align-items: center;
-    padding: 6px 10px;
-    border-radius: 99px;
-    background: linear-gradient(100deg, #cf4d12, #b83f0a);
-    box-shadow: 0 3px 10px rgb(150 56 12 / 28%);
-    color: #fff;
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1;
-    white-space: nowrap;
+    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 27%));
   }
   & > i {
     position: absolute;
     border: 1.5px solid #fff;
     border-radius: 50%;
-    outline: 1px solid rgb(193 68 13 / 55%);
+    outline: 1px solid currentColor;
     opacity: 0;
-  }
-  & u {
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: #fff;
-    &:first-child {
-      margin-left: 4px;
-    }
   }
 }
 .prototype-ripple {
-  width: 54px;
-  height: 54px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: var(--color-hot);
+  border: 1.5px solid currentColor;
+  background: color-mix(in srgb, currentColor 15%, transparent);
   opacity: 0;
+}
+.prototype-draft {
+  position: absolute;
+  transform-origin: 0 0;
+  outline: calc(var(--grip) / 5) solid currentColor;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+  pointer-events: none;
+  & > i {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: var(--grip);
+    height: var(--grip);
+    border: calc(var(--grip) / 6) solid currentColor;
+    background: #fff;
+    transform: translate(-50%, -50%);
+  }
+  & > i:nth-child(even) {
+    left: 100%;
+  }
+  & > i:nth-child(n + 3) {
+    top: 100%;
+  }
 }
 .prototype-sheen {
   position: absolute;

@@ -36,6 +36,120 @@ function fixture() {
   }
   return { opened, sync, streams };
 }
+function enable(groups = ["design"], enabled = true) {
+  const record = (index, payload) => ({
+    ...save(),
+    eventId: "runtime-r1-" + index,
+    payload: { toolName: "enable_tools", toolCallId: "choose", ...payload }
+  });
+  return [
+    record(1, { type: "tool_execution_start", args: { groups } }),
+    record(2, {
+      type: "tool_execution_end",
+      toolSummary: { enabledGroups: { design: { enabled } } }
+    })
+  ];
+}
+test("a successful design activation opens before the file exists, once for the live request", () => {
+  for (const source of ["stream", "detail"]) {
+    const { streams, opened } = fixture();
+    const task = { taskId: "task", activeRunId: "r1" };
+    const sync = (runtimeEvents, artifacts = []) =>
+      streams.sync({ task, runtime: { active: true }, runtimeEvents, artifacts });
+    const [start, end] = enable(["images", "design"]);
+    sync([]);
+    if (source === "stream") {
+      streams.receive(start);
+      assert.deepEqual(opened, []);
+      streams.receive(end);
+    } else {
+      end.payload = {
+        ...end.payload,
+        toolSummary: undefined,
+        result: { details: { groups: { design: { enabled: true } } } }
+      };
+      sync([start, end]);
+    }
+    assert.deepEqual(opened, [undefined]);
+    assert.equal(streams.drawing(), true);
+    assert.equal(streams.active(path, { task }), false);
+    const saved = { ...save({ sha256: file.sha256 }), eventId: "runtime-r1-3" };
+    sync([start, end, saved], [file]);
+    assert.equal(streams.firstPath(), path);
+    assert.equal(streams.active(path, { task }), true);
+    assert.deepEqual(opened, [undefined]);
+    streams.sync({ task, runtime: { active: false }, runtimeEvents: [start, end, saved], artifacts: [file] });
+    assert.equal(streams.drawing(), false);
+  }
+});
+test("listing or retaining design tools, failed calls and historical activations do not open the canvas", () => {
+  const [start, end] = enable();
+  for (const events of [
+    enable([]),
+    enable(["images"]),
+    enable(["design"], false),
+    [start, { ...end, payload: { ...end.payload, isError: true } }],
+    [start, { ...end, payload: { ...end.payload, toolCallId: "unrelated" } }],
+    [start, { ...end, agentId: "worker" }]
+  ]) {
+    const { streams, opened } = fixture();
+    streams.sync({
+      task: { taskId: "task", activeRunId: "r1" },
+      runtime: { active: true },
+      runtimeEvents: events
+    });
+    assert.equal(streams.drawing(), false);
+    assert.deepEqual(opened, []);
+  }
+  const { sync, opened } = fixture();
+  sync([], enable());
+  assert.deepEqual(opened, []);
+});
+test("an already enabled tool can prepare the next request, without reopening a dismissed one", () => {
+  const { streams, opened } = fixture();
+  const task = { taskId: "task", activeRunId: "r1" };
+  const sync = (runtimeEvents) =>
+    streams.sync({ task, runtime: { active: true }, runtimeEvents, artifacts: [file] });
+  sync([]);
+  streams.dismiss();
+  sync(enable());
+  assert.deepEqual(opened, []);
+  const next = {
+    ...save(),
+    eventId: "runtime-r1-3",
+    payload: { type: "message_end", message: { role: "user", id: "new" } }
+  };
+  const start = { ...save({}, "tool_execution_start"), eventId: "runtime-r1-4" };
+  sync([next, start]);
+  assert.deepEqual(opened, [undefined]);
+  assert.equal(streams.firstPath(), undefined);
+  sync([{ ...save({ sha256: file.sha256 }), eventId: "runtime-r1-5" }]);
+  assert.equal(streams.firstPath(), path);
+  assert.deepEqual(opened, [undefined]);
+});
+test("a preparing canvas waits for the saved revision even when the old index has the same document", () => {
+  for (const order of ["receipt first", "index first", "coalesced saves", "legacy receipt", "legacy index"]) {
+    const { streams, opened } = fixture();
+    const task = { taskId: "task", activeRunId: "r1" };
+    const sync = (artifact, runtimeEvents = []) =>
+      streams.sync({ task, runtime: { active: true }, artifacts: [artifact], runtimeEvents });
+    const old = { ...file, sha256: "old" };
+    const revision = (sha256, index) => ({ ...save({ sha256 }), eventId: "runtime-r1-" + index });
+    sync(old);
+    sync(old, enable());
+    if (order === "index first") sync(file);
+    if (order === "coalesced saves") streams.receive(revision("intermediate", 3));
+    streams.receive(revision(order === "legacy receipt" ? undefined : file.sha256, 4));
+    if (order === "receipt first" || order === "coalesced saves") {
+      sync(order === "receipt first" ? old : { ...file, sha256: "intermediate" });
+      assert.equal(streams.firstPath(), undefined, order);
+      assert.equal(streams.drawing(), true);
+    }
+    sync(order === "legacy index" ? { ...file, sha256: undefined } : file);
+    assert.equal(streams.firstPath(), path, order);
+    assert.deepEqual(opened, [undefined]);
+  }
+});
 test("only the first matching save opens the new file, in either event order", () => {
   for (const indexFirst of [false, true]) {
     const { opened, sync, streams } = fixture();

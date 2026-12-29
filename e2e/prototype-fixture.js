@@ -206,6 +206,7 @@ export const moveSections = [
   "Update('reply',{x:395})"
 ];
 export async function prototypeProvider({
+  beforeEnable,
   beforeRevision,
   beforeFirst,
   afterFirst,
@@ -222,7 +223,10 @@ export async function prototypeProvider({
       const has = (name) => body.tools?.some((t) => t.function.name === name);
       if (has("formicand_connection_check"))
         return call("formicand_connection_check", { status: "connected", color: "none", code: "none" });
-      if (!has("design_execute")) return call("enable_tools", { groups: ["design"] });
+      if (!has("design_execute")) {
+        await beforeEnable?.();
+        return call("enable_tools", { groups: ["design"] });
+      }
       const index = stage++;
       if (index < batches.length) {
         if (index === 0) await beforeFirst?.();
@@ -234,7 +238,8 @@ export async function prototypeProvider({
         await afterFirst?.();
         return { text: "上方是两台电脑的运行状态，下面是两条待回复的任务。可以直接试着回复第一条。" };
       }
-      if (index === batches.length + 1) return call("design_context", {});
+      if (index === batches.length + 1)
+        return newDesign ? call("enable_tools", { groups: ["design"] }) : call("design_context", {});
       if (index === batches.length + 2) {
         await beforeRevision?.();
         return call("design_execute", { input: revision, doc: newDesign ? "new" : undefined });

@@ -171,11 +171,12 @@ const effects = {
   selection: { duration: "glide", easing: "glide", fill: "both" },
   scrollShow: { duration: "fast", easing: "out" },
   scrollHide: { duration: "scroll-hide", easing: "out" },
-  // Maestro's cursor on the prototype canvas. Frames carry measured positions.
+  // Cursors on the prototype canvas. Frames carry measured positions.
   designMove: { duration: "design-move", easing: "linear" },
   designOpen: { duration: "design-open", easing: "theme-sweep" },
   designPop: { duration: "design-pop", easing: "spring", fill: "backwards" },
   designStroke: { duration: "design-stroke", easing: "linear" },
+  designFrame: { duration: "design-stroke", easing: "in-out" },
   designPress: {
     duration: "design-press",
     easing: "out",

@@ -166,13 +166,13 @@ export function sizeThumbnail(replica, board, width, height) {
   Object.assign(replica.style, { left: "50%", top: "50%", transform: `translate(-50%,-50%) scale(${k})` });
 }
 
-export function mountScene(world, scene, focus, signal, { panWithSpace = false } = {}) {
+export function mountScene(world, scene, focus, signal, { panWithSpace = false, drawingArea } = {}) {
   const { graph, boards, layers, specs } = scene;
   const mounted = new Map();
   const opening = new Set();
   const fields = new Map();
   const revealed = new Set();
-  const cursor = createDesignCursor(world, (id) => mounted.get(id)?.root, signal);
+  const cursor = createDesignCursor(world, (id) => mounted.get(id)?.root, signal, drawingArea);
   let finishing = false,
     restoreFocus,
     lastView,
@@ -318,9 +318,9 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
     // During a fit, every board will be in view. Mount the new ones now so
     // their opening stroke isn't consumed before they reach the viewport.
     const virtual = boards.length > 8 && !fittingAll;
+    cursor.zoom(scale);
     if (!virtual && scale === lastScale && !layoutChanged) return;
     if (layoutChanged) multiplePages = new Set(boards.map((b) => specs.get(b.id)?.pageId)).size > 1;
-    if (scale !== lastScale) cursor.zoom(scale);
     const margin = 96 / scale;
     // A zoom or a jump to another board is not a pan velocity.
     const lookAhead = (delta, size) => (Math.abs(delta) < size / 2 ? delta * 2 : 0);

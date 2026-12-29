@@ -136,6 +136,12 @@ export function createViewport(
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
   let drawnScale, step, tween, extension;
+  const visibleRect = (tx, ty, scale) => ({
+    x: -tx / scale,
+    y: -ty / scale,
+    width: width / scale,
+    height: height / scale
+  });
   function paint(time) {
     frame = undefined;
     if (tween) {
@@ -146,7 +152,7 @@ export function createViewport(
       if (t < 1) invalidate();
       else tween = undefined;
     }
-    const rect = { x: -x / k, y: -y / k, width: width / k, height: height / k };
+    const rect = visibleRect(x, y, k);
     // Draw into the margin too, but keep fit, hit testing and the minimap
     // relative to the unobstructed viewport.
     const extra = (extension?.x ?? 0) / k;
@@ -447,6 +453,13 @@ export function createViewport(
   return {
     fit,
     measure,
+    // A save can start drawing before the first frame of an automatic fit.
+    // Choose the tips that will be visible when the camera lands.
+    drawingArea() {
+      return tween
+        ? { rect: visibleRect(tween.tx, tween.ty, tween.tk), scale: tween.tk }
+        : { rect: visibleRect(x, y, k), scale: k };
+    },
     boardsChanged(follow = false) {
       const hadBoards = all.width > 1 || all.height > 1;
       Object.assign(all, envelope(boards));

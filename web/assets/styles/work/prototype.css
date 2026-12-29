@@ -307,6 +307,18 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
   text-align: center;
   color: var(--muted);
   background: light-dark(#edf0ef, #24282c);
+  &.design-preparing {
+    overflow: clip;
+    background: var(--canvas-field, light-dark(#edf0ef, #24282c))
+      radial-gradient(circle, var(--grid-dot, light-dark(#bfc7c8, #485156)) 0.75px, transparent 0.9px) 0 0 /
+      18px 18px;
+    & svg {
+      width: 32px;
+      height: 32px;
+      overflow: visible;
+      filter: drop-shadow(0 2px 2px rgb(0 0 0 / 22%));
+    }
+  }
   & strong {
     color: var(--ink);
     font-size: 16px;

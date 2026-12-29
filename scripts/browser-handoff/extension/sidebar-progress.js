@@ -1,5 +1,5 @@
 import { icon, node, t } from "./sidebar-ui.js";
-import { activityLabels, toolCategory, toolLabel } from "./tool-labels.js";
+import { activityLabels, liveToolLabel, toolCategory, toolLabel } from "./tool-labels.js";
 import { installThinkingMarks } from "./thinking-motion.js";
 
 export function setupProgress() {
@@ -81,7 +81,7 @@ function segment(live, expandable) {
     let label;
     if (live) {
       label = activity.running
-        ? categories[toolCategory({ name: activity.running })].live
+        ? liveToolLabel({ name: activity.running }, categories)
         : t(phase || "thinking");
     } else {
       const counts = new Map();

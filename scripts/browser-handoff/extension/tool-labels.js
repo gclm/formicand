@@ -176,6 +176,11 @@ export function toolCategory(call) {
   return kinds.get(name) || "other";
 }
 
+export function liveToolLabel(call, categories) {
+  const category = categories[toolCategory(call)];
+  return category.liveByTool?.get(call.name) ?? category.live;
+}
+
 export function activityLabels(language) {
   const en = language === "en";
   const plural = (n, word) => n + " " + word + (n === 1 ? "" : "s");
@@ -223,6 +228,7 @@ export function activityLabels(language) {
     other: {
       icon: "wrench",
       live: en ? "Running actions" : "执行操作中",
+      liveByTool: new Map([["design_execute", en ? "Drawing the design" : "正在绘制设计稿"]]),
       done: (n) => (en ? "Ran " + plural(n, "action") : "执行了 " + n + " 项操作")
     }
   };

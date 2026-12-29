@@ -1,18 +1,18 @@
 import { createMotionGroup, onMotionPreferenceChange, reducedMotion } from "../ui/motion.js";
+import { designPointer, pointerColors } from "./pointers.js";
 
-// Maestro's cursor draws what the stream has already added to the board: it
-// taps small layers into place and paints large ones in strokes. The document
-// never waits for it. Layers that arrive during a stroke are drawn together
-// in the next one, and boards it cannot keep up with simply appear.
+// Draw only committed layers. The document never waits for the cursors.
+// Successive saves coalesce while the current group is painting.
 const LARGE = 180;
 const MAX_TARGETS = 24;
-const POINTER =
-  '<svg viewBox="0 0 25 25" aria-hidden="true"><defs><linearGradient id="prototype-cursor-fill" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff9158"/><stop offset="1" stop-color="#f25918"/></linearGradient></defs><path d="M7 3.5C4.8 2.6 2.6 4.8 3.5 7L8.6 19.6C9.6 22 13 21.9 13.8 19.4L14.7 16.7C15 15.7 15.7 15 16.7 14.7L19.4 13.8C21.9 13 22 9.6 19.6 8.6Z" fill="url(#prototype-cursor-fill)" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg>';
 
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
 const ease = (t) => (t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2);
 const translate = (p) => `${p.x}px ${p.y}px`;
 const place = (el) => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, h: el.offsetHeight });
+// Sample throughout long documents, rather than spending every stroke on
+// the header. Hidden layers and structural frames do not consume a slot.
+const nextSample = (picked, total, limit) => Math.floor((picked * total) / limit);
 // clear() cancels what is playing, which rejects `finished`.
 const settled = (motion) => Promise.allSettled([motion.finished]);
 function after(motion, done) {
@@ -34,6 +34,44 @@ function inkOf({ style }) {
   return style.backgroundColor || style.backgroundImage.match(/#\w+|rgba?\([^)]*\)/)?.[0] || style.color;
 }
 
+// A filled layout frame can contain an entire page. Show its background
+// with the board so its cards and labels can be painted independently.
+function container(el) {
+  return el.dataset.shape === "frame" && el.querySelector(":scope > [data-layer]");
+}
+
+// Start far apart, then share nearby layers. Work in canvas coordinates,
+// but keep a screen-space gap between tips even in the all-boards view.
+function tracksFor(targets, view, k) {
+  const visible = targets.filter(
+    ({ point: p }) =>
+      p.x >= view.x && p.x <= view.x + view.width && p.y >= view.y && p.y <= view.y + view.height
+  );
+  const area = ({ r }) => r.w * r.h;
+  const distance = (a, b) => Math.hypot(a.point.x - b.point.x, a.point.y - b.point.y);
+  const lead = (visible.length ? visible : targets).reduce((a, b) => (area(b) > area(a) ? b : a));
+  const tracks = [[lead]];
+  const count = 4 + Math.floor(Math.random() * 3);
+  while (tracks.length < count) {
+    let pick,
+      gap = 34 * k;
+    for (const target of visible) {
+      const nearest = Math.min(...tracks.map(([start]) => distance(start, target)));
+      if (nearest > gap) {
+        gap = nearest;
+        pick = target;
+      }
+    }
+    if (!pick) break;
+    tracks.push([pick]);
+  }
+  for (const target of targets) {
+    const track = tracks.reduce((a, b) => (distance(a[0], target) <= distance(b[0], target) ? a : b));
+    if (track[0] !== target) track.push(target);
+  }
+  return tracks;
+}
+
 // A hand moves in a shallow arc, quick in the middle.
 function arc(from, to, bend) {
   const dx = to.x - from.x,
@@ -46,6 +84,7 @@ function arc(from, to, bend) {
     const u = ease(i / 14),
       v = 1 - u;
     return {
+      rotate: `${clamp(dx / 18, -10, 10) * Math.sin(Math.PI * u)}deg`,
       translate: translate({
         x: v * v * from.x + 2 * u * v * mx + u * u * to.x,
         y: v * v * from.y + 2 * u * v * my + u * u * to.y
@@ -81,13 +120,13 @@ function strokes(rows, slant) {
   return { cover, rest };
 }
 
-export function createDesignCursor(world, rootOf, signal) {
+export function createDesignCursor(world, rootOf, signal, drawingArea) {
   const tasks = [],
     held = new Map(),
     painting = new Set(),
     motions = createMotionGroup();
   const { play } = motions;
-  let el, arrow, dab, ring, at;
+  const hands = [];
   let k = 1,
     epoch = 0,
     running = false;
@@ -110,46 +149,67 @@ export function createDesignCursor(world, rootOf, signal) {
     release(item);
     item.ghost?.remove();
   }
+  function current({ item }) {
+    if (held.get(item.id) !== item) return false;
+    if (item.el.isConnected) return true;
+    drop(item);
+    return false;
+  }
   function skipPending() {
     for (const { items } of tasks.splice(0)) {
       for (const item of items?.values() ?? []) if (held.get(item.id) === item) drop(item);
     }
   }
 
-  function show(point) {
-    if (el) return;
-    at = point;
-    el = document.createElement("div");
+  function show(point, color) {
+    const el = document.createElement("div");
     el.className = "prototype-cursor";
     el.setAttribute("aria-hidden", "true");
-    el.innerHTML = `<i></i>${POINTER}<b data-loop-host>Maestro<u></u><u></u><u></u></b>`;
-    dab = el.firstChild;
-    arrow = dab.nextSibling;
-    el.style.translate = translate(at);
+    el.innerHTML = `<i></i>${designPointer}`;
+    el.style.translate = translate(point);
     el.style.scale = String(k);
-    // Inserting or removing any element re-evaluates the page's :has() rules.
-    // One ripple serves every tap.
-    ring = document.createElement("div");
+    const ring = document.createElement("div");
     ring.className = "prototype-ripple";
+    ring.style.color = el.style.color = color;
     world.append(ring, el);
     play(el, "fade");
+    const hand = { el, dab: el.firstChild, arrow: el.lastChild, ring, at: point };
+    hands.push(hand);
+    return hand;
   }
-  function travel(to) {
+  function travel(hand, to, order = 0) {
+    const { el, at } = hand;
     const distance = clamp(Math.hypot(to.x - at.x, to.y - at.y) / (260 * k), 0.6, 1.4);
-    const motion = play(el, "designMove", { frames: arc(at, to, 70 * k), distance });
-    at = to;
+    const motion = play(el, "designMove", {
+      frames: arc(at, to, 70 * k),
+      distance,
+      order,
+      fill: "backwards"
+    });
+    hand.at = to;
     el.style.translate = translate(to);
     return settled(motion);
   }
-  function remove() {
-    el?.remove();
-    ring?.remove();
-    el = undefined;
+  function remove(keep = 0) {
+    for (const { el, ring } of hands.splice(keep)) {
+      el.remove();
+      ring.remove();
+    }
   }
   async function hide(_, live) {
-    if (!el || tasks.length) return;
-    await settled(play(el, "fade", { frames: [{ opacity: 1 }, { opacity: 0 }], fill: "forwards" }));
+    if (!hands.length || tasks.length) return;
+    await Promise.all(
+      hands.map(({ el }) =>
+        settled(play(el, "fade", { frames: [{ opacity: 1 }, { opacity: 0 }], fill: "forwards" }))
+      )
+    );
     if (live()) remove();
+  }
+  function tap({ ring, arrow, at }) {
+    ring.style.translate = translate(at);
+    ring.style.scale = String(k);
+    play(ring, "designRipple");
+    return settled(play(arrow, "designPress"));
   }
 
   function pop({ item: { el: node, ghost, shell }, r }, order) {
@@ -194,69 +254,131 @@ export function createDesignCursor(world, rootOf, signal) {
     for (const item of items.values()) {
       if (held.get(item.id) !== item) continue;
       const { el: node, ghost, shift } = item;
-      const visible = shift || painted(node) || (ghost && painted(ghost));
+      const visible = shift || (ghost && painted(ghost)) || (!container(node) && painted(node));
       (visible && node.isConnected && !node.closest("[hidden]") ? fresh : skipped).push(item);
     }
     // A painted parent brings the children that arrived with it.
     const parents = new Set(fresh.filter((item) => !item.shell && !item.shift).map((item) => item.el));
-    let targets = [];
-    for (const item of fresh) {
+    const { rect, scale } = drawingArea();
+    const unit = 1 / scale;
+    const targets = [];
+    for (const [index, item] of fresh.entries()) {
       let p = item.el.parentElement;
       while (p !== world && !parents.has(p)) p = p.parentElement;
-      const r = p === world && targets.length < MAX_TARGETS && box(item.el);
+      const r = p === world && index >= nextSample(targets.length, fresh.length, MAX_TARGETS) && box(item.el);
       if (r && r.w && r.h) {
+        const shape = item.el.dataset.shape;
+        const drag =
+          !item.shift &&
+          !item.ghost &&
+          !item.el.style.rotate &&
+          (shape === "rect" || shape === "frame" || shape === "image") &&
+          r.w >= 84 * unit &&
+          r.h >= 48 * unit;
         const paint = !item.shift && Math.max(r.w, r.h) >= LARGE;
-        const point = { x: r.x + r.w / 2, y: r.y + r.h / 2 };
-        targets.push({ item, r, point, rows: paint ? rowsOf(item, r) : 0 });
+        const rows = paint ? rowsOf(item, r) : 0;
+        const text = shape === "text";
+        const point = drag
+          ? { x: r.x, y: r.y }
+          : {
+              x: r.x + (rows ? 0 : text ? Math.min(70, r.w / 2) : r.w / 2),
+              y: r.y + r.h / (rows || 1) / 2
+            };
+        targets.push({ item, r, point, rows, text, drag });
       } else skipped.push(item);
     }
     for (const item of skipped) drop(item);
     if (!targets.length) return;
-    const lead = targets.reduce((a, b) => (b.r.w * b.r.h > a.r.w * a.r.h ? b : a));
-    const { r, rows } = lead;
-    show({ x: r.x + r.w + 40 * k, y: r.y + r.h + 40 * k });
-    const text = lead.item.el.dataset.shape === "text";
-    if (rows) lead.point = { x: r.x, y: r.y + r.h / rows / 2 };
-    else if (text) lead.point.x = r.x + Math.min(r.w / 2, 70);
-    await travel(lead.point);
-    if (!live()) return;
-    // A layer that changed again on the way belongs to a later stroke.
-    for (const { item } of targets) if (!item.el.isConnected) drop(item);
-    targets = targets.filter(({ item }) => held.get(item.id) === item);
-    if (!targets.includes(lead)) {
-      for (const { item } of targets) drop(item);
-      return;
-    }
+    const tracks = tracksFor(targets, rect, unit);
+    const colors = pointerColors(tracks.length);
+    remove(tracks.length);
+    await Promise.all(
+      tracks.map(async (track, i) => {
+        const { x, y } = track[0].point;
+        const hand = hands[i] ?? show({ x: x + (i % 2 ? -52 : 52) * k, y: y + 38 * k }, colors[i]);
+        hand.el.style.color = hand.ring.style.color = colors[i];
+        // Bound playback even for a big save. If another batch is waiting,
+        // the remaining layers in this region come in on the same stroke.
+        for (let step = 0; track.length && live(); step++) {
+          const lead = track.shift();
+          if (!current(lead)) continue;
+          await travel(hand, lead.point, step === 0 ? i * 0.5 : 0);
+          if (!live()) return;
+          // A later save can replace the lead in flight. Travel to the next
+          // surviving layer before tapping or starting a selection frame.
+          if (!current(lead)) continue;
+          const group = [lead];
+          if (step >= 2 || tasks.some((task) => task.items)) group.push(...track.splice(0).filter(current));
+          await paint(hand, group);
+        }
+      })
+    );
+    if (live() && !tasks.length) await hide(null, live);
+  }
+
+  function drawFrame(hand, { item, r }) {
+    const frame = document.createElement("div");
+    frame.className = "prototype-draft";
+    frame.dataset.designEffect = "";
+    frame.setAttribute("aria-hidden", "true");
+    Object.assign(frame.style, {
+      left: r.x + "px",
+      top: r.y + "px",
+      width: r.w + "px",
+      height: r.h + "px",
+      color: hand.el.style.color
+    });
+    frame.style.setProperty("--grip", 6 * k + "px");
+    frame.innerHTML = "<i></i><i></i><i></i><i></i>";
+    world.insertBefore(frame, hand.el);
+    tap(hand);
+    const frames = [{ transform: "scale(.01)" }, { transform: "scale(1)" }];
+    play(item.el, "designFrame", { frames });
+    const outline = [frames[0], { opacity: 1, offset: 0.78 }, { ...frames[1], opacity: 0 }];
+    after(play(frame, "designFrame", { frames: outline }), () => {
+      item.el.style.transformOrigin = "";
+      frame.remove();
+    });
+    const from = hand.at;
+    hand.at = { x: r.x + r.w, y: r.y + r.h };
+    hand.el.style.translate = translate(hand.at);
+    return settled(
+      play(hand.el, "designFrame", {
+        frames: [{ translate: translate(from) }, { translate: translate(hand.at) }]
+      })
+    );
+  }
+
+  async function paint(hand, targets) {
+    const [lead] = targets;
+    const { r, rows, text } = lead;
+    const { el, dab } = hand;
     // Starting a motion reads the timing tokens, so write every element first.
-    for (const { item, r: rect, point, rows: strokes } of targets) {
+    for (const { item, r: rect, point, rows: strokes, drag } of targets) {
       release(item);
-      if (!strokes && !item.shift)
+      if ((!strokes || (drag && item === lead.item)) && !item.shift)
         item.el.style.transformOrigin = `${point.x - rect.x}px ${point.y - rect.y}px`;
     }
     let distance = 1;
     for (const [i, target] of targets.entries()) {
       const { el: node, shift } = target.item;
+      if (target === lead && target.drag) continue;
       if (shift) play(node, "move", { frames: [{ translate: translate(shift) }, { translate: "0 0" }] });
       else if (target.rows) {
         const d = stroke(target);
         if (target === lead) distance = d;
       } else pop(target, Math.min(i, 4) / 2);
     }
-    if (!rows) {
-      ring.style.translate = translate(lead.point);
-      ring.style.scale = String(k);
-      play(ring, "designRipple");
-      await settled(play(arrow, "designPress"));
-      return;
-    }
+    if (lead.drag) return drawFrame(hand, lead);
+    if (!rows) return tap(hand);
     const size = text ? 15 : clamp(r.h / rows / k, 12, 40);
     Object.assign(dab.style, { width: size + "px", height: size + "px", background: inkOf(lead.item.el) });
     play(dab, "designDab", { distance });
     const frames = Array.from({ length: rows + 1 }, (_, i) => ({
       translate: translate({ x: i % 2 ? r.x + r.w : r.x, y: r.y + (r.h / rows) * (Math.max(0, i - 1) + 0.5) })
     }));
-    at = { x: rows % 2 ? r.x + r.w : r.x, y: r.y + r.h - r.h / rows / 2 };
-    el.style.translate = translate(at);
+    hand.at = { x: rows % 2 ? r.x + r.w : r.x, y: r.y + r.h - r.h / rows / 2 };
+    el.style.translate = translate(hand.at);
     await settled(play(el, "designStroke", { frames, distance }));
   }
 
@@ -268,9 +390,11 @@ export function createDesignCursor(world, rootOf, signal) {
     }
     if (!boards.length) return;
     const r = boards[0].rect;
-    show({ x: r.x + r.w + 26 * k, y: r.y + r.h / 2 });
-    await travel({ x: r.x + 4 * k, y: r.y + 4 * k });
+    remove(1);
+    const hand = hands[0] ?? show({ x: r.x + r.w * 0.4, y: r.y + r.h * 0.3 }, pointerColors(1)[0]);
+    await travel(hand, { x: r.x + 4 * k, y: r.y + 4 * k });
     if (!live()) return;
+    tap(hand);
     for (const { item } of boards) release(item);
     for (const [i, { item, rect }] of boards.entries()) {
       play(item.el, "designOpen", {
@@ -282,17 +406,18 @@ export function createDesignCursor(world, rootOf, signal) {
         fill: "backwards"
       });
     }
-    if (!tasks.length) await travel({ x: r.x + r.w * 0.6, y: r.y + r.h / 2 });
+    if (!tasks.length) await travel(hand, { x: r.x + r.w * 0.6, y: r.y + r.h / 2 });
   }
 
   async function finishBoard({ board }, live) {
     const root = rootOf(board);
     if (!root) return;
     const r = place(root);
-    show({ x: r.x + r.w / 2, y: r.y + r.h / 2 });
+    remove(1);
+    const hand = hands[0] ?? show({ x: r.x + r.w / 2, y: r.y + r.h / 2 }, pointerColors(1)[0]);
     const from = { x: r.x + r.w * 0.04, y: r.y + r.h * 0.3 },
       to = { x: r.x + r.w, y: r.y + r.h * 0.56 };
-    await travel(from);
+    await travel(hand, from);
     if (!live()) return;
     if (root.isConnected) {
       const sheen = document.createElement("div");
@@ -301,12 +426,12 @@ export function createDesignCursor(world, rootOf, signal) {
       root.append(sheen);
       after(play(sheen, "designSweep"), () => sheen.remove());
     }
-    at = to;
-    el.style.translate = translate(to);
+    hand.at = to;
+    hand.el.style.translate = translate(to);
     await settled(
-      play(el, "designSweep", { frames: [{ translate: translate(from) }, { translate: translate(to) }] })
+      play(hand.el, "designSweep", { frames: [{ translate: translate(from) }, { translate: translate(to) }] })
     );
-    if (live() && !tasks.length) await travel({ x: r.x + r.w + 26 * k, y: r.y + r.h / 2 });
+    if (live() && !tasks.length) await travel(hand, { x: r.x + r.w + 26 * k, y: r.y + r.h / 2 });
   }
 
   async function run() {
@@ -333,6 +458,13 @@ export function createDesignCursor(world, rootOf, signal) {
 
   const still = () => world.toggleAttribute("data-still", reducedMotion());
   still();
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (document.hidden) clear();
+    },
+    { signal }
+  );
   const unsubscribe = onMotionPreferenceChange((reduce) => {
     still();
     if (reduce) clear();
@@ -467,8 +599,9 @@ export function createDesignCursor(world, rootOf, signal) {
   return {
     capture,
     zoom(scale) {
+      if (k === 1 / scale) return;
       k = 1 / scale;
-      if (el) el.style.scale = String(k);
+      for (const { el, ring } of hands) ring.style.scale = el.style.scale = String(k);
     },
     open(entries) {
       if (!entries.length || !active()) return;
@@ -483,12 +616,15 @@ export function createDesignCursor(world, rootOf, signal) {
         hold(board);
         held.set(board.id, board);
         boards.set(board.id, board);
-        let count = 0;
+        let count = 0,
+          index = 0;
         for (const [id, el] of elements) {
           if (
+            index++ < nextSample(count, elements.size, limit) ||
             el === root ||
             el.closest("[hidden]") ||
             el.parentElement.closest("[data-arrival]") !== root ||
+            container(el) ||
             !painted(el)
           )
             continue;
@@ -509,7 +645,7 @@ export function createDesignCursor(world, rootOf, signal) {
       run();
     },
     leave() {
-      if (!el && !tasks.length && !running) return;
+      if (!hands.length && !tasks.length && !running) return;
       tasks.push({ play: hide });
       run();
     },

@@ -1,6 +1,7 @@
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { normalizeArtifactPreview } from "../artifacts.js";
 import { paintDesignSize, sessionDesigns, studioMark } from "../prototype/messages.js";
+import { designPointer, pointerColors } from "../prototype/pointers.js";
 import { createDesignStreams } from "../prototype/streams.js";
 import { createPrototypePreview } from "../prototype/preview.js";
 import { icon } from "../ui/icons.js";
@@ -22,13 +23,17 @@ export function createDesignPanel({
   const drawer = $("#design-pane");
   const sessions = new Map();
   const requests = createPreviewRequests({ api: readPreview, render });
-  let session, path, intent, trigger;
+  let session, path, intent, trigger, waiting;
 
   function status() {
     panels.designStatus(streams.drawing(), Boolean(session?.unread.size));
   }
   const streams = createDesignStreams({
-    change: status,
+    change() {
+      status();
+      // An already open, empty pane needs no new offer or detail refresh.
+      if (drawer.dataset.tab === "designs" && streams.drawing()) render();
+    },
     begin(card) {
       queueMicrotask(() => {
         if (
@@ -36,12 +41,13 @@ export function createDesignPanel({
           state.subagent ||
           state.personalAgentOpen ||
           state.detail?.task?.activeRunId !== card.runId ||
-          path ||
+          !drawer.hidden ||
+          (!card.path && !streams.drawing() && !streams.firstPath()) ||
           panels.filesOpen()
         )
           return;
         if (window.matchMedia("(max-width: 900px)").matches && $("#composer-input").value.trim()) return;
-        open(card.path);
+        open(card.path, undefined, !card.path);
       });
     }
   });
@@ -88,20 +94,25 @@ export function createDesignPanel({
   });
 
   function empty(loading, failed = false) {
-    const tab = failed ? "failed" : loading ? "designs-loading" : "designs";
+    const preparing = !failed && !loading && (waiting || streams.drawing());
+    const tab = failed ? "failed" : loading ? "designs-loading" : preparing ? "designs-preparing" : "designs";
     if (drawer.dataset.tab === tab) return;
     preview.leave();
     drawer.dataset.tab = tab;
-    const message = failed
-      ? ui("无法打开原型")
-      : loading
-        ? ui("正在加载原型…")
-        : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong><span>${ui("首次保存后，设计稿会出现在这里。")}</span>`;
+    const message = preparing
+      ? designPointer
+      : failed
+        ? ui("无法打开原型")
+        : loading
+          ? ui("正在加载原型…")
+          : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong><span>${ui("首次保存后，设计稿会出现在这里。")}</span>`;
     drawer.innerHTML = `<section class="prototype-space">
       <header class="prototype-head">${studioMark}<strong>${ui("设计稿")}</strong><span class="prototype-spacer"></span>
+      ${preparing ? `<span class="prototype-status" role="status">${ui("正在准备画布")}</span>` : ""}
       <button type="button" data-studio="expand"></button>
       <button type="button" data-studio="close" aria-label="${ui("关闭设计稿")}" title="${ui("关闭设计稿")}">${icon("close")}</button></header>
-      <div class="design-empty" role="status">${message}</div></section>`;
+      <div class="design-empty${preparing ? " design-preparing" : ""}" role="status">${message}</div></section>`;
+    if (preparing) drawer.querySelector(".design-preparing").style.color = pointerColors(1)[0];
     const expand = drawer.querySelector('[data-studio="expand"]');
     paintDesignSize(expand, panels.designExpanded());
     expand.onclick = panels.toggleDesignSize;
@@ -111,6 +122,20 @@ export function createDesignPanel({
     if (drawer.hidden) return;
     const loading = state.detail?.task?.taskId !== state.selected || state.detail?.loading;
     const items = loading ? [] : sessionDesigns(state.detail.artifacts, state.selected);
+    // Until the receipt matches the artifact index, don't show another design
+    // from this session in a pane that opened for the upcoming save.
+    if (waiting) {
+      path = streams.firstPath();
+      if (!path && (loading || state.detail.runtime?.active)) {
+        empty(loading);
+        panels.refreshDesignTitle();
+        return;
+      }
+      // The request ended before saving. Don't fall back to a previous
+      // design unless the person explicitly opens it.
+      if (!path && items.length) return close(false);
+      waiting = false;
+    }
     const selected =
       items.find((item) => item.path === path) ??
       items.find((item) => item.id === session?.lastId) ??
@@ -145,10 +170,11 @@ export function createDesignPanel({
     panels.refreshDesignTitle();
   }
 
-  function open(next, review) {
+  function open(next, review, prepare = false) {
     if (!state.selected || state.detail?.task?.taskId !== state.selected) return;
     if (drawer.hidden) trigger = document.activeElement;
     reader.prepareCanvas();
+    waiting = prepare;
     path = next ?? session?.unread.values().next().value;
     intent = { path, review };
     panels.openDesign();
@@ -159,6 +185,7 @@ export function createDesignPanel({
     preview.leave();
     requests.clear();
     path = intent = trigger = undefined;
+    waiting = false;
     drawer.replaceChildren();
     delete drawer.dataset.tab;
     if (!keep) panels.closeDesign();

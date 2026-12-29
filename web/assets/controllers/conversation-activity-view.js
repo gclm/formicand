@@ -1,6 +1,10 @@
 import { mainAuthor } from "../ui/reply-author.js";
 import { prefetchSourceIcons } from "../ui/reply-sources.js";
-import { activityLabels, toolCategory } from "../../../scripts/browser-handoff/extension/tool-labels.js";
+import {
+  activityLabels,
+  liveToolLabel,
+  toolCategory
+} from "../../../scripts/browser-handoff/extension/tool-labels.js";
 import { language, ui } from "../ui/language.js";
 import { outstandingWork } from "../tool-lifecycle.js";
 import { questionActivity } from "../human-question-view.js";
@@ -340,7 +344,7 @@ export function createConversationActivityView({
               isLastSegment && retry
                 ? ui("正在恢复模型连接…")
                 : runningToolItem
-                  ? categoryMeta[toolCategory(runningToolItem.call)].live
+                  ? liveToolLabel(runningToolItem.call, categoryMeta)
                   : ui("思考中");
             const countText = segmentCalls.length ? ui`${segmentCalls.length} 项操作` : "";
             const label = [stateText, countText].filter(Boolean).join(" · ");

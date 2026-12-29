@@ -86,9 +86,11 @@ async function recordMotion(page) {
     globalThis.drawn = [];
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (frames, options) {
-      if (this.closest(".prototype-world"))
+      const world = this.closest(".prototype-world");
+      if (world)
         globalThis.drawn.push({
           layer: this.dataset.layer,
+          cursors: world.querySelectorAll(".prototype-cursor").length,
           name: this.className,
           keys: Object.keys(frames[0] ?? {}),
           // The previous look of a layer, kept until the cursor paints over it.
@@ -109,7 +111,211 @@ async function recordMotion(page) {
 }
 const traces = ".prototype-cursor, [data-arrival], [data-design-effect]";
 
-test("从旧回复打开并试用原型，下一轮延长画板时原位绘制新内容，保留表单", async ({ page }) => {
+test("首批保存前停止，画布退出准备状态，会话不产生空的原型卡片", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({ beforeFirst: () => gate.promise });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "准备一个原型");
+    await expect(page.locator(".design-preparing")).toBeVisible({ timeout: 22000 });
+    await page.locator("#stop-button").click();
+    await expect(page.locator("#design-pane")).toContainText("当前会话还没有设计稿");
+    await expect(page.locator(".design-preparing, #conversation .prototype-card")).toHaveCount(0);
+    await expect(page.locator("#designs-pane-toggle")).not.toHaveAttribute("data-designing");
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("另一份设计在首批保存前停止，自动打开的画布收起，旧稿仍能手动打开", async ({ page }) => {
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({ newDesign: true, beforeRevision: () => gate.promise });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const pane = page.locator("#design-pane");
+  const cards = page.locator("#conversation .prototype-card");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计一个观测首页");
+    await expect(cards).toHaveCount(1, { timeout: 22000 });
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await pane.locator("[data-studio=close]").click();
+    await expect(pane).toBeHidden();
+    await send(page, "再做一份不同的设计");
+    await expect(pane.locator(".design-preparing")).toBeVisible({ timeout: 18000 });
+    await page.locator("#stop-button").click();
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await expect(pane).toBeHidden();
+    await expect(cards).toHaveCount(1);
+    await cards.click();
+    await expect(pane.locator(".prototype-head strong")).toHaveText("观测首页");
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("手动打开的空画布在启用工具时立即切换到准备状态", async ({ page }) => {
+  const start = Promise.withResolvers(),
+    enable = Promise.withResolvers(),
+    save = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    beforeEnable: () => {
+      start.resolve();
+      return enable.promise;
+    },
+    beforeFirst: () => save.promise
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const pane = page.locator("#design-pane");
+  const toggle = page.locator("#designs-pane-toggle");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "准备一个原型");
+    await start.promise;
+    await toggle.click();
+    await expect(pane).toContainText("当前会话还没有设计稿");
+    await pane.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
+    enable.resolve();
+    await expect(toggle).toHaveAttribute("data-designing", "");
+    await expect(pane.locator(".design-preparing")).toBeVisible({ timeout: 900 });
+    await page.locator("#stop-button").click();
+    await expect(pane).toContainText("当前会话还没有设计稿");
+  } finally {
+    enable.resolve();
+    save.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+function sixTiles(parent, top) {
+  return Array.from(
+    { length: 6 },
+    (_, i) =>
+      `Insert('${parent}',{type:'rectangle',id:'tile${i}',x:${30 + (i % 3) * 200},y:${top + Math.floor(i / 3) * 190},width:175,height:155,fill:'#E1EAF2',radius:14})`
+  );
+}
+
+test("启用后先展开画布，一批嵌套图层由不同颜色的光标分区绘制", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const gate = Promise.withResolvers(),
+    done = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    beforeFirst: () => gate.promise,
+    batches: [
+      [
+        ...drawBoards().slice(0, 2),
+        "Insert('home',{type:'frame',id:'grid',x:16,y:16,width:640,height:412,fill:'#FFFFFF'})",
+        ...sixTiles("grid", 30)
+      ].join("\n")
+    ],
+    afterFirst: () => done.promise
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const pane = page.locator("#design-pane");
+  const world = pane.locator(".prototype-world");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "画出六张卡片");
+    await expect(pane.locator(".design-preparing")).toBeVisible({ timeout: 22000 });
+    await expect(page.locator("#conversation .prototype-card")).toHaveCount(0);
+    await expect(page.locator("#composer-input")).toBeFocused();
+    await pane.evaluate((el) => {
+      const observer = new MutationObserver(() => {
+        const pointers = [...el.querySelectorAll(".prototype-world .prototype-cursor")];
+        if (pointers.length < 4 || !el.querySelector(".prototype-draft")) return;
+        window.pointers = pointers.map((p) => ({ color: getComputedStyle(p).color, to: p.style.translate }));
+        observer.disconnect();
+      });
+      observer.observe(el, { childList: true, subtree: true });
+    });
+    gate.resolve();
+    await expect(world.locator('[data-layer^="tile"]')).toHaveCount(6);
+    await expect.poll(() => page.evaluate(() => window.pointers?.length ?? 0)).toBeGreaterThanOrEqual(4);
+    const pointers = await page.evaluate(() => window.pointers);
+    expect(pointers.length).toBeLessThanOrEqual(6);
+    expect(new Set(pointers.map((p) => p.color)).size).toBe(pointers.length);
+    expect(new Set(pointers.map((p) => p.to)).size).toBe(pointers.length);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(world.locator(traces)).toHaveCount(0);
+    await expect(world.locator('[data-layer="tile5"]')).toHaveCSS("opacity", "1");
+    done.resolve();
+    await expect(page.locator("#stop-button")).toBeHidden();
+  } finally {
+    gate.resolve();
+    done.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("连续保存替换了光标正飞向的图层，点击与下一张卡片的起点对齐", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const revise = Promise.withResolvers();
+  const tiles = Array.from({ length: 16 }, (_, i) => ({
+    id: "tile" + i,
+    type: "rect",
+    x: 22 + (i % 4) * 172,
+    y: 20 + Math.floor(i / 4) * 125,
+    width: i ? 142 : 152,
+    height: 80,
+    fill: "#E1EAF2"
+  }));
+  const provider = await prototypeProvider({
+    batches: [
+      drawBoards([{ id: "home", name: "卡片", width: 720, height: 550, layers: tiles }]).join("\n"),
+      async () => {
+        await revise.promise;
+        return "Update('tile0',{fill:'#FF9933'})";
+      }
+    ]
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const pane = page.locator("#design-pane");
+  try {
+    await page.goto(dashboard.base);
+    // Hold one flight until the real second save has replaced its destination.
+    await pane.evaluate((el) => {
+      const observer = new MutationObserver(() => {
+        const hands = el.querySelectorAll(".prototype-cursor");
+        if (!window.flight && hands.length >= 4) {
+          const hand = hands[0];
+          const motion = hand.getAnimations().find((a) => a.effect.getKeyframes()[0].translate);
+          if (!motion) return;
+          motion.pause();
+          window.flight = { motion, color: hand.style.color };
+        }
+        if (!window.flight) return;
+        const sameTip = (node) => node.style.color === window.flight.color;
+        const frame = [...el.querySelectorAll(".prototype-draft")].find(sameTip);
+        if (!frame) return;
+        const tap = [...el.querySelectorAll(".prototype-ripple")].find(sameTip);
+        window.stroke = { tap: tap.style.translate, start: frame.style.left + " " + frame.style.top };
+        observer.disconnect();
+      });
+      observer.observe(el, { childList: true, subtree: true });
+    });
+    await send(page, "画好卡片，再换第一张的颜色");
+    await page.waitForFunction(() => !!window.flight, null, { timeout: 22000 });
+    revise.resolve();
+    await expect(pane.locator('[data-layer="tile0"]')).toHaveCSS("background-color", "rgb(255, 153, 51)");
+    await page.evaluate(() => window.flight.motion.play());
+    await page.waitForFunction(() => !!window.stroke, null, { timeout: 6000 });
+    const stroke = await page.evaluate(() => window.stroke);
+    expect(stroke.tap).toBe(stroke.start);
+    await expect(pane.locator(traces)).toHaveCount(0);
+  } finally {
+    revise.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("从旧回复打开并试用原型，下一轮延长画板时多光标原位绘制新内容，保留表单", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const gate = Promise.withResolvers();
   const provider = await prototypeProvider({
@@ -122,6 +328,7 @@ test("从旧回复打开并试用原型，下一轮延长画板时原位绘制�
     ],
     revision: `Update('home',{height:1540})
       Update('footer',{y:1480})
+      ${sixTiles("home", 1010).join("\n")}
       Insert('home',{id:'history',type:'text',content:'最近转换记录',x:30,y:1410,width:300,height:54})
       Move('history','home',2)`,
     afterRevision: () => gate.promise
@@ -150,6 +357,9 @@ test("从旧回复打开并试用原型，下一轮延长画板时原位绘制�
     await expect(added).toHaveText("最近转换记录");
     await expect(world.locator('[data-layer="history"] + [data-layer="footer"]')).toHaveText("关于工具");
     await expect.poll(async () => (await drawn({ layer: "history" })).length).toBeGreaterThan(0);
+    const [stroke] = await drawn({ layer: "history" });
+    expect(stroke.cursors).toBeGreaterThanOrEqual(4);
+    expect(stroke.cursors).toBeLessThanOrEqual(6);
     await expect(added).toBeInViewport({ ratio: 0.95 });
     expect(await original.evaluate((node) => node.isConnected)).toBe(true);
     await expect(input).toHaveValue("1h30m");
@@ -222,6 +432,55 @@ test("平移工具下画布全览跟随远处新增的画板，两轮回复都�
   }
 });
 
+test("整批保存的画板和图层都有绘制过程，正常收尾后打开成品不重播", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const styles = Promise.withResolvers();
+  // The final answer can arrive before the lazy canvas module has mounted.
+  await page.context().route(
+    "**/prototype-canvas.css",
+    async (route) => {
+      await styles.promise;
+      await route.fallback();
+    },
+    { times: 1 }
+  );
+  const provider = await prototypeProvider();
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawn = await recordMotion(page);
+  const world = page.locator(".prototype-world");
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "一次画出观测首页和三个关联画板。");
+    await expect(page.locator('link[href$="prototype-canvas.css"]')).toBeAttached({ timeout: 22000 });
+    await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
+    styles.resolve();
+    await expect(world.locator("[data-shape=board]")).toHaveCount(4, { timeout: 22000 });
+    await expect.poll(async () => (await drawn({ name: "prototype-sheen" })).length).toBe(1);
+    for (const [board, layer] of [
+      ["home", "heading"],
+      ["replyBoard", "task"],
+      ["done", "status"],
+      ["device", "deviceName"]
+    ]) {
+      const [start] = await drawn({ layer: board });
+      expect(start.keys).toContain("clipPath");
+      const [stroke] = await drawn({ layer });
+      expect(stroke.index).toBeGreaterThan(start.index);
+    }
+    await expect(world.locator(traces)).toHaveCount(0);
+    await page.locator("[data-studio=close]").click();
+    await expect(world).toHaveCount(0);
+    await page.locator("#designs-pane-toggle").click();
+    await expect(world.locator("[data-shape=board]")).toHaveCount(4);
+    await expect(world.locator(traces)).toHaveCount(0);
+    expect(await drawn({ layer: "home" })).toHaveLength(1);
+  } finally {
+    styles.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
 test("光标只标记已通过的批次，改稿可回放，停止时立刻收起", async ({ page }) => {
   test.setTimeout(60000);
   const gate = Promise.withResolvers(),
@@ -236,7 +495,7 @@ test("光标只标记已通过的批次，改稿可回放，停止时立刻收�
       }
     ],
     afterFirst: () => ready.promise,
-    revision: "Update('panel',{fill:'#304166'}); Update('label',{content:'改稿'})",
+    revision: "Update('panel',{fill:'#304166'}); Update('label',{content:'改稿'}); Update('heading',{x:56})",
     afterRevision: () => edit.promise
   });
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
@@ -246,7 +505,7 @@ test("光标只标记已通过的批次，改稿可回放，停止时立刻收�
   try {
     await page.goto(dashboard.base);
     await send(page, "绘制首页并添加新区域");
-    await expect(cursor).toContainText("Maestro", { timeout: 22000 });
+    await expect(cursor.first().locator("svg")).toBeVisible({ timeout: 22000 });
     gate.resolve();
     await expect(world.locator('[data-layer="label"]')).toHaveText("新增的区域");
     await expect.poll(async () => (await drawn({ layer: "label" })).length).toBeGreaterThan(0);
@@ -255,6 +514,7 @@ test("光标只标记已通过的批次，改稿可回放，停止时立刻收�
     await expect(world.locator(traces)).toHaveCount(0);
     await send(page, "改一下刚才的区域");
     await expect(world.locator('[data-layer="label"]')).toHaveText("改稿", { timeout: 17000 });
+    expect((await drawn({ layer: "heading" })).some((step) => step.keys.includes("translate"))).toBe(true);
     await page.locator("#stop-button").click();
     await expect(world.locator('[data-layer="label"]')).toHaveText("改稿");
     await expect(world.locator(traces)).toHaveCount(0);
@@ -449,7 +709,7 @@ for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "�
       scenario === "关闭画布"
         ? { batches: pauseAtLayer(1, gate) }
         : {
-            beforeFirst: () => {
+            [scenario === "首块画板出现前关闭画布" ? "beforeFirst" : "beforeEnable"]: () => {
               waiting.resolve();
               return gate.promise;
             }
@@ -469,8 +729,10 @@ for (const scenario of ["关闭画布", "首块画板出现前关闭画布", "�
       if (scenario === "在窄窗口打字") await page.keyboard.type("再加一页设置");
       else if (scenario === "首块画板出现前关闭画布") {
         const toggle = page.locator("#designs-pane-toggle");
-        await toggle.click();
-        await expect(drawer.locator(".design-empty")).toBeVisible();
+        await expect(drawer.locator(".design-preparing")).toBeVisible();
+        await expect(toggle).toHaveAttribute("title", "关闭设计稿 · 正在设计");
+        await expect(drawer).not.toContainText("当前会话还没有设计稿");
+        await expect(page.locator("#composer-input")).toBeFocused();
         await toggle.click();
         await expect(drawer).toBeHidden();
       } else if (scenario === "关闭画布") {
@@ -535,6 +797,9 @@ test("新稿不替换正在查看的设计，从带橙点的入口打开新稿�
     await send(page, "设计首页原型");
     await expect(cards).toHaveCount(1, { timeout: 22000 });
     await expect(title).toHaveText("观测首页");
+    // The first card arrives on save, before the provider finishes its turn.
+    // Wait for the reply or the next prompt can interject in that same turn.
+    await expect(page.locator("#stop-button")).toBeHidden();
     await send(page, "另做一个新方案");
     await expect(toggle).toHaveAttribute("data-designing", "", { timeout: 18000 });
     await expect(title).toHaveText("观测首页");
