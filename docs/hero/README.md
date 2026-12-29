@@ -7,7 +7,8 @@
 | [hero](motion/hero.html)                               | 字标和[官网的金属环](../../site/kinetic.js) | 明暗两版           |
 | [themes](motion/themes.html)                           | 同一个窗口换四套主题                        | 中英文             |
 | [build](motion/build.html)                             | 从一句话到合入                              | 中英文，各明暗两版 |
-| [queen](motion/queen.html)                             | Queen 派活                                  | 中英文，各明暗两版 |
+| [prototype](motion/prototype.html)                     | 试用原型、圈选评论和修改                    | 中英文，各明暗两版 |
+| [queen](motion/queen.html)                             | 六个聊天通道、微信查电脑、Telegram 收报告   | 中英文，各明暗两版 |
 | [reply](motion/reply.html)                             | 可以拖动的回答                              | 中英文，各明暗两版 |
 | [browser](motion/browser.html)                         | 浏览器侧栏和引用                            | 中英文，各明暗两版 |
 | [models](motion/models.html)                           | 每个角色换模型                              | 明暗两版           |

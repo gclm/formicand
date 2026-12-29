@@ -21,7 +21,8 @@ const scenes = {
   hero: { schemes, quality: 58, frame: 50 },
   themes: { languages, scale: 1 },
   build: { languages, schemes },
-  queen: { languages, schemes },
+  prototype: { languages, schemes },
+  queen: { languages, schemes, basename: "queen-channels" },
   reply: { languages, schemes },
   browser: { languages, schemes },
   models: { schemes },
@@ -66,7 +67,7 @@ const jobs = Object.entries(scenes)
         lang,
         scheme,
         options,
-        file: [name, lang, scheme].filter(Boolean).join("-")
+        file: [options.basename ?? name, lang, scheme].filter(Boolean).join("-")
       }))
     )
   )

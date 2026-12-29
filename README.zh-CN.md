@@ -24,6 +24,7 @@
 <p align="center">
   <a href="#上手">上手</a> ·
   <a href="#为什么选-formicand">同类对比</a> ·
+  <a href="#试试原型想改哪里就圈出来">原型设计</a> ·
   <a href="#让-queen-派活给任意一台电脑">Queen</a> ·
   <a href="#在浏览器里提问点编号就回到原文">浏览器扩展</a> ·
   <a href="#字体和图标也是自家的">字体和图标</a> ·
@@ -49,18 +50,31 @@ Maestro 记下完成标准，自己动手，也会把活分给 Executor。重要
   </picture>
 </p>
 
-## 让 Queen 派活给任意一台电脑
+## 试试原型，想改哪里就圈出来
 
-Queen 常驻在一台电脑上，记得你说过的话。你可以分话题和她聊，换到另一台已配对的电脑继续同一段对话。告诉她哪个项目、要做什么，那台电脑就会开工。遇到问题来问你，做完来汇报。
+让 Maestro 画个原型，或把现有网页转成可编辑的图层。直接在画布上点按钮、切页面，边试边写意见，最后一起发给它。[体验原型并批量评论](docs/guide.md#体验原型并批量评论)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/queen-zh-dark.webp">
-    <img src="docs/assets/motion/queen-zh-light.webp" width="100%" alt="把离线搜索交给 Queen，她派到 MacBook Pro。工作站问海报用竖版还是横版，选好后继续。MacBook Pro 做完，等你决定合入。">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/prototype-zh-dark.webp">
+    <img src="docs/assets/motion/prototype-zh-light.webp" width="100%" alt="Maestro 画出 Atlas 的徒步路线页。从沿湖切到登顶，路线和里程跟着变。圈出下载按钮，写下意见发给 Maestro，按钮变成了橙色。">
   </picture>
 </p>
 
-[安装和接入 Queen](docs/guide.md#安装-queen) · [派活和切换电脑](docs/guide.md#派活和切换电脑) · [装到没有桌面的服务器](docs/guide.md#安装到没有桌面的服务器)
+## 让 Queen 派活给任意一台电脑
+
+Queen 常驻在一台电脑上，记得你说过的话。你可以分话题和她聊，换到另一台已配对的电脑继续，也可以在飞书、微信 Bot、QQBot、Telegram、Discord 或 Slack 里私聊她。
+
+在微信里问她哪些电脑开着 Atlas，或在 Telegram 里让她测测两台电脑上的离线搜索有多快。选好 PDF，测试报告就发回 Telegram。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/queen-channels-zh-dark.webp">
+    <img src="docs/assets/motion/queen-channels-zh-light.webp" width="100%" alt="左侧列出六个聊天通道。Queen 在微信里答复哪些电脑开着 Atlas，再从 Telegram 接到测速任务。MacBook Pro 和 Windows 工作站分别测完，PDF 报告沿原路发回 Telegram。">
+  </picture>
+</p>
+
+[安装和接入 Queen](docs/guide.md#安装-queen) · [绑定私聊通道](docs/guide.md#绑定私聊通道) · [派活和切换电脑](docs/guide.md#派活和切换电脑) · [装到没有桌面的服务器](docs/guide.md#安装到没有桌面的服务器)
 
 ## 回答可以动手调
 

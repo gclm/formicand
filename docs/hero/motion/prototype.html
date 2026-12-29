@@ -1,0 +1,528 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Try a prototype and mark what to change</title>
+<link rel="stylesheet" href="stage.css" />
+<style>
+  .stage {
+    --active: #365fe0;
+    background-image:
+      radial-gradient(circle, color-mix(in srgb, var(--wire) 60%, transparent) 1.2px, transparent 1.4px),
+      linear-gradient(128deg, var(--glow) -20%, var(--paper) 88%);
+    background-size:
+      22px 22px,
+      cover;
+  }
+  header,
+  footer,
+  .tool,
+  #download,
+  #drafts,
+  .primary,
+  #dock,
+  #name {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+  }
+  #name {
+    left: 88px;
+    top: 42px;
+    font-size: 24px;
+  }
+  #name img {
+    width: 36px;
+  }
+  #ask {
+    top: 27px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 24px;
+  }
+  #drafts {
+    top: 34px;
+    right: 88px;
+    padding: 9px 14px;
+    border-radius: 14px;
+  }
+  .number {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--active);
+    color: white;
+    font-weight: 600;
+  }
+  #board {
+    top: 116px;
+    left: 88px;
+    width: 1104px;
+    height: 460px;
+    overflow: hidden;
+    border: none;
+    background: #fffdf6;
+    color: #143b37;
+  }
+  [data-scheme="dark"] #board {
+    background: #142c2c;
+    color: #fffdf6;
+  }
+  #board > * {
+    position: absolute;
+  }
+  #board #landscape {
+    overflow: hidden;
+    width: 580px;
+    height: 460px;
+  }
+  .route {
+    fill: none;
+    stroke: white;
+    stroke-width: 7px;
+    stroke-linecap: round;
+    stroke-dasharray: 3 15;
+    filter: drop-shadow(0 2px 2px #0b2b36aa);
+  }
+  #trail,
+  #routes,
+  #stats,
+  #download {
+    left: 628px;
+    width: 428px;
+  }
+  #trail {
+    top: 41px;
+    font-size: 50px;
+    line-height: 1.3;
+    letter-spacing: -0.03em;
+  }
+  #routes {
+    top: 132px;
+    display: flex;
+    padding: 6px;
+    border-radius: 40px;
+    background: #dce5d985;
+    font-size: 24px;
+    font-weight: 600;
+  }
+  [data-scheme="dark"] #routes {
+    background: #294441;
+  }
+  #routes span {
+    width: 50%;
+    border-radius: 32px;
+    text-align: center;
+    line-height: 56px;
+  }
+  #routes .chosen {
+    background: #bde8bd;
+    color: #153630;
+  }
+  #stats {
+    top: 232px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+  }
+  #stats > div + div {
+    border-left: 1px solid #94a69f77;
+    padding-left: 30px;
+  }
+  #stats span {
+    opacity: 0.78;
+    font-size: 22px;
+  }
+  #stats strong {
+    margin-top: 7px;
+    display: block;
+    font-size: 36px;
+  }
+  #download {
+    top: 348px;
+    height: 68px;
+    justify-content: center;
+    border-radius: 17px;
+    font-size: 24px;
+    font-weight: 600;
+    background: #375956;
+    color: white;
+  }
+  #dock {
+    top: 610px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 12px 22px;
+    gap: 18px;
+    border-radius: 22px;
+    font-size: 22px;
+  }
+  #dock hr {
+    margin: 0;
+    height: 26px;
+    border: none;
+    border-left: 1px solid var(--line);
+  }
+  #modes {
+    display: flex;
+    padding: 4px;
+    background: var(--raised);
+    border-radius: 16px;
+  }
+  .tool {
+    justify-content: center;
+    border-radius: 13px;
+    height: 44px;
+    width: 114px;
+    gap: 7px;
+  }
+  #comment {
+    width: 148px;
+  }
+  .tool:last-child {
+    width: 54px;
+  }
+  .on {
+    background: var(--active);
+    color: white;
+  }
+  #region {
+    left: 703px;
+    top: 451px;
+    width: 454px;
+    height: 94px;
+    border-radius: 7px;
+    border: 3px dashed var(--active);
+    background: #5579f915;
+  }
+  #region .number {
+    position: absolute;
+    top: -22px;
+    left: calc(50% - 18px);
+    width: 36px;
+    height: 36px;
+    border: 2px solid white;
+  }
+  #editor,
+  #menu {
+    padding: 20px 24px;
+    width: 386px;
+    box-shadow:
+      0 4px 10px #05191b22,
+      0 16px 48px #05191b40;
+  }
+  #editor {
+    top: 352px;
+    right: 600px;
+  }
+  #menu {
+    right: 88px;
+    top: 98px;
+  }
+  header {
+    font-weight: 600;
+  }
+  .note {
+    height: 70px;
+    line-height: 70px;
+    font-size: 23px;
+    white-space: nowrap;
+  }
+  footer {
+    justify-content: flex-end;
+    gap: 24px;
+    color: var(--copy);
+  }
+  .primary {
+    justify-content: center;
+    height: 48px;
+    padding: 0 18px;
+    font-weight: 600;
+    border-radius: 14px;
+    background: var(--ink);
+    color: var(--card);
+  }
+  .pen {
+    left: 0;
+    top: 0;
+    width: 42px;
+    height: 42px;
+    filter: drop-shadow(0 2px 3px #122f4d44);
+  }
+</style>
+<div class="stage">
+  <div id="name">
+    <img src="/web/assets/prototype/studio-mark.svg" alt="" /><b>Atlas</b><i data-icon="chevron-down"></i>
+  </div>
+  <div class="bubble" id="ask"></div>
+  <section id="board" class="card">
+    <svg id="landscape" viewBox="0 0 580 460">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1">
+          <stop stop-color="#ffac72" />
+          <stop offset=".55" stop-color="#ffe4ac" />
+        </linearGradient>
+        <linearGradient id="lake" x2="0" y2="1">
+          <stop stop-color="#74c7bc" />
+          <stop offset="1" stop-color="#258d91" />
+        </linearGradient>
+        <path id="fir" d="M0 0 -9 32 -4 30 -15 54 -8 51 -20 78 20 78 8 51 15 54 4 30 9 32Z" />
+        <circle id="pin" r="12" fill="#ff651d" stroke="#fff" stroke-width="5" />
+      </defs>
+      <g id="peaks">
+        <path fill="url(#sky)" d="M0 0H580V460H0Z" />
+        <circle fill="#fff9d6" cx="133" cy="118" r="66" />
+        <path fill="#fff4cd" d="M0 93h74l10-6h42l31 6h45l18 4H0ZM422 49h47l22-6h32l20 6h37v3H396Z" />
+        <path
+          fill="#dc8561"
+          d="M0 95 66 163 121 128 189 197 265 155 325 210 462 150 523 103 580 140V280H0Z"
+        />
+        <path fill="#aa6756" d="M0 149 74 200 156 156 246 218 354 158 427 210 580 103V302H0Z" />
+        <path
+          fill="#46676a"
+          d="M67 266 179 195 222 134 251 150 295 99 313 102 357 58 404 115 423 119 519 226 580 260V328H0Z"
+        />
+        <path
+          fill="#f19b67"
+          d="M115 239 179 195 222 134 251 150 295 99 313 102 357 58 315 168 279 171 254 197 249 182 182 224Z"
+        />
+        <path
+          fill="#ffedc4"
+          d="M173 201 222 134 251 150 295 99 313 102 357 58 404 115 423 119 470 171 416 134 405 142 377 109 388 145 354 99 322 158 324 127 300 144 305 121 285 143 281 132 244 178 230 153 209 178 207 167Z"
+        />
+        <path fill="#315859" d="M0 162 105 195 169 242 250 223 317 181 357 209 457 164 580 145V322H0Z" />
+        <path fill="#477969" d="M0 172 61 190 161 247 244 239 326 259 445 183 580 134V332H0Z" />
+        <path fill="#205450" d="M0 216 81 229 153 264 257 268 394 236 504 212 580 166V344H0Z" />
+        <g id="far" fill="#205450"></g>
+      </g>
+      <g id="shore">
+        <path fill="url(#lake)" d="M0 276H580V460H0Z" />
+        <path
+          fill="#b0ebcc"
+          d="M0 276H580V280H0ZM111 287H365L265 292H140ZM46 300H232L88 304ZM311 318H521L412 322H282ZM190 332H251L231 335H166Z"
+        />
+        <path
+          fill="#ffdf9e"
+          d="M41 280H230L130 284ZM70 295H173L136 299ZM101 311H219L119 314ZM86 328H160L133 331Z"
+        />
+        <path fill="#20615a" d="M580 241 463 266 408 277 375 293 539 302 580 313Z" />
+        <path fill="#173f3c" d="M580 288 478 345 313 359 201 344 39 314 0 308V460H580Z" />
+        <g id="near" fill="#173f3c"></g>
+        <path fill="#0e302e" d="M0 338Q128 369 196 389T343 408Q462 388 580 332V460H0Z" />
+        <g id="front" fill="#0e302e"></g>
+      </g>
+      <g id="trails">
+        <g id="short">
+          <path class="route" d="M86 389Q133 342 214 370T355 365Q403 332 453 341T515 296" />
+          <use href="#pin" x="515" y="296" />
+        </g>
+        <g id="long">
+          <path
+            class="route"
+            d="M86 389Q168 322 227 355T380 345C448 325 366 290 439 241S333 220 361 184Q391 156 352 136T357 58"
+          />
+          <use href="#pin" x="357" y="58" />
+        </g>
+        <use href="#pin" x="86" y="389" />
+      </g>
+    </svg>
+    <strong id="trail" data-text="name"></strong>
+    <div id="routes"><span data-text="lake"></span><span data-text="peak"></span></div>
+    <div id="stats">
+      <div><span data-text="distance"></span><strong id="length"></strong></div>
+      <div><span data-text="duration"></span><strong id="hours"></strong></div>
+    </div>
+    <div id="download"><i data-icon="download"></i><span data-text="download"></span></div>
+  </section>
+  <div class="card" id="dock">
+    <i data-icon="move"></i>
+    <hr />
+    <div id="modes">
+      <div class="tool" id="try"><i data-icon="play"></i><span data-text="try"></span></div>
+      <div class="tool" id="comment"><i data-icon="chat"></i><span data-text="comment"></span></div>
+      <div class="tool"><i data-icon="layers"></i></div>
+    </div>
+    <i data-icon="rotate-ccw"></i>
+    <hr />
+    <i data-icon="minus"></i>100%<i data-icon="plus"></i>
+    <hr />
+    <i data-icon="fit"></i>
+  </div>
+  <div id="region"><span class="number">1</span></div>
+  <div class="card" id="editor">
+    <header><i data-icon="chat"></i><span data-text="region"></span></header>
+    <div class="note"></div>
+    <footer>
+      <span data-text="cancel"></span>
+      <div class="primary" data-text="save"></div>
+    </footer>
+  </div>
+  <div class="card" id="drafts">
+    <span data-text="drafts"></span><span class="number">1</span><i data-icon="chevron-down"></i>
+  </div>
+  <div class="card" id="menu">
+    <header><span class="number">1</span><span data-text="region"></span></header>
+    <div class="note" data-text="note"></div>
+    <div class="primary"><i data-icon="send"></i><span data-text="send"></span></div>
+  </div>
+</div>
+<script type="module">
+  import { designPointer } from "/web/assets/prototype/pointers.js";
+  import { $, SMOOTH, icons, paint, pointer, scene, show, t, track, type, until } from "./stage.js";
+
+  scene(14400, 8120);
+  const END = 13920;
+  const words = {
+    ask: t("给 Atlas 画个能切换路线的徒步原型", "Design a trail guide for Atlas with a route switcher"),
+    name: t("云杉岭", "Spruce Ridge"),
+    lake: t("沿湖", "Lakeside"),
+    peak: t("登顶", "Summit"),
+    distance: t("里程", "Distance"),
+    duration: t("预计用时", "Hiking time"),
+    download: t("下载离线地图", "Download offline map"),
+    try: t("体验", "Try"),
+    comment: t("评论", "Comment"),
+    region: t("选中区域", "Selected area"),
+    note: t("把下载按钮改成橙色", "Make this button orange."),
+    save: t("暂存评论", "Save draft"),
+    cancel: t("取消", "Cancel"),
+    drafts: t("待发送", "Drafts"),
+    send: t("发送 1 条评论给 Maestro", "Send 1 comment to Maestro")
+  };
+  for (const el of document.querySelectorAll("[data-text]")) el.textContent = words[el.dataset.text];
+
+  // The same tree line on every frame, with larger firs towards the foreground.
+  function forest(id, step, size, ridge) {
+    const bank = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    const points = [];
+    for (let x = 0; x < 590; x += step) {
+      points.push(`${x} ${ridge(x) - 2}`);
+      const h = size * (0.68 + 0.32 * Math.sin(x * 1.7));
+      const fir = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      fir.setAttribute("href", "#fir");
+      fir.setAttribute("transform", `translate(${x} ${ridge(x) - h}) scale(${h / 78})`);
+      $(id).append(fir);
+    }
+    bank.setAttribute("d", `M0 460L${points.join(" ")}L590 460Z`);
+    $(id).append(bank);
+  }
+  forest("#far", 6, 48, (x) => 277 - 0.001 * (x - 240) ** 2);
+  forest("#near", 11, 88, (x) => 380 - 0.0008 * (x - 270) ** 2);
+  forest("#front", 18, 135, (x) => 452 - 0.0012 * (x - 272) ** 2);
+
+  show("#ask", 0, END, { y: -8 });
+  type("#ask", words.ask, 180, 1420);
+  show("#board", 1050, END, { y: 0, enter: 240, leave: 260 });
+  show("#dock", 1040, END);
+  // Multiple cursors reveal the saved layers of one board.
+  function draw(color, stops) {
+    const pen = document.createElement("div");
+    pen.className = "pen";
+    pen.style.color = color;
+    pen.innerHTML = designPointer;
+    $(".stage").append(pen);
+    const start = stops[0][0];
+    const finish = stops.at(-1)[0];
+    track(pen, [
+      [start - 160, { opacity: 0, scale: 0.3 }],
+      [start, { opacity: 1, scale: 1 }],
+      [finish, { opacity: 1, scale: 1 }],
+      [finish + 220, { opacity: 0, scale: 0.6 }]
+    ]);
+    track(
+      pen,
+      stops.map(([at, x, y]) => [at, { translate: `${x}px ${y}px` }, SMOOTH])
+    );
+  }
+  draw("#ff6418", [
+    [1340, 99, 192],
+    [1890, 427, 171],
+    [2410, 615, 304]
+  ]);
+  draw("#2379df", [
+    [1520, 167, 470],
+    [2060, 354, 416],
+    [2670, 605, 408]
+  ]);
+  draw("#9853e4", [
+    [1480, 702, 221],
+    [1830, 930, 183],
+    [2200, 1090, 276]
+  ]);
+  draw("#14a17b", [
+    [1860, 1084, 412],
+    [2230, 739, 372],
+    [2700, 1078, 490]
+  ]);
+  for (const [selector, at] of [
+    ["#peaks", 1330],
+    ["#shore", 1600],
+    ["#trail", 1530],
+    ["#routes", 1850],
+    ["#stats", 2060],
+    ["#trails", 2090],
+    ["#download", 2350]
+  ]) {
+    track(selector, [
+      [at, { clipPath: "inset(0 100% 0 0)" }],
+      [at + 480, { clipPath: "inset(0 0% 0 0)" }, SMOOTH]
+    ]);
+  }
+
+  // The reader tries the longer trail, then marks the download button.
+  pointer(
+    [
+      [3010, 898, 402],
+      [3790, 1054, 291, true],
+      [4370, 1022, 375],
+      [4790, 1022, 375],
+      [5500, 550, 650, true],
+      [6220, 703, 451, true],
+      [6950, 1157, 545],
+      [7510, 769, 545],
+      [7970, 769, 545],
+      [9010, 589, 496, true],
+      [10000, 1116, 55, true],
+      [10540, 1100, 125],
+      [11320, 1007, 243, true],
+      [11760, 1090, 310]
+    ],
+    3010,
+    11760
+  );
+  paint((now) => {
+    const summit = now >= 3840;
+    $("#routes span:first-child").classList.toggle("chosen", !summit);
+    $("#routes span:last-child").classList.toggle("chosen", summit);
+    $("#length").textContent = summit ? "9.6 km" : "3.2 km";
+    $("#hours").textContent = summit ? t("4 小时", "4 h") : t("50 分钟", "50 min");
+    $("#short").style.opacity = summit ? 0 : 1;
+    $("#long").style.opacity = summit ? 1 : 0;
+    $("#try").classList.toggle("on", now < 5500);
+    $("#comment").classList.toggle("on", now >= 5500);
+  });
+  track("#region", [
+    [6220, { width: "0px", height: "0px", opacity: 0 }],
+    [6221, { width: "0px", height: "0px", opacity: 1 }],
+    [6950, { width: "454px", height: "94px", opacity: 1 }, SMOOTH],
+    [11400, { width: "454px", height: "94px", opacity: 1 }],
+    [11600, { width: "454px", height: "94px", opacity: 0 }]
+  ]);
+  show("#editor", 6950, 9050, { y: 8, enter: 260, leave: 160 });
+  type("#editor .note", words.note, 7220, 8000);
+  show("#region .number", 9050, 11400, { y: 0, scale: 0.7 });
+  show("#drafts", 9050, 11400, { y: -8 });
+  show("#menu", 10030, 11400, { y: -8, enter: 240, leave: 160 });
+
+  draw("#ff6418", [
+    [11720, 720, 492],
+    [12370, 1112, 515]
+  ]);
+  track("#download", [
+    [11720, { background: "#375956" }],
+    [12200, { background: "#e5550b" }]
+  ]);
+  until(icons());
+</script>

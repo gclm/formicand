@@ -24,6 +24,7 @@
 <p align="center">
   <a href="#getting-started">Start</a> ·
   <a href="#why-formicand">Compare</a> ·
+  <a href="#try-the-prototype-and-mark-what-to-change">Prototypes</a> ·
   <a href="#ask-queen-to-send-work-to-any-computer">Queen</a> ·
   <a href="#ask-in-the-browser-check-the-source">Browser extension</a> ·
   <a href="#our-own-fonts-and-icons">Fonts and icons</a> ·
@@ -48,18 +49,31 @@ Maestro records the completion criteria, then does the work or shares it with Ex
   </picture>
 </p>
 
-## Ask Queen to send work to any computer
+## Try the prototype and mark what to change
 
-Queen lives on one of your computers and remembers what you tell her. You can keep topics in separate conversations and pick up any of them on another paired computer. Name a project and a goal, and that computer gets to work. She brings you its questions and tells you when it’s done.
+Ask Maestro to draw a prototype or turn a web page into editable layers. Click through the screens on the canvas, mark what you’d like to change and send all your comments at once. [Prototypes and comments](docs/en/guide.md#try-a-prototype-and-send-comments-together)
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/queen-en-dark.webp">
-    <img src="docs/assets/motion/queen-en-light.webp" width="100%" alt="Queen sends offline search to a MacBook Pro. A studio PC asks whether a poster should be portrait or landscape and continues after the answer. The MacBook Pro finishes and waits for approval to merge.">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/prototype-en-dark.webp">
+    <img src="docs/assets/motion/prototype-en-light.webp" width="100%" alt="Maestro draws a trail guide for Atlas. Switching from Lakeside to Summit changes the route and distance. A comment on the download button asks for orange, and Maestro changes its color.">
   </picture>
 </p>
 
-[Install and connect Queen](docs/en/guide.md#install-queen) · [Send work or switch computers](docs/en/guide.md#send-work-to-a-computer-or-switch-to-it) · [Install on a server without a desktop](docs/en/guide.md#install-on-a-server-without-a-desktop)
+## Ask Queen to send work to any computer
+
+Queen lives on one of your computers and remembers what you tell her. Keep topics in separate conversations and pick them up on another paired computer. You can also message her on Feishu, Weixin Bot, QQBot, Telegram, Discord or Slack.
+
+Ask Queen on Weixin which computers have Atlas open. In Telegram, ask her to test offline search on your Mac and Windows PC. Pick PDF and she sends the report back to Telegram.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/motion/queen-channels-en-dark.webp">
+    <img src="docs/assets/motion/queen-channels-en-light.webp" width="100%" alt="Six chat channels appear on the left. Queen answers a question about Atlas on Weixin, then takes a test request on Telegram. The MacBook Pro and Windows workstation run the tests and Queen sends the PDF back to Telegram.">
+  </picture>
+</p>
+
+[Install and connect Queen](docs/en/guide.md#install-queen) · [Connect a private chat](docs/en/guide.md#connect-a-private-chat) · [Send work or switch computers](docs/en/guide.md#send-work-to-a-computer-or-switch-to-it) · [Install on a server without a desktop](docs/en/guide.md#install-on-a-server-without-a-desktop)
 
 ## Replies you can adjust
 

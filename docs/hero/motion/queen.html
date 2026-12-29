@@ -1,455 +1,589 @@
 <!doctype html>
 <meta charset="utf-8" />
-<title>Queen hands work to every computer</title>
+<title>Chat with Queen and send work to your computers</title>
 <link rel="stylesheet" href="stage.css" />
+<link rel="stylesheet" href="/web/assets/brand/channels/logos.css" />
 <style>
-  #orbits {
+  .stage {
+    --weixin: #038351;
+    --telegram: #1375ae;
+    --bezel: #292b30;
+    --stand: #b8b9bd;
+  }
+  [data-scheme="dark"] .stage {
+    --weixin: #50d899;
+    --telegram: #60c3fa;
+    --bezel: #44474e;
+    --stand: #595c64;
+  }
+  #network {
     inset: 0;
-    width: 1280px;
-    height: 720px;
+    width: 100%;
+    height: 100%;
     fill: none;
     stroke: var(--wire);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  #channels {
+    left: 40px;
+    top: 46px;
+    width: 268px;
+    height: 628px;
+    padding: 0 16px;
+    border-radius: 28px;
+  }
+  #channels header,
+  .channel,
+  .source,
+  .answer,
+  #choices,
+  .choice,
+  #file,
+  .system,
+  .state,
+  #home {
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+  #channels header {
+    height: 78px;
+    margin: 0 12px 6px;
+    gap: 12px;
+    border-bottom: 1px solid var(--line);
+    font-size: 25px;
+    font-weight: 600;
+  }
+  #channels header .icon {
+    color: var(--copy);
+  }
+  .channel {
+    position: relative;
+    height: 78px;
+    margin-bottom: 10px;
+    gap: 14px;
+    padding: 0 14px;
+    border-radius: 20px;
+    font-size: 23px;
+    font-weight: 600;
+    --accent: var(--copy);
+  }
+  .badge {
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    border-radius: 16px;
+    background: #fff;
+    box-shadow:
+      0 1px 4px #0001,
+      inset 0 0 0 1px #0000000a;
+  }
+  .badge i {
+    width: 37px;
+    height: 37px;
+  }
+  .channel::after {
+    content: "";
+    margin-left: auto;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: var(--line);
+  }
+  .channel.active {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--card));
+    box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  .channel.active::after {
+    background: var(--accent);
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 14%, transparent);
   }
   #queen {
-    left: 545px;
-    top: 226px;
-    width: 190px;
+    left: 500px;
+    top: 240px;
+    width: 188px;
+    filter: drop-shadow(0 16px 18px #be4c1926);
   }
   #halo {
-    left: 520px;
-    top: 201px;
-    width: 240px;
-    height: 240px;
+    left: 494px;
+    top: 234px;
+    width: 200px;
+    height: 200px;
     border-radius: 50%;
-    border: 2px solid var(--hot);
+    border: 3px solid var(--hot);
   }
-  #ask,
-  #question,
-  #answer {
-    left: 0;
-    right: 0;
-    display: flex;
-    justify-content: center;
-  }
-  #ask {
-    top: 56px;
-  }
-  #question,
-  #answer {
-    top: 134px;
-  }
-  .bubble {
-    font-size: 23px;
-  }
-  #question .bubble {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding: 10px 12px 10px 24px;
-  }
-  .choice {
-    padding: 7px 18px;
-    border-radius: 13px;
-    background: var(--raised);
-    font-weight: 600;
-  }
-  .machine {
-    width: 330px;
-  }
-  .screen {
-    position: relative;
-    height: 196px;
-    padding: 18px 20px;
-    border-radius: 18px;
-    overflow: hidden;
-    background: var(--card);
-    border: 6px solid var(--bezel);
-    box-shadow: var(--shadow);
-    --bezel: #2b2d31;
-  }
-  [data-scheme="dark"] .screen {
-    --bezel: #44474e;
-  }
-  .foot {
-    margin: 0 auto;
-    background: var(--foot);
-    --foot: #b9bbbe;
-  }
-  [data-scheme="dark"] .foot {
-    --foot: #5a5d64;
-  }
-  #mac .foot {
-    width: 390px;
-    height: 13px;
-    margin-left: -30px;
-    border-radius: 3px 3px 14px 14px;
-  }
-  #pc .foot {
-    width: 110px;
-    height: 32px;
-    clip-path: polygon(24% 0, 76% 0, 100% 100%, 0 100%);
-  }
-  .machine h3 {
-    display: flex;
-    align-items: center;
+  #home {
+    left: 358px;
+    top: 443px;
+    width: 472px;
     justify-content: center;
     gap: 10px;
-    margin: 12px 0 0;
-    font-size: 22px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .job {
+    color: var(--copy);
     font-size: 21px;
-    font-weight: 600;
-    white-space: nowrap;
   }
-  .job small {
+  #home b {
+    color: var(--ink);
+    font-size: 26px;
+    margin-right: 4px;
+  }
+  .source,
+  .answer {
+    left: 350px;
+    width: 492px;
+    border-radius: 24px;
+    padding: 20px 24px;
+    font-size: 23px;
+  }
+  .source {
+    top: 46px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 9px;
+    border-bottom-left-radius: 5px;
+  }
+  .source b {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-size: 21px;
+  }
+  .source i,
+  #file [data-channel-logo] {
+    width: 30px;
+    height: 30px;
+  }
+  #lookup b {
+    color: var(--weixin);
+  }
+  #request b {
+    color: var(--telegram);
+  }
+  .answer {
+    bottom: 46px;
+    border-top-left-radius: 5px;
+    gap: 16px;
+  }
+  #found {
+    height: 116px;
+  }
+  #found .icon {
+    color: var(--ok);
+    font-size: 31px;
+  }
+  #question {
     display: block;
-    font-weight: 400;
-    font-size: 19px;
-    color: var(--mute);
+  }
+  #choices {
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .choice {
+    width: 50%;
+    height: 52px;
+    gap: 10px;
+    justify-content: center;
+    background: var(--raised);
+    border-radius: 14px;
+    font-weight: 600;
+  }
+  .choice .icon,
+  #file .document {
+    stroke: none;
+  }
+  #file {
+    height: 132px;
+  }
+  #file .document {
+    width: 68px;
+    height: 68px;
+  }
+  #file b {
+    display: block;
+    font-size: 27px;
+    margin-bottom: 7px;
+  }
+  #file span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 21px;
+    color: var(--copy);
+  }
+  #file .sent {
+    margin-left: auto;
+    font-size: 30px;
+    color: var(--ok);
+  }
+  .computer {
+    left: 890px;
+    width: 336px;
+    text-align: center;
+  }
+  #mac {
+    top: 60px;
+  }
+  #pc {
+    top: 388px;
+  }
+  .screen {
+    height: 200px;
+    border: 7px solid var(--bezel);
+    border-radius: 19px;
+    box-shadow: var(--shadow);
+    padding: 19px 22px;
+    background: var(--card);
+    text-align: left;
+  }
+  .screen header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 26px;
+  }
+  .online {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 20px;
+    color: var(--ok);
+  }
+  .online::before {
+    content: "";
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .state {
+    position: absolute;
+    top: 91px;
+    left: 30px;
+    gap: 12px;
+    font-size: 22px;
+    color: var(--copy);
+  }
+  .state img {
+    width: 38px;
+    border-radius: 12px;
+  }
+  .time {
+    top: 70px;
+    left: 30px;
+    width: 276px;
+    font-size: 20px;
+    justify-content: space-between;
+  }
+  .time strong {
+    font-size: 44px;
+    line-height: 1.2;
+    color: var(--ink);
+    letter-spacing: -1px;
+  }
+  .time strong span {
+    font-size: 22px;
+    letter-spacing: 0;
+    margin-left: 5px;
   }
   .bar {
-    height: 10px;
-    margin-top: 14px;
-    border-radius: 5px;
-    background: var(--raised);
+    position: absolute;
+    top: 152px;
+    width: 278px;
+    height: 12px;
     overflow: hidden;
+    background: var(--raised);
+    border-radius: 10px;
   }
   .bar i {
     display: block;
     height: 100%;
-    border-radius: 5px;
+    transform-origin: left;
+    border-radius: inherit;
     background: var(--hot);
-    transform-origin: 0 50%;
   }
-  .state {
-    position: absolute;
-    left: 20px;
-    bottom: 14px;
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    font-size: 20px;
-    white-space: nowrap;
+  .stand {
+    margin: auto;
+    background: var(--stand);
   }
-  .state img {
-    width: 34px;
-    border-radius: 10px;
+  #mac .stand {
+    width: 376px;
+    height: 14px;
+    margin: 0 -20px 16px;
+    border-radius: 3px 3px 16px 16px;
   }
-  .idle {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-content: center;
-    justify-items: center;
-    gap: 8px;
-    color: var(--mute);
-    font-size: 21px;
+  #pc .stand {
+    width: 124px;
+    height: 31px;
+    clip-path: polygon(24% 0, 76% 0, 100% 100%, 0 100%);
   }
-  .idle .icon {
-    font-size: 30px;
-    stroke: none;
+  .system {
+    justify-content: center;
+    gap: 10px;
+    font-size: 23px;
+    margin-top: 14px;
+    font-weight: 600;
   }
-  #rack {
-    left: 500px;
-    top: 564px;
-    width: 280px;
-  }
-  #rack h3 {
-    white-space: nowrap;
-  }
-  #rack small {
-    font-size: 21px;
-    font-weight: 400;
-    color: var(--mute);
-  }
-  #rack .unit {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-    height: 34px;
-    margin-bottom: 6px;
-    padding: 0 14px;
-    border-radius: 9px;
-    background: #2b2d31;
-  }
-  [data-scheme="dark"] #rack .unit {
-    background: #3a3d43;
-  }
-  .unit i {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    background: #80d6ae;
-  }
-  .unit i:nth-child(2) {
-    background: #eec071;
-  }
-  .unit::after {
-    content: "";
-    flex: 1;
-    height: 4px;
-    margin-left: 60px;
-    border-radius: 2px;
-    background: #ffffff2b;
-  }
-  .ball {
+  .dot {
     left: 0;
     top: 0;
-    width: 30px;
-    height: 30px;
+    width: 23px;
+    height: 23px;
     border-radius: 50%;
-    background: radial-gradient(circle at 36% 28%, #ffd0a8, #ff7a30 34%, #e44a08 72%, #b83502);
-    box-shadow: 0 4px 12px #e44a0866;
+    background: currentColor;
+    box-shadow: 0 0 0 7px color-mix(in srgb, currentColor 17%, transparent);
     offset-rotate: 0deg;
   }
-  .ball.dark {
-    background: radial-gradient(circle at 36% 28%, #a8acb5, #42454d 34%, #17181b 72%, #000);
-    box-shadow: 0 4px 12px #0005;
+  .dot.pdf {
+    width: 48px;
+    height: 48px;
+    padding: 6px;
+    background: var(--card);
+    border-radius: 13px;
+    box-shadow: var(--shadow);
+  }
+  .dot .icon {
+    width: 36px;
+    height: 36px;
+    stroke: none;
   }
 </style>
 <div class="stage">
-  <svg id="orbits" viewBox="0 0 1280 720">
-    <ellipse cx="640" cy="322" rx="300" ry="92" transform="rotate(-14 640 322)" opacity=".55" />
+  <svg id="network" viewBox="0 0 1280 720">
     <ellipse
-      cx="640"
-      cy="322"
-      rx="400"
-      ry="118"
-      transform="rotate(11 640 322)"
-      opacity=".4"
-      stroke-dasharray="2 9"
-      stroke-linecap="round"
-      stroke-width="2"
+      cx="594"
+      cy="334"
+      rx="170"
+      ry="70"
+      transform="rotate(-18 594 334)"
+      stroke-width="1.5"
+      opacity=".65"
     />
-    <path
-      d="M640 424V556"
-      stroke="var(--hot)"
-      stroke-width="3"
-      stroke-linecap="round"
-      stroke-dasharray="1 11"
-      opacity=".8"
-    />
+    <ellipse cx="594" cy="334" rx="200" ry="68" transform="rotate(15 594 334)" stroke-dasharray="1 9" />
   </svg>
-  <section class="machine" id="mac" style="left: 78px; top: 330px">
-    <div class="screen">
-      <div class="idle"><i data-icon="moon"></i><span data-text="idle"></span></div>
-      <div class="job"><span data-text="search"></span><small>Atlas</small></div>
-      <div class="bar"><i></i></div>
-      <div class="state working">
-        <img src="/web/assets/brand/agents/02-cobalt.webp" alt="" /><span data-text="working"></span>
-      </div>
-      <div class="state done" style="color: var(--ok); font-weight: 600">
-        <i data-icon="circle-check"></i><span data-text="ready"></span>
-      </div>
-    </div>
-    <div class="foot"></div>
-    <h3><i data-icon="os-macos"></i>MacBook Pro</h3>
-  </section>
-  <section class="machine" id="pc" style="left: 872px; top: 306px">
-    <div class="screen">
-      <div class="job"><span data-text="poster"></span><small>Trailhead</small></div>
-      <div class="bar"><i></i></div>
-      <div class="state asking" style="color: var(--warn); font-weight: 600">
-        <i data-icon="message-circle-question"></i><span data-text="asking"></span>
-      </div>
-      <div class="state working">
-        <img src="/web/assets/brand/agents/05-mint.webp" alt="" /><span data-text="working"></span>
-      </div>
-    </div>
-    <div class="foot"></div>
-    <h3><i data-icon="os-windows"></i><span data-text="pc"></span></h3>
-  </section>
-  <section id="rack">
-    <div class="unit"><i></i><i></i></div>
-    <div class="unit"><i></i><i></i></div>
-    <h3
-      style="
-        display: flex;
-        justify-content: center;
-        gap: 10px;
-        align-items: center;
-        margin: 8px 0 0;
-        font-size: 22px;
-      "
-    >
-      <i data-icon="os-linux"></i><span data-text="server"></span><small data-text="home"></small>
-    </h3>
-  </section>
   <div id="halo"></div>
   <img id="queen" src="/web/assets/brand/queen-icon.png" alt="" />
-  <div id="ask"><div class="bubble caret" data-text="ask"></div></div>
-  <div id="question">
-    <div class="bubble">
-      <span data-text="question"></span><span class="choice" id="pick" data-text="portrait"></span
-      ><span class="choice" data-text="landscape"></span>
+  <div id="home"><b>Queen</b><i data-icon="os-linux"></i><span data-text="home"></span></div>
+  <section id="channels" class="card">
+    <header><i data-icon="messages-square"></i><span data-text="channels"></span></header>
+  </section>
+  <div id="lookup" class="card source">
+    <b><i data-channel-logo="weixin"></i><span data-text="weixin"></span></b>
+    <span data-text="lookup"></span>
+  </div>
+  <div id="request" class="card source">
+    <b><i data-channel-logo="telegram"></i>Telegram</b>
+    <span data-text="request"></span>
+  </div>
+  <div id="found" class="card answer"><i data-icon="circle-check"></i><span data-text="found"></span></div>
+  <div id="question" class="card answer">
+    <span data-text="question"></span>
+    <div id="choices">
+      <div class="choice" id="pdf"><i data-icon="type-pdf"></i>PDF</div>
+      <div class="choice" id="excel"><i data-icon="type-excel"></i>Excel</div>
     </div>
   </div>
-  <div id="answer">
-    <div class="bubble" style="color: var(--ok); font-weight: 600" data-text="answer"></div>
+  <div id="file" class="card answer">
+    <i data-icon="type-pdf" class="document"></i>
+    <div>
+      <b>Atlas-search.pdf</b>
+      <span><i data-channel-logo="telegram"></i><span data-text="sent"></span></span>
+    </div>
+    <i data-icon="circle-check" class="sent"></i>
   </div>
+  <template id="device">
+    <section class="computer">
+      <div class="screen">
+        <header><b>Atlas</b><span class="online" data-text="online"></span></header>
+        <div class="state idle"><i data-icon="folder-open"></i><span data-text="idle"></span></div>
+        <div class="state running">
+          <img src="/web/assets/brand/agents/02-cobalt.webp" alt="" />
+          <span data-text="testing"></span>
+        </div>
+        <div class="state time"><span data-text="p95"></span><strong></strong></div>
+        <div class="bar"><i></i></div>
+      </div>
+      <div class="stand"></div>
+      <div class="system"></div>
+    </section>
+  </template>
 </div>
 <script type="module">
-  import { $, between, icons, paint, pointer, scene, show, t, track, type, until } from "./stage.js";
-  scene(12000, 10200);
-  const END = 11400;
+  import { $, icons, paint, pointer, scene, show, t, track, until } from "./stage.js";
+  const duration = 15200;
+  const end = 14600;
+  scene(duration, 12520);
   const words = {
-    ask: t(
-      "让 MacBook Pro 上的 Atlas 支持离线搜索，先别合入",
-      "Add offline search to Atlas on my MacBook Pro. Don’t merge yet."
-    ),
-    search: t("离线搜索收藏地点", "Offline place search"),
-    poster: t("生成路线海报", "Create route posters"),
-    working: t("Maestro 工作中", "Maestro is on it"),
-    ready: t("可以合入", "Ready to merge"),
-    asking: t("等你回答", "Waiting for you"),
-    idle: t("空闲", "Idle"),
-    pc: t("工作站", "Studio PC"),
-    server: t("家庭服务器", "Home server"),
-    home: t("Queen 常驻在这里", "where Queen lives"),
-    question: t("工作站问：海报用竖版还是横版？", "Studio PC asks: which layout?"),
-    portrait: t("竖版", "Portrait"),
-    landscape: t("横版", "Landscape"),
-    answer: t(
-      "离线搜索做好了，审查已通过，等你决定合入",
-      "Offline search passed review. Merge when you’re ready."
-    )
+    channels: t("聊天通道", "Chat channels"),
+    home: t("家庭服务器", "Home server"),
+    weixin: t("微信 Bot", "Weixin Bot"),
+    lookup: t("哪些电脑上开着 Atlas？", "Which computers have Atlas open?"),
+    found: t("MacBook Pro 和工作站都开着。", "MacBook Pro and the studio PC."),
+    request: t("用 Mac 和工作站测测 Atlas 离线搜索。", "Time Atlas offline search on Mac and PC."),
+    question: t("报告要什么格式？", "Which report format would you like?"),
+    sent: t("已发回 Telegram", "Sent to Telegram"),
+    online: t("在线", "Online"),
+    idle: t("项目已打开", "Project open"),
+    testing: t("Maestro 测试中", "Maestro is testing"),
+    p95: t("离线搜索 P95", "Search P95")
   };
-  for (const holder of document.querySelectorAll("[data-text]"))
-    holder.textContent = words[holder.dataset.text];
 
-  // Queen swells, with a ring, whenever a message reaches or leaves her
-  const pulses = [2350, 5250, 7350, 9500];
-  track(
-    "#halo",
-    pulses.flatMap((at) => [
-      [at - 1, { opacity: 0, scale: 0.78 }, "linear"],
-      [at, { opacity: 0.8, scale: 0.78 }],
-      [at + 750, { opacity: 0, scale: 1.45 }]
-    ])
-  );
-
-  track(
-    "#queen",
-    pulses.flatMap((at) => [
-      [at - 60, { scale: 1 }],
-      [at + 100, { scale: 1.06 }],
-      [at + 520, { scale: 1 }]
-    ])
-  );
-
-  show("#ask", 150, END, { y: -14 });
-  type("#ask .bubble", words.ask, 350, 1900);
-  paint((now) => $("#ask .bubble").classList.toggle("caret", now < 2200));
-
-  // Balls carry the messages along arcs
-  function send(from, to, path, dark) {
-    const ball = document.createElement("div");
-    ball.className = dark ? "ball dark" : "ball";
-    ball.style.offsetPath = `path("${path}")`;
-    $("#halo").before(ball);
-    track(ball, [
-      [from, { offsetDistance: "0%" }],
-      [to, { offsetDistance: "100%" }, "cubic-bezier(.45,.05,.3,1)"]
+  // The same path carries both the request and its reply.
+  function link(d, color, from, to) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    $("#network").append(path);
+    if (!color) {
+      path.setAttribute("opacity", "0.7");
+      return;
+    }
+    track(path, [
+      [from, { stroke: "var(--wire)", strokeWidth: 2 }],
+      [from + 240, { stroke: color, strokeWidth: 3.5 }],
+      [to, { stroke: color, strokeWidth: 3.5 }],
+      [to + 300, { stroke: "var(--wire)", strokeWidth: 2 }]
     ]);
-    track(ball, [
-      [from, { opacity: 0, scale: 0.4 }],
-      [from + 120, { opacity: 1, scale: 1 }],
-      [to - 100, { opacity: 1, scale: 1 }],
-      [to + 80, { opacity: 0, scale: 0.4 }]
+    return (start, finish, { reply = false, file = false } = {}) => {
+      const dot = document.createElement("div");
+      dot.className = file ? "dot pdf" : "dot";
+      if (file) dot.innerHTML = '<i data-icon="type-pdf"></i>';
+      dot.style.color = color;
+      dot.style.offsetPath = `path("${d}")`;
+      $("#queen").before(dot);
+      track(dot, [
+        [start, { offsetDistance: reply ? "100%" : "0%" }],
+        [finish, { offsetDistance: reply ? "0%" : "100%" }, "cubic-bezier(.45,.05,.3,1)"]
+      ]);
+      track(dot, [
+        [start, { opacity: 0 }],
+        [start + 90, { opacity: 1 }],
+        [finish - 80, { opacity: 1 }],
+        [finish, { opacity: 0 }]
+      ]);
+    };
+  }
+
+  // A quick status check stays in Weixin. A separate job starts and ends in Telegram.
+  const channels = [
+    ["feishu", t("飞书", "Feishu")],
+    ["weixin", words.weixin],
+    ["qqbot", "QQBot"],
+    ["telegram", "Telegram"],
+    ["discord", "Discord"],
+    ["slack", "Slack"]
+  ];
+  for (const [index, [id, label]] of channels.entries()) {
+    const row = document.createElement("div");
+    row.className = "channel";
+    row.innerHTML = `<div class="badge"><i data-channel-logo="${id}"></i></div>${label}`;
+    $("#channels").append(row);
+    const y = 170 + 88 * index;
+    const d = `M308 ${y} C340 ${y} 346 334 594 334`;
+    if (id !== "weixin" && id !== "telegram") {
+      link(d);
+      continue;
+    }
+    const first = id === "weixin";
+    const from = first ? 80 : 4410;
+    const to = first ? 3980 : end;
+    const accent = `var(--${id})`;
+    row.style.setProperty("--accent", accent);
+    paint((now) => row.classList.toggle("active", now >= from && now < to));
+    const send = link(d, accent, from, to);
+    if (first) {
+      send(650, 1400);
+      send(1880, 2640, { reply: true });
+    } else {
+      send(5020, 5790);
+      send(6480, 7220, { reply: true });
+      send(8400, 9200);
+      send(11200, 12360, { reply: true, file: true });
+    }
+    track(row.querySelector(".badge"), [
+      [from, { scale: 1 }],
+      [from + 220, { scale: 1.15 }],
+      [from + 550, { scale: 1 }]
     ]);
   }
-  const TO_MAC = "M640 320C520 190 330 200 246 420";
-  const FROM_MAC = "M246 420C330 200 520 190 640 320";
-  const TO_PC = "M640 320C760 180 950 190 1036 400";
-  const FROM_PC = "M1036 400C950 190 760 180 640 320";
-  send(2350, 3150, TO_MAC);
-  send(4500, 5250, FROM_PC, true);
-  send(7350, 8100, TO_PC);
-  send(8750, 9500, FROM_MAC, true);
-
-  // MacBook Pro takes the job, works on it, reports back
-  const bump = (selector, moments) =>
-    track(
-      selector,
-      moments.flatMap((at) => [
-        [at, { scale: 1 }],
-        [at + 110, { scale: 1.035 }],
-        [at + 480, { scale: 1 }]
-      ])
-    );
-  bump("#mac", [3130]);
-  bump("#pc", [8080]);
-  track("#mac .idle", [
-    [2950, { opacity: 1 }],
-    [3150, { opacity: 0 }],
-    [END + 200, { opacity: 0 }],
-    [12000, { opacity: 1 }]
-  ]);
-  show("#mac .job", 3200, END);
-  show("#mac .bar", 3350, END);
-  show("#mac .working", 3450, 8500, { leave: 200 });
-  show("#mac .done", 8650, END);
-  track("#mac .bar i", [
-    [3400, { scale: "0.02 1" }],
-    [5000, { scale: "0.4 1" }, "ease-in-out"],
-    [6500, { scale: "0.62 1" }, "ease-in-out"],
-    [8500, { scale: "1 1" }, "ease-in-out"]
-  ]);
-  track("#mac .bar i", [
-    [8500, { background: "var(--hot)" }],
-    [8700, { background: "var(--ok)" }]
-  ]);
-
-  // The workstation is stuck on a question; the answer sets it going again
-  show("#pc .asking", 3900, 8050, { leave: 200 });
-  track("#pc .working", [
-    [0, { opacity: 0 }],
-    [8250, { opacity: 0 }],
-    [8500, { opacity: 1 }],
-    [END, { opacity: 1 }],
-    [END + 300, { opacity: 0 }]
-  ]);
-  track("#pc .bar i", [
-    [0, { scale: "0.34 1" }],
-    [3500, { scale: "0.55 1" }, "linear"],
-    [8200, { scale: "0.55 1" }],
-    [END, { scale: "0.86 1" }, "ease-in-out"],
-    [12000, { scale: "0.34 1" }, "ease-in-out"]
-  ]);
-  show("#question", 5300, 7450, { y: 60, scale: 0.8 });
-  track("#pick", [
-    [6830, { background: "var(--raised)", color: "var(--ink)" }],
-    [6930, { background: "var(--ink)", color: "var(--card)" }]
-  ]);
-  const { x, width } = $("#pick").getBoundingClientRect();
+  show("#lookup", 200, 3960, { y: -10 });
+  show("#found", 2260, 3960);
+  show("#request", 4520, end, { y: -10 });
+  show("#question", 7030, 11180);
   pointer(
     [
-      [5900, 980, 300],
-      [6800, x + width / 2, 172, true],
-      [7300, x + width / 2 + 30, 210]
+      [7450, 758, 608],
+      [7880, 640, 619],
+      [8380, 492, 632, true],
+      [8940, 564, 660]
     ],
-    5900,
-    7300
+    7450,
+    8990
   );
-  show("#answer", 9550, END, { y: 60, scale: 0.8 });
+  track("#pdf", [
+    [8380, { background: "var(--raised)", color: "var(--ink)" }],
+    [8570, { background: "#116ea7", color: "white" }]
+  ]);
+  track("#excel", [
+    [8380, { opacity: 1 }],
+    [8560, { opacity: 0.45 }]
+  ]);
+  show("#file", 12020, end);
 
-  // Server lights
-  document
-    .querySelectorAll(".unit i")
-    .forEach((light, index) =>
-      paint(
-        (now) =>
-          (light.style.opacity =
-            Math.sin((now / 12000) * Math.PI * 2 * (14 + index * 3) + index * 2) > -0.3 ? 1 : 0.25)
-      )
-    );
-  paint(
-    (now) =>
-      ($("#orbits").style.opacity =
-        0.75 + 0.25 * between(now, 2300, 2700) - 0.25 * between(now, END, END + 400))
+  for (const [id, name, os, y, finish, ms] of [
+    ["mac", "MacBook Pro", "os-macos", 180, 9500, 42],
+    ["pc", t("工作站", "Studio PC"), "os-windows", 488, 10400, 38]
+  ]) {
+    const el = $("#device").content.firstElementChild.cloneNode(true);
+    el.id = id;
+    const part = (selector) => el.querySelector(selector);
+    part(".system").innerHTML = `<i data-icon="${os}"></i>${name}`;
+    part(".time strong").innerHTML = `${ms}<span>ms</span>`;
+    $(".stage").append(el);
+    const send = link(`M594 334 C800 334 704 ${y} 892 ${y}`, "var(--hot)", 5780, end);
+    send(5780, 6500);
+    send(finish, finish + 730, { reply: true });
+    track(part(".online"), [
+      [1330, { scale: 1 }],
+      [1640, { scale: 1.14 }],
+      [2030, { scale: 1 }]
+    ]);
+    track(part(".idle"), [
+      [6280, { opacity: 1 }],
+      [6490, { opacity: 0 }],
+      [end + 260, { opacity: 0 }],
+      [duration, { opacity: 1 }]
+    ]);
+    show(part(".running"), 6500, finish - 250, { enter: 280, leave: 180 });
+    show(part(".time"), finish - 60, end);
+    show(part(".bar"), 6500, end, { y: 0 });
+    track(part(".bar i"), [
+      [6500, { scale: "0.03 1" }],
+      [8060, { scale: id === "mac" ? "0.55 1" : "0.4 1" }, "ease-in-out"],
+      [finish, { scale: "1 1" }, "ease-in-out"]
+    ]);
+    track(part(".bar i"), [
+      [finish - 120, { background: "var(--hot)" }],
+      [finish + 80, { background: "var(--ok)" }]
+    ]);
+  }
+  for (const el of document.querySelectorAll("[data-text]")) el.textContent = words[el.dataset.text];
+  const pulses = [1400, 5790, 9200, 10230, 11180];
+  track(
+    "#queen",
+    pulses.flatMap((time) => [
+      [time - 80, { scale: 1 }],
+      [time + 100, { scale: 1.07 }],
+      [time + 480, { scale: 1 }]
+    ])
+  );
+  track(
+    "#halo",
+    pulses.flatMap((time) => [
+      [time - 1, { opacity: 0, scale: 0.83 }],
+      [time, { opacity: 0.7, scale: 0.83 }],
+      [time + 760, { opacity: 0, scale: 1.32 }]
+    ])
   );
   until(icons());
 </script>
