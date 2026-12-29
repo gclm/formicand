@@ -92,7 +92,14 @@ export function createWorkBackend({
       }
     },
     onStateChange: (state) => {
-      if (state.status !== "connected") catalogStreaming = false;
+      if (state.status !== "connected") {
+        catalogStreaming = false;
+        // A revoked session can also be reported by the event stream. Withdraw
+        // its view here, before a pending detail request handles its own error.
+        const catalog = getCatalog();
+        if (state.status === "unauthorized" && catalog.backendId) catalog.resetBackendView();
+        else catalog.clearRecent();
+      }
       connectionChanged(state);
       updateSendButton();
       localChanged();

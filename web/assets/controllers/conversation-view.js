@@ -201,13 +201,9 @@ export function createConversationView({
   let lastRender;
 
   function animateArrivals(scroll, previous) {
-    if (previous && lastRender.exchangeKeys.length <= previous.exchangeKeys.length) return;
+    if (!previous || lastRender.exchangeKeys.length <= previous.exchangeKeys.length) return;
     if (reducedMotion()) return;
     const selector = ".chat-message:is([data-view-key], [data-history-message])";
-    if (!previous) {
-      if (scroll.querySelector(selector)) playMotion(scroll, "fade");
-      return;
-    }
     // Interjections add bubbles without adding rounds. Use the current round
     // boundaries so the preceding reply never slides in with the next send.
     for (const article of messagesFromRound(scroll, previous.exchangeKeys.length, selector))

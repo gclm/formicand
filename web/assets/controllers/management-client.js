@@ -181,9 +181,11 @@ export function createManagementClient({
       throw new ManagementClientError("已切换后端，旧请求已作废", { code: "stale_client", stale: true });
   }
 
-  function abortInflight() {
+  function retireRequests() {
+    epoch += 1;
     for (const controller of inflight) controller.abort();
     inflight.clear();
+    stopEvents();
   }
 
   function stopEvents() {
@@ -193,7 +195,8 @@ export function createManagementClient({
 
   function markUnauthorized(error) {
     if (state.status === "unauthorized") return;
-    stopEvents();
+    // Nothing still in flight may repopulate the view after revocation.
+    retireRequests();
     update({
       status: "unauthorized",
       error: { code: error?.code || "unauthorized", message: error?.message || "本地会话已失效" }
@@ -316,11 +319,13 @@ export function createManagementClient({
     void eventsClient.start();
   }
 
-  async function parse(response) {
+  async function parse(response, onResponseSize) {
     // A Response always has `text`; a test double may only implement `json`.
     if (typeof response.text !== "function")
       return typeof response.json === "function" ? response.json() : {};
     const text = await response.text();
+    // Estimate retained JSON from the decoded response without serializing it again.
+    onResponseSize?.(text.length * 2);
     if (!text) return {};
     try {
       return JSON.parse(text);
@@ -333,6 +338,8 @@ export function createManagementClient({
   }
 
   function requireHostSession() {
+    if (state.status === "unauthorized")
+      throw new ManagementClientError(state.error.message, { code: "session_revoked", status: 401 });
     if (authorizeSession && !token && (state.status === "idle" || state.status === "connecting"))
       throw new ManagementClientError("正在连接后端，请稍后重试", { code: "backend_connecting" });
   }
@@ -342,7 +349,7 @@ export function createManagementClient({
   }
 
   /** One request through the bound identity, with the epoch guard on the way out. */
-  async function send(path, { json, headers, signal, method = "GET", body, ...rest } = {}) {
+  async function send(path, { json, headers, signal, method = "GET", body, onResponseSize, ...rest } = {}) {
     requireHostSession();
     const requestToken = token;
     const at = epoch;
@@ -409,7 +416,7 @@ export function createManagementClient({
       }
       let result;
       try {
-        result = await parse(response);
+        result = await parse(response, onResponseSize);
       } catch (error) {
         assertCurrent();
         if (error?.name === "AbortError" || error instanceof ManagementClientError) throw error;
@@ -434,9 +441,7 @@ export function createManagementClient({
    * own backend session and report revocation until explicitly reauthorized.
    */
   async function authorize({ baseUrl: target = state.baseUrl, reuse = false } = {}) {
-    epoch += 1;
-    abortInflight();
-    stopEvents();
+    retireRequests();
     token = undefined;
     update({
       status: "connecting",
@@ -513,9 +518,7 @@ export function createManagementClient({
     if (hostManagedSession) return authorize({ baseUrl: target, reuse });
     const stored = reuse ? sessions[sessionKey(target)] : undefined;
     if (!stored) return authorize({ baseUrl: target });
-    epoch += 1;
-    abortInflight();
-    stopEvents();
+    retireRequests();
     token = stored.token;
     update({
       status: "connecting",
@@ -765,9 +768,7 @@ export function createManagementClient({
   }
 
   function stop() {
-    epoch += 1;
-    abortInflight();
-    stopEvents();
+    retireRequests();
     update({ status: "stopped" });
   }
 

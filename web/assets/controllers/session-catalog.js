@@ -1,3 +1,4 @@
+import { createRecentConversations } from "./recent-conversations.js";
 import { createConversationPages, latestSavedUser } from "./conversation-pages.js";
 import { ui } from "../ui/language.js";
 import { applyMainParkEvent, mergeRuntimeEvents, streamRecordKey } from "../conversation.js";
@@ -44,9 +45,9 @@ export function createSessionCatalog({
   updateSendButton,
   showToast
 }) {
-  const pages = createConversationPages();
-  let expandingTask;
-  let detailRequestSequence = 0;
+  const recent = createRecentConversations(api);
+  // A new selection owns each read's side effects, even on an A → B → A round trip.
+  let selection;
   let listRequestSequence = 0;
   let latestListRead;
   const catalogReads = createCoalescedRead((_key, options) => refreshState(options));
@@ -82,6 +83,9 @@ export function createSessionCatalog({
     state.online = online;
     onOnline(online);
     if (!changed) return;
+    // A transient catalog outage leaves the visible page and its pending read
+    // with their owner. Only changing or losing the session retires that owner.
+    if (!online) recent.clear();
     const name = remoteComputer()?.name;
     if (online) showToast(name ? ui`${name} 已重新连接` : ui("本机节点已重新连接"), { tone: "success" });
     else
@@ -145,6 +149,7 @@ export function createSessionCatalog({
    */
   async function applyCatalog(data, { poll = false } = {}) {
     if (!data || typeof data !== "object") return;
+    recent.reconcile(state.tasks);
     announcePendingQuestions();
     if (typeof data.workspaceRoot === "string" && data.workspaceRoot.trim()) {
       state.workspaceRoot = data.currentWorkspaceRoot || data.workspaceRoot;
@@ -152,6 +157,7 @@ export function createSessionCatalog({
       state.workspaceLabel = workspaceDisplayName(state.workspacePath);
     }
     composerModel.acceptCatalog(data);
+    const reconnecting = state.online === false;
     setOnlineState(true);
     const defaultTask = state.tasks.find((task) => !task.archived);
     const linkedTaskId = initialConversationTaskId;
@@ -168,7 +174,11 @@ export function createSessionCatalog({
     if ((!state.selected || missingSelection) && !state.composingNew && composerHasUnsentContent())
       state.composingNew = true;
     if (!state.selected && defaultTask && !state.composingNew) state.selected = defaultTask.taskId;
-    if (missingSelection) state.selected = state.composingNew ? null : defaultTask?.taskId || null;
+    if (missingSelection) {
+      selection = undefined;
+      state.detail = null;
+      state.selected = state.composingNew ? null : defaultTask?.taskId || null;
+    }
     renderConversationList();
     if (state.selected) {
       const listed = state.tasks.find((task) => task.taskId === state.selected);
@@ -176,6 +186,8 @@ export function createSessionCatalog({
       const loaded = state.detail?.task;
       if (
         !poll ||
+        !selection ||
+        reconnecting ||
         loaded?.taskId !== state.selected ||
         listed?.version !== loaded?.version ||
         listed?.activeRunId !== loaded?.activeRunId ||
@@ -221,6 +233,7 @@ export function createSessionCatalog({
    */
   function adoptBackendIdentity(backendId) {
     if (!backendId || backendId === boundBackendId) return;
+    clearHistory();
     boundBackendId = backendId;
     backendRevision += 1;
     composerSession.setBackend(backendId);
@@ -247,8 +260,7 @@ export function createSessionCatalog({
     onOnline(true);
     catalogQuestionsSeen = false;
     pendingQuestionIds.clear();
-    pages.reset();
-    expandingTask = undefined;
+    clearHistory();
     resetBackendFiles();
     connection.close();
     boundBackendId = null;
@@ -295,6 +307,7 @@ export function createSessionCatalog({
     taskNotifications.event(record);
     const hadProjects = state.projects.length > 0;
     if (!applyCatalogRecord(state, record)) return;
+    if (record.scope === "task") recent.reconcile(state.tasks, record.objectId);
     if (record.type === "project.deleted" && state.selectedProjectId === record.objectId)
       state.selectedProjectId = null;
     if (state.selected && record.scope === "task" && state.selected === record.objectId) {
@@ -336,47 +349,127 @@ export function createSessionCatalog({
     });
   }
 
-  function loadDetail(taskId, options) {
-    if (state.selected === taskId) {
-      // Bind the reader when switching conversations. A preview opened while
-      // the first detail is in flight already belongs to this task.
-      if (adoptArtifactTask(taskId)) resetRequirements(taskId);
-      composerSession.activate(taskId);
-      if (state.detail?.task?.taskId !== taskId) {
-        pages.reset();
-        expandingTask = undefined;
-        const task = state.tasks.find((item) => item.taskId === taskId) || { taskId };
-        projectController.selectTask(task);
-        // A placeholder until the read returns: the pane stays blank rather than
-        // flashing the empty-conversation welcome between two conversations.
-        state.detail = { task, messages: [], loading: true };
-        composerModel.showTaskChoices(taskId, task);
-        renderAll();
-      }
-    }
-    return detailReads(taskId, options);
+  function clearHistory() {
+    recent.clear();
+    selection = undefined;
   }
 
-  async function readDetail(taskId, { poll = false, isCurrent = () => true } = {}) {
-    if (state.selected !== taskId) return;
-    const requestSequence = ++detailRequestSequence;
-    try {
-      const expanding = expandingTask === taskId;
-      const response = await api(`/api/tasks/${encodeURIComponent(taskId)}`, {
-        headers: pages.headers(taskId, poll || expanding)
-      });
+  function listedTask(taskId) {
+    return state.tasks.find((item) => item.taskId === taskId) || { taskId };
+  }
 
-      if (!isCurrent() || state.selected !== taskId || requestSequence !== detailRequestSequence) return;
+  function createSelection(taskId, navigation) {
+    // An automatic fallback also leaves the inactive cache. Its next departure
+    // must count as a new visit, even when the catalog requested a fresh read.
+    const prior = recent.take(listedTask(taskId));
+    const cached = navigation ? prior : undefined;
+    return { taskId, pages: cached?.pages ?? createConversationPages(), cached, opening: navigation };
+  }
+
+  function prepareSelection(nextTaskId) {
+    const view = selection;
+    // Take the destination first so storing the current page cannot evict it.
+    selection = nextTaskId ? createSelection(nextTaskId, true) : undefined;
+    if (
+      !view ||
+      view.expanding ||
+      state.localMessages.length ||
+      state.online === false ||
+      state.submittingTaskId === view.taskId ||
+      state.selected !== view.taskId
+    )
+      return;
+    const task = listedTask(view.taskId);
+    if (view.cached) recent.put(task, view.cached);
+    else if (view.confirmed && view.confirmed === state.detail) {
+      recent.put(task, {
+        detail: view.confirmed,
+        pages: view.pages,
+        restore: captureScrollAnchor({ reading: true })
+      });
+    }
+  }
+
+  function showDetail(detail) {
+    state.detail = detail;
+    composerModel.showTaskChoices(detail.task.taskId, detail.task, detail);
+    state.workspacePath = detail.storageRoot || detail.task?.storageRoot || state.workspaceRoot || null;
+    state.workspaceLabel = workspaceDisplayName(state.workspacePath);
+  }
+
+  // Give the sidebar a frame before rebuilding a long transcript. A faster
+  // server response can paint directly and consumes the same reading position.
+  function showCached(view) {
+    const entry = view.cached;
+    if (
+      !entry ||
+      selection !== view ||
+      state.selected !== view.taskId ||
+      !state.detail?.loading ||
+      state.localMessages.length ||
+      state.detail.runtimeEvents?.length ||
+      !recent.matches(listedTask(view.taskId), entry)
+    )
+      return;
+    view.cached = undefined;
+    view.confirmed = entry.detail;
+    view.revalidating = true;
+    showDetail(entry.detail);
+    renderAll();
+    entry.restore?.();
+  }
+
+  function loadDetail(taskId, { navigation = false, poll = false, afterMutation = false } = {}) {
+    const mutation = (!navigation && !poll) || afterMutation;
+    if (mutation) recent.forget(taskId);
+    if (state.selected !== taskId) return Promise.resolve();
+    if (adoptArtifactTask(taskId)) resetRequirements(taskId);
+    composerSession.activate(taskId);
+    if (selection?.taskId !== taskId) selection = createSelection(taskId, navigation);
+    const view = selection;
+    if (state.detail?.task?.taskId !== taskId) {
+      const task = listedTask(taskId);
+      projectController.selectTask(task);
+      state.detail = { task, messages: [], loading: true };
+      composerModel.showTaskChoices(taskId, task);
+      renderAll();
+      if (view.cached) requestAnimationFrame(() => setTimeout(() => showCached(view), 0));
+    }
+    if (mutation) {
+      view.cached = undefined;
+      view.confirmed = undefined;
+    }
+    return detailReads(view, { poll: poll || navigation, afterMutation });
+  }
+
+  async function readDetail(view, { poll, isCurrent }) {
+    const { taskId, pages, expanding, opening } = view;
+    view.opening = false;
+    const current = () => isCurrent() && view === selection && state.selected === taskId;
+    if (!current()) return;
+    try {
+      const task = listedTask(taskId);
+      const { response, bytes } = await recent.read(task, pages.headers(taskId, poll || expanding), opening);
+      if (!current()) return;
+      // A catalog change during the check needs another read of the same
+      // window. Keep the reader's anchor and the boundary between saved and
+      // live events across that retry.
+      if (opening && listedTask(taskId).version > (response.task?.version ?? task.version)) {
+        void detailReads(view, { poll: true, afterMutation: true });
+        return;
+      }
       const previousCount = pages.savedCount;
       const paged = !!response.historyPage;
       const unchanged = response.historyPage?.mode === "unchanged";
-      const restore = expanding && captureScrollAnchor();
-      const detail = pages.adopt(taskId, response);
+      const restore = view.cached?.restore;
+      const revalidating = view.revalidating;
+      view.cached = undefined;
+      const detail = pages.adopt(taskId, response, bytes);
       if (paged && !unchanged && state.detail?.task?.taskId !== taskId)
         detail.runtimeEvents = detail.runtimeEvents.slice();
       if (state.detail?.task?.taskId === taskId) {
         if (unchanged) {
-          detail.runtimeEvents = state.detail.runtimeEvents;
+          detail.runtimeEvents = state.detail.runtimeEvents ?? detail.runtimeEvents.slice();
         } else if (state.detail.conversationVersion === detail.conversationVersion) {
           const savedCount = detail.runtimeEvents?.length || 0;
           // A new snapshot can lag the live stream. Replay the previously visible
@@ -387,7 +480,9 @@ export function createSessionCatalog({
             detail.historyPage.oldestTime > state.detail.historyPage?.oldestTime;
           detail.runtimeEvents = mergeRuntimeEvents(
             detail.runtimeEvents,
-            droppedHistory ? state.detail.runtimeEvents?.slice(previousCount) : state.detail.runtimeEvents
+            droppedHistory || revalidating
+              ? state.detail.runtimeEvents?.slice(previousCount)
+              : state.detail.runtimeEvents
           );
           for (const record of detail.runtimeEvents.slice(savedCount)) applyMainParkEvent(detail, record);
         } else {
@@ -396,10 +491,9 @@ export function createSessionCatalog({
         }
       }
       if (!unchanged) connection.remember(taskId, detail.runtimeEvents);
-      state.detail = detail;
-      if (state.selected === taskId) composerModel.showTaskChoices(taskId, detail.task, detail);
-      state.workspacePath = detail.storageRoot || detail.task?.storageRoot || state.workspaceRoot || null;
-      state.workspaceLabel = workspaceDisplayName(state.workspacePath);
+      view.revalidating = false;
+      view.confirmed = detail;
+      showDetail(detail);
       const savedUsers = (detail.messages || []).filter((message) => message.role === "user").length;
       const localCount = state.localMessages.length;
       state.localMessages = state.localMessages.filter((message) => {
@@ -421,13 +515,26 @@ export function createSessionCatalog({
       });
       if (
         !poll ||
+        (opening && !revalidating) ||
         state.localMessages.length !== localCount ||
         detailViewSignature(detail) !== renderedDetailSignature
-      )
+      ) {
+        const position = expanding
+          ? captureScrollAnchor()
+          : (restore ?? (revalidating ? captureScrollAnchor({ reading: true }) : undefined));
         renderAll(expanding ? { historyPrepend: true } : undefined);
-      if (restore) restore();
+        position?.();
+      }
     } catch (error) {
-      if (isCurrent() && state.selected === taskId && requestSequence === detailRequestSequence) {
+      if (current()) {
+        if ([401, 403, 404, 410].includes(error?.status)) {
+          recent.forget(taskId);
+          view.cached = undefined;
+          view.confirmed = undefined;
+          view.revalidating = false;
+          pages.reset();
+          state.detail = { task: listedTask(taskId), messages: [], loading: true };
+        } else showCached(view);
         const message = ui`会话加载失败：${error.message}`;
         if (state.detail?.loading) {
           state.detail.loadError = message;
@@ -439,15 +546,18 @@ export function createSessionCatalog({
 
   return {
     refresh,
+    clearRecent: recent.clear,
+    prepareSelection,
     async loadEarlier() {
-      const taskId = state.selected;
-      if (!taskId || !state.detail?.historyPage?.hasMore || expandingTask === taskId) return;
-      pages.expand();
-      expandingTask = taskId;
+      const view = selection;
+      if (!view || view.taskId !== state.selected || !state.detail?.historyPage?.hasMore || view.expanding)
+        return;
+      if (!view.pages.expand()) return;
+      view.expanding = true;
       try {
-        await loadDetail(taskId);
+        await loadDetail(view.taskId);
       } finally {
-        if (expandingTask === taskId) expandingTask = undefined;
+        view.expanding = false;
       }
     },
     loadDetail,
@@ -459,7 +569,11 @@ export function createSessionCatalog({
     resetBackendView,
     adoptCatalogSnapshot,
     applyCatalogEvent,
-    streamConnected: () => setOnlineState(true),
+    streamConnected() {
+      const reconnecting = state.online === false;
+      setOnlineState(true);
+      if (reconnecting && state.selected) void loadDetail(state.selected, { poll: true });
+    },
     get backendId() {
       return boundBackendId;
     },

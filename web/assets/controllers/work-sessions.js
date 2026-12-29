@@ -21,6 +21,7 @@ export function createWorkSessions({
   closeStream,
   renderConversationList,
   renderEmpty,
+  prepareSelection,
   loadDetail,
   updateSendButton,
   showToast
@@ -31,6 +32,7 @@ export function createWorkSessions({
     closeSessionMenu();
     markRead(taskId);
     if (state.selected === taskId && state.detail?.task?.taskId === taskId && !state.detail.loading) return;
+    if (state.selected !== taskId) prepareSelection(taskId);
     state.selected = taskId;
     state.composingNew = false;
     // loadDetail adopts the new task and resets the reader once, preserving an open design.
@@ -39,7 +41,7 @@ export function createWorkSessions({
     resetRunControl();
     connectEventStream(taskId);
     renderConversationList();
-    void loadDetail(taskId);
+    void loadDetail(taskId, { navigation: true });
   }
 
   function beginNewConversation(projectId) {
@@ -53,6 +55,7 @@ export function createWorkSessions({
           : projectController.currentProject();
     if (project) projectController.select(project.projectId);
     else state.selectedProjectId = null;
+    prepareSelection();
     composerSession.activate(null, {
       projectId: project?.projectId,
       fresh:

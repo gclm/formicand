@@ -21,7 +21,7 @@ import { installDesktopUpdates } from "./assets/controllers/desktop-updates.js";
 import { createArtifactController } from "./assets/controllers/artifact-controller.js";
 import { createConversationView } from "./assets/controllers/conversation-view.js";
 import { createSubagentConversation } from "./assets/controllers/subagent-conversation.js";
-import { createConversationLayout } from "./assets/controllers/conversation-layout.js";
+import { atConversationEnd, createConversationLayout } from "./assets/controllers/conversation-layout.js";
 import { installUserText } from "./assets/controllers/conversation-user-text.js";
 import { createConnectionController } from "./assets/controllers/connection-controller.js";
 import { revealScrollbarsWhileScrolling } from "./assets/ui/scrollbars.js";
@@ -688,6 +688,7 @@ const workSessions = createWorkSessions({
   closeStream: () => connection.close(),
   renderConversationList: () => workView.renderConversationList(),
   renderEmpty: () => workView.renderEmpty(),
+  prepareSelection: (taskId) => catalog.prepareSelection(taskId),
   loadDetail,
   updateSendButton,
   showToast
@@ -921,7 +922,11 @@ const workView = createWorkView({
 const { renderConversationList, renderAll, renderEmpty } = workView;
 const catalog = createSessionCatalog({
   beginNewConversation,
-  captureScrollAnchor: () => historyScrollAnchor($("#conversation")),
+  captureScrollAnchor: ({ reading = false } = {}) => {
+    const scroll = $("#conversation");
+    if (reading && (!scroll.clientHeight || atConversationEnd(scroll))) return;
+    return historyScrollAnchor(scroll);
+  },
   state,
   api,
   composerSession,

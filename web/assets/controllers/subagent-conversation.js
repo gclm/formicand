@@ -89,7 +89,11 @@ export function createSubagentConversation({
     title.hidden = true;
     title.replaceChildren();
     scroll.replaceChildren(...nodes);
-    if (!restore) return;
+    // Navigation will capture the parent's reading position before replacing it.
+    if (!restore) {
+      scroll.scrollTop = following ? scroll.scrollHeight : position;
+      return;
+    }
     if (!following) scroll.scrollTop = position;
     renderParent({ preserveScroll: !following });
     if (following) scroll.scrollTop = scroll.scrollHeight;

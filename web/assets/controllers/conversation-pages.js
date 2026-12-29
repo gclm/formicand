@@ -1,7 +1,7 @@
 const PAGE_SIZE = 12;
 
-// Keep the server projection separate from SSE additions. On navigation the old
-// projection is released; only the selected task owns a scrollback window.
+// Each window keeps the server projection separate from live SSE additions.
+// Reopening a saved window reuses its history and metadata revisions together.
 export function createConversationPages() {
   let metadata, revision;
   let saved,
@@ -26,7 +26,7 @@ export function createConversationPages() {
       /^[a-zA-Z0-9._-]{1,256}$/.test(p.oldestRun ?? "") ? p.oldestRun : "-"
     ].join(";");
   }
-  function adopt(taskId, detail) {
+  function adopt(taskId, detail, responseBytes = 0) {
     const patch = detail.metadataPatch;
     if (patch) {
       const {
@@ -50,6 +50,8 @@ export function createConversationPages() {
     }
     const previous = saved;
     if (p.mode === "unchanged") {
+      // The server can change metadata without resending the history.
+      previous.bytes = Math.max(previous.bytes, responseBytes);
       detail.historyPage = previous.page;
       detail.messages = previous.messages;
       detail.runtimeEvents = previous.records;
@@ -57,6 +59,7 @@ export function createConversationPages() {
       detail.events = previous.events;
     } else {
       if (p.mode === "prepend" || p.mode === "append") {
+        responseBytes += previous.bytes;
         const prepend = p.mode === "prepend";
         detail.messages = prepend
           ? [...detail.messages, ...previous.messages]
@@ -68,6 +71,7 @@ export function createConversationPages() {
       saved = {
         taskId,
         page: p,
+        bytes: responseBytes,
         messages: detail.messages,
         records: detail.runtimeEvents,
         events: detail.events,
@@ -88,7 +92,18 @@ export function createConversationPages() {
     },
     adopt,
     expand() {
+      if (!saved) return false;
       limit = saved.page.limit + PAGE_SIZE;
+      return true;
+    },
+    // Only keep the unmodified server window. An optimistic edit can replace
+    // the messages and the event stream can extend the visible records.
+    retainedBytes(detail) {
+      return saved &&
+        saved.messages === detail.messages &&
+        saved.records.length === detail.runtimeEvents?.length
+        ? saved.bytes
+        : 0;
     },
     get savedCount() {
       return saved?.records.length ?? 0;
@@ -161,10 +176,10 @@ export function historyScrollAnchor(scroll) {
   const height = scroll.scrollHeight,
     position = scroll.scrollTop;
   const key = marker?.dataset.historyMessage,
-    offset = marker?.getBoundingClientRect().top;
+    offset = marker ? marker.getBoundingClientRect().top - top : 0;
   return () => {
     const node = key && Array.from(scroll.children).find((el) => el.dataset.historyMessage === key);
-    if (node) restoreAnchorTop(scroll, node, offset);
+    if (node) restoreAnchorTop(scroll, node, scroll.getBoundingClientRect().top + offset);
     else scroll.scrollTop = position + scroll.scrollHeight - height;
   };
 }

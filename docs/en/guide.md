@@ -40,6 +40,8 @@ Select a file in the reply to [read it alongside the conversation](#file-preview
 
 In the desktop app, use the title bar's Back and Forward buttons or your mouse's side buttons to revisit recent conversations. When focus is outside a text field, you can also press `Alt + ←` or `Alt + →`. At either end of the history, you stay in the current conversation.
 
+Long conversations open at the latest messages. Scroll to the top to load earlier ones. When you revisit a conversation still in memory, the app restores your reading position and checks for updates in the background. After a brief disconnect, you can keep scrolling through the same history. If authorization for this computer expires, the app hides the conversation. Select **Reauthorize** in the banner to return to your draft.
+
 In a wide **Work** window, the project list and conversation share one panel. Drag the exposed right edge of the sidebar above the list to resize it. Double-click that edge to restore the default width.
 
 In **Settings → General → Appearance**, follow the system or choose Light, Dark, Ecosia or Yuna. Adjust the font size on the same page.

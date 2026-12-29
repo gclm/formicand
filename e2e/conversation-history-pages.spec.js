@@ -147,3 +147,260 @@ for (const layout of ["separate Runs", "one resident Run"]) {
     }
   });
 }
+
+async function switchingFixture(page, count) {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    for (const taskId of ["empty", "reading"]) {
+      const created = await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+        data: { taskId, goal: taskId, projectId: dashboard.projectId }
+      });
+      expect(created.ok()).toBe(true);
+    }
+    const run = join(dashboard.workspaceRoot, "reading", "runs", "resident");
+    await mkdir(run, { recursive: true });
+    await writeFile(
+      join(run, "run.json"),
+      JSON.stringify({ createdAt: new Date(1700000000000).toISOString() })
+    );
+    const log = join(run, "runtime-output.log");
+    await writeFile(log, Array.from({ length: count }, (_, i) => turn(i)).join(""));
+    await page.goto(dashboard.base + "/?task=empty");
+    const select = (id) => page.locator(`.conversation-item[data-task="${id}"]`).click();
+    await expect(page.locator("#conversation .welcome-empty")).toBeVisible();
+    return { dashboard, log, select };
+  } catch (error) {
+    await dashboard.stop();
+    throw error;
+  }
+}
+
+test("switching back restores the loaded page and reading position while checking for new replies", async ({
+  page
+}) => {
+  const { dashboard, log, select } = await switchingFixture(page, 32);
+  const scroll = page.locator("#conversation");
+  const users = scroll.locator(".chat-message.user");
+  const gate = Promise.withResolvers();
+  try {
+    await select("reading");
+    await expect(users).toHaveCount(12);
+    await scroll.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await expect(users).toHaveCount(24);
+    const marker = users.filter({ hasText: "Question 15" });
+    await marker.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    await expect(marker).toBeInViewport();
+    const before = (await marker.boundingBox()).y;
+    await select("empty");
+    await expect(scroll.locator(".welcome-empty")).toBeVisible();
+    await appendFile(log, turn(32));
+    const requested = Promise.withResolvers();
+    await page.route("**/api/tasks/reading", async (route) => {
+      requested.resolve(route.request().headers());
+      await gate.promise;
+      await route.continue();
+    });
+    await select("reading");
+    const headers = await requested.promise;
+    await expect(marker).toBeInViewport({ timeout: 2000 });
+    await expect(scroll.locator("[data-history-loading]")).toHaveCount(0);
+    await expect(users).toHaveCount(24);
+    expect(Math.abs((await marker.boundingBox()).y - before)).toBeLessThan(3);
+    expect(headers["x-formicand-history"]).toMatch(/^24;24;/);
+    expect(headers["x-formicand-detail-revision"]).toBeTruthy();
+    gate.resolve();
+    await expect(users.last()).toContainText("Question 32");
+    await expect(users).toHaveCount(25);
+    await expect.poll(async () => Math.abs((await marker.boundingBox()).y - before)).toBeLessThan(3);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+  }
+});
+
+test("rapid navigation shares a pending read and shows the target without fading its history", async ({
+  page
+}) => {
+  const { dashboard, select } = await switchingFixture(page, 4);
+  const gate = Promise.withResolvers();
+  try {
+    let count = 0;
+    await page.route("**/api/tasks/reading", async (route) => {
+      count++;
+      await gate.promise;
+      await route.continue();
+    });
+    await page.evaluate(() => {
+      const scroll = document.querySelector("#conversation");
+      const animate = scroll.animate.bind(scroll);
+      window.historyFades = 0;
+      scroll.animate = (frames, options) => {
+        if (frames[0]?.opacity === 0) window.historyFades++;
+        return animate(frames, options);
+      };
+    });
+    await select("reading");
+    await expect.poll(() => count).toBe(1);
+    await select("empty");
+    await expect(page.locator("#conversation .welcome-empty")).toBeVisible();
+    await select("reading");
+    await expect(page.locator("#conversation [data-history-loading]")).toBeAttached();
+    gate.resolve();
+    await expect(page.locator("#conversation")).toContainText("Answer 3");
+    expect(count).toBe(1);
+    expect(await page.evaluate(() => window.historyFades)).toBe(0);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+  }
+});
+
+test("a rewritten reply replaces the cached transcript once without moving a reader who scrolled during validation", async ({
+  page
+}) => {
+  const { dashboard, log, select } = await switchingFixture(page, 10);
+  const scroll = page.locator("#conversation");
+  const gate = Promise.withResolvers();
+  try {
+    await select("reading");
+    await expect(scroll).toContainText("Answer 9");
+    await select("empty");
+    await expect(scroll.locator(".welcome-empty")).toBeVisible();
+    await writeFile(
+      log,
+      Array.from({ length: 10 }, (_, i) => turn(i))
+        .join("")
+        .replaceAll("Answer 9", "Revised reply")
+    );
+    await page.route("**/api/tasks/reading", async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    await select("reading");
+    await expect(scroll).toContainText("Answer 9");
+    const marker = scroll.locator(".chat-message.user").filter({ hasText: "Question 4" });
+    await marker.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    const before = (await marker.boundingBox()).y;
+    gate.resolve();
+    await expect(scroll).toContainText("Revised reply");
+    await expect(scroll).not.toContainText("Answer 9");
+    await expect(scroll.locator(".chat-message.user")).toHaveCount(10);
+    await expect.poll(async () => Math.abs((await marker.boundingBox()).y - before)).toBeLessThan(3);
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+  }
+});
+
+test("a catalog change invalidates the old page before it is reopened", async ({ page }) => {
+  const { dashboard, select } = await switchingFixture(page, 4);
+  const scroll = page.locator("#conversation");
+  try {
+    await select("reading");
+    await expect(scroll).toContainText("Answer 3");
+    await select("empty");
+    await expect(scroll.locator(".welcome-empty")).toBeVisible();
+    const url = dashboard.base + "/api/tasks/reading";
+    const renamed = await fixtureRequest(page, "patch", url, { data: { title: "New title" } });
+    expect(renamed.ok()).toBe(true);
+    await expect(page.locator('.conversation-item[data-task="reading"]')).toContainText("New title");
+    const request = page.waitForRequest(url);
+    await select("reading");
+    expect((await request).headers()["x-formicand-history"]).toBe("12");
+    await expect(scroll).toContainText("Answer 3");
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+for (const status of [401, 403, 404, 410]) {
+  test(`rejected history validation (${status}) removes the cached reply and preserves the draft`, async ({
+    page
+  }) => {
+    const { dashboard, select } = await switchingFixture(page, 4);
+    const scroll = page.locator("#conversation");
+    const input = page.locator("#composer-input");
+    const gate = Promise.withResolvers();
+    try {
+      await select("reading");
+      await expect(scroll).toContainText("Answer 3");
+      await input.fill("draft for this conversation");
+      await select("empty");
+      await expect(scroll.locator(".welcome-empty")).toBeVisible();
+      const url = dashboard.base + "/api/tasks/reading";
+      await page.route(
+        url,
+        async (route) => {
+          await gate.promise;
+          await route.fulfill({ status, json: { error: "History refused" } });
+        },
+        { times: 1 }
+      );
+      await select("reading");
+      await expect(scroll).toContainText("Answer 3");
+      gate.resolve();
+      if (status === 401) await expect(page.locator("[data-backend-banner-action]")).toHaveText("重新授权");
+      else await expect(scroll).toContainText("History refused");
+      await expect(scroll.locator(".chat-message")).toHaveCount(0, { timeout: 2500 });
+      await expect(scroll).not.toContainText("Answer 3");
+      const next = page.waitForRequest(url);
+      if (status === 401) await page.locator("[data-backend-banner-action]").click();
+      else await scroll.getByRole("button", { name: "重试" }).click();
+      expect((await next).headers()["x-formicand-history"]).toBe("12");
+      await expect(scroll).toContainText("Answer 3");
+      await expect(input).toHaveValue("draft for this conversation");
+    } finally {
+      gate.resolve();
+      await dashboard.stop();
+    }
+  });
+}
+
+test("a catalog outage preserves expanded history, reading position and further paging", async ({ page }) => {
+  await page.route("**/api/events/stream*", (route) => route.abort());
+  await page.clock.install();
+  const { dashboard, select } = await switchingFixture(page, 32);
+  const scroll = page.locator("#conversation");
+  const users = scroll.locator(".chat-message.user");
+  const banner = page.locator("#connection-state");
+  const url = dashboard.base + "/api/tasks";
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await select("reading");
+    await expect(users).toHaveCount(12);
+    await scroll.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await expect(users).toHaveCount(24);
+    const marker = users.filter({ hasText: "Question 15" });
+    await marker.evaluate((node) => node.scrollIntoView({ block: "center" }));
+    const before = (await marker.boundingBox()).y;
+    await page.route(url, (route) => route.abort(), { times: 1 });
+    await page.clock.fastForward(4000);
+    await expect(banner).toContainText("连接中断");
+    await page.clock.fastForward(4000);
+    await expect(banner).toBeHidden();
+    const refreshed = page.waitForResponse(url + "/reading");
+    await page.clock.fastForward(15000);
+    const response = await refreshed;
+    await response.finished();
+    expect(response.request().headers()["x-formicand-history"]).toMatch(/^24;24;/);
+    await expect(users).toHaveCount(24);
+    await expect(marker).toBeInViewport();
+    expect(Math.abs((await marker.boundingBox()).y - before)).toBeLessThan(3);
+    await scroll.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await expect(users).toHaveCount(32);
+    await scroll.evaluate((node) => {
+      node.scrollTop = 0;
+    });
+    await expect(users.first()).toContainText("Question 0");
+    expect(errors).toEqual([]);
+  } finally {
+    await dashboard.stop();
+  }
+});

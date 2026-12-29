@@ -316,6 +316,45 @@ for (const status of [200, 401])
     assert.equal(client.state().backendId, a.backendId);
   });
 
+test("revocation retires a pending history read and blocks polling until reauthorization", async (t) => {
+  const root = await createRoot("formicand-revoked-history-");
+  const backend = await startBackend(root);
+  t.after(async () => {
+    await stopQuietly(root);
+    await rm(root.base, { recursive: true, force: true });
+  });
+  const started = Promise.withResolvers(),
+    body = Promise.withResolvers();
+  let taskReads = 0;
+  const { client } = clientFor(backend, {
+    fetch(url) {
+      if (url.endsWith("/api/tasks/reading"))
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          text() {
+            started.resolve();
+            return body.promise;
+          }
+        });
+      if (url.endsWith("/api/tasks") && ++taskReads === 1)
+        return Promise.resolve(Response.json({ error: "Session revoked" }, { status: 401 }));
+    }
+  });
+  t.after(() => client.stop());
+  await client.connect({ baseUrl: backend.url });
+  const pending = client.request("/api/tasks/reading");
+  await started.promise;
+  await assert.rejects(client.request("/api/tasks"), { status: 401 });
+  body.resolve(JSON.stringify({ task: { taskId: "reading" } }));
+  await assert.rejects(pending, { code: "stale_client" });
+  await assert.rejects(client.request("/api/tasks"), { status: 401 });
+  assert.equal(taskReads, 1);
+  await client.authorize();
+  await client.request("/api/tasks");
+  assert.equal(taskReads, 2);
+});
+
 test("cancelling an error response body does not revoke the current session", async (t) => {
   const root = await createRoot("formicand-cancel-error-body-");
   const backend = await startBackend(root);
