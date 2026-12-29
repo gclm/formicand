@@ -553,6 +553,8 @@ Click the model at the lower right of the composer. The picker opens at your cur
 
 Click or drag the slider to change reasoning effort. When switching models, a manual choice moves to the nearest supported level. The slider is hidden when the model has one level or no adjustable effort. Changes take effect immediately and the picker stays open. Use Tab to move between controls, the arrow keys to navigate, Enter to select and Esc to close.
 
+If a model request fails, you can switch models in the composer before clicking **Retry** in the error message. Maestro resumes the failed step with the provider, model and reasoning effort selected when you click. Unsent text and attachments stay in your draft. If the task still requires images, choose a model that supports them. Text-only models receive a placeholder for each image.
+
 **Default models** saves changes to the model and effort immediately. Choose the inherited option to reset a role. For project overrides, open **Settings → Agent → Manage agents → Project**, select a project, edit the role and click **Save**.
 
 </details>

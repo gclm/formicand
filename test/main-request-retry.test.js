@@ -185,6 +185,33 @@ test("an unexpected archived OpenAI path cannot be redirected to Responses", asy
   assert.equal((await f.store.pending()).body, f.input.body);
 });
 
+test("a retry with a new selection rejects the wrong model or endpoint before replacing the snapshot", async (t) => {
+  const f = await storage(t);
+  await f.store.begin(f.input);
+  const model = createFormicandModel({
+    baseUrl: "http://next.test",
+    model: "next",
+    connectionId: "next-provider",
+    supportsReasoningEffort: false
+  });
+  const retry = new MainRequestRetry(f.store, "run", async () => f.environment, {
+    requestId: f.input.requestId,
+    model
+  });
+  await retry.prepare(model, f.context);
+  const endpoint = model.baseUrl + "/chat/completions";
+  const capture = { ...f.input, model, endpoint, requestId: "next-request" };
+  for (const wrong of [
+    { endpoint: f.input.endpoint },
+    { endpoint: model.baseUrl + "/other/chat/completions" },
+    { model: { ...model, id: f.model.id } },
+    { model: { ...model, provider: f.model.provider } }
+  ]) {
+    await assert.rejects(retry.capture({ ...capture, ...wrong }), { code: "main_retry_context_changed" });
+    assert.equal((await f.store.pending()).requestId, f.input.requestId);
+  }
+});
+
 test("retrying an official GPT Chat tool conflict uses archived context and captures a reusable Responses request", async (t) => {
   const f = await storage(t);
   const baseUrl = "https://api.openai.com/v1";
@@ -603,11 +630,11 @@ test(
     const original = await settle(dashboard, "guard", "failed", t.signal);
     const store = new MainRequestStore(mainRequestPath(dashboard.workspaceRoot, "guard"), "guard");
     const saved = await readFile(store.filePath, "utf8");
-    const attempt = async (status, code, text) => {
+    const attempt = async (status, code, text, options) => {
       const response = await fixtureFetch(dashboard.base + "/api/tasks/guard/run", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: '{"resume":true}'
+        body: JSON.stringify({ resume: true, ...options })
       });
       const body = await response.json();
       assert.equal(response.status, status);
@@ -618,6 +645,10 @@ test(
       assert.equal(unchanged.task.activeRunId, original.task.activeRunId);
       assert.equal(unchanged.task.status, "failed");
     };
+    const pick = { retryRequestId: original.retryRequest.requestId, model: "other-model" };
+    await attempt(400, undefined, /不能附加新消息或附件/, { ...pick, body: "new draft" });
+    await attempt(400, undefined, /不存在/, { ...pick, profileId: "missing#other-model" });
+    await attempt(400, undefined, /指定本次重试使用的模型/, { ...pick, model: "", thinkingLevel: "high" });
     const patchProject = async (projectDirectory) => {
       const response = await fixtureFetch(dashboard.base + "/api/projects/" + original.projectId, {
         method: "PATCH",
@@ -629,6 +660,7 @@ test(
     const nextDirectory = join(dashboard.root, "new-project");
     await mkdir(nextDirectory);
     await patchProject(nextDirectory);
+    await attempt(409, "main_retry_context_changed", /项目目录已变化/, pick);
     await attempt(409, "main_retry_context_changed", /项目目录已变化/);
     assert.equal(await readFile(store.filePath, "utf8"), saved);
     await patchProject(original.projectDirectory);

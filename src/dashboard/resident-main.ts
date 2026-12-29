@@ -108,9 +108,14 @@ function startsTurn(message: InboxMessage): boolean {
  *
  * A continuation (or an edit) needs a wake command only when nothing else is
  * queued: a queued user message or callback starts the turn itself, and a
- * second empty continuation would add a turn nobody asked for.
+ * second empty continuation would add a turn nobody asked for. During retry
+ * only a resume command can start the turn. A failed launch may have left
+ * that command in the Inbox before the process could consume it.
  */
-export async function hasQueuedTurn(inbox: InboxStore): Promise<boolean> {
+export async function hasQueuedTurn(
+  inbox: InboxStore,
+  mode: "ordinary" | "retry" = "ordinary"
+): Promise<boolean> {
   const at = Date.now();
   return (await inbox.list("main")).some(
     (message) =>
@@ -119,6 +124,8 @@ export async function hasQueuedTurn(inbox: InboxStore): Promise<boolean> {
       // would leave the new process idle with nothing to do.
       (message.state === "ready" ||
         (message.state === "leased" && Date.parse(message.lease?.expiresAt ?? "") <= at)) &&
-      startsTurn(message)
+      (mode === "retry"
+        ? (message.payload as { type?: unknown } | undefined)?.type === "main.resume"
+        : startsTurn(message))
   );
 }

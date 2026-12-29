@@ -455,8 +455,10 @@ export async function registerMainExtension(pi: ExtensionAPI) {
       if (secret && !recordedSecrets.includes(secret)) recordedSecrets.push(secret);
   };
   if (baseUrl && apiKey) {
-    const model = process.env.FORMICAND_MAIN_RETRY_MODEL
-      ? parseMainRequestModel(process.env.FORMICAND_MAIN_RETRY_MODEL)
+    const retryId = process.env.FORMICAND_MAIN_RETRY_REQUEST_ID || undefined;
+    const archivedModel = process.env.FORMICAND_MAIN_RETRY_MODEL;
+    const model = archivedModel
+      ? parseMainRequestModel(archivedModel)
       : createFormicandModel({
           baseUrl,
           connectionId: process.env.FORMICAND_CONNECTION_ID,
@@ -471,7 +473,7 @@ export async function registerMainExtension(pi: ExtensionAPI) {
       new MainRequestStore(mainRequestPath(workspaceRoot, taskId), taskId),
       mainRunId,
       () => mainRequestEnvironment(workspaceRoot, taskId, projectDirectory),
-      process.env.FORMICAND_MAIN_RETRY_REQUEST_ID || undefined,
+      retryId && !archivedModel ? { requestId: retryId, model } : retryId,
       (names) => capabilityTools.restoreSelection(names),
       async (deferredContext) => {
         try {
@@ -523,8 +525,7 @@ export async function registerMainExtension(pi: ExtensionAPI) {
      */
     const adoptSavedTurnModel = async (event: BeforeAgentStartEvent) => {
       if (process.env[MAIN_MODEL_FROM_CONFIG] !== "1") return;
-      // An exact retry resends the archived connection; changing it would
-      // change the request the retry exists to prove.
+      // The launch pinned the connection for the interrupted step.
       if (retry.isReplaying) return;
       const saved = await savedTurnModel(
         event,

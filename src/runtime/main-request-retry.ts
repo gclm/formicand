@@ -2,6 +2,7 @@ import type { Model, Api, TranscriptContext } from "@earendil-works/pi-ai";
 import {
   MainRequestStore,
   MainRequestSnapshotError,
+  type MainRequestModel,
   type MainRequestReplaySkip,
   type MainRequestSnapshot,
   type MainRequestEnvironment
@@ -17,6 +18,7 @@ import {
   type MainRequestExecutionScope
 } from "./main-request-execution-scope.js";
 import { currentPiVersion } from "./pi-version.js";
+import { IMAGE_TOOLS } from "./task-tool-selection.js";
 
 export interface MainRequestExecutionEnvironment extends MainRequestEnvironment {
   executionScope: MainRequestExecutionScope;
@@ -42,6 +44,27 @@ function replayEndpoint(archive: MainRequestSnapshot): string {
   if (archive.endpoint !== `${archive.model.baseUrl}/chat/completions`)
     throw new MainRequestConflictError("原请求的模型发送地址已变化，未发送请求。已有内容仍保留。");
   return `${archive.model.baseUrl}/responses`;
+}
+
+/** A changed selection is serialized by the newly registered provider. */
+function matchesSelection(target: MainRequestModel, model: MainRequestModel, endpoint: string) {
+  const api = needsResponsesForTools(target) ? "openai-responses" : target.api;
+  if (
+    model.id !== target.id ||
+    model.provider !== target.provider ||
+    model.api !== api ||
+    model.baseUrl !== target.baseUrl
+  )
+    return false;
+  const path =
+    api === "anthropic-messages"
+      ? "/v1/messages"
+      : api === "openai-responses"
+        ? "/responses"
+        : "/chat/completions";
+  const url = new URL(endpoint);
+  // Anthropic's SDK adds protocol flags in the query string.
+  return url.origin + url.pathname === new URL(target.baseUrl + path).href;
 }
 
 /** Pi serializes the archived transcript as Responses using the original turn's limits. */
@@ -75,19 +98,24 @@ export class MainRequestRetry {
   private replaySkip?: MainRequestReplaySkip;
   private deferredContext = false;
   private slot?: { runId: string; requestId: string };
+  private readonly requestId?: string;
+  private readonly selectedModel?: MainRequestModel;
 
   constructor(
     readonly store: MainRequestStore,
     readonly runId: string,
     private readonly environment: () => Promise<MainRequestExecutionEnvironment>,
-    private readonly requestId?: string,
+    request?: string | { requestId: string; model: MainRequestModel },
     private readonly restoreTools?: (names: string[]) => Promise<void>,
     private readonly afterReplay?: (deferredContext: boolean) => Promise<void>,
     private readonly execution?: {
       beginTurn(): void;
       protectReplayScope(scope: MainRequestExecutionScope): void;
     }
-  ) {}
+  ) {
+    this.requestId = typeof request === "string" ? request : request?.requestId;
+    this.selectedModel = typeof request === "object" ? request.model : undefined;
+  }
 
   get isReplaying(): boolean {
     return Boolean(this.requestId && (!this.loaded || this.replay));
@@ -133,6 +161,9 @@ export class MainRequestRetry {
       this.deferredContext ||=
         JSON.stringify(input(context.messages)) !== JSON.stringify(input(this.replay.context.messages));
       const archived = normalizeContext(this.replay.context);
+      // Keep the original messages and tool results. Let the selected provider
+      // build its own payload, including its limits and reasoning settings.
+      if (this.selectedModel) return { model: this.selectedModel, context: archived, main };
       const changeProtocol = replayEndpoint(this.replay) !== this.replay.endpoint;
       return {
         model: this.replay.model,
@@ -173,7 +204,26 @@ export class MainRequestRetry {
     } catch (error) {
       throw new MainRequestConflictError(error instanceof Error ? error.message : String(error));
     }
-    const { getCurrentTools } = await import("@earendil-works/pi-ai/utils/transcript");
+    const { getCurrentTools, normalizeContext } = await import("@earendil-works/pi-ai/utils/transcript");
+    if (
+      this.selectedModel &&
+      !this.selectedModel.input.includes("image") &&
+      this.replay.model.input.includes("image")
+    ) {
+      // Pi replaces image blocks with text on the wire. Drop only the tool
+      // declarations unavailable to the new model, keeping prior tool results.
+      const allowed = (tool: { name: string }) => !IMAGE_TOOLS.includes(tool.name);
+      const messages = normalizeContext(this.replay.context).messages.map((message) =>
+        message.role === "system"
+          ? {
+              ...message,
+              toolsAdded: message.toolsAdded?.filter(allowed),
+              toolsRemoved: message.toolsRemoved?.filter(allowed)
+            }
+          : message
+      );
+      this.replay = { ...this.replay, context: { messages } };
+    }
     await this.restoreTools?.(getCurrentTools(this.replay.context.messages).map((tool) => tool.name));
   }
 
@@ -201,7 +251,11 @@ export class MainRequestRetry {
       } catch (error) {
         throw new MainRequestConflictError(error instanceof Error ? error.message : String(error));
       }
-      if (input.endpoint !== replayEndpoint(this.replay))
+      if (
+        this.selectedModel
+          ? !matchesSelection(this.selectedModel, input.model, input.endpoint)
+          : input.endpoint !== replayEndpoint(this.replay)
+      )
         throw new MainRequestConflictError("原请求的模型发送地址已变化，未发送请求。已有内容仍保留。");
     }
     const retryOf = this.retryOf;

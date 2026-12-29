@@ -2,7 +2,12 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Context, Model } from "@earendil-works/pi-ai";
-import { isModelApi, type FormicandModelApi } from "../kit/model/model-settings.js";
+import {
+  isModelApi,
+  normalizeReasoningEffort,
+  type FormicandModelApi,
+  type PiThinkingLevel
+} from "../kit/model/model-settings.js";
 import { atomicWriteDurable, durableRemove, syncDirectory } from "./atomic-file.js";
 import { writeJsonSnapshot } from "./snapshot-file.js";
 import { withFileLock } from "./file-lock.js";
@@ -33,6 +38,8 @@ export interface MainRequestSnapshot {
   retryOf?: string;
   state: "pending" | "failed" | "completed";
   model: MainRequestModel;
+  /** The level used by this HTTP attempt. Older v1 snapshots omit it. */
+  thinkingLevel?: PiThinkingLevel;
   context: Context;
   sessionId?: string;
   environment: MainRequestEnvironment;
@@ -280,6 +287,11 @@ export class MainRequestStore {
       throw new MainRequestSnapshotError("原请求快照损坏，已保留记录。请检查后重试。");
     try {
       JSON.parse(snapshot.body);
+      if (
+        snapshot.thinkingLevel !== undefined &&
+        normalizeReasoningEffort(snapshot.thinkingLevel) !== snapshot.thinkingLevel
+      )
+        throw new Error("Invalid thinking level");
       const endpoint = new URL(snapshot.endpoint);
       if (
         !["http:", "https:"].includes(endpoint.protocol) ||

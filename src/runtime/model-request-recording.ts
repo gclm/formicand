@@ -89,6 +89,8 @@ export function recordModelRequests(
               await retry!.capture({
                 requestId,
                 model,
+                thinkingLevel:
+                  replayBody !== undefined ? replay?.thinkingLevel : (options?.reasoning ?? "off"),
                 context: requestContext,
                 sessionId: options?.sessionId,
                 body: init.body,

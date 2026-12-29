@@ -5,6 +5,8 @@ import { atomicWrite } from "../storage/atomic-file.js";
 import { withFileLock } from "../storage/file-lock.js";
 
 const filename = "tool-capabilities.json";
+/** The image group is only registered for models with image input. */
+export const IMAGE_TOOLS = ["read_image", "read_images", "crop_image", "list_images"];
 
 async function readGroups(path: string): Promise<string[] | undefined> {
   try {

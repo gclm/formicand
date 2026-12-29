@@ -2,6 +2,7 @@ import { fixtureRequest, test, expect } from "./renderer-test.js";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { startDashboard } from "../test/dashboard-fixture.mjs";
+import { pageRequest, saveTestConnection } from "../test/model-provider-fixture.mjs";
 import { modelProtocolFixture, protocolStream } from "../test/model-protocol-fixture.mjs";
 
 function deferred() {
@@ -100,12 +101,12 @@ async function recoveryFixture(
   return { runs, details };
 }
 
-async function draft(page, text, name = "draft.txt") {
+async function draft(page, text, name = "draft.txt", image) {
   await page.locator("#composer-input").fill(text);
   await page.locator("#file-input").setInputFiles({
     name,
-    mimeType: "text/plain",
-    buffer: Buffer.from("UNSENT_ATTACHMENT_BODY")
+    mimeType: image ? "image/png" : "text/plain",
+    buffer: image ?? Buffer.from("UNSENT_ATTACHMENT_BODY")
   });
   await expect(page.locator("#attachment-strip")).toContainText(name);
 }
@@ -164,6 +165,98 @@ test("real recovery continues the saved Pi turn without adding a user message, i
     await new Promise((done) => provider.close(done));
   }
 });
+
+for (const model of ["next-model", "first-model"])
+  test(`retry uses the composer's new provider for ${model} and leaves the draft alone`, async ({ page }) => {
+    const pixels =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let uploadId;
+    const first = await modelProtocolFixture("openai-completions", (_, requests) =>
+      requests.length === 1
+        ? { name: "read_attachment", arguments: { id: uploadId } }
+        : { status: 400, error: { message: "Model unavailable" } }
+    );
+    const next = await modelProtocolFixture("openai-responses", () => ({ text: "已换模型继续。" }));
+    const dashboard = await startDashboard();
+    const request = pageRequest(page, dashboard.base);
+    try {
+      await saveTestConnection(request, {
+        profileName: "甲供应商",
+        baseUrl: first.baseUrl,
+        model: "first-model",
+        supportsImages: true,
+        apiKey: "local-first-key"
+      });
+      const other = await saveTestConnection(request, {
+        profileName: "乙供应商",
+        baseUrl: next.baseUrl,
+        api: "openai-responses",
+        model,
+        apiKey: "local-next-key",
+        supportsReasoningEffort: true,
+        activate: false
+      });
+      await page.goto(dashboard.base);
+      await expect(page.locator("#model-select .model-name")).toHaveText("first-model");
+      await draft(page, "继续处理这条原始请求", "original.png", Buffer.from(pixels, "base64"));
+      page.on("request", (req) => {
+        if (req.method() === "POST" && req.url().endsWith("/run"))
+          uploadId ??= req.postDataJSON().attachmentIds[0];
+      });
+      await page.locator("#send-button").click();
+      await expect(page.getByRole("alert")).toContainText("模型请求未完成", { timeout: 20_000 });
+      expect(JSON.stringify(first.requests[1].body)).toContain(pixels);
+      await draft(page, "保留下一条草稿", "next.txt");
+      await page.locator("#model-select").click();
+      await page.locator("#model-menu").getByRole("option", { name: "乙供应商", exact: true }).click();
+      await page.locator(`#model-menu [data-profile="${other.profileId}"]`).click();
+      const changeLevel = model === "next-model";
+      if (changeLevel) await page.locator('#model-menu [data-thinking-level="high"]').click();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#model-select .model-name")).toHaveText(model);
+      const launched = page.waitForResponse((response) => response.url().endsWith("/run"));
+      await page.getByRole("button", { name: "重试", exact: true }).click();
+      const retry = await launched;
+      expect(retry.request().postDataJSON()).toMatchObject({
+        retryRequestId: expect.any(String),
+        model,
+        profileId: other.profileId,
+        ...(changeLevel ? { thinkingLevel: "high" } : {}),
+        attachmentIds: []
+      });
+      expect(retry.status()).toBe(202);
+      await expect(page.locator('[data-answer-kind="final"]')).toContainText("已换模型继续", {
+        timeout: 20_000
+      });
+      expect(first.requests).toHaveLength(2);
+      expect(next.requests).toHaveLength(1);
+      expect(next.requests[0]).toMatchObject({
+        authorization: "Bearer local-next-key",
+        path: "/v1/responses",
+        body: { model, ...(changeLevel ? { reasoning: { effort: "high" } } : {}) }
+      });
+      const history = JSON.stringify(next.requests[0].body.input);
+      expect(history).toContain("继续处理这条原始请求");
+      expect(history).toContain("original.png");
+      expect(history).toContain("model does not support images");
+      expect(history).not.toContain(pixels);
+      expect(next.requests[0].body.tools.map((tool) => tool.name)).not.toContain("read_image");
+      expect(history).not.toMatch(/保留下一条草稿|next\.txt/);
+      const { taskId } = await retry.json();
+      const detail = await request(`/api/tasks/${taskId}`);
+      expect(detail.body.task.mainSelection.profileId).toBe(other.profileId);
+      await page.reload();
+      await expect(page.locator("#conversation .chat-message.user")).toHaveCount(1);
+      await expect(page.locator("#model-select .model-name")).toHaveText(model);
+      if (changeLevel) await expect(page.locator("#model-select .reasoning-name")).toHaveText("高");
+      await expect(page.locator("#composer-input")).toHaveValue("保留下一条草稿");
+      await expect(page.locator("#attachment-strip")).toContainText("next.txt");
+    } finally {
+      await dashboard.stop();
+      await first.close();
+      await next.close();
+    }
+  });
 
 test("a spend limit in a successful HTTP stream identifies the API key and recovers in place", async ({
   page
@@ -228,6 +321,7 @@ test("retry resumes the failed request while preserving an unrelated draft and i
   try {
     const fixture = await recoveryFixture(page, dashboard);
     await draft(page, "这是下一条尚未发送的指令");
+    const shownModel = (await page.locator("#model-select .model-name").textContent()).trim();
     await page.getByRole("button", { name: "重试", exact: true }).click();
     await expect.poll(() => fixture.runs.length).toBe(1);
     expect(fixture.runs[0]).toMatchObject({
@@ -236,7 +330,7 @@ test("retry resumes the failed request while preserving an unrelated draft and i
       retryRequestId: "00000000-0000-4000-8000-000000000021"
     });
     expect(fixture.runs[0]).not.toHaveProperty("prompt");
-    expect(fixture.runs[0]).not.toHaveProperty("model");
+    expect(fixture.runs[0].model).toBe(shownModel);
     await expect(page.locator("#conversation .chat-message.user")).toHaveCount(1);
     await expect(page.locator("#composer-input")).toHaveValue("这是下一条尚未发送的指令");
     await expect(page.locator("#attachment-strip")).toContainText("draft.txt");

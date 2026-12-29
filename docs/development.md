@@ -168,7 +168,9 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 **切换模型、重试与换窗**
 
-- 任务的 `model` 记录模型名，`mainSelection` 记录供应商配置和推理强度。重试先核对[请求快照](../src/storage/main-request-store.ts)和 [Pi 兼容性](../src/runtime/main-request-retry.ts)。同版本按原字节重放，遇到上述 OpenAI 工具兼容问题时，按需修正旧工具定义，或从快照中的原对话和工具重新序列化为同一服务器的 Responses 请求。[请求记录](../src/runtime/model-request-recording.ts)保存实际发送的协议和正文。Pi 版本变化时重新装配上下文。回归见[模型请求测试](../test/main-request-retry-pi.test.js)。
+- 任务的 `model` 记录模型名，`mainSelection` 记录供应商配置和推理强度。[手动重试](../web/assets/controllers/conversation-delivery.js)向 [Run 接口](../src/dashboard/task-conversation-routes.ts)提交 `retryRequestId` 和点击时的模型选择，草稿和新附件留在输入框。[启动服务](../src/dashboard/main-run-process.ts)核对失败请求、工作目录和执行范围，只有明确切换供应商时才允许改用另一条连接。
+- [重试处理](../src/runtime/main-request-retry.ts)在 Pi 版本一致时复用[快照](../src/storage/main-request-store.ts)中的对话、工具和已有结果。更换模型、供应商或推理强度后，按新选择重新序列化。切到纯文本模型时移除读图工具，Pi 用文字占位替代图片。选择不变时按原字节重放，保留上述 OpenAI 工具兼容处理。Pi 版本变化时重新装配上下文。
+- [请求记录](../src/runtime/model-request-recording.ts)保存实际发送的协议、正文、推理强度和重试来源。v1 快照的 `thinkingLevel` 可缺省，旧快照收到明确的档位选择时按该档位重新序列化。进程启动失败时，[再次重试](../src/dashboard/resident-main.ts)复用尚未消费的 `main.resume`，避免额外启动一轮。回归见[模型请求测试](../test/main-request-retry-pi.test.js)。
 - [系统提示词](../.pi/runtime/main-prompt-sources.ts)按会话装配，[工作目录](../.pi/runtime/main-context-prompt.ts)随请求更新。`/reload` 让下一轮重读配置和项目说明。`/compact`、自动换窗和请求超限的进度记在 Run 的 `main.window_*` 事件中。
 - Maestro、Executor 和 Reviewer 的固定提示词按职责检查内容，不设字节上限。[分层检查](../test/prompt-budget.test.js)保留工作区说明、内置技能和单个工具说明的长度限制。
 - [Maestro 的通用提示词](../.pi/prompts/formicand-main.md)负责意图、判断、执行、授权、协作和验收。按任务加载专业流程，例如项目台账和交付用 [requirement-delivery](../.pi/skills/requirement-delivery/SKILL.md)，交互原型用 [prototype-design](../.pi/skills/prototype-design/SKILL.md)，操作网页和窗口用 [computer-use](../.pi/skills/computer-use/SKILL.md)。参数格式和纠错示例放在工具说明或错误反馈里。

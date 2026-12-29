@@ -8,7 +8,7 @@ import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { selectTaskToolGroups } from "../../../dist/src/runtime/task-tool-selection.js";
+import { IMAGE_TOOLS, selectTaskToolGroups } from "../../../dist/src/runtime/task-tool-selection.js";
 import { errorMessage } from "../helpers.ts";
 import { SESSION_HISTORY_TOOLS } from "./session-history.ts";
 import { whenMissing } from "../../../dist/src/platform/missing-file.js";
@@ -37,7 +37,7 @@ const GROUPS = {
   },
   images: {
     description: "Inspect, compare, crop or recall images and screenshots.",
-    tools: ["read_image", "read_images", "crop_image", "list_images"]
+    tools: IMAGE_TOOLS
   },
   attachments: {
     description: "Read Task uploads as text or actual page/image pixels.",

@@ -50,14 +50,19 @@ export async function withConversationChoice(
     task.mainSelection ??
     (wake && task.activeRunId ? await previousChoice(location, task.activeRunId, task.model) : undefined);
   if (!choice) return options;
+  // The retry snapshot already has the original effort. A level inferred
+  // from an old Run must not look like a change made in the composer.
+  const inheritLevel = !retryRequestId || !requestedModel;
   return {
     ...options,
-    // An exact retry still takes its model and request body from the original snapshot.
+    // Only a model actually supplied with the retry may override the snapshot.
     ...(!retryRequestId ? { requestedModel: task.model } : {}),
     submission: {
       ...submission,
       ...(choice.profileId ? { profileId: choice.profileId } : {}),
-      ...(!submission?.thinkingLevel && choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {})
+      ...(inheritLevel && !submission?.thinkingLevel && choice.thinkingLevel
+        ? { thinkingLevel: choice.thinkingLevel }
+        : {})
     }
   };
 }

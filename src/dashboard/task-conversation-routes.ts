@@ -291,8 +291,7 @@ async function runTask({ request, response, ports }: Ask, taskId: string): Promi
       !/^[a-f0-9-]{36}$/.test(body.retryRequestId) ||
       body.resume !== true ||
       body.prompt !== undefined ||
-      body.thinkingLevel !== undefined ||
-      body.profileId !== undefined ||
+      body.body !== undefined ||
       body.references !== undefined ||
       body.browserReference !== undefined ||
       (body.attachmentIds !== undefined &&
@@ -323,6 +322,8 @@ async function runTask({ request, response, ports }: Ask, taskId: string): Promi
     body.thinkingLevel === undefined
       ? undefined
       : normalizeReasoningEffort(body.thinkingLevel, "thinkingLevel");
+  if (body.retryRequestId && !model && (profileId || thinkingLevel))
+    throw new HttpError(400, "请指定本次重试使用的模型。");
   // A person waiting on the page keeps its demand when the external Main
   // budget is full; the accepted Run starts from the queue later.
   const launched = await ports.launchMainRun({

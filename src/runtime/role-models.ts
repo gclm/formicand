@@ -101,7 +101,7 @@ export interface ModelRoleRequest {
   profileId?: string;
   /** Explicit one-off model on the resolved connection. */
   model?: string;
-  /** The model a saved failed request already used; retries never re-pick an account. */
+  /** The archived model when replaying a failed request without a new selection. */
   retryModel?: string;
   /** The Task's last model, kept for legacy single-connection deployments. */
   taskModel?: string;

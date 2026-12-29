@@ -1,4 +1,5 @@
 import { RequestInputError } from "../kit/request-input-error.js";
+import { formicandProviderId } from "../kit/model/model-profile.js";
 import { MAIN_PROMPT_REUSE } from "../runtime/main-prompt-snapshot.js";
 import { RuntimeOutputRecorder } from "../runtime/runtime-output.js";
 import {
@@ -102,8 +103,6 @@ export function createMainRunProcess({
     const continueSession = resume || Boolean(task.activeRunId);
     const continuation = resume && !prompt.trim();
     const requestStore = new MainRequestStore(mainRequestPath(taskWorkspace, taskId), taskId);
-    // The connection a retry must still belong to. Resolving it here also refuses
-    // an explicit profile id before this request is admitted.
     const roleRequestBase = {
       ...(submission?.profileId ? { profileId: submission.profileId } : {}),
       // The project's own Main settings win over the host's.
@@ -139,12 +138,6 @@ export function createMainRunProcess({
           } catch (error) {
             throw new MainRequestConflictError(error instanceof Error ? error.message : String(error));
           }
-          const endpoint = (value: string) => value.replace(/\/+$/, "").replace(/\/v1$/, "");
-          const configuredBase = resolveMainModel(roleRequestBase).baseUrl;
-          if (endpoint(configuredBase) !== endpoint(snapshot.model.baseUrl))
-            throw new MainRequestConflictError(
-              "原请求的模型连接已变化，已有内容仍保留。请恢复原连接后重试，或发送新消息。"
-            );
           return snapshot;
         })
       : undefined;
@@ -157,23 +150,53 @@ export function createMainRunProcess({
         : `main-${Date.now()}`);
     if (!/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(runId))
       throw new RequestInputError("unsafe run id");
+    // A manual retry owns a particular failed step. A bare resume (including
+    // an internal wake) must never move it to a new model or connection.
+    const requested = requestedModel ? normalizeModel(requestedModel) : undefined;
+    const picked = retryRequestId && requested;
+    // A launch can fail before reaching the provider. The Task then remembers
+    // the new pick, while the snapshot still belongs to the original account.
+    // Compare at the archived address so editing an existing endpoint alone
+    // cannot authorize moving a replay to another server.
+    const changedProvider = Boolean(
+      retryRequest &&
+      picked &&
+      submission?.profileId &&
+      formicandProviderId(retryRequest.model.baseUrl, resolveMainModel(roleRequestBase).connectionId) !==
+        retryRequest.model.provider
+    );
+    const changedSelection =
+      retryRequest &&
+      picked &&
+      (picked !== retryRequest.model.id ||
+        changedProvider ||
+        (submission?.thinkingLevel && submission.thinkingLevel !== retryRequest.thinkingLevel));
+    const replay = retryRequest && !changedSelection ? retryRequest : undefined;
+    // A byte replay keeps its recorded effort, even when the composer sends
+    // only the model and the connection now defaults to a different level.
+    const thinkingLevel = replay?.thinkingLevel ?? submission?.thinkingLevel;
     // What this request asks the role resolver for. The shape carries only the
     // user's explicit choices (profile, model, thinking level, retry snapshot);
     // a queued demand keeps this shape, never a resolved default.
     const roleRequest: ModelRoleRequest = {
       ...roleRequestBase,
-      ...(retryRequest
-        ? { retryModel: retryRequest.model.id }
-        : requestedModel
-          ? { model: normalizeModel(requestedModel) }
+      ...(replay
+        ? { retryModel: replay.model.id }
+        : requested
+          ? { model: requested }
           : { taskModel: task.model }),
-      ...(submission?.thinkingLevel
-        ? { thinkingLevel: normalizeReasoningEffort(submission.thinkingLevel, "thinkingLevel") }
-        : {})
+      ...(thinkingLevel ? { thinkingLevel: normalizeReasoningEffort(thinkingLevel, "thinkingLevel") } : {})
     };
     // Refuse an unusable host configuration before a demand may wait for a slot.
     // This resolution is a readiness check and is not stored anywhere.
     const configuredSelection = resolveMainModel(roleRequest);
+    if (retryRequest && !changedProvider) {
+      const endpoint = (value: string) => value.replace(/\/+$/, "").replace(/\/v1$/, "");
+      if (endpoint(configuredSelection.baseUrl) !== endpoint(retryRequest.model.baseUrl))
+        throw new MainRequestConflictError(
+          "原请求的模型连接已变化，已有内容仍保留。请恢复原连接后重试，或发送新消息。"
+        );
+    }
     if (!configuredSelection.baseUrl || !configuredSelection.apiKey)
       throw new RequestInputError("模型 API 未配置：请填写 config.json 或 .formicand/config.json");
     if (prompt.includes("\0")) throw new RequestInputError("消息包含不支持的二进制字符，请移除附件后重试");
@@ -222,6 +245,9 @@ export function createMainRunProcess({
       requestStore,
       retryRequest,
       roleRequest,
+      // After a failed launch the user can pick the original model again.
+      // That is still an explicit choice, even when its body can be replayed.
+      rememberSelection: Boolean(retryRequest ? picked : roleRequest.model || roleRequest.profileId),
       configuredModel: configuredSelection.model,
       messageId,
       edit,
@@ -242,7 +268,7 @@ export function createMainRunProcess({
       retryRequest,
       messageId,
       edit,
-      roleRequest
+      rememberSelection
     }: PreparedMainRun,
     selection: ResolvedModelRole
   ) {
@@ -293,7 +319,7 @@ export function createMainRunProcess({
     await location.store.updateTask(taskId, {
       goal: edit?.goalForTask ?? (task.goal || stripReferencesBlock(prompt).slice(0, 4_000)),
       model,
-      ...(!retryRequest && (roleRequest.model || roleRequest.profileId)
+      ...(rememberSelection
         ? { mainSelection: { profileId: selection.profileId, thinkingLevel: selection.thinkingLevel } }
         : {}),
       activeRunId: runId,
@@ -339,8 +365,10 @@ export function createMainRunProcess({
     // A replay must start its own turn: the callbacks that are waiting are
     // held until the archived request has been resent, so queued work cannot
     // be what starts it.
-    const hasQueuedWork = await hasQueuedTurn(inbox);
-    if ((continuation || submission?.edit) && (retryRequest || !hasQueuedWork)) {
+    if (
+      (continuation || submission?.edit) &&
+      !(await hasQueuedTurn(inbox, retryRequest ? "retry" : "ordinary"))
+    ) {
       const resumeId = `main-resume-${randomUUID()}`;
       await inbox.enqueue({
         messageId: resumeId,
@@ -412,8 +440,12 @@ export function createMainRunProcess({
         selection,
         ...(roleRequest.model ? { chosenModel: roleRequest.model } : {}),
         thinkingLevel:
-          roleRequest.thinkingLevel ??
-          (input.thinkingLevel ? normalizeReasoningEffort(input.thinkingLevel, "thinkingLevel") : undefined)
+          retryRequest && roleRequest.model
+            ? selection.thinkingLevel
+            : (roleRequest.thinkingLevel ??
+              (input.thinkingLevel
+                ? normalizeReasoningEffort(input.thinkingLevel, "thinkingLevel")
+                : undefined))
       }),
       // A continuation restores the accepted input this Run inherits, and an
       // edit restores its rewritten input, into the selected session before
@@ -423,7 +455,9 @@ export function createMainRunProcess({
       // ask for a second slot for the same Run.
       ...(admission.requestId ? { FORMICAND_MAIN_CAPACITY_GRANTED: admission.requestId } : {}),
       FORMICAND_MAIN_RETRY_REQUEST_ID: retryRequest?.requestId ?? "",
-      FORMICAND_MAIN_RETRY_MODEL: retryRequest ? JSON.stringify(retryRequest.model) : "",
+      // Keep the snapshot id for either path. Only a byte replay pins Pi to the old provider.
+      FORMICAND_MAIN_RETRY_MODEL:
+        retryRequest && roleRequest.retryModel ? JSON.stringify(retryRequest.model) : "",
       // An edit, a retry or a process taking over from a running Main keeps the
       // settings Main saw; an idle wake or a restart reads them again.
       [MAIN_PROMPT_REUSE]: submission?.edit || retryRequest || admission.replacedResident ? "1" : ""

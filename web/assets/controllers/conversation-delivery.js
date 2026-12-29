@@ -680,9 +680,7 @@ export function createConversationDelivery({
       attachmentIds: uploadedFileIds(draft.uploads),
       references,
       resume: detail?.task?.status === "waiting",
-      model: composerModel.model || composerModel.defaultModel || undefined,
-      profileId: composerModel.profileId || undefined,
-      thinkingLevel: composerModel.sentThinkingLevel(),
+      ...chosenModel(),
       savedUsers: (detail?.messages || []).filter((message) => message.role === "user").length
     };
     let prompt;
@@ -726,14 +724,8 @@ export function createConversationDelivery({
     }
   }
 
-  /**
-   * The model the composer shows, for a continue or retry with no saved request
-   * to resend. Without it the server falls back to the connection's default,
-   * not the model this conversation was using. A saved request is resent
-   * exactly, with the model it already used.
-   */
-  function chosenModel(detail) {
-    if (detail?.retryRequest) return {};
+  /** Read the visible selection at the click, independently of any unsent draft. */
+  function chosenModel() {
     return {
       model: composerModel.model || composerModel.defaultModel || undefined,
       profileId: composerModel.profileId || undefined,
@@ -754,7 +746,7 @@ export function createConversationDelivery({
       return;
     continuingTasks.add(taskId);
     try {
-      await launchPrompt(taskId, undefined, { resume: true, ...chosenModel(detail) });
+      await launchPrompt(taskId, undefined, { resume: true, ...chosenModel() });
       await refresh();
     } catch (error) {
       showToast(ui`继续失败：${requestErrorMessage(error)}`);
@@ -784,11 +776,11 @@ export function createConversationDelivery({
       showToast(ui("原始模型请求的重试记录不可用，已有历史和草稿已保留。请恢复工作区备份或主动发送新消息。"));
       return;
     }
-    // The exact request identity is independent of the next unsent message.
+    // The saved request supplies the interrupted step, the composer supplies its model.
     const runOptions = {
       resume: true,
       retryRequestId: detail.retryRequest?.requestId,
-      ...chosenModel(detail),
+      ...chosenModel(),
       savedUsers: (detail.messages || []).filter((message) => message.role === "user").length
     };
     const recoveryFocus = document.activeElement?.hasAttribute?.("data-retry-request");

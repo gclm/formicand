@@ -18,7 +18,7 @@ import { providerConfig } from "./model-provider-fixture.mjs";
 const retryApis = ["openai-completions", "openai-responses", "anthropic-messages"];
 const readSnapshot = (path) => new MainRequestStore(path, "retry-task").read();
 
-async function fixture(t, api, handle, { bindProject = false } = {}) {
+async function fixture(t, api, handle, { bindProject = false, reasoning = false } = {}) {
   const received = [];
   let dashboard;
   const provider = createServer(async (request, response) => {
@@ -35,7 +35,8 @@ async function fixture(t, api, handle, { bindProject = false } = {}) {
   dashboard = await startDashboard({
     modelEndpoint: `http://127.0.0.1:${modelPort}`,
     model: "original-model",
-    supportsImages: true
+    supportsImages: true,
+    ...(reasoning ? { env: { FORMICAND_SUPPORTS_REASONING_EFFORT: "1" } } : {})
   });
   await writeFile(join(dashboard.root, "config.json"), JSON.stringify({ api, mainMaxTokens: 64 }));
   await mkdir(join(dashboard.root, "pi"), { recursive: true });
@@ -257,8 +258,7 @@ for (const api of retryApis) {
       assertPublicRetryDetail(failed, f.received[0]);
       assert.equal(f.received[0].snapshot.model.api, api);
       if (api === "anthropic-messages") assert.equal(f.received[0].path.split("?")[0], "/v1/messages");
-      // Regeneration would change both the protocol and output limit. A selected
-      // model and an edited resource must not affect the archived failed request.
+      // Changing the defaults must not affect a retry with the same selection.
       await writeFile(
         join(f.dashboard.root, "config.json"),
         JSON.stringify({
@@ -285,7 +285,7 @@ for (const api of retryApis) {
         (
           await f.call({
             resume: true,
-            model: "different-model",
+            model: "original-model",
             retryRequestId: failed.retryRequest.requestId
           })
         ).status,
@@ -358,6 +358,47 @@ for (const api of retryApis) {
       const request = rows.filter((row) => row.type === "model_request").at(-1);
       assert.deepEqual(request.payload.request, f.received[0].body);
       assert.equal(request.payload.retryOf, f.received[0].snapshot.requestId);
+    }
+  );
+
+  test(
+    `${api}: switching model retries the failed tool step and a second retry keeps that selection`,
+    { timeout: 90_000 },
+    async (t) => {
+      const f = await fixture(t, api, ({ response, received }) => {
+        if (received.length === 1)
+          return answer(response, api, { name: "bash", arguments: { command: "printf TOOL_RESULT_42" } });
+        if (received.length < 4) return reject(response);
+        return answer(response, api, { text: "已继续。" });
+      });
+      await f.call({ prompt: "请读取工具结果。", model: "original-model" });
+      let failed = await f.settle("failed");
+      const first = f.received[1];
+      const choice = { resume: true, model: "other-model" };
+      const retry = await f.call({ ...choice, retryRequestId: failed.retryRequest.requestId });
+      assert.equal(retry.status, 202);
+      assert.equal(retry.payload.model, choice.model);
+      failed = await f.settle("failed");
+      const switched = f.received[2];
+      assert.equal(switched.body.model, choice.model);
+      assert.match(switched.raw, /TOOL_RESULT_42/);
+      assert.deepEqual(switched.snapshot.context, first.snapshot.context);
+      assert.equal(switched.snapshot.retryOf, first.snapshot.requestId);
+      assert.equal(switched.snapshot.model.id, choice.model);
+      assert.equal(failed.retryRequest.model, choice.model);
+      assert.equal(failed.runtime.model, choice.model);
+      await f.dashboard.restart();
+      assert.equal((await f.call({ ...choice, retryRequestId: failed.retryRequest.requestId })).status, 202);
+      const completed = await f.settle("completed");
+      assert.equal(f.received.length, 4);
+      assertPreserved(switched, f.received[3]);
+      assert.equal(completed.messages.filter((message) => message.role === "user").length, 1);
+      assert.equal(
+        completed.runtimeEvents.filter(
+          (event) => event.payload.type === "tool_execution_end" && event.payload.toolName === "bash"
+        ).length,
+        1
+      );
     }
   );
 
@@ -542,6 +583,47 @@ test(
     assert.equal(completed.messages.filter((message) => message.role === "user").length, 1);
   }
 );
+
+for (const finalLevel of ["high", "low", undefined])
+  test(
+    `retry uses and remembers ${finalLevel ?? "the archived level"} after a high-effort launch fails before HTTP`,
+    { timeout: 60_000 },
+    async (t) => {
+      const api = "openai-responses";
+      const f = await fixture(
+        t,
+        api,
+        ({ response, received }) =>
+          received.length === 1 ? reject(response) : answer(response, api, { text: "已继续。" }),
+        { reasoning: true }
+      );
+      const model = "original-model";
+      await f.call({ prompt: "你好！", model, thinkingLevel: "low" });
+      const failed = await f.settle("failed");
+      assert.equal(f.received[0].body.reasoning.effort, "low");
+      const choice = {
+        resume: true,
+        retryRequestId: failed.retryRequest.requestId,
+        model,
+        thinkingLevel: "high"
+      };
+      const config = join(f.dashboard.root, "config.json");
+      await writeFile(config, "damaged launch fixture");
+      assert.equal((await f.call(choice)).status, 202);
+      const failedLaunch = await f.settle("failed");
+      assert.equal(failedLaunch.retryRequest.requestId, choice.retryRequestId);
+      assert.equal(f.received.length, 1);
+      await writeFile(config, JSON.stringify({ api, mainMaxTokens: 256 }));
+      assert.equal((await f.call({ ...choice, thinkingLevel: finalLevel })).status, 202);
+      const completed = await f.settle("completed");
+      const expectedLevel = finalLevel ?? "low";
+      assert.deepEqual(
+        f.received.map(({ body }) => body.reasoning.effort),
+        ["low", expectedLevel]
+      );
+      assert.equal(completed.task.mainSelection.thinkingLevel, expectedLevel);
+    }
+  );
 
 test(
   "a damaged request archive cannot silently become a regenerated continuation",

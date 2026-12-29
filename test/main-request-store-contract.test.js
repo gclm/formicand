@@ -106,6 +106,16 @@ test("a pending v1 Messages snapshot reopens unchanged and can settle after rest
   assert.equal(await reopened.pending(), undefined);
 });
 
+test("v1 snapshots keep the attempted effort and reject unknown levels", async (t) => {
+  const f = await storage(t);
+  for (const thinkingLevel of [undefined, "off", "high"]) {
+    await f.store.begin({ ...f.input, thinkingLevel });
+    assert.equal((await f.store.pending()).thinkingLevel, thinkingLevel);
+  }
+  await f.store.begin({ ...f.input, thinkingLevel: "unknown" });
+  await assert.rejects(f.store.read(), snapshotChanged);
+});
+
 test("retry snapshots and launcher input require an explicit supported protocol", async (t) => {
   const f = await storage(t);
   for (const api of [undefined, null, "unknown-api"]) {
