@@ -244,7 +244,7 @@ html[data-theme] .agent-pane {
   margin: 0;
   border: 1px solid var(--side-edge);
   border-radius: var(--radius-panel);
-  background-color: var(--side-fill);
+  background-color: var(--panel-fill);
   background-image: var(--panel-sheen);
   box-shadow: 0 3px 10px #00000014;
 }

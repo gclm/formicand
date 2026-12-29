@@ -47,7 +47,12 @@ export function createWorkPanels({
     fullCanvas = false,
     stacked = false;
   const anchor = () => captureConversationAnchor($("#conversation"));
-  const widths = createPanelWidths({ desk, scroll: $("#conversation"), resize: () => paint() });
+  const widths = createPanelWidths({
+    desk,
+    delivery: task,
+    scroll: $("#conversation"),
+    resize: () => paint()
+  });
   const flights = createMotionGroup();
   let finishSwitch, sizing, sideMotion;
   const managed = () => layout.hasAttribute("data-work-panels");
@@ -145,7 +150,13 @@ export function createWorkPanels({
     else delete desk.dataset.panelFocus;
     layout.toggleAttribute("data-work-panels", active);
     const zooming = desk.hasAttribute("data-design-zoom");
-    stacked = widths.layout({ active, design: designOpen(), side: hasSide(), expanded: expanded || zooming });
+    stacked = widths.layout({
+      active,
+      design: designOpen(),
+      side: hasSide(),
+      expanded: expanded || zooming,
+      floating: fullCanvas && !zooming && hasSide()
+    });
     desk.toggleAttribute("data-stacked", stacked);
     const right = order.filter(side);
     const normal = stacked ? order : right;

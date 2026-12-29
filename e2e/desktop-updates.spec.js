@@ -202,6 +202,90 @@ test("restarting from the bar keeps it on screen, and a task that started holds 
   }
 });
 
+async function openWithDelayedTaskStatus(page, dashboard, options = {}) {
+  await createTask(page, dashboard, {
+    taskId: "last-report",
+    goal: "更新时检查任务",
+    projectId: dashboard.projectId
+  });
+  await bridge(page, "release", "installer", {
+    initial: { phase: "ready", prepared: true, available: true, version: "0.1.2" },
+    ...options
+  });
+  await page.route("**/api/events/stream*", (route) => route.abort());
+  await page.route(dashboard.base + "/api/tasks", async (route) => {
+    const response = await route.fetch();
+    const snapshot = await response.json();
+    snapshot.tasks[0].status = "running";
+    await route.fulfill({ response, json: snapshot });
+  });
+  await page.goto(dashboard.base);
+  await expect(page.locator(".update-bar")).toContainText("有任务在运行");
+}
+
+test("service restart, About and retry consult the host even with a stale task list", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await openWithDelayedTaskStatus(page, dashboard, { backendOutdated: true });
+    const bar = page.locator(".update-bar");
+    const service = bar.getByRole("button", { name: "重启服务", exact: true });
+    await page.evaluate(() => {
+      window.__restartBlocked = true;
+    });
+    await service.click();
+    await expect.poll(() => calls(page)).toEqual([["restart-backend"]]);
+    await expect(service).toBeEnabled();
+    await page.evaluate(() => {
+      window.__restartBlocked = false;
+    });
+    await service.click();
+    await expect(bar.getByRole("button", { name: "立即重启" })).toBeEnabled();
+    await bar.getByRole("button", { name: "稍后" }).click();
+    await page.locator("#user-menu-button").click();
+    await page.getByRole("button", { name: "关于 Formicand" }).click();
+    const about = page.locator("#profile-settings-about");
+    await page.evaluate(() => {
+      window.__updateError = "文档未保存";
+    });
+    await about.getByRole("button", { name: "立即重启" }).click();
+    await expect(about).toContainText("文档未保存");
+    await page.evaluate(() => {
+      window.__updateError = undefined;
+    });
+    await about.getByRole("button", { name: "重试", exact: true }).click();
+    await expect(about).toContainText("正在安装更新");
+    await expect
+      .poll(() => calls(page))
+      .toEqual([["restart-backend"], ["restart-backend"], ["apply"], ["apply"]]);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("restart asks the host again while the last visible task still says running", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  try {
+    await openWithDelayedTaskStatus(page, dashboard);
+    const bar = page.locator(".update-bar");
+    const restart = bar.getByRole("button", { name: "立即重启", exact: true });
+    await expect(restart).toBeEnabled();
+    await page.evaluate(() => {
+      window.__applyBlocked = true;
+    });
+    await restart.click();
+    await expect.poll(() => calls(page)).toEqual([["apply"]]);
+    await expect(bar).toContainText("结束后再重启");
+    await page.evaluate(() => {
+      window.__applyBlocked = false;
+    });
+    await restart.click();
+    await expect(bar).toContainText("正在安装更新");
+    await expect.poll(() => calls(page)).toEqual([["apply"], ["apply"]]);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("a backend left running by an older build offers a restart that waits for tasks and reports failures", async ({
   page
 }) => {

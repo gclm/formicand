@@ -136,6 +136,180 @@ test("直接点标题交换前后，连续切换时两栏留在原位，关闭�
   });
 });
 
+for (const theme of ["ecosia", "yuna"]) {
+  test(`${theme} 的交付视图和文件沿用文档底色，画布上的后层标题留在前层之下`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.addInitScript((value) => localStorage.setItem("formicand.appearance", value), theme);
+    await withPanels(page, async () => {
+      const surface = await page
+        .locator("#work-entry > .chat-body")
+        .evaluate((el) => getComputedStyle(el).backgroundColor);
+      const task = page.locator("#agent-pane");
+      const files = page.locator("#artifact-drawer");
+      const checkFront = async (panel) => {
+        await expect(panel).toBeVisible();
+        // The rounded tab extends under the first few pixels of the active header.
+        const ownsTopEdge = await panel.evaluate((node) => {
+          const { x, y, width } = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x + width / 2, y + 5));
+        });
+        expect.soft(ownsTopEdge).toBe(true);
+        expect.soft(await panel.evaluate((node) => getComputedStyle(node).backgroundColor)).toBe(surface);
+      };
+      await page.locator("[data-studio=expand]").click();
+      await checkFront(files);
+      await page.locator("[data-raise-panel=task]").click();
+      await checkFront(task);
+      await page.locator("[data-raise-panel=files]").click();
+      await checkFront(files);
+      await files.locator("[data-close]").click();
+      await checkFront(task);
+      await page.locator("#designs-pane-toggle").click();
+      await expect(task).toHaveCSS("background-color", surface);
+      await page.setViewportSize({ width: 1100, height: 800 });
+      await expect(task).toHaveCSS("background-color", surface);
+    });
+  });
+}
+
+test("文件收起后交付视图保留右栏宽度，独立拖宽后重新打开文件也保留宽度", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1512, height: 860 });
+  await withPanels(page, async () => {
+    await page.locator("#designs-pane-toggle").click();
+    const grip = page.locator("[data-divider=side]");
+    const task = page.locator("#agent-pane");
+    const files = page.locator("#artifact-drawer");
+    const width = async (node) => Math.round((await node.boundingBox()).width);
+    const widen = async (delta) => {
+      const box = await grip.boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 - delta, box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+    };
+    const initial = await width(files);
+    await widen(164);
+    await expect.poll(() => width(files)).toBe(initial + 164);
+    await files.locator("[data-close]").click();
+    await expect(task).toBeVisible();
+    expect(await width(task)).toBe(initial + 164);
+    await expect(grip).toBeVisible();
+    await widen(80);
+    await expect.poll(() => width(task)).toBe(initial + 244);
+    await grip.press("ArrowRight");
+    expect(await width(task)).toBe(initial + 228);
+    await page.locator("#files-pane-toggle").click();
+    await expect(files.getByRole("searchbox")).toBeVisible();
+    expect(await width(files)).toBe(initial + 228);
+    await files.locator("[data-close]").click();
+    await grip.dblclick();
+    expect(await width(task)).toBe(364);
+    await expect(page.locator("#composer-input")).toHaveValue("接着改首页");
+  });
+});
+
+test("调整交付宽度后切换侧栏，始终给会话留出空间并在放宽后恢复", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 880 });
+  await withPanels(page, async () => {
+    await page.locator("#designs-pane-toggle").click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    await page.locator("#artifact-drawer [data-close]").click();
+    const grip = page.locator("[data-divider=side]");
+    const toggle = page.locator("#sidebar-toggle");
+    const width = (selector) => page.locator(selector).evaluate((node) => node.offsetWidth);
+    const settled = () => expect(page.locator("body")).not.toHaveAttribute("data-layout-animating");
+    await settled();
+    await grip.press("End");
+    const open = await width("#agent-pane");
+    await toggle.click();
+    await settled();
+    await grip.press("End");
+    const folded = await width("#agent-pane");
+    expect(folded).toBeGreaterThan(open);
+    expect(await width("#work-entry > .chat-body")).toBeGreaterThanOrEqual(274);
+    await toggle.click();
+    await settled();
+    expect(await width("#agent-pane")).toBe(open);
+    expect(await width("#work-entry > .chat-body")).toBeGreaterThanOrEqual(274);
+    await expect(grip).toHaveAttribute("aria-valuemax", String(open));
+    await toggle.click();
+    await settled();
+    expect(await width("#agent-pane")).toBe(folded);
+  });
+});
+
+test("缩窄窗口后关文件的第一帧沿用实际栏宽，跨抽屉断点仍可调宽", async ({ page }) => {
+  const viewport = (width) => page.setViewportSize({ width, height: 880 });
+  await viewport(1860);
+  await withPanels(page, async () => {
+    await page.locator("#designs-pane-toggle").click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    const grip = page.locator("[data-divider=side]");
+    await grip.press("End");
+    await viewport(1280);
+    const files = page.locator("#artifact-drawer");
+    await expect.poll(() => files.evaluate((node) => node.offsetWidth)).toBeLessThan(800);
+    const widths = await files.evaluate(async (node) => {
+      const samples = [node.offsetWidth];
+      node.querySelector("[data-close]").click();
+      const task = document.querySelector("#agent-pane");
+      for (let i = 0; i < 3; i++) {
+        await new Promise(requestAnimationFrame);
+        samples.push(task.offsetWidth);
+      }
+      return samples;
+    });
+    expect(new Set(widths).size).toBe(1);
+    const toggle = page.locator("#output-pane-toggle");
+    const settled = () => expect(page.locator("body")).not.toHaveAttribute("data-layout-animating");
+    await toggle.click();
+    await settled();
+    await viewport(1860);
+    await toggle.click();
+    await settled();
+    const task = page.locator("#agent-pane");
+    expect(await task.evaluate((node) => node.offsetWidth)).toBeGreaterThan(1000);
+    await viewport(1279);
+    await grip.dblclick();
+    await grip.press("ArrowLeft");
+    await expect(task).toHaveCSS("width", "376px");
+    await viewport(1280);
+    await expect(task).toHaveCSS("width", "376px");
+    await viewport(639);
+    await expect(grip).toBeHidden();
+  });
+});
+
+test("放大画布时文件与交付视图共用浮层宽度，收回画布保留分栏宽度", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await withPanels(page, async () => {
+    const expand = page.locator("[data-studio=expand]");
+    const grip = page.locator("[data-divider=side]");
+    const files = page.locator("#artifact-drawer");
+    const task = page.locator("#agent-pane");
+    const split = (await files.boundingBox()).width;
+    await expand.click();
+    const initial = await files.boundingBox();
+    await expect(grip).toBeVisible();
+    const edge = await grip.boundingBox();
+    expect(edge.x + edge.width / 2).toBe(initial.x);
+    await page.mouse.move(initial.x, edge.y + edge.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(initial.x - 16, edge.y + edge.height / 2);
+    await page.mouse.up();
+    const wider = await files.boundingBox();
+    expect(wider.width).toBe(initial.width + 16);
+    expect(wider.x).toBe(initial.x - 16);
+    await files.locator("[data-close]").click();
+    expect((await task.boundingBox()).width).toBe(wider.width);
+    await grip.press("ArrowLeft");
+    expect((await task.boundingBox()).width).toBe(wider.width + 16);
+    await expand.click();
+    expect((await task.boundingBox()).width).toBe(split);
+  });
+});
+
 test("右上角只显示三个图标，交付视图在分栏、独立和叠放时同名", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await withPanels(page, async () => {
@@ -958,6 +1132,62 @@ test("会话在并排与堆叠之间切换时保持跟底，主动上滚后不�
       await expect.poll(gap).toBeGreaterThan(500);
     },
     "沿途逐一核对天气、接驳和路况。".repeat(450)
+  );
+});
+
+test("收起文件时跳到长回复中的段落，下一帧换行后仍对准段首", async ({ page }) => {
+  await page.setViewportSize({ width: 1490, height: 810 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const paragraphs = "沿途逐一核对天气、接驳和路况。".repeat(96);
+  await withPanels(
+    page,
+    async () => {
+      const marker = page.locator("#conversation").getByText("第二天的安排。", { exact: true });
+      await page.locator("[data-dismiss-panel=task]").click();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.evaluate(() => document.fonts.ready);
+      const y = await marker.evaluate((node) => {
+        const desk = document.querySelector("#work-entry");
+        desk.querySelector("#artifact-drawer [data-close]").click();
+        const grid = desk.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+        node.scrollIntoView({ block: "start" });
+        const top = node.getBoundingClientRect().top;
+        // Advance the split before Chromium delivers the queued scroll event.
+        grid.currentTime = grid.effect.getTiming().duration / 4;
+        return top;
+      });
+      await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
+      expect(Math.abs((await marker.boundingBox()).y - y)).toBeLessThan(2);
+    },
+    paragraphs + "\n\n第二天的安排。\n\n" + paragraphs
+  );
+});
+
+test("收起文件时跳向下方段落，即便中途触底也不弹回原来的开头", async ({ page }) => {
+  await page.setViewportSize({ width: 1490, height: 810 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const text = "沿途逐一核对天气、接驳和路况。".repeat(96);
+  await withPanels(
+    page,
+    async () => {
+      await page.locator("[data-dismiss-panel=task]").click();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const marker = page.locator("#conversation").getByText("下半段安排。", { exact: true });
+      await marker.evaluate(async (node) => {
+        await document.fonts.ready;
+        const scroll = node.closest("#conversation");
+        scroll.scrollTop = 0;
+        await new Promise(requestAnimationFrame);
+        const desk = node.closest("#work-entry");
+        desk.querySelector("#artifact-drawer [data-close]").click();
+        const grid = desk.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+        node.scrollIntoView({ block: "start" });
+        grid.currentTime = grid.effect.getTiming().duration / 4;
+      });
+      await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
+      await expect(marker).toBeInViewport({ ratio: 1 });
+    },
+    text + "\n\n下半段安排。\n\n" + text.slice(0, 700)
   );
 });
 

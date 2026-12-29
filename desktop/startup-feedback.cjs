@@ -169,6 +169,7 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
   installPageCommands(contents);
   let answer;
   let removed = false;
+  let navigation;
   const resize = () => {
     const [width, height] = window.getContentSize();
     view.setBounds({ x: 0, y: 0, width, height });
@@ -188,10 +189,17 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
   };
   const render = (body, failed = false) => {
     const page = startupPage({ body, failed, english: labels === copy.en, preference });
-    void loadWindowPage(contents, page).catch((error) => {
-      if (!contents.isDestroyed() && error.code !== "ERR_ABORTED")
-        console.warn("Could not show startup status", error.code);
-    });
+    const pending = loadWindowPage(contents, page);
+    navigation = pending;
+    void pending.then(
+      () => {
+        if (navigation === pending) navigation = undefined;
+      },
+      (error) => {
+        if (!contents.isDestroyed() && error.code !== "ERR_ABORTED")
+          console.warn("Could not show startup status", error.code);
+      }
+    );
   };
   const act = (url) => {
     const action = actionLinks[url];
@@ -227,7 +235,8 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
     },
     /** Fades out over the dashboard, which has loaded underneath; removal never waits on the page. */
     close: () => {
-      if (contents.isDestroyed()) return remove();
+      // A fast reuse can finish before the feedback document commits.
+      if (navigation || contents.isDestroyed()) return remove();
       contents.insertCSS("body{opacity:0}").catch((error) => {
         if (!contents.isDestroyed()) console.warn("Could not fade startup status", error.message);
       });
@@ -284,6 +293,7 @@ async function launchWithFeedback({
   window,
   logs,
   language,
+  preference,
   openLog,
   showView,
   cancelled,
@@ -293,20 +303,19 @@ async function launchWithFeedback({
   const file = join(logs, "desktop-startup.jsonl");
   const labels = copy[language] ?? copy["zh-CN"];
   let view;
-  const open = () => (view ??= showView({ window, labels, openLog: () => openLog(file) }));
+  const open = () => (view ??= showView({ window, labels, preference, openLog: () => openLog(file) }));
   try {
     while (!cancelled() && !window.isDestroyed()) {
       const trace = createStartupTrace(file);
       trace.mark("window_ready");
-      let timer;
-      // A retry from the failure page shows progress at once; a first attempt waits so a fast start shows nothing.
-      if (view) view.loading();
-      else
-        timer = setTimeout(() => {
-          if (window.isDestroyed() || cancelled()) return;
-          trace.mark("slow_start");
-          open().loading();
-        }, delayMs);
+      // Paint the relay over an empty coloured window while connecting. A
+      // fast reconnect keeps the existing dashboard visible throughout.
+      if (view || (paletteBackground(preference) && !window.webContents.getURL())) open().loading();
+      const timer = setTimeout(() => {
+        if (window.isDestroyed() || cancelled()) return;
+        trace.mark("slow_start");
+        if (!view) open().loading();
+      }, delayMs);
       let failureReason;
       try {
         await launch(trace);

@@ -400,7 +400,7 @@ html[data-theme] .conversation-sidebar :is(.rail-item, .rail-grip) {
     body:is(.sidebar-collapsed, [data-layout-animating="fold-in"])
     .app-layout
     > :is(#work-entry, #observe-entry, #observe-detail) {
-    --rail-inset: 72px;
+    --rail-inset: var(--collapsed-rail-width);
     padding-left: var(--rail-inset);
   }
   html[data-theme]

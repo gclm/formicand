@@ -122,8 +122,8 @@ let updateTrace;
 let rendererTrace;
 // “立即重启” handed the install over: the page is saved and the backend stopped, only quitting remains.
 let updateHandedOver = false;
-// A move is being prepared, and quitting waits for how that ends.
-let movePending = false;
+// Quitting waits for a manual backend restart or data move to finish.
+let hostChangePending = false;
 let quitWanted = false;
 // Where the data moves at the next start: the page is saved and the backend stopped, only quitting remains.
 let dataMoving;
@@ -245,10 +245,10 @@ function launchWindowBackend(window) {
     window,
     logs: paths.logs,
     language: language.get(),
+    preference: appearance.snapshot().preference,
     launch: (trace) => launchBackend({ trace, window }),
     openLog: (file) => shell.showItemInFolder(file),
-    showView: (options) =>
-      showStartupView({ ...options, WebContentsView, preference: appearance.snapshot().preference }),
+    showView: (options) => showStartupView({ ...options, WebContentsView }),
     cancelled: () => closing || quitting
   }).then((result) => {
     if (result === "quit") app.quit();
@@ -568,17 +568,24 @@ ipcMain.handle("formicand:backend-version", (event) => {
   trust(event);
   return { outdated: backendOutdated };
 });
+function finishHostChange() {
+  restarting = Boolean(dataMoving);
+  hostChangePending = false;
+  if (quitWanted && !dataMoving) setImmediate(() => app.quit());
+  quitWanted = false;
+}
+
 // The page's restart of an outdated backend: saved and idle first, as an update is.
 ipcMain.handle("formicand:restart-backend", async (event) => {
   trust(event);
   if (closing || quitting || restarting) throw new Error("应用正在关闭或重启，请稍后重试");
   if (!backendOutdated || !backend) return { outdated: false };
   restarting = true;
+  hostChangePending = true;
   let stopping = false;
   try {
-    await computerTargets.beginSwitch();
     try {
-      await prepareDesktopChange({ backend, documents, action: "重启本地服务" });
+      await prepareDesktopChange({ backend, documents, computerTargets, action: "重启本地服务" });
     } catch (error) {
       if (error.code === "tasks_running") return { outdated: true, blocked: true };
       throw error;
@@ -597,8 +604,8 @@ ipcMain.handle("formicand:restart-backend", async (event) => {
     }
     throw error;
   } finally {
-    computerTargets.endSwitch();
-    restarting = false;
+    if (stopping) computerTargets.endSwitch();
+    finishHostChange();
   }
 });
 ipcMain.handle("formicand:data-place", async (event) => {
@@ -648,13 +655,12 @@ ipcMain.handle("formicand:move-data", async (event, target) => {
   if (!chosen || chosen.target !== target) throw new Error("请重新选择位置");
   if (dataClearing) return { refused: "cleaning" };
   restarting = true;
-  movePending = true;
+  hostChangePending = true;
   let stopping = false;
   try {
-    await computerTargets.beginSwitch();
     try {
       await checkMovable(paths.userData);
-      await prepareDesktopChange({ backend, documents, action: "移动数据" });
+      await prepareDesktopChange({ backend, documents, computerTargets, action: "移动数据" });
     } catch (error) {
       if (error.code === "tasks_running") return { refused: "working" };
       if (error.reason === "cleaning") {
@@ -678,11 +684,8 @@ ipcMain.handle("formicand:move-data", async (event, target) => {
     }
     throw error;
   } finally {
-    computerTargets.endSwitch();
-    restarting = Boolean(dataMoving);
-    movePending = false;
-    if (quitWanted && !dataMoving) setImmediate(() => app.quit());
-    quitWanted = false;
+    if (stopping) computerTargets.endSwitch();
+    finishHostChange();
   }
 });
 /** The backend of this window ended outside the App: load the page from the one its data directory has now. */
@@ -793,14 +796,14 @@ async function initializeUpdates(userData) {
         updateTrace.mark(atQuit ? "update_at_quit" : "update_restart");
       }
       try {
-        await computerTargets.beginSwitch();
-        updateComputerTransition = true;
         await prepareDesktopChange({
           backend,
           documents,
+          computerTargets,
           action: "更新 Formicand",
           mark: (stage) => updateTrace?.mark(stage)
         });
+        updateComputerTransition = true;
         updateTrace?.mark("update_saved");
         // Saved and idle: the rest only stops and replaces, so the windows leave now instead of after it.
         if (release) {
@@ -993,8 +996,8 @@ if (owner)
         }).catch((error) => console.warn("浏览器侧栏连接启动失败", error.message));
       }
       // The app runs on the moved data by now; what is left in the old place goes, however long that takes.
-      // Not while a move is being prepared, which works in the same folder.
-      if (selectedBackend && !movePending) clearOldData();
+      // A concurrent restart or move may still be using that folder.
+      if (selectedBackend && !hostChangePending) clearOldData();
       // The page shows why when the pairing cannot be used; it never holds up the start.
       personalAgent.start().catch((error) => console.warn("没能连接 Queen", error.message));
     })
@@ -1026,9 +1029,13 @@ app.on("activate", () => {
 app.on("before-quit", (event) => {
   if (quitting || !owner || !app.isReady()) return;
   event.preventDefault();
-  // The move ends by quitting itself; when it does not come to that, this quit is made up for.
-  if (movePending) quitWanted = true;
-  if (closing || movePending || updates?.status().applying) return;
+  // Serialize quitting with a manual restart or move. A successful move
+  // requests its own quit, otherwise finishHostChange replays this request.
+  if (hostChangePending) {
+    quitWanted = true;
+    return;
+  }
+  if (closing || updates?.status().applying) return;
   closing = true;
   void (async () => {
     // “立即重启” saved the page and stopped the backend before handing over; nothing is left to save.

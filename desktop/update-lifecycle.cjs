@@ -1,4 +1,4 @@
-const taskStatuses = new Set(["created", "running", "waiting", "completed", "failed", "cancelled"]);
+const taskStatuses = new Set(["created", "running", "paused", "waiting", "completed", "failed", "cancelled"]);
 
 /** Save the renderer only after confirming idle execution, then confirm it again before host shutdown. */
 function idleCheck({ backend, action = "更新 Formicand", fetchImpl = fetch }) {
@@ -86,6 +86,7 @@ function idleCheck({ backend, action = "更新 Formicand", fetchImpl = fetch }) 
 async function prepareDesktopChange({
   backend,
   documents,
+  computerTargets,
   action = "更新 Formicand",
   fetchImpl = fetch,
   mark = () => {}
@@ -103,6 +104,17 @@ async function prepareDesktopChange({
   if (saved !== true) throw new Error(`文档和草稿未能保存，请保留当前窗口，保存成功后再${action}。`);
   mark("update_documents_saved");
   await assertIdle();
+  // A switch releases shared windows. Keep them intact if saving failed or
+  // work resumed during the save. The caller owns the switch on success.
+  if (!computerTargets) return;
+  await computerTargets.beginSwitch();
+  try {
+    // Releasing the old host can itself take time. Never stop a newly busy host.
+    await assertIdle();
+  } catch (error) {
+    computerTargets.endSwitch();
+    throw error;
+  }
 }
 
 module.exports = { prepareDesktopChange, idleCheck };

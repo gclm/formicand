@@ -95,6 +95,8 @@ By default, a trial change (Direct) gets its own Git worktree. Follow-ups in tha
 
 Open **Delivery view** on the right to follow **Recorded → Develop → Review → Merge → Delivery**. A draft stays in the conversation until you take it into development.
 
+Drag the left edge of **Delivery view** to resize it. Double-click the edge to restore the default width. When **Files** shares the right column, closing it keeps the width you chose. You can resize the floating panels on an expanded canvas without changing the split view.
+
 - **Development.** Maestro works against the completion criteria, runs checks and can delegate parts of the work to an Executor.
 - **Review.** Maestro can check routine changes. A read-only Reviewer examines the full change if you request independent review or it touches paths your project lists for review in `AGENTS.md`. After revisions, the latest review applies.
 - **Merge and delivery.** Formicand checks the change against the target branch before merging and records delivery afterward. To trace a file, ask Maestro “Which requirement last changed `search.ts`?”
@@ -655,7 +657,7 @@ New work sent by Queen takes this computer's resident slots, three at a time by 
 
 ### Update
 
-Go to **Settings → General → About** to check for updates or adjust automatic checks and downloads. macOS release builds, installed Windows builds and Linux AppImages can update from GitHub Releases, including prereleases. On macOS, run the copy in Applications. Wait for tasks to finish before restarting. Update Queen separately in **Settings → Queen → Version**.
+Go to **Settings → General → About** to check for updates or adjust automatic checks and downloads. macOS release builds, installed Windows builds and Linux AppImages can update from GitHub Releases, including prereleases. On macOS, run the copy in Applications. Click **Restart now** to check local tasks again. Paused tasks can stay paused once their current turn has finished. If work is still running, the app asks you to try again later. Update Queen separately in **Settings → Queen → Version**.
 
 ### Change where Windows installs it
 

@@ -10,6 +10,11 @@
   inherits: false;
   initial-value: 0px;
 }
+@property --floating-side {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 330px;
+}
 @property --card-top {
   syntax: "<length>";
   inherits: false;
@@ -24,6 +29,37 @@
 }
 #work-entry {
   --work-head-height: 46px;
+}
+.work-divider:not([hidden]) {
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  &::before {
+    width: 2px;
+    height: 36px;
+    border-radius: 2px;
+    content: "";
+    background: var(--color-text-2);
+    opacity: 0.32;
+    transition: opacity var(--motion-fast) var(--ease-standard);
+  }
+  &:is(:hover, :focus-visible, :active)::before {
+    opacity: 1;
+    background: var(--ui-accent);
+  }
+}
+#agent-pane > .work-divider {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 10px;
+}
+@media (max-width: 639px) {
+  #agent-pane > .work-divider {
+    display: none;
+  }
 }
 /* The reading anchor follows a specific line or the bottom of the reply.
    Do not let the browser independently move the enclosing message. */
@@ -288,32 +324,13 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
       var(--panel-shadow);
   }
   & .work-divider {
-    z-index: 6;
     grid-column: 2;
     grid-row: 1;
     justify-self: start;
     width: calc(var(--panel-gap) + 10px);
     margin-left: -5px;
-    display: grid;
-    place-items: center;
-    cursor: col-resize;
-    touch-action: none;
-    -webkit-app-region: no-drag;
     &[data-divider="side"] {
       grid-column: 3;
-    }
-    &::before {
-      width: 2px;
-      height: 36px;
-      border-radius: 2px;
-      content: "";
-      background: var(--color-text-2);
-      opacity: 0.32;
-      transition: opacity var(--motion-fast) var(--ease-standard);
-    }
-    &:is(:hover, :focus-visible, :active)::before {
-      opacity: 1;
-      background: var(--ui-accent);
     }
   }
   & #work-entry[data-design-reveal]:not([data-stacked], [data-panel-focus]) {
@@ -364,19 +381,31 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
     }
   }
   & #work-entry:is([data-panel-focus]:not([data-design-zoom]), [data-design-zoom]:not([data-stacked])) {
-    & > :is(#agent-pane[data-on-canvas], #artifact-drawer[data-on-canvas], .work-card-tab) {
+    & > :is(#agent-pane, #artifact-drawer)[data-on-canvas],
+    & > .work-card-tab {
+      --floating-side: inherit;
       grid-column: 1/-1;
-      width: min(330px, calc(100% - var(--rail-inset) - 20px));
+      width: min(var(--floating-side), calc(100% - var(--rail-inset) - 20px));
       margin: calc(56px + var(--card-top)) 10px 10px auto;
-      z-index: 8;
-      background-color: var(--side-fill-solid);
       box-shadow:
         var(--panel-shadow),
         0 6px 22px rgb(0 0 0 / 12%);
     }
+    & > :is(#agent-pane, #artifact-drawer)[data-on-canvas] {
+      z-index: 8;
+      background-color: var(--panel-fill);
+    }
     & > .work-card-tab {
       z-index: 7;
       padding-left: 15px;
+    }
+    & > .work-divider[data-divider="side"] {
+      --floating-side: inherit;
+      grid-column: 1/-1;
+      justify-self: end;
+      z-index: 10;
+      margin: 56px calc(var(--floating-side) + 10px) 10px 0;
+      translate: 50% 0;
     }
     & > :is(#agent-pane, #artifact-drawer)[data-leaving-panel] {
       z-index: 9;

@@ -111,13 +111,13 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
   const percent = () =>
     Number.isFinite(state.progress?.percent) ? Math.min(100, Math.max(0, state.progress.percent)) : undefined;
 
-  function button(action, text, kind = "secondary", blocked = false) {
-    return `<button class="app-button is-${kind}" type="button" data-update-do="${action}"${blocked ? " disabled data-update-blocked" : ""}>${esc(text)}</button>`;
+  function button(action, text, kind = "secondary") {
+    return `<button class="app-button is-${kind}" type="button" data-update-do="${action}">${esc(text)}</button>`;
   }
   const spinner = '<formicand-spinner class="update-spinner" aria-hidden="true"></formicand-spinner>';
+  // The catalog can lag a pause or completion. Use it for the hint only.
+  // Each restart asks the host to check live work before and after saving.
   const waitingForTasks = () => tasksRunning || Date.now() < blockedUntil;
-  // An installed update is retried by restarting, which a running task holds the same way.
-  const retryHeld = () => prepared() && tasksRunning;
   const restarting = () => finished() || Boolean(state.applying) || (pending && restartRequested);
 
   /* ------------------------------------------------------------- settings */
@@ -159,9 +159,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
       )}<div class="update-track" role="progressbar" aria-label="${esc(ui("更新进度"))}"${value === undefined ? "" : ` aria-valuenow="${Math.round(value)}" aria-valuemin="0" aria-valuemax="100"`}><span style="transform:scaleX(${(value ?? 0) / 100})"></span></div>${source() ? "" : steps()}`;
     }
     if (state.phase === "error" || (typeof state.error === "string" && state.error)) {
-      const actions =
-        (source() ? "" : button("page", ui("前往下载"), "quiet")) +
-        button("retry", ui("重试"), "secondary", retryHeld());
+      const actions = (source() ? "" : button("page", ui("前往下载"), "quiet")) + button("retry", ui("重试"));
       const detail = typeof state.error === "string" ? state.error : "";
       return `${line("circle-alert", "danger", ui("更新没有完成"), "", actions)}${detail ? `<p class="about-status-error" role="alert" data-update-error>${esc(detail)}</p>` : ""}`;
     }
@@ -171,7 +169,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
         "ok",
         ui`${label()} 已准备好`,
         waitingForTasks() ? ui("有任务在运行，结束后再重启") : ui("重启后生效"),
-        button("restart", ui("立即重启"), "primary", tasksRunning)
+        button("restart", ui("立即重启"), "primary")
       );
     if (state.phase === "checking" || (busy() && state.phase !== "available"))
       return line("spinner", "", ui("正在检查更新…"));
@@ -244,8 +242,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
       const key = `error:${target()}:${state.error}`;
       if (dismissed.has(key)) return { key: "" };
       const actions =
-        (source() ? "" : button("page", ui("前往下载"))) +
-        button("retry", ui("重试"), "primary", retryHeld());
+        (source() ? "" : button("page", ui("前往下载"))) + button("retry", ui("重试"), "primary");
       return { key, dismiss: key, html: bar(key, "error", ui`${label()} 更新失败`, actions) };
     }
     if (backendOutdated) {
@@ -265,7 +262,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
             key,
             "backend",
             title,
-            button("later", ui("稍后")) + button("restart-backend", ui("重启服务"), "primary", tasksRunning),
+            button("later", ui("稍后")) + button("restart-backend", ui("重启服务"), "primary"),
             false
           )
         };
@@ -281,7 +278,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
           key,
           "ready",
           waitingForTasks() ? ui("有任务在运行，结束后再重启") : ui`${label()} 已准备好`,
-          button("later", ui("稍后")) + button("restart", ui("立即重启"), "primary", tasksRunning),
+          button("later", ui("稍后")) + button("restart", ui("立即重启"), "primary"),
           false
         )
       };
@@ -323,8 +320,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
     autoDownload.setAttribute("aria-checked", String(prefs.autoDownload && prefs.autoCheck));
     autoDownload.disabled = !prefs.autoCheck;
     about.querySelector("[data-update-auto-download-row]").hidden = source();
-    for (const control of status.querySelectorAll("button"))
-      control.disabled = control.hasAttribute("data-update-blocked") || (busy() && !downloading());
+    for (const control of status.querySelectorAll("button")) control.disabled = busy() && !downloading();
     renderCorner();
     const attention = prepared() || (state.phase === "available" && !skipped() && !downloadsItself());
     // The dot stands in for a bar the person put away.
@@ -380,7 +376,6 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
     check: runCheck,
     update: download,
     restart: async () => {
-      if (tasksRunning) return;
       blockedUntil = 0;
       restartRequested = true;
       try {
@@ -395,7 +390,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
       }
     },
     "restart-backend": async () => {
-      if (tasksRunning || backendRestarting) return;
+      if (backendRestarting) return;
       blockedUntil = 0;
       backendFailure = "";
       backendRestarting = true;

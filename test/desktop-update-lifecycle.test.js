@@ -71,6 +71,57 @@ test("idle preparation reads one task list before and after the save, never each
   assert.equal(stops, 0, "only the host may stop the backend after successful preparation");
 });
 
+test("a paused task permits an update only after its active turn has settled", async () => {
+  const paused = { ...idleTask, status: "paused" };
+  let active = true;
+  const steps = [];
+  const input = fixture(() => reply(list([paused], active)));
+  input.computerTargets = { beginSwitch: async () => steps.push("switch") };
+  input.documents.request = async () => {
+    steps.push("save");
+    return true;
+  };
+  await assert.rejects(prepareDesktopChange(input), { code: "tasks_running" });
+  assert.deepEqual(steps, []);
+  active = false;
+  await prepareDesktopChange(input);
+  assert.deepEqual(steps, ["save", "switch"]);
+  assert.equal(input.calls.length, 4);
+});
+
+test("a refused change keeps window-sharing sessions until the save and the next idle check pass", async (t) => {
+  for (const reason of ["not saved", "save rejected", "new turn", "switch busy", "turn during release"]) {
+    await t.test(reason, async () => {
+      const events = [];
+      const input = fixture(() => {
+        const active =
+          (reason === "new turn" && events.includes("save")) ||
+          (reason === "turn during release" && events.includes("release"));
+        return reply(list([idleTask], active));
+      });
+      input.documents.request = async () => {
+        events.push("save");
+        if (reason === "save rejected") throw new Error("conflict");
+        return reason !== "not saved";
+      };
+      input.computerTargets = {
+        async beginSwitch() {
+          if (reason === "switch busy") throw new Error("pending action");
+          events.push("release");
+        },
+        endSwitch: () => events.push("end")
+      };
+      const error = reason.includes("turn")
+        ? { code: "tasks_running" }
+        : reason === "switch busy"
+          ? /pending action/
+          : /未能保存/;
+      await assert.rejects(prepareDesktopChange(input), error);
+      assert.deepEqual(events, reason === "turn during release" ? ["save", "release", "end"] : ["save"]);
+    });
+  }
+});
+
 test("persisted running tasks block changes without requesting a renderer save", async () => {
   const input = fixture(() => reply(list([{ taskId: "running", status: "running" }])));
   let saves = 0;
@@ -119,11 +170,13 @@ test("a task starting while documents save is caught by the second snapshot", as
 test("a backend from an older App without turnActive is checked Task by Task", async (t) => {
   for (const [name, detail, blocked] of [
     ["idle", { task: idleTask, runtime: { active: false } }, false],
+    ["paused", { task: { ...idleTask, status: "paused" }, runtime: { active: false } }, false],
+    ["paused while settling", { task: { ...idleTask, status: "paused" }, runtime: { active: true } }, true],
     ["turn in flight", { task: idleTask, runtime: { active: true } }, true],
     ["unreadable detail", { task: idleTask }, undefined]
   ]) {
     await t.test(name, async () => {
-      const input = fixture((url) => reply(url.endsWith("/api/tasks") ? { tasks: [idleTask] } : detail));
+      const input = fixture((url) => reply(url.endsWith("/api/tasks") ? { tasks: [detail.task] } : detail));
       if (blocked === false) {
         await prepareDesktopChange(input);
         assert.deepEqual(

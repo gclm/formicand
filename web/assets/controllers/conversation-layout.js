@@ -70,6 +70,20 @@ export function captureConversationAnchor(scroll, minTop = 0) {
 // The window observer must not follow the bottom over an active reading anchor.
 const resizing = new WeakMap();
 
+// A jump between frames used the previous column width, but its scroll event
+// can arrive after the next frame has already rewrapped the text. Measure the
+// target line once at the old width, including the pane's responsive gutters.
+function captureJumpAnchor(scroll, width) {
+  const { style } = scroll.parentElement;
+  const previous = style.inlineSize;
+  style.inlineSize = width + "px";
+  try {
+    return captureConversationAnchor(scroll);
+  } finally {
+    style.inlineSize = previous;
+  }
+}
+
 /** Keep the same line as the design split changes both width and header height. */
 export function trackConversationResize(scroll, restore) {
   if (!restore) return;
@@ -80,27 +94,38 @@ export function trackConversationResize(scroll, restore) {
   const options = { passive: true, signal: controller.signal };
   let moving = false,
     top = scroll.scrollTop,
-    width = scroll.clientWidth;
+    width = scroll.getBoundingClientRect().width;
   resizing.set(scroll, (resizing.get(scroll) ?? 0) + 1);
   const release = holdDistantAnswers(scroll);
   const move = () => (moving = true);
   for (const event of ["wheel", "touchmove", "pointerdown", "keydown"])
     scroll.addEventListener(event, move, options);
-  const trackPosition = () => {
+  const trackPosition = (event) => {
     // A narrower column can clamp the offset and then add new lines in
     // the same frame, before ResizeObserver runs. Follow explicit input
     // and jumps to another screen, not that intermediate scroll position.
+    let jumpWidth;
     if (!moving) {
-      const delta = Math.abs(scroll.scrollTop - top);
-      if (!delta || atConversationEnd(scroll)) return;
-      if (scroll.clientWidth !== width && delta < scroll.clientHeight) return;
+      const delta = scroll.scrollTop - top;
+      if (!delta) return;
+      const changed = scroll.getBoundingClientRect().width !== width;
+      // A wider column can clamp the old position *backwards* to the new
+      // bottom. A jump down a screen can land there too, but it is a new
+      // reading position and must replace the previous anchor.
+      const atEnd = atConversationEnd(scroll);
+      if (atEnd && delta < 0) return;
+      if (changed) {
+        if (Math.abs(delta) < scroll.clientHeight) return;
+        if (event || atEnd) jumpWidth = width;
+      }
     }
     moving = false;
-    restore = captureConversationAnchor(scroll) ?? restore;
+    restore =
+      (jumpWidth ? captureJumpAnchor(scroll, jumpWidth) : captureConversationAnchor(scroll)) ?? restore;
     top = scroll.scrollTop;
   };
   scroll.addEventListener("scroll", trackPosition, options);
-  const observer = new ResizeObserver(() => {
+  const observer = new ResizeObserver(([entry]) => {
     if (!moving) {
       // A jump made during requestAnimationFrame precedes this callback
       // but its scroll event arrives on the next frame.
@@ -108,7 +133,7 @@ export function trackConversationResize(scroll, restore) {
       restore();
     }
     top = scroll.scrollTop;
-    width = scroll.clientWidth;
+    width = entry.borderBoxSize[0].inlineSize;
   });
   observer.observe(scroll);
   return {

@@ -57,6 +57,55 @@ test("fast launch writes its timeline without a loading view", async (t) => {
   assert.equal(records[0].attempt, records[1].attempt);
 });
 
+for (const preference of ["system", "light", "dark"]) {
+  test(`${preference} starts quickly without a loading view on an empty window`, async (t) => {
+    const f = await setup(t);
+    f.window.webContents = { getURL: () => "" };
+    await launchWithFeedback({ ...f, preference, launch: async () => {} });
+    assert.deepEqual(f.events, []);
+  });
+}
+
+for (const preference of ["ecosia", "yuna"]) {
+  test(`${preference} records a slow start even when the relay is already visible`, async (t) => {
+    const f = await setup(t);
+    f.window.webContents = { getURL: () => "" };
+    await launchWithFeedback({
+      ...f,
+      preference,
+      showView(input) {
+        assert.equal(input.preference, preference);
+        return f.showView(input);
+      },
+      launch: () => new Promise((resolve) => setTimeout(resolve, 25))
+    });
+    assert.deepEqual(f.events, ["loading", "log", "hidden"]);
+    assert.deepEqual(
+      (await f.records()).map((r) => r.stage),
+      ["window_ready", "slow_start"]
+    );
+  });
+
+  test(`${preference} shows the relay on the first blank window, without delaying a fast reconnect`, async (t) => {
+    const f = await setup(t);
+    let url = "";
+    f.window.webContents = { getURL: () => url };
+    const start = () =>
+      launchWithFeedback({
+        ...f,
+        preference,
+        delayMs: 60_000,
+        launch: async () => {
+          f.events.push("connect");
+          url = "http://127.0.0.1:4000/";
+        }
+      });
+    await start();
+    await start();
+    assert.deepEqual(f.events, ["loading", "log", "connect", "hidden", "connect"]);
+  });
+}
+
 test("slow launch exposes its log and fades the view out once the renderer has loaded", async (t) => {
   const f = await setup(t);
   let resume;
@@ -181,14 +230,15 @@ test("missing packaged backend records a reason and supports retry before the se
   await assert.rejects(access(join(paths.logs, "backend.log")), { code: "ENOENT" });
 });
 
-function fakeHost({ insertCSS = async () => {} } = {}) {
+function fakeHost({ insertCSS = async () => {}, loadURL } = {}) {
   const handlers = {};
   const windowHandlers = {};
   const host = { pages: [], removed: 0, closed: 0, focused: 0 };
   class WebContentsView {
     constructor() {
       this.webContents = {
-        loadURL: async (url) => host.pages.push(decodeURIComponent(url.slice(url.indexOf(",") + 1))),
+        loadURL:
+          loadURL ?? (async (url) => host.pages.push(decodeURIComponent(url.slice(url.indexOf(",") + 1)))),
         navigationHistory: { clear: () => host.pages.splice(0, host.pages.length - 1) },
         on: (event, handler) => (handlers[event] = handler),
         setWindowOpenHandler: (handler) => (handlers.open = handler),
@@ -239,9 +289,21 @@ test("the startup view answers its buttons from links, including a modifier clic
   assert.equal(logs, 1);
 });
 
+test("a fast connection removes a still-loading startup page without fading the empty document", async () => {
+  let fades = 0;
+  const host = fakeHost({ loadURL: () => new Promise(() => {}), insertCSS: async () => fades++ });
+  const view = host.show();
+  view.loading();
+  view.close();
+  assert.equal(fades, 0);
+  assert.equal(host.removed, 1);
+});
+
 test("closing the startup view removes it once even when the page never applies the fade", async () => {
   const host = fakeHost({ insertCSS: () => new Promise(() => {}) });
   const view = host.show();
+  view.loading();
+  await new Promise((resolve) => setImmediate(resolve));
   view.close();
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(host.removed, 1);
