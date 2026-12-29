@@ -6,120 +6,128 @@ import {
   sameValue
 } from "../../../src/kit/prototype/scene.ts";
 
-// Update a mounted graph from a validated file, preserving unchanged controls,
-// selection identities and the viewport even when other boards change.
+// Keep a mounted graph across saves. The document lists parents before their
+// children, but inserting one child can shift every subsequent layer's index.
 export function liveScene(scene, drawing, layout) {
   const { graph, page, boards, layers, specs } = scene;
-  const edits = new Map();
-  let changed = false;
-  function edit(board, id, kind) {
-    if (!edits.has(board)) edits.set(board, new Map());
-    edits.get(board).set(id, kind);
-  }
-  function flush(follow) {
-    for (const [id, changes] of edits) drawing.updateLayers(id, changes);
-    if (changed) layout(follow);
-    changed = false;
-    edits.clear();
-  }
-  function clearBoard(id) {
-    const spec = specs.get(id);
-    if (!spec) return;
-    for (const layer of spec.layers) {
-      layers.delete(layer.id);
+
+  // A subtree can move to an earlier board and keep its ids. Release old
+  // owners before adding anything, including descendants of a replaced frame.
+  function prune(doc) {
+    const kept = new Set();
+    for (const board of doc.boards) {
+      if (!specs.has(board.id)) continue;
+      kept.add(board.id);
+      for (const layer of board.layers) {
+        const parent = layer.parent ?? board.id;
+        if (
+          kept.has(parent) &&
+          layers.get(layer.id)?.type === layer.type &&
+          graph.getNode(layer.id).parentId === parent
+        )
+          kept.add(layer.id);
+      }
     }
-    graph.deleteNode(id);
-    specs.delete(id);
+    for (const [id, board] of specs) {
+      if (!kept.has(id)) {
+        for (const layer of board.layers) layers.delete(layer.id);
+        graph.deleteNode(id);
+        specs.delete(id);
+        boards.splice(
+          boards.findIndex((b) => b.id === id),
+          1
+        );
+        drawing.dropBoard(id);
+        continue;
+      }
+      const removed = new Map();
+      for (const layer of board.layers) {
+        if (kept.has(layer.id)) continue;
+        graph.deleteNode(layer.id);
+        layers.delete(layer.id);
+        removed.set(layer.id, undefined);
+      }
+      if (removed.size) drawing.updateLayers(id, removed);
+    }
   }
-  function removeBoard(id) {
-    const i = boards.findIndex((b) => b.id === id);
-    if (i < 0) return;
-    clearBoard(id);
-    boards.splice(i, 1);
-    drawing.dropBoard(id);
-    changed = true;
+
+  function updateLayers(board, fresh, animate, moved) {
+    const edits = new Map();
+    const counts = new Map();
+    const before = new Map();
+    for (const layer of board.layers) {
+      const { id } = layer;
+      const parent = layer.parent ?? board.id;
+      const old = layers.get(id);
+      if (!old) {
+        graph.createNode(nodeType(layer), parent, attributes(layer), id);
+        edits.set(id, animate && !fresh ? "new" : undefined);
+      } else if (old !== layer) {
+        if (moved.has(id)) {
+          // Geometry changes do not need to rebuild a label or control.
+          const { x, y, width, height } = layer;
+          graph.updateNodePreview(id, { x, y, width, height });
+          edits.set(id, animate ? "move" : "geometry");
+        } else {
+          const props = attributes(layer);
+          if (old.hidden === layer.hidden) delete props.visible;
+          graph.updateNode(id, props);
+          edits.set(id, animate ? "change" : undefined);
+        }
+      }
+      if (old !== layer) layers.set(id, layer);
+      // Keep hit testing and DOM stacking in the same sibling order.
+      const index = counts.get(parent) ?? 0;
+      counts.set(parent, index + 1);
+      const sibling = graph.getNode(parent).childIds[index];
+      if (sibling !== id) {
+        graph.insertChildAt(id, parent, index);
+        before.set(id, sibling);
+      }
+    }
+    if (animate && (fresh || edits.size)) drawing.mark(board.id, fresh);
+    if (edits.size || before.size) drawing.updateLayers(board.id, edits, before);
   }
-  function putBoard(spec, index = boards.length) {
-    const node = graph.createNode("FRAME", page.id, boardAttributes(spec, spec.x), spec.id);
-    if (index < boards.length) graph.insertChildAt(spec.id, page.id, index);
-    boards.splice(index, 0, node);
-    specs.set(spec.id, spec);
-    changed = true;
-  }
-  function add(spec, layer, kind) {
-    graph.createNode(nodeType(layer), layer.parent ?? spec.id, attributes(layer), layer.id);
-    layers.set(layer.id, layer);
-    spec.layers.push(layer);
-    edit(spec.id, layer.id, kind);
-  }
+
   return function refresh(json, path, animate) {
     const moved = new Set();
     const doc = readPrototype(json, path, layers, moved);
-    const latest =
-      animate &&
-      doc.boards.find((board) => {
-        const previous = specs.get(board.id);
-        return !previous || previous.layers.length < board.layers.length;
-      })?.id;
-    const wanted = new Set(doc.boards.map((b) => b.id));
-    for (const id of specs.keys()) if (!wanted.has(id)) removeBoard(id);
-    // A node may move to an earlier board and keep its id. Free every old
-    // owner first, before extending a destination or rebuilding its subtree.
-    const replacements = [];
-    const additions = [];
-    for (const [i, board] of doc.boards.entries()) {
-      const spec = specs.get(board.id);
-      if (spec === board) continue;
-      const { layers: next, ...head } = board;
-      const { layers: current, ...prior } = spec ?? {};
-      if (
-        current &&
-        sameValue(head, prior) &&
-        current.length <= next.length &&
-        current.every((l, j) => l.id === next[j].id && l.type === next[j].type && l.parent === next[j].parent)
-      ) {
-        for (let j = 0; j < current.length; j++) {
-          const layer = next[j];
-          if (current[j] === layer) continue;
-          layers.set(layer.id, layer);
-          if (moved?.has(layer.id)) {
-            // Only geometry changed. Update OpenPencil's positional cache
-            // without invalidating paint or rebuilding any label or control.
-            const { x, y, width, height } = layer;
-            graph.updateNodePreview(layer.id, { x, y, width, height });
-            edit(board.id, layer.id, "geometry");
-          } else {
-            graph.updateNode(layer.id, attributes(layer));
-            edit(board.id, layer.id, animate ? "change" : undefined);
-            if (animate) drawing.mark(board.id);
-          }
-        }
-        if (current.length < next.length) additions.push([spec, next.slice(current.length)]);
-      } else {
-        if (spec) removeBoard(board.id);
-        replacements.push([i, board]);
-      }
-    }
-    if (latest) drawing.mark(latest, !specs.has(latest));
-    for (const [spec, layers] of additions) {
-      const extended = { ...spec, layers: spec.layers.slice() };
-      for (const layer of layers) add(extended, layer, latest === spec.id ? "new" : undefined);
-    }
-    for (const [i, board] of replacements) {
-      const spec = { ...board, layers: [] };
-      putBoard(spec, i);
-      for (const layer of board.layers) add(spec, layer);
-    }
-    for (const board of doc.boards) specs.set(board.id, board);
     scene.doc = doc;
-    graph.updateNode(page.id, { name: doc.title });
-    const order = new Map(doc.boards.map((b, i) => [b.id, i]));
-    if (boards.some((b, i) => order.get(b.id) !== i)) {
-      boards.sort((a, b) => order.get(a.id) - order.get(b.id));
-      boards.forEach((b, i) => graph.insertChildAt(b.id, page.id, i));
-      changed = true;
+    const count = boards.length;
+    prune(doc);
+    let changed = count !== boards.length;
+    let nextX = 0;
+    for (const [i, board] of doc.boards.entries()) {
+      const previous = specs.get(board.id);
+      const x = board.x ?? nextX;
+      nextX = Math.max(nextX, x + board.width + 104);
+      specs.set(board.id, board);
+      if (!previous) {
+        const node = graph.createNode("FRAME", page.id, boardAttributes(board, x), board.id);
+        boards.splice(i, 0, node);
+        if (page.childIds[i] !== board.id) graph.insertChildAt(board.id, page.id, i);
+        changed = true;
+      } else {
+        const node = graph.getNode(board.id);
+        if (boards[i] !== node) {
+          boards.splice(boards.indexOf(node), 1);
+          boards.splice(i, 0, node);
+          graph.insertChildAt(board.id, page.id, i);
+          changed = true;
+        }
+        // A single save can extend the board and add a section at its foot.
+        const prior = { ...previous, layers: board.layers };
+        if (node.x !== x || !sameValue(board, prior)) {
+          graph.updateNode(board.id, boardAttributes(board, x));
+          const resized = { ...prior, width: board.width, height: board.height };
+          drawing.updateBoard(node, sameValue(resized, board));
+          changed = true;
+        }
+      }
+      updateLayers(board, !previous, animate, moved);
     }
-    flush(false);
+    graph.updateNode(page.id, { name: doc.title });
+    if (changed) layout(animate);
     if (!animate) drawing.halt();
   };
 }

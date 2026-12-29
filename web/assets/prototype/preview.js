@@ -27,7 +27,7 @@ export function createPrototypePreview({
     active?.styles?.remove();
     active = undefined;
   }
-  function render({ drawer, tab, cached, taskId, backend, artifacts, intent, drawing }) {
+  function render({ drawer, tab, cached, taskId, backend, artifacts, intent, drawing, running, completed }) {
     const identity = tab.kind === "attachment" && prototypeReference(tab.path);
     const items = identity ? sessionDesigns(artifacts, taskId) : [];
     const ref = identity && items.find((item) => item.id === identity.id);
@@ -38,20 +38,26 @@ export function createPrototypePreview({
     const same = active?.taskId === taskId && active.backend === backend && active.ref.id === ref.id;
     if (same && active.view) {
       active.view.library(items);
-      active.view.drawing(drawing);
+      if (drawing || (!running && !completed)) active.view.drawing(drawing);
       if (intent) active.intent = intent;
-      // Keep the canvas mounted during the authoritative file read.
+      // A fast run can finish while its last saved batch is still loading.
+      // Let that batch reach the live scene before finishing the cursor.
       if (cached.status === "loading") return true;
       if (cached !== active.cached) {
         active.cached = cached;
         if (cached.status !== "ready" || cached.previewKind !== "text" || cached.truncated) {
+          active.view.drawing(false);
           showToast(ui("无法打开原型"));
           return true;
         }
+        // The artifact index can beat the tool receipt, or the whole turn can
+        // finish before the file loads. Animate only a new save in an open view.
+        if ((running || completed) && ref.digest && ref.digest !== active.ref.digest)
+          active.view.drawing(true);
         active.ref = ref;
         active.view.replace(cached.content, ref);
-        viewed(ref);
       }
+      if (completed && !drawing) active.view.drawing(false, true);
       if (active.intent) {
         active.view.update(active.intent);
         active.intent = undefined;
@@ -100,6 +106,7 @@ export function createPrototypePreview({
           camera: cameras.get(key(session)),
           items: session.items,
           readDesign,
+          viewed,
           selectDesign(path) {
             if (active !== session) return;
             openArtifact(path);

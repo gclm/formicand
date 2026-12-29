@@ -45,8 +45,7 @@ html[data-theme="dark"] .prototype-mark {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  & .prototype-open,
-  & .prototype-current {
+  & .prototype-open {
     font-size: 13px;
     white-space: nowrap;
     align-items: center;
@@ -56,16 +55,6 @@ html[data-theme="dark"] .prototype-mark {
   & .prototype-open .ui-icon {
     height: 14px;
     width: 14px;
-  }
-  & .prototype-current {
-    color: var(--color-text-2);
-    display: none;
-  }
-  &[aria-current="true"] .prototype-current {
-    display: flex;
-  }
-  &[aria-current="true"] .prototype-open {
-    display: none;
   }
 }
 #conversation .markdown-body .prototype-mark,

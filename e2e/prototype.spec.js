@@ -54,7 +54,8 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     };
     const world = drawer.locator(".prototype-world");
     await expect(world.locator('[data-shape="board"]')).toHaveCount(4);
-    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(cards.first().locator(".prototype-open")).toBeVisible();
+    await expect(cards.first().locator(".prototype-open .ui-icon")).toBeVisible();
     await expect(drawer.locator(".prototype-caption")).toHaveCount(4);
     await shot("02-canvas");
     await tool("boards").click();
@@ -311,8 +312,9 @@ for (const scenario of ["editing", "playing", "draft", "loading"]) {
       await ready;
       await expect(cards).toHaveCount(2);
       await expect(tool("versions")).toHaveCount(0);
-      await expect(cards.first().locator(".prototype-current")).toBeVisible();
+      await expect(cards.first().locator(".prototype-open")).toBeVisible();
       if (scenario === "playing") {
+        await expect(layer("reply")).toHaveCSS("left", "395px");
         await expect(layer("answer0")).toHaveAttribute("aria-checked", "true");
       } else if (scenario === "draft") {
         await expect(tool("pending")).toContainText("1");

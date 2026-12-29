@@ -56,7 +56,7 @@ export function prototypeCard(link, hidden = false) {
   if (hidden) return "";
   return `<a class="prototype-card" data-message-task="${esc(link.taskId)}" data-message-artifact="${esc(ref.path)}" href="${esc(link.href)}">
     ${studioMark}<span class="prototype-card-info"><strong>${esc(link.displayName)}</strong><small>${ui("交互原型")} · ${boardCount(link.boardCount)}</small></span>
-    <span class="prototype-open">${ui("打开原型")}${icon("chevron-right")}</span><span class="prototype-current">${ui("预览中")}</span></a>`;
+    <span class="prototype-open">${ui("打开原型")}${icon("chevron-right")}</span></a>`;
 }
 
 export function prototypeReceipt(event) {

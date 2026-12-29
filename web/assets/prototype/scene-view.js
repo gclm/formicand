@@ -2,7 +2,6 @@ import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { interactions, isChoice } from "./interactions.js";
 import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
 import { designIcon } from "./icons.js";
-import { escapeHtml as esc } from "../ui/html.js";
 import { drawPaints } from "./paints.js";
 import { createDesignCursor } from "./design-cursor.js";
 
@@ -170,15 +169,15 @@ export function sizeThumbnail(replica, board, width, height) {
 export function mountScene(world, scene, focus, signal, { panWithSpace = false } = {}) {
   const { graph, boards, layers, specs } = scene;
   const mounted = new Map();
+  const opening = new Set();
   const fields = new Map();
   const revealed = new Set();
   const cursor = createDesignCursor(world, (id) => mounted.get(id)?.root, signal);
-  let interacted = false,
+  let finishing = false,
     restoreFocus,
     lastView,
     lastScale,
-    designing,
-    opening;
+    designing;
 
   const { checked, refresh, reflow } = interactions({
     world,
@@ -190,9 +189,7 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
     focus,
     visible: (id) => graph.getNode(id)?.visible === true,
     setVisible: (id, visible) => graph.updateNode(id, { visible }),
-    onInteract: () => {
-      interacted = true;
-    }
+    onInteract: halt
   });
 
   function build(board) {
@@ -247,45 +244,65 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
     }
   }
   function mark(id, fresh) {
-    if (fresh) opening = id;
+    if (fresh) {
+      opening.add(id);
+      if (opening.size > 1) return;
+    }
     if (id === designing) return;
     mounted.get(designing)?.root.removeAttribute("data-designing");
     designing = id;
     mounted.get(id)?.root.setAttribute("data-designing", "");
   }
   function complete() {
-    // A board that came and went before it was on screen simply appears.
+    // Initial fit and a change in board count both mount on the next paint.
+    finishing = opening.size > 0;
+    if (finishing) return;
     if (mounted.has(designing)) cursor.finish(designing);
-    opening = undefined;
+    cursor.leave();
     mark();
   }
   // An interrupted design shows its current state at once. A delivered one
   // lets the cursor finish what it holds before it goes.
   function halt() {
-    opening = undefined;
+    finishing = false;
+    opening.clear();
     cursor.clear();
     mark();
+  }
+  let layoutChanged = true,
+    multiplePages;
+  function labelBoard(caption, board, index, scale) {
+    caption.style.left = board.x + "px";
+    caption.style.top = board.y + "px";
+    sizeCaption(caption, board, scale);
+    const number = String(index + 1).padStart(2, "0");
+    const label = multiplePages ? specs.get(board.id)?.pageName + " / " + board.name : board.name;
+    if (caption.firstChild.textContent !== number) caption.firstChild.textContent = number;
+    if (caption.lastChild.textContent !== label) caption.lastChild.textContent = label;
+  }
+  function updateBoard(board, resizeOnly) {
+    const entry = mounted.get(board.id);
+    if (!entry) return;
+    if (resizeOnly) place(entry.root.style, board);
+    else {
+      const root = draw(board, undefined, specs.get(board.id), scene.doc.media);
+      for (const child of [...entry.root.children]) if (child.dataset.layer) root.append(child);
+      if (board.id === designing) root.setAttribute("data-designing", "");
+      entry.root.replaceWith(root);
+      entry.root = root;
+      entry.elements.set(board.id, root);
+    }
   }
   function mount(board, index, next, scale) {
     const entry = build(board);
     const caption = document.createElement("div");
     caption.className = "prototype-caption";
-    caption.style.left = board.x + "px";
-    caption.style.top = board.y + "px";
-    sizeCaption(caption, board, scale);
-    const label =
-      new Set(boards.map((b) => specs.get(b.id)?.pageId)).size > 1
-        ? specs.get(board.id)?.pageName + " / " + board.name
-        : board.name;
-    caption.innerHTML = `<span>${String(index + 1).padStart(2, "0")}</span><b>${esc(label)}</b>`;
+    caption.innerHTML = "<span></span><b></b>";
+    labelBoard(caption, board, index, scale);
     if (board.id === designing) entry.root.setAttribute("data-designing", "");
     world.insertBefore(caption, next);
     world.insertBefore(entry.root, next);
     mounted.set(board.id, { ...entry, caption });
-    if (board.id === opening) {
-      opening = undefined;
-      cursor.open(board.id);
-    }
     if (restoreFocus && entry.elements.has(restoreFocus)) {
       const el = entry.elements.get(restoreFocus);
       if (!world.inert && document.activeElement === document.body)
@@ -297,11 +314,12 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
 
   // Keep small documents mounted. For a fast pan, build ahead in the direction
   // of travel. Commit the boards and transform in the very same animation frame.
-  let boardCount = 0;
-  function paint(rect, scale) {
-    const virtual = boards.length > 8;
-    if (!virtual && scale === lastScale && boards.length === boardCount) return;
-    boardCount = boards.length;
+  function paint(rect, scale, fittingAll = false) {
+    // During a fit, every board will be in view. Mount the new ones now so
+    // their opening stroke isn't consumed before they reach the viewport.
+    const virtual = boards.length > 8 && !fittingAll;
+    if (!virtual && scale === lastScale && !layoutChanged) return;
+    if (layoutChanged) multiplePages = new Set(boards.map((b) => specs.get(b.id)?.pageId)).size > 1;
     if (scale !== lastScale) cursor.zoom(scale);
     const margin = 96 / scale;
     // A zoom or a jump to another board is not a pan velocity.
@@ -323,12 +341,27 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
         if (entry) unmount(board.id);
         continue;
       }
+      const next = previous ? previous.nextSibling : world.firstChild;
       if (!entry) {
-        previous = mount(board, index, previous ? previous.nextSibling : world.firstChild, scale);
+        previous = mount(board, index, next, scale);
       } else {
-        if (lastScale !== scale) sizeCaption(entry.caption, board, scale);
+        if (layoutChanged) {
+          if (entry.caption !== next) {
+            world.insertBefore(entry.caption, next);
+            world.insertBefore(entry.root, next);
+          }
+          labelBoard(entry.caption, board, index, scale);
+        } else if (lastScale !== scale) sizeCaption(entry.caption, board, scale);
         previous = entry.root;
       }
+    }
+    layoutChanged = false;
+    // Only the boards mounted for this save participate. Panning back later
+    // or reopening a saved camera must not replay the original drawing.
+    if (opening.size) {
+      cursor.open(Array.from(opening, (id) => mounted.get(id)).filter(Boolean));
+      opening.clear();
+      if (finishing) complete();
     }
     lastView = rect;
     lastScale = scale;
@@ -336,26 +369,31 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
 
   // The graph has already accepted these layers. A frame can collect many
   // tokens; insert just its new elements and refresh controls once per board.
-  function updateLayers(board, edits) {
+  function updateLayers(board, edits, before = new Map()) {
     const entry = mounted.get(board);
     const motion =
       entry &&
       cursor.capture(board, entry.elements, edits, (id) => entry.elements.get(graph.getNode(id)?.parentId));
     for (const [id, kind] of edits) {
       const layer = layers.get(id);
-      if (kind === "geometry") {
+      if (kind === "geometry" || kind === "move") {
         const el = entry?.elements.get(id);
         if (el) place(el.style, graph.getNode(id));
         continue;
       }
-      if (layer?.checked && isChoice(layer)) checked.add(id);
-      else checked.delete(id);
+      const old = entry?.elements.get(id);
+      const index = old ? entry.controls.findIndex((item) => item.layer.id === id) : -1;
+      const previous = index >= 0 ? entry.controls[index].layer : undefined;
+      if (!layer || !isChoice(layer)) checked.delete(id);
+      else if (!previous || previous.checked !== layer.checked) {
+        if (layer.checked) checked.add(id);
+        else checked.delete(id);
+      }
+      if (!layer) fields.delete(id);
       if (!entry) continue;
       const { elements, controls } = entry;
-      const old = elements.get(id);
       if (old) {
-        const i = controls.findIndex((item) => item.layer.id === id);
-        if (i >= 0) controls.splice(i, 1);
+        if (index >= 0) controls.splice(index, 1);
         elements.delete(id);
       }
       const node = graph.getNode(id);
@@ -369,25 +407,22 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
       elements.set(id, el);
       if (isChoice(layer) || layer.enabledBy || layer.toggle) controls.push({ layer, el });
       if (old) {
+        if (layer.type === "input") el.firstChild.value = old.firstChild.value;
         for (const child of [...old.children]) if (child.dataset.layer) el.append(child);
         old.replaceWith(el);
       } else parent.append(el);
       if (kind) motion?.add(id, el, kind === "change" ? old : undefined);
     }
-    motion?.commit();
-    if (entry) refresh(entry.controls);
-  }
-  function dropBoard(id) {
-    unmount(id);
-    boardCount = -1;
-    for (const [index, board] of boards.entries()) {
-      const item = mounted.get(board.id);
-      if (item) item.caption.firstChild.textContent = String(index + 1).padStart(2, "0");
+    if (!entry) return;
+    for (const [id, sibling] of before) {
+      const next = entry.elements.get(sibling);
+      next.parentElement.insertBefore(entry.elements.get(id), next);
     }
+    motion?.commit();
+    refresh(entry.controls);
   }
 
   function reset() {
-    interacted = false;
     restoreFocus = undefined;
     fields.clear();
     checked.clear();
@@ -443,20 +478,20 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false }
   }
   return {
     paint,
+    updateBoard,
     updateLayers,
-    dropBoard,
+    dropBoard: unmount,
+    boardsChanged() {
+      layoutChanged = true;
+    },
     mark,
     complete,
     halt,
-    leave: cursor.leave,
     reset,
     thumbnail,
     reveal,
     get virtual() {
       return boards.length > 8;
-    },
-    get interacted() {
-      return interacted;
     }
   };
 }

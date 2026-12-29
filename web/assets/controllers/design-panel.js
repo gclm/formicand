@@ -87,17 +87,6 @@ export function createDesignPanel({
     showToast
   });
 
-  // A save may reconcile an old message in place or add another link to
-  // the same document. Follow the live collection, not a cached set of nodes.
-  const cards = $("#conversation").getElementsByClassName("prototype-card");
-  function highlight(next) {
-    for (const card of cards) {
-      if (next && card.dataset.messageArtifact === next) {
-        if (!card.hasAttribute("aria-current")) card.setAttribute("aria-current", "true");
-      } else card.removeAttribute("aria-current");
-    }
-  }
-
   function empty(loading, failed = false) {
     const tab = failed ? "failed" : loading ? "designs-loading" : "designs";
     if (drawer.dataset.tab === tab) return;
@@ -128,14 +117,12 @@ export function createDesignPanel({
       items[0];
     if (!selected) {
       path = undefined;
-      highlight();
       requests.cancel();
       empty(loading);
       panels.refreshDesignTitle();
       return;
     }
     path = selected.path;
-    highlight(path);
     const tab = { kind: "attachment", id: "attachment:" + path, path };
     const cached = requests.preview(fileEntry(tab));
     const pending = intent;
@@ -149,6 +136,8 @@ export function createDesignPanel({
         taskId: state.selected,
         backend: getBackend(),
         drawing: streams.active(path, state.detail),
+        running: Boolean(state.detail.runtime?.active),
+        completed: state.detail.task.status === "completed",
         artifacts: state.detail.artifacts
       })
     )
@@ -169,7 +158,6 @@ export function createDesignPanel({
   function reset(keep) {
     preview.leave();
     requests.clear();
-    highlight();
     path = intent = trigger = undefined;
     drawer.replaceChildren();
     delete drawer.dataset.tab;

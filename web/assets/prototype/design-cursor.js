@@ -111,8 +111,7 @@ export function createDesignCursor(world, rootOf, signal) {
     item.ghost?.remove();
   }
   function skipPending() {
-    for (const { board, items, play } of tasks.splice(0)) {
-      if (play === openBoard && held.has(board)) drop(held.get(board));
+    for (const { items } of tasks.splice(0)) {
       for (const item of items?.values() ?? []) if (held.get(item.id) === item) drop(item);
     }
   }
@@ -193,6 +192,7 @@ export function createDesignCursor(world, rootOf, signal) {
     const fresh = [],
       skipped = [];
     for (const item of items.values()) {
+      if (held.get(item.id) !== item) continue;
       const { el: node, ghost, shift } = item;
       const visible = shift || painted(node) || (ghost && painted(ghost));
       (visible && node.isConnected && !node.closest("[hidden]") ? fresh : skipped).push(item);
@@ -260,22 +260,29 @@ export function createDesignCursor(world, rootOf, signal) {
     await settled(play(el, "designStroke", { frames, distance }));
   }
 
-  async function openBoard({ board }, live) {
-    const root = rootOf(board),
-      item = held.get(board);
-    if (!root) {
-      if (item) release(item);
-      return;
+  async function openBoards({ items }, live) {
+    const boards = [];
+    for (const item of items.values()) {
+      if (item.el.isConnected) boards.push({ item, rect: place(item.el) });
+      else drop(item);
     }
-    const r = place(root);
+    if (!boards.length) return;
+    const r = boards[0].rect;
     show({ x: r.x + r.w + 26 * k, y: r.y + r.h / 2 });
     await travel({ x: r.x + 4 * k, y: r.y + 4 * k });
     if (!live()) return;
-    if (item) release(item);
-    play(rootOf(board) ?? root, "designOpen", {
-      frames: [{ clipPath: "circle(0 at 0 0)" }, { clipPath: `circle(${Math.hypot(r.w, r.h)}px at 0 0)` }]
-    });
-    await travel({ x: r.x + r.w * 0.6, y: r.y + r.h / 2 });
+    for (const { item } of boards) release(item);
+    for (const [i, { item, rect }] of boards.entries()) {
+      play(item.el, "designOpen", {
+        frames: [
+          { clipPath: "circle(0 at 0 0)" },
+          { clipPath: `circle(${Math.hypot(rect.w, rect.h)}px at 0 0)` }
+        ],
+        order: Math.min(i, 4),
+        fill: "backwards"
+      });
+    }
+    if (!tasks.length) await travel({ x: r.x + r.w * 0.6, y: r.y + r.h / 2 });
   }
 
   async function finishBoard({ board }, live) {
@@ -342,7 +349,7 @@ export function createDesignCursor(world, rootOf, signal) {
   // Read every old position before the board changes and every new one after,
   // so a frame with many layers still measures the page only twice.
   function capture(board, elements, edits, parentOf) {
-    if (!active() || ![...edits.values()].some((kind) => kind === "new" || kind === "change")) return;
+    if (!active() || ![...edits.values()].some((kind) => kind && kind !== "geometry")) return;
     const root = elements.get(board),
       before = new Map(),
       parents = new Set(),
@@ -352,6 +359,7 @@ export function createDesignCursor(world, rootOf, signal) {
     for (const [id, kind] of edits) {
       const old = elements.get(id);
       if (kind === "change" && old) before.set(id, place(old));
+      if (kind === "move" && old && moved.size < MAX_TARGETS) moved.set(old, place(old));
       if (kind !== "new") continue;
       const parent = parentOf(id);
       if (!parent || parents.has(parent)) continue;
@@ -388,9 +396,10 @@ export function createDesignCursor(world, rootOf, signal) {
             `inset(${pad}px ${right || pad}px ${bottom || pad}px ${pad}px round ${pad ? 0 : node.style.borderRadius})`;
           play(node, "move", { frames: [{ clipPath: inset(x, y) }, { clipPath: inset(0, 0) }] });
         }
+        if (!items.length) return;
         let task = tasks.at(-1);
-        if (task?.board !== board || !task.items) {
-          task = { board, items: new Map(), play: drawBatch };
+        if (task?.play !== drawBatch) {
+          task = { items: new Map(), play: drawBatch };
           tasks.push(task);
         }
         for (const item of items) {
@@ -461,15 +470,37 @@ export function createDesignCursor(world, rootOf, signal) {
       k = 1 / scale;
       if (el) el.style.scale = String(k);
     },
-    open(board) {
-      const root = rootOf(board);
-      if (!root || !active()) return;
-      // Several boards can land at once, such as on returning to a running
-      // design. Show the ones in between and go straight to the newest.
-      if (tasks.some((task) => task.play === openBoard)) skipPending();
-      root.dataset.arrival = "wait";
-      held.set(board, { id: board, el: root });
-      tasks.push({ board, play: openBoard });
+    open(entries) {
+      if (!entries.length || !active()) return;
+      if (tasks.some((task) => task.play === openBoards)) skipPending();
+      // A whole file can arrive in one save. Share one stroke budget across
+      // the new boards, and let a painted group bring its own children.
+      const boards = new Map(),
+        layers = new Map();
+      const limit = Math.max(1, Math.floor(MAX_TARGETS / entries.length));
+      for (const { root, elements } of entries.slice(0, MAX_TARGETS)) {
+        const board = { id: root.dataset.layer, el: root };
+        hold(board);
+        held.set(board.id, board);
+        boards.set(board.id, board);
+        let count = 0;
+        for (const [id, el] of elements) {
+          if (
+            el === root ||
+            el.closest("[hidden]") ||
+            el.parentElement.closest("[data-arrival]") !== root ||
+            !painted(el)
+          )
+            continue;
+          const item = { id, el };
+          hold(item);
+          held.set(id, item);
+          layers.set(id, item);
+          if (++count >= limit) break;
+        }
+      }
+      tasks.push({ items: boards, play: openBoards });
+      if (layers.size) tasks.push({ items: layers, play: drawBatch });
       run();
     },
     finish(board) {

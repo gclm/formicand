@@ -43,7 +43,7 @@ test("每批保存即显示会话卡，停止后保留最后的修改且不重�
     first.resolve();
     await expect(cards.first()).toContainText("4 个画板", { timeout: 15000 });
     await expect(cards).toHaveCount(1);
-    await expect(cards.first().locator(".prototype-current")).toBeVisible();
+    await expect(cards.first().locator(".prototype-open")).toBeVisible();
     expect(await heading.evaluate((c) => c.isConnected)).toBe(true);
     await expect(world.locator("[data-designing]")).toHaveCount(0);
     await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
@@ -108,6 +108,119 @@ async function recordMotion(page) {
     );
 }
 const traces = ".prototype-cursor, [data-arrival], [data-design-effect]";
+
+test("从旧回复打开并试用原型，下一轮延长画板时原位绘制新内容，保留表单", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const gate = Promise.withResolvers();
+  const provider = await prototypeProvider({
+    batches: [
+      `Title('时长工作台')
+      home=Insert(page,{id:'home',type:'frame',name:'工作台',width:640,height:540,layout:'none'})
+      Insert(home,{id:'duration',type:'input',text:'时长',x:30,y:50,width:250,height:44})
+      Insert(home,{id:'auto',type:'checkbox',text:'自动换算',x:30,y:130,width:250,height:44})
+      Insert(home,{id:'footer',type:'text',content:'关于工具',x:30,y:480,width:300,height:36})`
+    ],
+    revision: `Update('home',{height:1540})
+      Update('footer',{y:1480})
+      Insert('home',{id:'history',type:'text',content:'最近转换记录',x:30,y:1410,width:300,height:54})
+      Move('history','home',2)`,
+    afterRevision: () => gate.promise
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawn = await recordMotion(page);
+  const cards = page.locator("#conversation .prototype-card");
+  const world = page.locator("#design-pane .prototype-world");
+  const input = world.locator("input");
+  const choice = world.locator('[data-layer="auto"]');
+  const added = world.locator('[data-layer="history"]');
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "做一个时长转换工作台");
+    await expect(input).toBeVisible({ timeout: 22000 });
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await page.locator("[data-studio=close]").click();
+    await expect(world).toHaveCount(0);
+    await cards.first().click();
+    await input.fill("1h30m");
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+    const original = await input.elementHandle();
+    await send(page, "在原画板底部追加最近转换记录");
+    await expect(cards).toHaveCount(2, { timeout: 18000 });
+    await expect(added).toHaveText("最近转换记录");
+    await expect(world.locator('[data-layer="history"] + [data-layer="footer"]')).toHaveText("关于工具");
+    await expect.poll(async () => (await drawn({ layer: "history" })).length).toBeGreaterThan(0);
+    await expect(added).toBeInViewport({ ratio: 0.95 });
+    expect(await original.evaluate((node) => node.isConnected)).toBe(true);
+    await expect(input).toHaveValue("1h30m");
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+    gate.resolve();
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await expect(world.locator(traces)).toHaveCount(0);
+    await expect(cards.locator(".prototype-open")).toHaveText(["打开原型", "打开原型"]);
+    await expect(cards.locator(".prototype-open .ui-icon:visible")).toHaveCount(2);
+    await expect(cards.getByText("预览中")).toHaveCount(0);
+    for (const card of [cards.first(), cards.last()]) {
+      await card.click();
+      await expect(added).toBeInViewport();
+      await expect(input).toHaveValue("1h30m");
+    }
+  } finally {
+    gate.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
+test("平移工具下画布全览跟随远处新增的画板，两轮回复都指向最新内容", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  // The ninth board starts outside the previous viewport and its render margin.
+  const boards = Array.from({ length: 8 }, (_, index) => ({
+    id: "sheet" + index,
+    name: "概览 " + (index + 1),
+    x: index * 740,
+    y: 0,
+    width: 640,
+    height: 540,
+    layers: []
+  }));
+  const provider = await prototypeProvider({
+    batches: [drawBoards(boards).join("\n")],
+    revision: `details=Insert(page,{id:'details',type:'frame',name:'明细',x:12000,y:0,width:640,height:540})
+      Insert(details,{id:'summary',type:'text',content:'本月明细'})
+      Move(details,page,0)`
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  const drawn = await recordMotion(page);
+  const cards = page.locator("#conversation .prototype-card");
+  const world = page.locator("#design-pane .prototype-world");
+  const details = world.locator('[data-layer="details"]');
+  try {
+    await page.goto(dashboard.base);
+    await send(page, "设计八块概览画板");
+    await expect(world.locator('[data-layer="sheet7"]')).toBeVisible({ timeout: 22000 });
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await page.locator("[data-studio=pan]").click();
+    await send(page, "在旁边增加明细画板");
+    await expect(cards).toHaveCount(2, { timeout: 18000 });
+    await expect(cards.locator("small")).toHaveText(["交互原型 · 9 个画板", "交互原型 · 9 个画板"]);
+    await expect(details).toBeInViewport({ ratio: 0.95 });
+    await expect(world.locator(".prototype-caption").first()).toHaveText("01明细");
+    await expect(world.locator(".prototype-caption").nth(1)).toHaveText("02概览 1");
+    await expect.poll(async () => (await drawn({ layer: "details" })).length).toBe(1);
+    await expect(page.locator("#stop-button")).toBeHidden();
+    await page.locator("[data-studio=close]").click();
+    await expect(world).toHaveCount(0);
+    await cards.first().click();
+    await expect(details).toContainText("本月明细");
+    await expect(details).toBeInViewport({ ratio: 0.95 });
+    await expect(world.locator(traces)).toHaveCount(0);
+    expect(await drawn({ layer: "details" })).toHaveLength(1);
+  } finally {
+    await dashboard.stop();
+    await provider.close();
+  }
+});
 
 test("光标只标记已通过的批次，改稿可回放，停止时立刻收起", async ({ page }) => {
   test.setTimeout(60000);

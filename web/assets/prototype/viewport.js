@@ -126,19 +126,9 @@ export function createViewport(
     frame,
     drag,
     space = false,
-    spaceTarget,
-    userMoved = false;
+    spaceTarget;
   const touches = new Map();
-  const map = createMap(
-    root,
-    boards,
-    all,
-    (point) => {
-      userMoved = true;
-      center(point);
-    },
-    signal
-  );
+  const map = createMap(root, boards, all, center, signal);
   const toWorld = (p) => ({ x: (p.x - x) / k, y: (p.y - y) / k });
   const project = (r) => ({ x: x + r.x * k, y: y + r.y * k, width: r.width * k, height: r.height * k });
   function local(event) {
@@ -160,7 +150,11 @@ export function createViewport(
     // Draw into the margin too, but keep fit, hit testing and the minimap
     // relative to the unobstructed viewport.
     const extra = (extension?.x ?? 0) / k;
-    onView(extra ? { ...rect, x: rect.x - extra, width: rect.width + extra } : rect, k);
+    onView(
+      extra ? { ...rect, x: rect.x - extra, width: rect.width + extra } : rect,
+      k,
+      !!tween && autoFit === all
+    );
     world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
     // Pan by moving the surface. Replacing the dock text on each pointer
     // event would lay out the toolbar again, even with an unchanged scale.
@@ -200,7 +194,6 @@ export function createViewport(
     }
   }
   function zoom(next, anchor = { x: width / 2, y: height / 2 }) {
-    userMoved = true;
     tween = undefined;
     const fixed = toWorld(anchor);
     k = clamp(next, minZoom, maxZoom);
@@ -274,7 +267,6 @@ export function createViewport(
         const factor = discrete ? 1.2 ** -Math.sign(delta) : Math.exp(-delta * 0.008);
         zoom(k * factor, local(event));
       } else {
-        userMoved = true;
         pan(
           -unit * (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX),
           -unit * (event.shiftKey ? 0 : event.deltaY)
@@ -399,8 +391,7 @@ export function createViewport(
       const dx = p.x - drag.p.x,
         dy = p.y - drag.p.y;
       if (drag.kind === "pan") {
-        if (dx || dy) userMoved = true;
-        pan(dx, dy);
+        if (dx || dy) pan(dx, dy);
         drag.p = p;
       } else if (root.dataset.mode === "comment" && (Math.hypot(dx, dy) > 5 || drag.box)) {
         drag.box = selectionBox(drag.pos, toWorld(p), drag.target.board);
@@ -445,14 +436,14 @@ export function createViewport(
     },
     { once: true }
   );
-  if (camera) {
+  if (camera && !camera.fitAll && !camera.focused) {
     ({ x, y, k } = camera);
     // Another conversation may have changed the split or window size.
     x += (width - camera.width) / 2;
     y += (height - camera.height) / 2;
     autoFit = undefined;
     paint();
-  } else fit();
+  } else fit(camera?.focused ? boards.find((b) => b.id === camera.focused) : all);
   return {
     fit,
     measure,
@@ -460,10 +451,14 @@ export function createViewport(
       const hadBoards = all.width > 1 || all.height > 1;
       Object.assign(all, envelope(boards));
       map.update();
-      if (follow && !userMoved && autoFit === all && !drag) fit(all, hadBoards);
-      else invalidate();
+      // A fitted view follows an extended board or a new board. Manual pan
+      // and zoom clear autoFit until the user explicitly fits again.
+      if (autoFit && !drag) {
+        const target = autoFit === all ? all : boards.find((b) => b.id === autoFit.id);
+        fit(target, follow && hadBoards);
+      } else invalidate();
     },
-    snapshot: () => ({ x, y, k, width, height }),
+    snapshot: () => ({ x, y, k, width, height, fitAll: autoFit === all, focused: autoFit?.id }),
     get moving() {
       return Boolean(drag) || touches.size > 0;
     },

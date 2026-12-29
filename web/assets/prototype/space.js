@@ -126,10 +126,10 @@ export function mountSpace(root, options) {
     signal,
     field: options.field,
     camera: options.camera,
-    onView(rect, scale) {
+    onView(rect, scale, fittingAll) {
       comments?.position();
       inspector?.position();
-      drawing.paint(rect, scale);
+      drawing.paint(rect, scale, fittingAll);
     },
     canSelect: () => !comments.busy && !comments.isHistory,
     onSelect: (note) => {
@@ -185,6 +185,7 @@ export function mountSpace(root, options) {
     chooser.setAttribute("aria-label", label);
     chooser.querySelector("span").textContent = label;
     chooser.disabled = !boards.length;
+    drawing.boardsChanged();
     view.boardsChanged(follow);
     if (opened === "boards") {
       thumbnails?.disconnect();
@@ -202,18 +203,20 @@ export function mountSpace(root, options) {
       comments?.editing ||
       comments?.busy ||
       comments?.isHistory ||
-      (root.dataset.mode === "play" && (drawing.interacted || world.contains(document.activeElement)))
+      (document.activeElement instanceof HTMLInputElement && world.contains(document.activeElement))
     )
       return;
     const next = pending;
     pending = undefined;
     try {
-      refresh(next.json, next.ref.path, animating && root.dataset.mode === "play" && !drawing.interacted);
+      const mode = root.dataset.mode;
+      refresh(next.json, next.ref.path, animating && (mode === "play" || mode === "pan"));
       Object.assign(ref, next.ref);
       title.textContent = title.title = scene.doc.title;
       inspector.refresh();
       comments.paint();
       updateHeader();
+      options.viewed(next.ref);
     } catch (error) {
       options.showToast(ui("无法打开原型") + " · " + error.message);
     }
@@ -402,8 +405,12 @@ export function mountSpace(root, options) {
   return {
     library: updateLibrary,
     measure: view.measure,
-    drawing(active) {
-      if (!active && animating) drawing.halt();
+    drawing(active, completed) {
+      if (active && !animating) drawing.halt();
+      if (!active && animating) {
+        if (completed) drawing.complete();
+        else drawing.halt();
+      }
       animating = active;
     },
     update,

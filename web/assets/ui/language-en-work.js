@@ -4,7 +4,6 @@ export default {
   设计失败: "Design failed",
   交互原型: "Interactive prototype",
   打开原型: "Open prototype",
-  预览中: "Previewing",
   "正在加载原型…": "Loading prototype…",
   原型文件过大或格式有误: "The file is too large or has an invalid format",
   无法打开原型: "Cannot open prototype",
