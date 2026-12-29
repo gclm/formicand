@@ -1,5 +1,6 @@
 import type { CatalogModel } from "./model-catalog.js";
 import type { ConnectionProfile } from "./connection-profile.js";
+import { resolvePrices, type ModelPrices } from "./model-pricing.js";
 import { modelLevels } from "./model-levels.js";
 import { applyEndpointLimits, outputLimit, type EndpointLimits } from "./model-limits.js";
 import { DEFAULT_CONTEXT_WINDOW, type PiThinkingLevel } from "./model-settings.js";
@@ -10,7 +11,8 @@ export function resolveModelMetadata(
   baseUrl: string,
   model: string,
   endpoint?: CatalogModel,
-  manual?: readonly PiThinkingLevel[]
+  manual?: readonly PiThinkingLevel[],
+  priceOverrides?: ModelPrices
 ) {
   const known = modelsDevModel(baseUrl, model);
   const source = (provided: unknown, catalog: unknown) =>
@@ -29,6 +31,7 @@ export function resolveModelMetadata(
   const levels = modelLevels({ baseUrl, model, endpoint: endpoint?.levels, manual }, catalogLevels ?? null);
   return {
     name: endpoint?.name ?? known?.name,
+    ...resolvePrices(known?.prices, endpoint?.prices, priceOverrides),
     reasoning,
     limits,
     ...levels,
@@ -51,19 +54,21 @@ export function effectiveModel(
     selection.baseUrl,
     selection.model,
     entry,
-    selection.profile.reasoningLevels
+    selection.profile.reasoningLevels,
+    selection.profile.priceOverrides
   );
   const { profile, supportsImages } = applyEndpointLimits(selection, meta.limits);
   if (profile.autoReasoning && meta.reasoning !== undefined) profile.supportsReasoningEffort = meta.reasoning;
   const levels: PiThinkingLevel[] = profile.supportsReasoningEffort ? meta.levels : ["off"];
-  return { profile, supportsImages, levels };
+  return { profile, supportsImages, levels, prices: meta.prices, priceSources: meta.priceSources };
 }
 
 /** Keep the advertised maximum separate from the automatic budget used when adding a model. */
 export function describeModel(baseUrl: string, entry: CatalogModel) {
-  const { name, reasoning, limits } = resolveModelMetadata(baseUrl, entry.id, entry);
+  const { name, reasoning, limits, prices, priceSources } = resolveModelMetadata(baseUrl, entry.id, entry);
   return {
     id: entry.id,
+    ...(Object.keys(prices).length ? { prices, priceSources } : {}),
     ...(name && name !== entry.id ? { name } : {}),
     ...(reasoning !== undefined ? { reasoning } : {}),
     ...(limits.images !== undefined ? { images: limits.images } : {}),

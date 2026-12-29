@@ -1,6 +1,7 @@
 import { readQueuedUserTurn } from "../../dist/src/runtime/queued-user-turn.js";
 import type { BeforeAgentStartEvent } from "@earendil-works/pi-coding-agent";
 import { readAcceptedMainMessage } from "../../dist/src/runtime/main-message-edit.js";
+import { PRICE_FIELDS } from "../../dist/src/kit/model/model-pricing.js";
 import { createFormicandModel } from "../../dist/src/kit/model/model-profile.js";
 import { withEndpointLimits } from "../../dist/src/kit/model/model-catalog.js";
 import { MAIN_TURN_MODEL, resolveMainTurnModel } from "../../dist/src/runtime/main-turn-model.js";
@@ -45,6 +46,7 @@ export async function savedTurnModel(
     connectionId: turn.connectionId || process.env.FORMICAND_CONNECTION_ID,
     api: turn.profile.api,
     model: turn.model,
+    prices: turn.prices,
     maxTokens: turn.profile.mainMaxTokens,
     contextWindow: turn.profile.contextWindow,
     supportsImages: turn.supportsImages,
@@ -61,6 +63,7 @@ export function turnModelChanged(currentModel: TurnModel | undefined, next: Turn
     currentModel.baseUrl !== next.baseUrl ||
     currentModel.reasoning !== next.reasoning ||
     currentModel.maxTokens !== next.maxTokens ||
+    PRICE_FIELDS.some((field) => currentModel.cost[field] !== next.cost[field]) ||
     currentModel.contextWindow !== next.contextWindow ||
     currentModel.input.join(",") !== next.input.join(",") ||
     JSON.stringify(currentModel.compat) !== JSON.stringify(next.compat)

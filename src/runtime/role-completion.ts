@@ -3,7 +3,7 @@ import { createHttpTransport } from "../kit/model/http-transport.js";
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { createFormicandModel } from "../kit/model/model-profile.js";
-import type { ResolvedModelRole } from "./role-models.js";
+import { rolePrices, type ResolvedModelRole } from "./role-models.js";
 import {
   withFallbackModel,
   type SummaryCompletion,
@@ -43,6 +43,7 @@ export function roleCompletion(selection: ResolvedModelRole): SummaryCompletion 
       connectionId: selection.connectionId ?? process.env.FORMICAND_CONNECTION_ID,
       api: selection.profile.api,
       model: selection.model,
+      prices: rolePrices(selection),
       maxTokens: selection.profile.mainMaxTokens,
       contextWindow: selection.profile.contextWindow,
       supportsImages: selection.supportsImages,

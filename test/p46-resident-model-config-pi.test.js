@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { deferCleanup } from "./fixtures/cleanup.mjs";
 import { startDashboard } from "./dashboard-fixture.mjs";
-import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { modelProtocolFixture, sessionCosts } from "./model-protocol-fixture.mjs";
 import { saveTestConnection } from "./model-provider-fixture.mjs";
 import { trimModelsDev } from "../dist/src/kit/model/models-dev.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
@@ -454,28 +454,35 @@ test(
 );
 
 test(
-  "a resident Pi reads each new local catalog at a turn boundary, preserving manual output",
+  "a resident Pi refreshes catalog limits and prices at turn boundaries, preserving manual choices",
   { timeout: 90000 },
   async (t) => {
-    const provider = await modelProtocolFixture("openai-completions", undefined, {
-      signal: t.signal,
-      models: [{ id: "from-disk" }]
-    });
+    const provider = await modelProtocolFixture(
+      "openai-completions",
+      () => ({ text: "完成", usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 } }),
+      {
+        signal: t.signal,
+        models: [{ id: "from-disk" }]
+      }
+    );
     deferCleanup(t, () => provider.close());
     const dashboard = await startDashboard();
     deferCleanup(t, () => dashboard.stop());
     const request = client(dashboard);
     const dir = join(dashboard.env.FORMICAND_HOME, "cache");
     await mkdir(dir, { recursive: true });
-    const write = async (output) => {
+    const write = async (output, input) => {
       const table = trimModelsDev({
-        fixture: { api: provider.baseUrl, models: { "from-disk": { limit: { context: 128000, output } } } }
+        fixture: {
+          api: provider.baseUrl,
+          models: { "from-disk": { limit: { context: 128000, output }, cost: { input, output: 4 } } }
+        }
       });
       const tmp = join(dir, "new.json");
       await writeFile(tmp, JSON.stringify(table));
       await rename(tmp, join(dir, "models-dev.json"));
     };
-    await write(12000);
+    await write(12000, 1);
     const saved = await saveConnection(request, {
       profileName: "离线目录",
       baseUrl: provider.baseUrl,
@@ -493,21 +500,28 @@ test(
     };
     await send(1, 12000);
     const { pid } = await mainRecord(dashboard, task);
-    await write(22000);
-    await send(2, 22000);
+    await write(12000, 2);
+    await send(2, 12000);
+    await write(22000, 3);
+    await send(3, 22000);
     await request("/api/model-settings/models", {
       providerId: saved.providers[0].id,
       models: [
         {
           id: "from-disk",
+          priceOverrides: { input: 0 },
           mainMaxTokens: 4096,
           subagentMaxTokens: 2048,
           autoLimits: ["contextWindow", "images"]
         }
       ]
     });
-    await write(30000);
-    await send(3, 4096);
+    await write(30000, 4);
+    await send(4, 4096);
+    assert.deepEqual(
+      await sessionCosts(join(dashboard.workspaceRoot, task, "sessions", "main", "pi")),
+      [3000, 4000, 5000, 2000]
+    );
     assert.equal((await mainRecord(dashboard, task)).pid, pid);
   }
 );

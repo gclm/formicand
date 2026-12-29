@@ -110,7 +110,8 @@ export function createModelSettings(
       "apiKey",
       "reasoningLevels",
       "autoLimits",
-      "autoReasoning"
+      "autoReasoning",
+      "priceOverrides"
     ] as const)
       delete config[key];
     Object.assign(config, persisted);
@@ -220,13 +221,19 @@ export function createModelSettings(
             })
           : [];
       const listed = catalog.find((entry) => entry.id === model);
-      const { levels, source, catalogLevels, limits, sources, reasoning } = resolveModelMetadata(
-        provider.baseUrl,
-        model,
-        listed,
-        saved?.reasoningLevels
-      );
-      return { levels, source, catalogLevels, endpointLevels: listed?.levels, limits, sources, reasoning };
+      const { levels, source, catalogLevels, limits, sources, reasoning, prices, priceSources } =
+        resolveModelMetadata(provider.baseUrl, model, listed, saved?.reasoningLevels);
+      return {
+        levels,
+        source,
+        catalogLevels,
+        endpointLevels: listed?.levels,
+        limits,
+        sources,
+        reasoning,
+        prices,
+        priceSources
+      };
     },
     /**
      * Save one built-in Agent's settings, globally or for one project.

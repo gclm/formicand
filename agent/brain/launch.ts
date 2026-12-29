@@ -8,6 +8,7 @@ import { DEFAULT_LEVELS, fitLevel } from "../../src/kit/model/model-levels.js";
 import { DEFAULT_CONTEXT_WINDOW, type PiThinkingLevel } from "../../src/kit/model/model-settings.js";
 import { resolveModelMetadata } from "../../src/kit/model/model-metadata.js";
 import { outputLimit } from "../../src/kit/model/model-limits.js";
+import type { ModelPrices } from "../../src/kit/model/model-pricing.js";
 import type { CatalogModel } from "../../src/kit/model/model-catalog.js";
 import type { WebToolOptions } from "../../src/kit/web/web-tools.js";
 import type { AgentModel } from "../model.js";
@@ -58,6 +59,7 @@ export function takeCredentials(): BrainCredentials {
 
 /** What the extension needs to declare the brain's model to Pi. */
 export interface BrainModel extends AgentModel {
+  prices: ModelPrices;
   contextWindow: number;
   maxTokens: number;
   images: boolean;
@@ -112,6 +114,7 @@ export function brainModel(model: AgentModel, entry?: CatalogModel): BrainModel 
     contextWindow,
     maxTokens: outputLimit(metadata.limits.maxOutputTokens ?? DEFAULT_OUTPUT_TOKENS, contextWindow),
     images: metadata.limits.images ?? false,
+    prices: metadata.prices,
     preferredThinking: model.thinking,
     supportsReasoningEffort: thinking !== "off",
     thinking

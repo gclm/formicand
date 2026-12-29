@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { subagentContext } from "../../dist/src/runtime/subagent-context.js";
 import { finishSubagent } from "../../dist/src/runtime/subagent-result.js";
 import { JsonlEventStore } from "../../dist/src/storage/event-store.js";
+import { launchPrices } from "../../dist/src/kit/model/model-pricing.js";
 import { createFormicandModel } from "../../dist/src/kit/model/model-profile.js";
 import { pickSections, withSystemLayout } from "./system-prompt-layout.ts";
 import { parseReviewScope, type ReviewConclusion } from "../../dist/src/runtime/subagent-review.js";
@@ -121,6 +122,7 @@ export async function registerSubagentAgent(pi: ExtensionAPI, role: AgentRole): 
     baseUrl,
     connectionId: process.env.FORMICAND_CONNECTION_ID,
     api: configuredModelApi(runtimeEnv),
+    prices: launchPrices(runtimeEnv),
     model: process.env.FORMICAND_MODEL ?? config.model ?? "glm-5.3",
     maxTokens: configuredSubagentMaxTokens(runtimeEnv),
     contextWindow: configuredContextWindow(runtimeEnv),

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createHttpTransport, proxyEnvironment, type HttpProxyConfig } from "./http-transport.js";
 import { isRecord } from "../is-record.js";
+import { endpointPrices, type ModelPrices } from "./model-pricing.js";
 import { effectiveModel } from "./model-metadata.js";
 import { endpointLevels, fitLevel } from "./model-levels.js";
 import { modelUserAgent, type ModelClient } from "./model-client.js";
@@ -23,6 +24,7 @@ export interface CatalogModel {
   reasoning?: boolean;
   /** Context window, largest output and image input, when the entry names them. */
   limits?: EndpointLimits;
+  prices?: ModelPrices | null;
 }
 
 /** Provider discovery is optional; a failed catalog retains the selected model. */
@@ -63,6 +65,7 @@ async function fetchCatalog(input: CatalogInput, client?: ModelClient): Promise<
         const id = typeof entry.id === "string" ? entry.id.trim() : "";
         const levels = endpointLevels(entry);
         const limits = endpointLimits(entry);
+        const prices = endpointPrices(entry.pricing);
         const capability = entry.reasoning ?? entry.supports_reasoning;
         const reasoning =
           typeof capability === "boolean"
@@ -77,13 +80,18 @@ async function fetchCatalog(input: CatalogInput, client?: ModelClient): Promise<
           ...(display && display !== id ? { name: display } : {}),
           ...(levels ? { levels } : {}),
           ...(!levels && reasoning !== undefined ? { reasoning } : {}),
-          ...(limits ? { limits } : {})
+          ...(limits ? { limits } : {}),
+          ...(prices !== undefined ? { prices } : {})
         };
       })
       .filter(({ id }) => id.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(id));
     const byId = new Map<string, CatalogModel>();
-    for (const entry of entries)
-      if (!byId.has(entry.id) || entry.levels || entry.limits) byId.set(entry.id, entry);
+    for (const entry of entries) {
+      const previous = byId.get(entry.id);
+      // Gateways can split limits and pricing across rows for the same model.
+      if (!previous || entry.levels || entry.limits) byId.set(entry.id, { ...previous, ...entry });
+      else if (entry.prices !== undefined) previous.prices = entry.prices;
+    }
     return [...byId.values()];
     // eslint-disable-next-line no-restricted-syntax -- 目录发现只是可选的模型列表增强，失败时保留已选模型，请求仍按 input.model 发送
   } catch {
@@ -170,13 +178,14 @@ export async function withEndpointLimits<
     thinkingLevel: PiThinkingLevel;
     requestedThinkingLevel?: PiThinkingLevel;
   }
->(selection: T, config: HttpProxyConfig = {}): Promise<T> {
+>(selection: T, config: HttpProxyConfig = {}): Promise<T & { prices: ModelPrices }> {
   const { baseUrl, model, profile, apiKey } = selection;
   const entry = await modelEntry({ ...config, baseUrl, model, api: profile.api, apiKey });
-  const { profile: next, supportsImages, levels } = effectiveModel(selection, entry);
+  const { profile: next, supportsImages, levels, prices } = effectiveModel(selection, entry);
   return {
     ...selection,
     profile: next,
+    prices,
     supportsImages,
     thinkingLevel: fitLevel(selection.requestedThinkingLevel ?? selection.thinkingLevel, levels)
   };

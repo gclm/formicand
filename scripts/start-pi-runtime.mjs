@@ -150,7 +150,11 @@ async function preparePi() {
       launchConfig.roleModels?.host?.main ??
       (taskProjectId ? launchConfig.roleModels?.projects?.[taskProjectId]?.main : undefined);
     let mainRole;
-    if (roleBinding && !process.env.FORMICAND_API_BASE && !process.env.FORMICAND_MODEL) {
+    if (
+      (roleBinding || launchConfig.priceOverrides) &&
+      !process.env.FORMICAND_API_BASE &&
+      !process.env.FORMICAND_MODEL
+    ) {
       const modelIndex = optionArgs.lastIndexOf("--model");
       const requestedModel = modelIndex >= 0 ? optionArgs[modelIndex + 1] : undefined;
       try {

@@ -36,6 +36,7 @@ import {
   configuredSupportsImages,
   normalizeReasoningEffort
 } from "../../dist/src/kit/model/model-settings.js";
+import { launchPrices } from "../../dist/src/kit/model/model-pricing.js";
 import { createFormicandModel } from "../../dist/src/kit/model/model-profile.js";
 import { MAIN_MODEL_FROM_CONFIG } from "../../dist/src/runtime/main-turn-model.js";
 import { recordModelRequests } from "../../dist/src/runtime/model-request-recording.js";
@@ -463,6 +464,7 @@ export async function registerMainExtension(pi: ExtensionAPI) {
           baseUrl,
           connectionId: process.env.FORMICAND_CONNECTION_ID,
           api: configuredModelApi(runtimeEnv),
+          prices: launchPrices(runtimeEnv),
           model: modelId,
           maxTokens: configuredMainMaxTokens(runtimeEnv),
           contextWindow: configuredContextWindow(runtimeEnv),

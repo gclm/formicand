@@ -19,6 +19,8 @@ import {
   parseConnectionProfile,
   type ConnectionProfile
 } from "../kit/model/connection-profile.js";
+import { resolvePrices, type ModelPrices } from "../kit/model/model-pricing.js";
+import { modelsDevModel } from "../kit/model/models-dev.js";
 import { fitLevel, offeredLevels } from "../kit/model/model-levels.js";
 import { resolve } from "node:path";
 import { runtimeSettingsEnv } from "./runtime-settings.js";
@@ -153,6 +155,8 @@ export interface ResolvedModelRole {
   apiKey: string;
   model: string;
   profile: ConnectionProfile;
+  /** Effective rates for this launch, separate from the manual rates in the profile. */
+  prices?: ModelPrices;
   /** Original choice, before a cached catalog narrows it at role selection. */
   requestedThinkingLevel?: PiThinkingLevel;
   thinkingLevel: PiThinkingLevel;
@@ -472,6 +476,9 @@ export function resolveModelRole(
           ) ?? base)
         : base;
     const profile = normalizedProfile(connection);
+    const model = sourceModel(connection.model);
+    // An unlisted model can reuse connection limits, never another model's tariff.
+    if (model !== connection.model) delete profile.priceOverrides;
     const active = connection.id === registry.activeId;
     // An environment key belongs to the forced endpoint, so only the active
     // connection may fall back to it; a role connection must keep its own key.
@@ -489,7 +496,7 @@ export function resolveModelRole(
       connectionName: connection.name,
       baseUrl: connection.baseUrl,
       apiKey,
-      model: sourceModel(connection.model),
+      model,
       profile,
       supportsImages: connection.supportsImages === true
     });
@@ -502,6 +509,7 @@ export function resolveModelRole(
   const forcedBase = env.FORMICAND_API_BASE;
   if (forcedBase) {
     const profile = connectionProfile(config);
+    delete profile.priceOverrides;
     return withLevel({
       role,
       source: sourceName("environment"),
@@ -531,20 +539,32 @@ export function resolveModelRole(
   if (active) return fromConnection("active", active);
 
   const profile = connectionProfile(config);
+  const model = sourceModel(request.taskModel || env.FORMICAND_MODEL || config.model || DEFAULT_MODEL);
+  if (model !== config.model) delete profile.priceOverrides;
   return withLevel({
     role,
     source: sourceName("active"),
     baseUrl: config.baseUrl || config.apiBase || "",
     apiKey: env.FORMICAND_API_KEY || config.apiKey || "",
-    model: sourceModel(request.taskModel || env.FORMICAND_MODEL || config.model || DEFAULT_MODEL),
+    model,
     profile,
     supportsImages: configuredSupportsImages(runtimeSettingsEnv(config))
   });
 }
 
+/** CLI launches and offline completions can skip provider discovery. */
+export function rolePrices(selection: ResolvedModelRole) {
+  if (selection.prices) return selection.prices;
+  const manual = selection.profile.priceOverrides;
+  if (!manual) return undefined;
+  return resolvePrices(modelsDevModel(selection.baseUrl, selection.model)?.prices, undefined, manual).prices;
+}
+
 /** The environment a launched process receives for the resolved connection. */
 export function roleConnectionEnv(selection: ResolvedModelRole): Record<string, string> {
+  const prices = rolePrices(selection);
   return {
+    ...(prices ? { FORMICAND_MODEL_PRICES: JSON.stringify(prices) } : {}),
     FORMICAND_API_BASE: selection.baseUrl,
     FORMICAND_API_KEY: selection.apiKey,
     FORMICAND_MODEL: selection.model,

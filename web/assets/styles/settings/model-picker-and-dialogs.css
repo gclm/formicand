@@ -428,6 +428,33 @@
 :is(.model-auto, .model-field-reset)[hidden] {
   display: none;
 }
+.model-pricing summary {
+  cursor: pointer;
+  color: var(--color-text);
+  font: 500 13px/1.5 var(--ui-font);
+}
+.model-pricing .model-info {
+  vertical-align: middle;
+}
+.model-pricing small {
+  color: var(--color-text-3);
+  font: 400 12px/1.4 var(--ui-font);
+}
+.model-pricing input::placeholder {
+  color: var(--color-text-3);
+  opacity: 1;
+}
+.model-pricing input:not([data-origin=""])::placeholder {
+  color: var(--color-text-2);
+}
+.model-pricing .model-field-label {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.model-pricing .model-field-pair {
+  margin-top: 10px;
+}
 .model-switch-row,
 .model-default-row {
   display: flex;
@@ -606,6 +633,11 @@ html[data-theme] body .provider-input input:not([type="checkbox"]):focus-visible
   }
   .provider-dialog.is-fetch {
     min-height: 538px;
+  }
+}
+@media (max-width: 420px) {
+  .model-pricing .model-field-pair {
+    flex-direction: column;
   }
 }
 @media (max-width: 540px) {

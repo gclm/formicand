@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { modelProviders, type ModelProviders } from "./model-providers.js";
 import { parseReasoningLevels } from "../kit/model/connection-profile.js";
+import { parsePriceOverrides } from "../kit/model/model-pricing.js";
 import { parseAutoLimits } from "../kit/model/model-limits.js";
 import { validateRoleModelConfig, type RoleModelConfig } from "./role-models.js";
 import { parseImageModel, type ImageModelSettings } from "./image-settings.js";
@@ -99,6 +100,7 @@ export function readFormicandConfig(
   if (config.reasoningLevels !== undefined) parseReasoningLevels(config.reasoningLevels);
   if (config.autoReasoning !== undefined && typeof config.autoReasoning !== "boolean")
     throw new Error("模型配置 autoReasoning 必须为布尔值");
+  if (config.priceOverrides !== undefined) parsePriceOverrides(config.priceOverrides);
   if (config.autoLimits !== undefined) parseAutoLimits(config.autoLimits);
   for (const field of ["baseUrl", "apiBase", "apiKey", "model"] as const) {
     if (config[field] !== undefined && (typeof config[field] !== "string" || !config[field].trim())) {

@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import { listenOnLocalHttpPort } from "../dist/src/platform/local-http-port.js";
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
@@ -19,6 +21,18 @@ export function observeModelRequests(signal) {
       assert.equal(requests.length, count, "unexpected number of model requests");
     }
   };
+}
+
+/** What Pi actually charged to each reply in the fixture's single conversation, in microdollars. */
+export async function sessionCosts(folder) {
+  const files = (await readdir(folder)).filter((file) => file.endsWith(".jsonl"));
+  assert.equal(files.length, 1);
+  return (await readFile(join(folder, files[0]), "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse)
+    .filter((entry) => entry.message?.role === "assistant")
+    .map((entry) => Math.round(entry.message.usage.cost.total * 1_000_000));
 }
 
 /** Strict local provider: wrong paths/formats fail instead of concealing fallback bugs. */
@@ -114,6 +128,9 @@ export function protocolStream(api, reply) {
       chunk({ role: "assistant" }) +
       chunk(delta) +
       chunk({}, reply.finishReason ?? (calls.length ? "tool_calls" : "stop")) +
+      (reply.usage
+        ? `data: ${JSON.stringify({ id: "protocol", object: "chat.completion.chunk", created: 1, model: "protocol-fixture", choices: [], usage: reply.usage })}\n\n`
+        : "") +
       "data: [DONE]\n\n"
     );
   }

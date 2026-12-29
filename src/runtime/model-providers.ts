@@ -249,6 +249,7 @@ export function withActiveConnection(config: FormicandConfig): FormicandConfig {
     reasoningLevels: _levels,
     autoLimits: _limits,
     autoReasoning: _autoReasoning,
+    priceOverrides: _prices,
     baseUrl: _baseUrl,
     apiBase: _apiBase,
     model: _model,
@@ -451,6 +452,9 @@ function publicModels(config: FormicandConfig, provider: ModelProvider) {
     return {
       ...model,
       ...settings,
+      ...(Object.keys(effective.prices).length
+        ? { prices: effective.prices, priceSources: effective.priceSources }
+        : {}),
       autoLimits: autoLimitFields(profile, model.supportsImages),
       supportsImages: effective.supportsImages,
       profileId: connectionIdOf(provider.id, model.id),

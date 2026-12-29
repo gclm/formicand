@@ -576,6 +576,8 @@ Open **Settings** beside a model to see **Model settings**. Hover over **Auto** 
 
 Automatic output is capped at the lowest of the model’s maximum, half the context window and 65,536 tokens. A model with a 64,000-token window and a 60,000-token output limit gets 32,000 tokens on Auto. Manual limits and switches you turned off stay as set. If the provider lists reasoning levels, you can select a subset. Choose **Restore all to auto** and save to follow model updates again. Updates apply to the next Maestro or Queen turn and to newly started sub-agents.
 
+Expand **Token prices** in **Model settings** to see the source and USD rate per million tokens for input, output, cache reads and cache writes. For a gateway, enter only the rates that differ. Enter `0` for a free rate, or clear a field and save to restore automatic pricing. Estimates use base rates and skip fields marked **No quote**. Check the provider’s bill for actual charges. Queen uses prices from its own connection.
+
 In **Fetch models**, you can search or filter by **Reasoning** or **Images**. **Select all** checks every model in the current results that you haven’t added yet. Click it again to clear those selections. Models you selected outside the current results stay selected and are included when you click **Add models**.
 
 </details>

@@ -628,3 +628,61 @@ test("saved automatic fields follow a refreshed list while explicit default valu
     /布尔/
   );
 });
+
+test("price overrides survive edits and stay local to their model, with automatic rates never written to disk", async (t) => {
+  const f = await fixture(t);
+  const baseUrl = "https://example-price.test/v1";
+  const {
+    providers: [{ id }]
+  } = await f.settings.saveProvider({
+    name: "Gateway",
+    baseUrl,
+    api: "openai-completions",
+    apiKey: "fixture-gateway"
+  });
+  const model = "test-rate";
+  const save = (entry) => f.settings.saveModels({ providerId: id, models: [{ id: model, ...entry }] });
+  const view = () => f.reopen().status().providers[0].models[0];
+  let prompt = "0.000007";
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ data: [{ id: model, pricing: { prompt, completion: "0.000008" } }] })
+  );
+  await save({ priceOverrides: { output: 0, cacheRead: 0.5 } });
+  const {
+    models: [listed]
+  } = await f.settings.listModels({ id });
+  assert.deepEqual(listed.prices, { input: 7, output: 8 });
+  await save({ name: "renamed" });
+  assert.deepEqual(view().prices, { input: 7, output: 0, cacheRead: 0.5 });
+  assert.deepEqual(view().priceSources, { input: "endpoint", output: "manual", cacheRead: "manual" });
+  const saved = JSON.parse(await readFile(f.path, "utf8"));
+  assert.deepEqual(saved.modelProviders.providers[0].models[0].priceOverrides, { output: 0, cacheRead: 0.5 });
+  assert.equal(JSON.stringify(saved).includes('"prices"'), false);
+  assert.deepEqual(resolveModelRole(f.config, {}, {}).profile.priceOverrides, { output: 0, cacheRead: 0.5 });
+  assert.equal(resolveModelRole(f.config, { model: "other" }, {}).profile.priceOverrides, undefined);
+  assert.equal(
+    resolveModelRole(f.config, {}, { FORMICAND_API_BASE: baseUrl + "/another", FORMICAND_API_KEY: "another" })
+      .profile.priceOverrides,
+    undefined
+  );
+  prompt = "0.000009";
+  const auto = await f.settings.levels({ id, model });
+  assert.deepEqual(auto.prices, { input: 9, output: 8 });
+  assert.deepEqual(view().prices, { input: 9, output: 0, cacheRead: 0.5 });
+  for (const priceOverrides of [
+    { input: -1 },
+    { output: "0.2" },
+    { cacheRead: null },
+    { other: 0 },
+    [],
+    { input: Infinity }
+  ])
+    await assert.rejects(save({ priceOverrides }), /单价/);
+  assert.deepEqual(view().priceOverrides, { output: 0, cacheRead: 0.5 });
+  await save({ priceOverrides: { cacheRead: 0 } });
+  assert.deepEqual(view().prices, { input: 9, output: 8, cacheRead: 0 });
+  await save({ priceOverrides: null });
+  assert.equal(view().priceOverrides, undefined);
+  assert.equal(f.config.priceOverrides, undefined);
+  assert.deepEqual(view().prices, auto.prices);
+});

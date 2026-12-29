@@ -782,8 +782,27 @@ export function installModelProviders({
     if (ok && owner()) manualDialog.close();
   });
 
-  /* One model's limits and reasoning levels. */
+  /* One model's limits, reasoning levels and token prices. */
   const modelDialog = createDialog("is-model", ui("模型参数"));
+  const priceInputs = () => modelDialog.body.querySelectorAll("[data-model-price]");
+  const showPriceSource = (input) => {
+    const manual = input.value !== "" || input.validity.badInput;
+    input.closest(".model-field").querySelector("[data-price-source]").textContent = manual
+      ? ui("手动")
+      : input.dataset.origin;
+  };
+  // A quote is a hint, never an input value. A delayed response cannot turn a quote into a saved override.
+  const showQuotes = ({ prices, priceSources }) => {
+    for (const input of priceInputs()) {
+      const field = input.dataset.modelPrice;
+      const source = priceSources?.[field];
+      const quote = source === "manual" ? undefined : prices?.[field];
+      input.placeholder = quote === undefined ? ui("未报价") : String(quote);
+      input.dataset.origin =
+        source === "endpoint" ? ui("服务商接口") : source === "catalog" ? "models.dev" : "";
+      showPriceSource(input);
+    }
+  };
   let modelAuto = new Set();
   let modelLimits = {};
   let sources = {};
@@ -824,6 +843,11 @@ export function installModelProviders({
       `<div class="model-field"><label class="model-field-label" for="model-${name}">${esc(label)}</label>
         <span class="provider-input model-input"><input id="model-${name}" type="number" min="1" step="1" data-model-field="${name}" data-auto="${auto}" value="${esc(current)}">${suffix ? `<small class="model-input-suffix">${esc(suffix)}</small>` : ""}${autoTag(auto)}
         <button type="button" class="model-field-reset" data-model-reset-field="${auto}" aria-label="${esc(ui("恢复自动值"))}" title="${esc(ui("恢复自动值"))}" hidden>${icon("rotate-ccw")}</button></span></div>`;
+    const priceField = (field, label) =>
+      `<div class="model-field">
+      <div class="model-field-label"><label for="model-price-${field}">${esc(label)}</label><small id="model-price-source-${field}" data-price-source></small></div>
+      <span class="provider-input model-input"><input id="model-price-${field}" type="number" min="0" step="any" data-model-price="${field}" value="${esc(model.priceOverrides?.[field] ?? "")}" aria-describedby="model-price-unit model-price-source-${field}"></span>
+    </div>`;
     const switchRow = (field, label, checked, extra, auto = "") =>
       `<div class="model-switch-row"><span class="model-field-label">${esc(label)}${extra}</span><button type="button" class="ui-switch" role="switch" aria-label="${esc(label)}" data-model-switch="${field}"${auto ? ` data-auto="${auto}"` : ""} aria-checked="${checked}"></button></div>`;
     modelDialog.body.innerHTML = `
@@ -857,7 +881,17 @@ export function installModelProviders({
       <section class="model-section">
         <h3 class="model-section-title">${ui("能力")}</h3>
         ${switchRow("supportsImages", ui("图片输入"), model.supportsImages === true, autoTag("images"), "images")}
-      </section>`;
+      </section>
+      <details class="model-pricing">
+        <summary>${ui("模型单价")} <small id="model-price-unit">${ui("美元 / 百万 tokens")}</small> ${info(ui("用于估算费用。留空跟随自动报价，填 0 表示免费。"))}</summary>
+        <div class="model-field-pair">${priceField("input", ui("输入"))}${priceField("output", ui("输出"))}</div>
+        <div class="model-field-pair">${priceField("cacheRead", ui("缓存读取"))}${priceField("cacheWrite", ui("缓存写入"))}</div>
+      </details>`;
+    const pricing = modelDialog.body.querySelector(".model-pricing");
+    pricing.addEventListener("toggle", () => {
+      if (pricing.open) pricing.scrollIntoView({ block: "nearest" });
+    });
+    showQuotes(model);
     modelDialog.foot.innerHTML = `<button type="button" class="model-reset-all" data-model-reset>${icon("rotate-ccw")}<span>${ui("全部恢复自动")}</span></button><span class="provider-dialog-error" data-model-error role="alert"></span><span class="settings-row-spacer"></span>
       <button type="button" class="app-button is-secondary" data-model-cancel>${ui("取消")}</button>
       <button type="button" class="app-button is-primary" data-model-save>${ui("保存")}</button>`;
@@ -867,6 +901,7 @@ export function installModelProviders({
     try {
       const result = await post("/api/model-settings/levels", { id: provider.id, model: model.id });
       if (!current()) return;
+      showQuotes(result);
       modelLimits = { ...result.limits, reasoning: result.reasoning };
       sources = result.sources || {};
       endpointLevels = result.endpointLevels ?? (result.source === "endpoint" ? result.levels : undefined);
@@ -966,6 +1001,7 @@ export function installModelProviders({
         modelAuto.has(reset.dataset.modelResetField) || values[reset.dataset.modelResetField] === undefined;
   };
   modelDialog.backdrop.addEventListener("input", (event) => {
+    if (event.target.matches("[data-model-price]")) showPriceSource(event.target);
     const field = event.target.dataset?.auto;
     if (field) {
       modelAuto.delete(field);
@@ -999,6 +1035,10 @@ export function installModelProviders({
       modelAuto = new Set(["contextWindow", "maxTokens", "images", "reasoning"]);
       editedLevels = false;
       resetLevels = true;
+      for (const input of priceInputs()) {
+        input.value = "";
+        showPriceSource(input);
+      }
       for (const box of modelDialog.body.querySelectorAll("[data-level-chips] input"))
         box.checked = modelAutoLevels.includes(box.value);
       showAuto();
@@ -1013,8 +1053,18 @@ export function installModelProviders({
     const levels = [...body.querySelectorAll("[data-level-chips] input")]
       .filter((box) => box.checked)
       .map((box) => box.value);
+    const priceOverrides = {};
+    for (const input of priceInputs()) {
+      if (!input.validity.valid) {
+        input.closest("details").open = true;
+        input.reportValidity();
+        return;
+      }
+      if (input.value !== "") priceOverrides[input.dataset.modelPrice] = input.valueAsNumber;
+    }
     const entry = {
       id: body.dataset.modelId,
+      priceOverrides: Object.keys(priceOverrides).length ? priceOverrides : null,
       contextWindow: number("contextWindow"),
       mainMaxTokens: number("mainMaxTokens"),
       subagentMaxTokens: number("subagentMaxTokens"),

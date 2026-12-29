@@ -19,6 +19,7 @@ import {
   type PiThinkingLevel
 } from "./model-settings.js";
 import { orderedLevels } from "./model-levels.js";
+import { parsePriceOverrides, type ModelPrices } from "./model-pricing.js";
 import { parseAutoLimits, type LimitField } from "./model-limits.js";
 
 /** Only new connections use these defaults; existing deployments retain their runtime settings. */
@@ -67,6 +68,8 @@ export interface ConnectionProfile {
   contextWindow: number;
   /** Fields that take each model's `/models` value; absent means untouched defaults do (#27). */
   autoLimits?: LimitField[];
+  /** Only explicitly entered USD rates belong in the saved connection. */
+  priceOverrides?: ModelPrices;
 }
 
 export function connectionProfile(
@@ -86,6 +89,7 @@ export function connectionProfile(
     contextWindow: configuredContextWindow(env),
     ...(config.reasoningLevels ? { reasoningLevels: parseReasoningLevels(config.reasoningLevels) } : {}),
     ...(config.autoReasoning ? { autoReasoning: true } : {}),
+    ...(config.priceOverrides ? { priceOverrides: parsePriceOverrides(config.priceOverrides) } : {}),
     ...(config.autoLimits ? { autoLimits: parseAutoLimits(config.autoLimits) } : {})
   };
 }
@@ -122,6 +126,9 @@ export function parseConnectionProfile(
   const levelsValue = value.reasoningLevels === undefined ? fallback.reasoningLevels : value.reasoningLevels;
   const reasoningLevels =
     levelsValue === undefined || levelsValue === null ? undefined : parseReasoningLevels(levelsValue);
+  const priceOverrides = parsePriceOverrides(
+    value.priceOverrides === undefined ? fallback.priceOverrides : value.priceOverrides
+  );
   const limitsValue = value.autoLimits === undefined ? fallback.autoLimits : value.autoLimits;
   const autoLimits =
     limitsValue === undefined || limitsValue === null ? undefined : parseAutoLimits(limitsValue);
@@ -140,6 +147,7 @@ export function parseConnectionProfile(
     contextWindow: normalizeContextWindow(
       value.contextWindow === undefined ? fallback.contextWindow : value.contextWindow
     ),
+    ...(priceOverrides ? { priceOverrides } : {}),
     ...(autoLimits ? { autoLimits } : {})
   };
 }

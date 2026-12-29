@@ -4,11 +4,12 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { MODELS_DEV_SNAPSHOT } from "./models-dev-snapshot.js";
 import type { PiThinkingLevel } from "./model-settings.js";
+import { catalogPrices, PRICE_FIELDS, validPrices, type ModelPrices } from "./model-pricing.js";
 import { isRecord } from "../is-record.js";
 
 /**
  * What models.dev, the open model catalog, says about a model: whether it
- * reasons, the levels it takes and its limits. A copy trimmed to these facts
+ * reasons, the levels it takes, its limits and prices. A copy trimmed to these facts
  * ships with Formicand (`models-dev-snapshot.ts`, written by
  * `scripts/update-models-dev.mjs`); a process refreshes it from models.dev at
  * most once a day into the file its application names, and keeps the copy it has when that fails.
@@ -19,6 +20,8 @@ import { isRecord } from "../is-record.js";
  * under its id without a date or snapshot suffix.
  */
 
+type CatalogRow = [string, number, number, number, string?, ModelPrices?];
+
 /** The trimmed catalog: one entry per models.dev provider. */
 export interface ModelsDevTable {
   version: 1;
@@ -26,11 +29,11 @@ export interface ModelsDevTable {
     /** The provider's API address. */
     api: string;
     /**
-     * Model id to [levels, context window, largest output, reads images (-1 unknown, 0/1), name?].
+     * Model id to [levels, context window, largest output, reads images (-1 unknown, 0/1), name?, prices?].
      * Levels: "~" unknown; "-" does not reason; "?" reasons at levels unknown; otherwise the
      * levels it takes besides off, comma separated.
      */
-    models: Record<string, [string, number, number, number, string?]>;
+    models: Record<string, CatalogRow>;
   }>;
 }
 
@@ -43,6 +46,7 @@ export interface ModelsDevModel {
   contextWindow?: number;
   maxTokens?: number;
   images?: boolean;
+  prices?: ModelPrices;
 }
 
 /** The levels the catalog offers; `minimal` is left out, as the settings never offer it. */
@@ -73,13 +77,15 @@ export function trimModelsDev(source: unknown): ModelsDevTable {
       const limit = isRecord(model.limit) ? model.limit : {};
       const input = isRecord(model.modalities) ? model.modalities.input : undefined;
       const name = typeof model.name === "string" && model.name !== id ? model.name : undefined;
-      const row: [string, number, number, number, string?] = [
+      const row: CatalogRow = [
         levelsOf(model),
         positive(limit.context) ?? 0,
         positive(limit.output) ?? 0,
         Array.isArray(input) ? (input.includes("image") ? 1 : 0) : -1
       ];
-      if (name) row.push(name);
+      const prices = catalogPrices(model.cost);
+      if (name || prices) row[4] = name ?? "";
+      if (prices) row[5] = prices;
       models[id] = row;
     }
     if (Object.keys(models).length) providers.push({ api: api.replace(/\/+$/, ""), models });
@@ -228,7 +234,8 @@ function validRows(models: Record<string, unknown>): models is ModelsDevTable["p
       (row[1] === 0 || positive(row[1]) !== undefined) &&
       (row[2] === 0 || positive(row[2]) !== undefined) &&
       [-1, 0, 1].includes(row[3]) &&
-      (row[4] === undefined || typeof row[4] === "string")
+      (row[4] === undefined || typeof row[4] === "string") &&
+      (row[5] === undefined || validPrices(row[5]))
   );
 }
 
@@ -245,13 +252,25 @@ export function useModelsDevTable(next: ModelsDevTable | undefined): void {
 export function modelsDevModel(baseUrl: string, model: string): ModelsDevModel | undefined {
   const catalog = current();
   const own = providersAt(catalog, baseUrl);
+  let match: ModelsDevModel | undefined;
   for (const provider of own) {
     const row = Object.hasOwn(provider.models, model)
       ? provider.models[model]
       : caseless(provider.models, model);
-    if (row) return { ...reasoningOf([row[0]]), ...limitsOf(row) };
+    if (!row) continue;
+    if (!match) {
+      match = { ...reasoningOf([row[0]]), ...limitsOf(row) };
+      continue;
+    }
+    // A subscription and a metered plan may advertise the same id at the same URL.
+    // Only the rates both plans agree on are usable without account-specific data.
+    if (match.prices) {
+      for (const field of PRICE_FIELDS)
+        if (match.prices[field] !== row[5]?.[field]) delete match.prices[field];
+      if (!Object.keys(match.prices).length) delete match.prices;
+    }
   }
-  return borrowed(catalog, model);
+  return match ?? borrowed(catalog, model);
 }
 
 const addresses = new WeakMap<ModelsDevTable, Map<string, ModelsDevTable["providers"]>>();
@@ -351,13 +370,14 @@ function mostCommon(values: string[]): string | undefined {
   return best;
 }
 
-function limitsOf(row: [string, number, number, number, string?]) {
-  const [, contextWindow, maxTokens, images, name] = row;
+function limitsOf(row: CatalogRow) {
+  const [, contextWindow, maxTokens, images, name, prices] = row;
   return {
     ...(name ? { name } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(maxTokens ? { maxTokens } : {}),
-    ...(images === -1 ? {} : { images: images === 1 })
+    ...(images === -1 ? {} : { images: images === 1 }),
+    ...(prices ? { prices: { ...prices } } : {})
   };
 }
 

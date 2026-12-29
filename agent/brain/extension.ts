@@ -101,6 +101,7 @@ export default async function brainExtension(pi: ExtensionAPI) {
     connectionId: BRAIN_CONNECTION,
     api: settings.api,
     model: settings.model,
+    prices: settings.prices,
     maxTokens: settings.maxTokens,
     contextWindow: settings.contextWindow,
     supportsImages: settings.images,

@@ -2,6 +2,7 @@ import { delimiter, join } from "node:path";
 import { test, expect, fixtureRequest } from "./renderer-test.js";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { fakePrograms } from "../test/fixtures/local-programs.mjs";
+import { modelProtocolFixture } from "../test/model-protocol-fixture.mjs";
 import { providerConfig } from "../test/model-provider-fixture.mjs";
 import {
   chooseAppearance,
@@ -1692,4 +1693,80 @@ test("provider levels bound manual choices and an unrelated edit preserves the s
     },
     { config }
   );
+});
+
+test("model prices follow the provider, keep a manual zero through late detection and clear per field", async ({
+  page
+}) => {
+  const config = apiConfig();
+  const pricing = { prompt: "0.0000015", completion: "0.000009", input_cache_read: "0" };
+  const provider = await modelProtocolFixture("openai-completions", undefined, {
+    models: [{ id: "alpha", pricing }]
+  });
+  config.modelProviders.providers[0].baseUrl = provider.baseUrl;
+  const release = Promise.withResolvers();
+  try {
+    await page.addInitScript(() => localStorage.setItem("formicand.language", "en"));
+    await withPrograms(
+      page,
+      async ({ panel, request }) => {
+        await openSettings(page, "models");
+        await panel.locator('[data-provider-id="relay"]').click();
+        await page.route(
+          "**/api/model-settings/levels",
+          async (route) => {
+            await release.promise;
+            await route.continue();
+          },
+          { times: 1 }
+        );
+        const dialog = page.locator(".provider-dialog.is-model");
+        const price = (field) => dialog.locator(`[data-model-price="${field}"]`);
+        const open = async () => {
+          await panel.locator('[data-model-settings="alpha"]').click();
+          await dialog.locator(".model-pricing summary").click();
+        };
+        const save = async () => {
+          await dialog.locator("[data-model-save]").click();
+          await expect(dialog).toBeHidden();
+          return (await request("model-settings")).providers[0].models[0];
+        };
+        await open();
+        await price("input").fill("0");
+        release.resolve();
+        await expect(price("output")).toHaveAttribute("placeholder", "9");
+        await expect(price("input")).toHaveValue("0");
+        await expect(price("input")).toHaveAttribute("placeholder", "1.5");
+        await expect(price("cacheRead")).toHaveAttribute("placeholder", "0");
+        await expect(price("cacheWrite")).toHaveAttribute("placeholder", "No quote");
+        await expect(dialog.locator(".model-pricing")).not.toContainText(/\p{Script=Han}/u);
+        await price("cacheWrite").fill("-1");
+        await dialog.locator("[data-model-save]").click();
+        await expect(dialog).toBeVisible();
+        await price("cacheWrite").fill("2.75");
+        if (snapshots) await dialog.screenshot({ path: join(snapshots, "token-prices.png") });
+        const saved = await save();
+        expect(saved.priceOverrides).toEqual({ input: 0, cacheWrite: 2.75 });
+        expect(saved.prices).toEqual({ input: 0, output: 9, cacheRead: 0, cacheWrite: 2.75 });
+        pricing.prompt = "0.000002";
+        await open();
+        await expect(price("input")).toHaveAttribute("placeholder", "2");
+        await expect(price("input")).toHaveValue("0");
+        await page.setViewportSize({ width: 320, height: 568 });
+        await price("input").fill("");
+        await expectNoHorizontalOverflow(page, dialog.locator(".model-pricing"));
+        const cleared = await save();
+        expect(cleared.priceOverrides).toEqual({ cacheWrite: 2.75 });
+        expect(cleared.prices.input).toBe(2);
+        await open();
+        await dialog.locator("[data-model-reset]").click();
+        await expect(price("cacheWrite")).toHaveValue("");
+        expect((await save()).priceOverrides).toBeUndefined();
+      },
+      { config }
+    );
+  } finally {
+    release.resolve();
+    await provider.close();
+  }
 });

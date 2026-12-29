@@ -7,6 +7,7 @@ import {
   normalizeModelApi,
   type FormicandModelApi
 } from "./model-settings.js";
+import type { ModelPrices } from "./model-pricing.js";
 import { modelsDevModel } from "./models-dev.js";
 import { formicandProviderId, requestBaseUrl } from "./connection-profile.js";
 
@@ -19,6 +20,7 @@ export function createFormicandModel(options: {
   connectionId: string | undefined;
   api?: FormicandModelApi;
   model?: string;
+  prices?: ModelPrices;
   maxTokens?: number;
   contextWindow?: number;
   supportsImages?: boolean;
@@ -38,7 +40,14 @@ export function createFormicandModel(options: {
     // Off must remain selectable by Pi. Its wire omission is handled by model-provider.
     thinkingLevelMap: { xhigh: "xhigh", max: "max" },
     input: options.supportsImages ? ["text", "image"] : ["text"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    // Pi requires all four rates. Keep missing rates out of settings and estimate only known charges.
+    cost: {
+      input: 0,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      ...(options.prices ?? modelsDevModel(base, model)?.prices)
+    },
     contextWindow,
     maxTokens: options.maxTokens ?? 65536,
     compat:

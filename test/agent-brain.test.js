@@ -9,7 +9,7 @@ import pkg from "../package.json" with { type: "json" };
 import { controlAddress, controlEvents, controlRequest } from "../dist/src/kit/link/local.js";
 import { Transcript } from "../dist/agent/brain/transcript.js";
 import { createServer } from "node:http";
-import { modelProtocolFixture } from "./model-protocol-fixture.mjs";
+import { modelProtocolFixture, sessionCosts } from "./model-protocol-fixture.mjs";
 import { readFixtureRequestBody } from "./http-request-body-fixture.mjs";
 import { listenOnFixtureHttpPort } from "./fixtures/http-server.mjs";
 import { twoPagePdf } from "./fixtures/two-page-pdf.mjs";
@@ -1295,7 +1295,7 @@ test("a memory the brain saves is in its prompt after a restart", async () => {
 });
 
 test(
-  "Queen applies refreshed provider limits only at the next message and continues the session",
+  "Queen applies new provider rates and limits at the next message and continues the session",
   { timeout: 90000 },
   async () => {
     const root = await shortRoot();
@@ -1306,8 +1306,19 @@ test(
       FORMICAND_AGENT_SECRET_STORE: "file",
       FORMICAND_AGENT_MODEL_CATALOG_URL: ""
     };
-    const models = [{ id: "queen-limits", context_window: 64000, max_output_tokens: 60000 }];
-    const model = await modelProtocolFixture("openai-completions", () => ({ text: "收到" }), { models });
+    const models = [
+      {
+        id: "queen-limits",
+        context_window: 64000,
+        max_output_tokens: 60000,
+        pricing: { prompt: "0.000001", completion: "0.000002" }
+      }
+    ];
+    const model = await modelProtocolFixture(
+      "openai-completions",
+      () => ({ text: "收到", usage: { prompt_tokens: 1000, completion_tokens: 100, total_tokens: 1100 } }),
+      { models }
+    );
     const { child, exited } = await startService(env);
     const address = controlAddress(home);
     try {
@@ -1328,8 +1339,15 @@ test(
       });
       await chat(env, ["SECOND"]);
       assert.equal(tokens(), 7200);
-      assert.equal(model.requests.length, 2);
-      assert.equal(userTexts(model.requests[1].body).length, 2);
+      models[0].pricing.prompt = "0.000004";
+      await controlRequest(address, "/model/list", "POST", {
+        baseUrl: model.baseUrl,
+        api: "openai-completions"
+      });
+      await chat(env, ["THIRD"]);
+      assert.equal(model.requests.length, 3);
+      assert.equal(userTexts(model.requests[2].body).length, 3);
+      assert.deepEqual(await sessionCosts(join(home, "brain", "sessions")), [1200, 1200, 4200]);
     } finally {
       child.kill("SIGTERM");
       await exited;

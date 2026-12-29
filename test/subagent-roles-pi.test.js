@@ -1,3 +1,4 @@
+import { sessionCosts } from "./model-protocol-fixture.mjs";
 import { endAgentProcesses } from "./dashboard-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -288,6 +289,30 @@ async function delegatedCall(
   );
   return { root, workspace, site, runRoot, provider, callback, result, process: record };
 }
+
+test(
+  "a delegated Pi records the launch prices for input, cache hits and output",
+  { timeout: 120000 },
+  async (t) => {
+    const { process: record } = await delegatedCall(t, {
+      role: "executor",
+      agentId: "subagent_1",
+      callId: "call-priced",
+      env: { FORMICAND_MODEL_PRICES: JSON.stringify({ input: 2, cacheRead: 0.5, output: 5 }) },
+      handle: () => ({
+        text: "DONE",
+        usage: {
+          prompt_tokens: 1000,
+          prompt_tokens_details: { cached_tokens: 400 },
+          completion_tokens: 100,
+          total_tokens: 1100
+        }
+      })
+    });
+    // 600 uncached, 400 cached and 100 output tokens.
+    assert.deepEqual(await sessionCosts(record.sessionDirectory), [1900]);
+  }
+);
 
 test(
   "an Executor process declares the coding and verification tools plus the channels, and no Main-only tool",

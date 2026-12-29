@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { NEW_CONNECTION_PROFILE } from "../src/kit/model/connection-profile.js";
+import type { ModelPrices, ModelPriceSources } from "../src/kit/model/model-pricing.js";
 import { ALL_LEVELS } from "../src/kit/model/model-levels.js";
 import {
   KEY_FOR_ANOTHER_SERVER,
@@ -256,6 +257,8 @@ export async function testAgentModel(
 
 /** A model a connection offers, with what the provider or models.dev says it can do. */
 export interface ListedModel {
+  prices?: ModelPrices;
+  priceSources?: ModelPriceSources;
   id: string;
   name?: string;
   reasoning?: boolean;

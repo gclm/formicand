@@ -1,4 +1,5 @@
 import { RequestInputError } from "../request-input-error.js";
+import type { ModelPrices } from "./model-pricing.js";
 import { proxyEnvironment, type HttpProxyConfig } from "./http-transport.js";
 
 /** Model connection knobs every application that talks to a model reads the same way. */
@@ -51,6 +52,7 @@ export interface ModelSettingsConfig extends HttpProxyConfig {
   /** Levels chosen for a connection whose models the provider and Pi do not describe (#27). */
   reasoningLevels?: PiThinkingLevel[];
   autoReasoning?: boolean;
+  priceOverrides?: ModelPrices;
   autoLimits?: Array<"contextWindow" | "maxTokens" | "images">;
   supportsReasoningEffort?: boolean;
   supportsImages?: boolean;

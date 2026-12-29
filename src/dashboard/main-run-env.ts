@@ -46,6 +46,9 @@ export function mainRunEnv(input: MainRunEnvInput): Record<string, string> {
     FORMICAND_API_BASE: input.baseUrl,
     FORMICAND_API_KEY: input.apiKey,
     FORMICAND_MODEL: input.model,
+    ...(!input.selection?.connectionId && input.selection?.prices
+      ? { FORMICAND_MODEL_PRICES: JSON.stringify(input.selection.prices) }
+      : {}),
     ...(input.selection?.connectionId
       ? roleConnectionEnv(input.selection)
       : input.thinkingLevel

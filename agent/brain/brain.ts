@@ -4,6 +4,7 @@ import { EventEmitter, once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
+import { PRICE_FIELDS } from "../../src/kit/model/model-pricing.js";
 import { modelEntry } from "../../src/kit/model/model-catalog.js";
 import { AgentTransitionError } from "../../src/kit/link/local.js";
 import { RequestInputError } from "../../src/kit/request-input-error.js";
@@ -29,6 +30,7 @@ function declarationChanged(a: BrainModel, b: BrainModel) {
   return (
     a.contextWindow !== b.contextWindow ||
     a.maxTokens !== b.maxTokens ||
+    PRICE_FIELDS.some((field) => a.prices[field] !== b.prices[field]) ||
     a.images !== b.images ||
     a.supportsReasoningEffort !== b.supportsReasoningEffort
   );
