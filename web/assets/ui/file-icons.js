@@ -1,7 +1,10 @@
 import { icon } from "./icons.js";
 
-// Each type has two drawings in file-icons.svg. Keep the file filters and the gallery
-// on the same list of extensions and special filenames as the rendered icons.
+// These types use the code location mark in prose in addition to language and shell files.
+const sourceTypes = new Set(["xml", "sql", "graphql", "protobuf", "csharp", "zig", "r", "nix", "code"]);
+
+// Markdown references, file filters and the gallery share the icon registry.
+// Each type has two drawings in file-icons.svg.
 export const fileTypes = [
   // 文档与办公
   ["word", "text", "Word", "doc docx odt pages"],
@@ -20,7 +23,13 @@ export const fileTypes = [
   ["xml", "code", "XML", "xml xsd xsl rss atom plist"],
   ["yaml", "language", "YAML", "yaml yml"],
   ["toml", "code", "TOML", "toml"],
-  ["ini", "code", "配置", "ini conf config cfg properties editorconfig"],
+  [
+    "ini",
+    "code",
+    "配置",
+    "ini conf config cfg properties editorconfig",
+    ".editorconfig .npmignore .prettierignore .eslintignore .npmrc .nvmrc .prettierrc .eslintrc"
+  ],
   ["sql", "code", "SQL", "sql ddl dml"],
   ["database", "code", "数据库", "db sqlite sqlite3 db3 mdb"],
   ["graphql", "code", "GraphQL", "gql graphql graphqls"],
@@ -85,7 +94,14 @@ export const fileTypes = [
   ["font", "file", "字体", "otf ttf ttc woff woff2 eot"],
   ["folder", "directory", "文件夹", ""],
   ["file", "file", "其他文件", ""]
-].map(([id, kind, label, extensions, names = ""]) => ({ id, kind, label, extensions, names }));
+].map(([id, kind, label, extensions, names = ""]) => ({
+  id,
+  kind,
+  label,
+  extensions,
+  names,
+  source: (kind === "language" && id !== "yaml") || kind === "shell" || sourceTypes.has(id)
+}));
 
 const byId = new Map(fileTypes.map((type) => [type.id, type]));
 const byExtension = new Map();
@@ -103,19 +119,30 @@ for (const type of fileTypes) {
   }
 }
 
-function fileType(path, directory = false) {
+function registeredType(name, allowBareExtension) {
+  const dot = name.lastIndexOf(".");
+  const suffix =
+    dot > 0 || (allowBareExtension && dot === 0) ? byExtension.get(name.slice(dot + 1)) : undefined;
+  // A design title may itself be a special filename such as Dockerfile or .env.
+  if (suffix?.kind === "design") return suffix;
+  if (byName.has(name)) return byName.get(name);
+  for (const [prefix, type] of prefixes) if (name.startsWith(prefix)) return type;
+  return suffix;
+}
+
+// A bare extension in prose (e.g. `.exe`) is not a filename. Explicitly
+// registered dotfiles such as .env and .gitignore still count.
+export function isKnownFileName(name) {
+  return Boolean(registeredType(name.toLowerCase(), false));
+}
+
+export function fileType(path, directory = false) {
   if (directory || /[\\/]$/.test(path)) return byId.get("folder");
   const name = String(path ?? "")
     .split(/[\\/]/)
     .pop()
     .toLowerCase();
-  const dot = name.lastIndexOf(".");
-  const suffix = dot >= 0 ? byExtension.get(name.slice(dot + 1)) : undefined;
-  // A design title may itself be a special filename such as Dockerfile or .env.
-  if (suffix?.kind === "design") return suffix;
-  if (byName.has(name)) return byName.get(name);
-  for (const [prefix, type] of prefixes) if (name.startsWith(prefix)) return type;
-  return suffix ?? byId.get("file");
+  return registeredType(name, true) ?? byId.get("file");
 }
 
 export function fileKind(name) {

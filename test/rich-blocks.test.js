@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { renderMarkdown } from "../web/assets/markdown.js";
+import { fileTypes } from "../web/assets/ui/file-icons.js";
 import {
   ansiToHtml,
   fileReference,
@@ -47,6 +48,17 @@ test("file references name a path with a known extension and an optional line", 
   assert.deepEqual(fileReference("out/report(2).pdf:3"), { path: "out/report(2).pdf", line: 3 });
   for (const text of [
     "console.log",
+    "console.trace",
+    "process.env",
+    "import.meta.env",
+    "System.out",
+    "Math.log",
+    "event.key",
+    "this.config",
+    "String.raw",
+    "process.env.KEY",
+    ".exe",
+    "docker-compose up",
     "npm test",
     "obj.method",
     "v1.2",
@@ -57,7 +69,46 @@ test("file references name a path with a known extension and an optional line", 
   ])
     assert.equal(fileReference(text), undefined, text);
   assert.deepEqual(linkedFileReference("/repo/web/app.js#L12"), { path: "/repo/web/app.js", line: 12 });
-  assert.equal(linkedFileReference("/repo/README"), undefined);
+  assert.deepEqual(linkedFileReference("/repo/README"), { path: "/repo/README", line: undefined });
+  for (const path of ["logs/console.log", "console.log.gz", "process.env.json", "this.js", "self.exe"]) {
+    assert.equal(fileReference(path)?.path, path);
+  }
+  assert.equal(linkedFileReference("event.key")?.path, "event.key");
+  assert.equal(linkedFileReference("/repo/unrecognized"), undefined);
+});
+
+test("every registered extension and special filename works in code, links and paths with spaces", () => {
+  for (const { extensions, names } of fileTypes) {
+    const files = [
+      ...extensions
+        .split(" ")
+        .filter(Boolean)
+        .map((ext) => `sample.${ext}`),
+      ...names
+        .split(" ")
+        .filter(Boolean)
+        .map((name) => name.replace("*", "local"))
+    ];
+    for (const name of files) {
+      assert.deepEqual(fileReference(name), { path: name, line: undefined }, name);
+      const path = `E:/Project Files/${name}`;
+      assert.deepEqual(linkedFileReference(path), { path, line: undefined }, name);
+      const doc = dom(renderMarkdown(`[文件](${path})`, { resolveFile: () => true }));
+      assert.equal(doc.querySelector("button.file-chip")?.dataset.fileRef, path, name);
+    }
+  }
+  for (const name of [
+    ".npmignore",
+    ".prettierignore",
+    ".eslintignore",
+    ".editorconfig",
+    ".npmrc",
+    ".nvmrc",
+    ".prettierrc",
+    ".eslintrc"
+  ]) {
+    assert.equal(fileReference(name)?.path, name);
+  }
 });
 
 test("inline file references become chips; only resolvable ones are buttons", () => {

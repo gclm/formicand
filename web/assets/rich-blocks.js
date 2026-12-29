@@ -3,7 +3,7 @@ import { icon } from "./ui/icons.js";
 import { ui } from "./ui/language.js";
 import { highlightCode } from "./ui/highlight.js";
 import { cardAction } from "./ui/attachment-cards.js";
-import { fileIcon, fileKind } from "./ui/file-icons.js";
+import { fileIcon, fileType, isKnownFileName } from "./ui/file-icons.js";
 import { readPatch } from "../../src/kit/tool-text.js";
 import { isDrivePath, normalizeDrivePath, pathParts } from "./ui/file-path.js";
 import { formatArtifactSize } from "./artifacts.js";
@@ -347,32 +347,30 @@ export function tableBlock(table, rows, columns) {
 
 /* File references -------------------------------------------------------- */
 
-const CODE_EXTENSIONS =
-  "ts|tsx|mts|cts|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|swift|c|h|cc|cpp|cxx|hpp|cs|rb|php|sh|bash|zsh|fish|ps1|bats|sql|vue|svelte|css|scss|less|html|htm|xml|dart|lua|scala|zig|nim|graphql|proto|ex|exs|erl|hs|clj|pl";
-const CODE_FILE = new RegExp(`\\.(?:${CODE_EXTENSIONS})$`, "i");
-const OTHER_EXTENSIONS =
-  "json|jsonc|json5|md|mdx|markdown|rst|rtf|yml|yaml|toml|ini|txt|lock|svg|png|jpg|jpeg|gif|webp|bmp|ico|avif|heic|heif|pdf|csv|tsv|xlsx|xls|ods|docx|doc|odt|pptx|ppt|mp3|m4a|wav|mp4|mov|webm|zip|tar|gz|tgz|bz2|xz|7z|rar|ipynb|pen|diff|patch|mmd|mermaid|tex";
-const SPECIAL_FILENAMES =
-  "makefile|dockerfile(?:\\.[\\p{L}\\p{N}_-]+)?|rakefile|gemfile|procfile|\\.(?:gitignore|gitattributes|gitmodules|dockerignore|npmignore|prettierignore|eslintignore|editorconfig|npmrc|nvmrc|prettierrc|eslintrc|env(?:\\.[\\p{L}\\p{N}_-]+)?)";
 const LINE_SUFFIX = "(?::(\\d+)(?:[-:]\\d+)?|\\s*\\((?:line|行|第)\\s*(\\d+)\\s*行?\\))";
 const BRACKETS = "（）【】《》「」";
-// A copy the system numbered, such as `报表 (1).xlsx`, is still a file name; other spaces read as a command.
+// A numbered copy may include a space. Other spaces in inline code suggest a command.
 const FILE_REFERENCE = new RegExp(
-  `^((?:\\.{0,2}/)?(?:[\\p{L}\\p{N}_@.+${BRACKETS}-]+/)*(?:\\.?[\\p{L}\\p{N}_@+${BRACKETS}-][\\p{L}\\p{N}_@.+${BRACKETS}-]*(?: ?\\(\\d+\\))?\\.(?:${CODE_EXTENSIONS}|${OTHER_EXTENSIONS})|${SPECIAL_FILENAMES}))${LINE_SUFFIX}?$`,
+  `^((?:\\.{0,2}/)?(?:[\\p{L}\\p{N}_@.+${BRACKETS}-]+/)*(\\.?[\\p{L}\\p{N}_@+${BRACKETS}-][\\p{L}\\p{N}_@.+${BRACKETS}-]*(?: ?\\(\\d+\\)\\.[a-z0-9]+)?))${LINE_SUFFIX}?$`,
   "iu"
 );
-// A link says it points somewhere, so its file may carry any name a file can have.
-const LINKED_BASENAME = new RegExp(
-  `^((?:\\.?[^\\s.\\\\/:*?"<>|\\p{Cc}][^\\\\/:*?"<>|\\p{Cc}]*\\.(?:${CODE_EXTENSIONS}|${OTHER_EXTENSIONS}|log)|${SPECIAL_FILENAMES}))(?::(\\d+)(?:[-:]\\d+)?)?$`,
-  "iu"
-);
+// Match the whole expression so a name like console.log.gz is still a file.
+// An explicit link or path can name any of these files.
+const CODE_MEMBER =
+  /^(?:console\.(?:log|trace)|Math\.log|String\.raw|System\.out|(?:e|event)\.key|(?:process|import\.meta)\.env(?:\.[A-Z_]\w*)?|(?:this|self)\.(?:config|db|env|key|log))$/;
+// Linked names may contain spaces and punctuation, but not directory separators or control characters.
+const LINKED_BASENAME = /^(\.?[^\s.\\/:*?"<>|\p{Cc}][^\\/:*?"<>|\p{Cc}]*)(?::(\d+)(?:[-:]\d+)?)?$/u;
+
+function linkedBasename(name) {
+  const match = LINKED_BASENAME.exec(name);
+  return match && isKnownFileName(match[1]) ? match : undefined;
+}
 
 /**
- * What stands between a Markdown link's parentheses, for use in a pattern: a
- * target in angle brackets, or a plain one, each its own group. A plain target
- * may hold pairs of parentheses, and spaces when it names a file.
+ * Match the syntax of a link before looking up the decoded filename. A plain
+ * destination containing spaces must end in an extension or a final path segment.
  */
-export const LINK_TARGET = `[ \\t]*(?=\\S)(?:<([^<>\\r\\n]+)>|((?:\\([^\\s()]*\\)|[^\\s()])+|(?:\\([^()<>"\\r\\n]*\\)|[^()<>"\\r\\n])+?\\.(?:${CODE_EXTENSIONS}|${OTHER_EXTENSIONS}|log)(?::\\d+|#L\\d+)?|[^\\s)]+))(?:[ \\t]+(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'))?[ \\t]*`;
+export const LINK_TARGET = `[ \\t]*(?=\\S)(?:<([^<>\\r\\n]+)>|((?:\\([^\\s()]*\\)|[^\\s()])+|(?:\\([^()<>"\\r\\n]*\\)|[^()<>"\\r\\n])+?(?:\\.[a-z0-9]+|[\\\\/][^\\s\\\\/()<>"]+)(?::\\d+|#L\\d+)?|[^\\s)]+))(?:[ \\t]+(?:"[^"\\r\\n]*"|'[^'\\r\\n]*'))?[ \\t]*`;
 
 /** `web/app.js:12`, `stages.json` or `useChangeStages.ts (line 222)`: a path and an optional line. */
 export function fileReference(text) {
@@ -381,7 +379,7 @@ export function fileReference(text) {
   const shortened = /^(?:\.{3}|…)[\\/](.+)$/.exec(value);
   if (shortened) {
     const segments = shortened[1].split(/[\\/]/);
-    const basename = LINKED_BASENAME.exec(segments.pop());
+    const basename = linkedBasename(segments.pop());
     if (
       !basename ||
       segments.some((segment) => !/^[\p{L}\p{N}_@.+ -]+$/u.test(segment) || /^\.+$/.test(segment))
@@ -390,8 +388,8 @@ export function fileReference(text) {
     return { path: ["...", ...segments, basename[1]].join("/"), line: Number(basename[2]) || undefined };
   }
   const match = FILE_REFERENCE.exec(value);
-  if (!match) return undefined;
-  return { path: match[1], line: Number(match[2] || match[3]) || undefined };
+  if (!match || CODE_MEMBER.test(value) || !isKnownFileName(match[2])) return undefined;
+  return { path: match[1], line: Number(match[3] || match[4]) || undefined };
 }
 
 /**
@@ -439,7 +437,7 @@ export function linkedFileReference(url) {
   const slash = decoded.lastIndexOf("/");
   const dir = slash >= 0 ? decoded.slice(0, slash + 1) : "";
   const base = slash >= 0 ? decoded.slice(slash + 1) : decoded;
-  const match = LINKED_BASENAME.exec(base);
+  const match = linkedBasename(base);
   if (!match) return undefined;
   return { path: dir + match[1], line: Number(line || match[2]) || undefined };
 }
@@ -478,11 +476,12 @@ export function fileChip(
     : Number.isFinite(attachment?.size ?? link?.size)
       ? formatArtifactSize(attachment?.size ?? link.size)
       : /\.([a-z0-9]{1,10})$/i.exec(path)?.[1].toUpperCase() || "";
-  const source = (inlineCode || codeReference) && CODE_FILE.test(path);
+  const type = fileType(path);
+  const source = (inlineCode || codeReference) && type.source;
   const code = codeReference || source || (inlineCode && Boolean(line));
   const mark = source ? icon("file-code", "file-icon") : fileIcon(path, { directory: folder });
   const content = mark + fileCaption(path, line, label, code);
-  const kind = `${code ? " data-code-reference" : ""} data-file-kind="${folder ? "directory" : fileKind(path)}" data-file-detail="${esc(kindName)}"`;
+  const kind = `${code ? " data-code-reference" : ""} data-file-kind="${type.kind}" data-file-detail="${esc(kindName)}"`;
   if (attachment) {
     const { tag, attrs, action } = cardAction(attachment, true);
     return `<${tag} class="file-chip" ${attrs}${kind} title="${esc(attachment.name)}">${content}${icon(action, "file-chip-out")}</${tag}>`;

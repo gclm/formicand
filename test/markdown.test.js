@@ -507,6 +507,32 @@ test("abbreviated Windows paths in a Markdown table resolve as file references a
   }
 });
 
+test("Windows executables keep their label and binary icon without creating a direct launch link", () => {
+  const path = "E:/GitHub/android-remote-agent/desktop/bin/PhoneDesk.exe";
+  const source = `[📱 PhoneDesk.exe](${path})`;
+  const options = { linkify: true, codeReferences: true, resolveFile: () => true };
+  const doc = documentFor(source, options);
+  const file = doc.querySelector(".reference-list button.file-chip");
+  assert.equal(file?.dataset.fileRef, path);
+  assert.equal(file.textContent, "📱 PhoneDesk.exe");
+  assert.equal(file.querySelector(".file-icon use").getAttribute("href"), "#i-type-binary-small");
+  assert.equal(doc.querySelector("a"), null);
+  const inert = documentFor(source, { ...options, resolveFile: () => false });
+  assert.equal(inert.querySelector("span.file-chip")?.title, path);
+  assert.equal(inert.querySelector("a, button"), null);
+  for (const target of ["file://remote/E:/app.exe", "//host/app.exe", "javascript:app.exe", "app%00.exe"]) {
+    assert.equal(documentFor(`[程序](${target})`, options).querySelector(".file-chip, a"), null);
+  }
+  assert.deepEqual(
+    mentionedFiles(
+      [{ role: "assistant", content: source + "\n`data.db` @report.JSONL" }],
+      () => undefined,
+      () => true
+    ),
+    [path, "data.db", "report.JSONL"]
+  );
+});
+
 test("Windows paths in replies keep their drive and open the registered file", () => {
   const detail = {
     storageRoot: "C:\\data\\workspace",

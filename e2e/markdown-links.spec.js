@@ -6,6 +6,43 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixture.mjs";
 import { readFixtureRequestBody } from "../test/http-request-body-fixture.mjs";
+import { seedAssistantMessage } from "./p45-requirement-fixture.js";
+
+test("a Windows .exe link opens the binary file panel and keeps the original label", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "binary-file-link";
+  const path = "E:/GitHub/android-remote-agent/desktop/bin/PhoneDesk.exe";
+  try {
+    await fixtureRequest(page, "post", `${dashboard.base}/api/tasks`, {
+      data: { taskId, goal: "查看交付文件", projectId: dashboard.projectId }
+    });
+    await seedAssistantMessage(page, dashboard, taskId, `也可以直接打开：\n\n[📱 PhoneDesk.exe](${path})`);
+    // Map the example Windows drive to inert bytes inside this test's project.
+    await writeFile(join(dashboard.workspaceRoot, "PhoneDesk.exe"), Buffer.from([0, 1, 2, 3]));
+    await page.addInitScript(() => {
+      window.formicandDesktop = { capabilities: { platform: "win32" } };
+    });
+    const requests = [];
+    await page.route(`**/api/tasks/${taskId}/project-file/resolve?*`, (route) => {
+      requests.push(new URL(route.request().url()).searchParams.get("path"));
+      return route.fulfill({ json: { matches: ["PhoneDesk.exe"] } });
+    });
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const reply = page.locator("#conversation");
+    const file = reply.getByRole("button", { name: "📱 PhoneDesk.exe", exact: true });
+    await expect(file.locator(".file-icon")).toBeVisible();
+    await expect(file.locator(".file-icon use")).toHaveAttribute("href", "#i-type-binary-small");
+    await expect(reply).not.toContainText("](");
+    expect(requests).toEqual([]);
+    await file.click();
+    await expect(
+      page.locator('#artifact-drawer .artifact-download-card a[download="PhoneDesk.exe"]')
+    ).toBeVisible();
+    expect(requests).toEqual([path]);
+  } finally {
+    await dashboard.stop();
+  }
+});
 
 test("reply images use the current task's indexed artifact and its reader", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
