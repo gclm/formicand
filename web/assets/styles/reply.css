@@ -459,6 +459,11 @@ html[data-theme="light"] .reply-source-mark > img[data-fit="fill"] {
         padding-inline-start: 5px;
         border-inline-start: 1px solid var(--color-line-strong);
         font: 600 12px/1 var(--ui-mono);
+        /* Formicand Mono uses half-em cells. Reserve the same width while
+           its local face loads, including at fractional page zoom. */
+        font-size-adjust: ch-width 0.5;
+        box-sizing: content-box;
+        inline-size: calc-size(max-content, round(nearest, size, 0.5em));
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
       }

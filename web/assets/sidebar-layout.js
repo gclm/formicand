@@ -1,9 +1,11 @@
+import { captureConversationAnchor, trackConversationDrag } from "./controllers/conversation-layout.js";
 import { ui } from "./ui/language.js";
 
 /** Sidebar sizing is presentation state, independent of the selected task. */
 export function createSidebarLayout(layout, sidebar, divider) {
   const storageKey = "formicand.sidebar-share";
   let share,
+    endReading,
     dragging = false,
     grabOffset = 0;
   try {
@@ -14,24 +16,28 @@ export function createSidebarLayout(layout, sidebar, divider) {
     /* Storage may be unavailable in a restricted browser. */
   }
   const currentSidebar = () => sidebar;
-  const titlebarLead = () => layout.querySelector(".titlebar-lead");
-  const workEntry = () => layout.querySelector("#work-entry");
+  const titlebarLead = layout.querySelector(".titlebar-lead");
+  const workEntry = layout.querySelector("#work-entry");
+  const conversation = () => workEntry.querySelector(".conversation-pane:not([hidden]) > .chat-scroll");
   const setWidthProperty = (width) => {
     const value = `${width}px`;
     // --sidebar-width is non-inheriting, so update only the elements that size to it.
     layout.style.setProperty("--sidebar-width", value);
-    titlebarLead()?.style.setProperty("--sidebar-width", value);
-    workEntry()?.style.setProperty("--sidebar-width", value);
+    titlebarLead?.style.setProperty("--sidebar-width", value);
+    workEntry.style.setProperty("--sidebar-width", value);
   };
   const clearWidthProperty = () => {
     layout.style.removeProperty("--sidebar-width");
-    titlebarLead()?.style.removeProperty("--sidebar-width");
-    workEntry()?.style.removeProperty("--sidebar-width");
+    titlebarLead?.style.removeProperty("--sidebar-width");
+    workEntry.style.removeProperty("--sidebar-width");
   };
   const limits = () => ({ min: 180, max: Math.max(180, Math.min(420, layout.clientWidth - 480)) });
+  const describe = (name, value) => {
+    if (divider.getAttribute(name) !== value) divider.setAttribute(name, value);
+  };
   const announceWidth = (width) => {
-    divider.setAttribute("aria-valuenow", String(width));
-    divider.setAttribute("aria-valuetext", ui`${width} 像素`);
+    describe("aria-valuenow", String(width));
+    describe("aria-valuetext", ui`${width} 像素`);
   };
   const measure = () => {
     const pane = currentSidebar();
@@ -42,13 +48,13 @@ export function createSidebarLayout(layout, sidebar, divider) {
     const { min, max } = limits();
     divider.style.left = `${rect.right - layout.getBoundingClientRect().left}px`;
     divider.style.width = `${gap + 4}px`;
-    divider.setAttribute("aria-valuemin", String(min));
-    divider.setAttribute("aria-valuemax", String(max));
+    describe("aria-valuemin", String(min));
+    describe("aria-valuemax", String(max));
     announceWidth(Math.round(rect.width));
     const label = ui("会话侧栏");
-    divider.setAttribute("aria-label", ui`调整${label}宽度`);
-    divider.setAttribute("aria-controls", pane.id);
-    divider.title = ui`拖动调整${label}宽度，双击恢复默认`;
+    describe("aria-label", ui`调整${label}宽度`);
+    describe("aria-controls", pane.id);
+    describe("title", ui`拖动调整${label}宽度，双击恢复默认`);
   };
   const apply = () => {
     if (share && layout.clientWidth > 900) {
@@ -86,7 +92,7 @@ export function createSidebarLayout(layout, sidebar, divider) {
     pendingWidth = undefined;
   }
   divider.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || dragging) return;
     dragging = true;
     const layoutRect = layout.getBoundingClientRect();
     const paneRect = currentSidebar().getBoundingClientRect();
@@ -96,6 +102,7 @@ export function createSidebarLayout(layout, sidebar, divider) {
     dragLimits = limits();
     // The handle is wider than the seam; keep the grabbed point under the pointer.
     grabOffset = event.clientX - paneRect.right;
+    endReading = trackConversationDrag(conversation());
     divider.classList.add("is-dragging");
     divider.setPointerCapture(event.pointerId);
     document.body.classList.add("workspace-resizing");
@@ -107,12 +114,14 @@ export function createSidebarLayout(layout, sidebar, divider) {
     if (dragFrame === undefined) dragFrame = requestAnimationFrame(applyDrag);
   });
   const finish = () => {
-    divider.classList.remove("is-dragging");
     if (!dragging) return;
+    divider.classList.remove("is-dragging");
     dragging = false;
     cancelAnimationFrame(dragFrame);
     applyDrag();
     document.body.classList.remove("workspace-resizing");
+    endReading?.();
+    endReading = undefined;
     measure();
     save();
   };
@@ -121,6 +130,7 @@ export function createSidebarLayout(layout, sidebar, divider) {
   divider.addEventListener("keydown", (event) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
+    const restore = captureConversationAnchor(conversation());
     const { min, max } = limits();
     setWidth(
       event.key === "Home"
@@ -129,9 +139,11 @@ export function createSidebarLayout(layout, sidebar, divider) {
           ? max
           : currentSidebar().getBoundingClientRect().width + (event.key === "ArrowRight" ? 16 : -16)
     );
+    restore?.();
     save();
   });
   divider.addEventListener("dblclick", () => {
+    const restore = captureConversationAnchor(conversation());
     share = undefined;
     clearWidthProperty();
     try {
@@ -141,6 +153,7 @@ export function createSidebarLayout(layout, sidebar, divider) {
       /* Optional preference. */
     }
     measure();
+    restore?.();
   });
   const observer = new ResizeObserver(() => {
     if (!dragging && !document.body.dataset.layoutAnimating) measure();

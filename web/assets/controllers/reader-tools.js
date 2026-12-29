@@ -1,7 +1,7 @@
-import { captureConversationAnchor } from "./conversation-layout.js";
+import { captureConversationAnchor, trackConversationResize } from "./conversation-layout.js";
 import { ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
-import { animateLayout, playMotion, reducedMotion } from "../ui/motion.js";
+import { holdLayout, playMotion, reducedMotion } from "../ui/motion.js";
 import { fileIcon } from "../ui/file-icons.js";
 import { hydrateLinkPreviews } from "../link-previews.js";
 import { fileLanguage, previewLabel, previewSwitcher } from "./artifact-preview-content.js";
@@ -100,9 +100,12 @@ export function createReaderTools({
   const anchorConversation = () => captureConversationAnchor(conversation());
   let flight;
   function stopMotion() {
-    flight?.animation.cancel();
-    flight?.observer?.disconnect();
-    flight = undefined;
+    if (flight) {
+      flight.animation.cancel();
+      flight.reading?.disconnect();
+      flight = undefined;
+      holdLayout(null);
+    }
     drawer.inert = false;
   }
   function moveDrawer(opening, change, restore, onFinish) {
@@ -111,7 +114,6 @@ export function createReaderTools({
     const opacity = start ? Number(start.opacity) : opening ? 0 : 1;
     const outside = "translateX(100%)";
     const transform = start ? start.transform : opening ? outside : "none";
-    stopMotion();
     const frames = [{ opacity }, { opacity: opening ? 1 : 0 }];
     if (overlay) {
       frames[0].transform = transform;
@@ -119,27 +121,22 @@ export function createReaderTools({
     }
     const effect = opening ? "panelIn" : "panelOut";
     const animation = playMotion(drawer, effect, { frames });
-    let observer;
-    if (!overlay && restore) {
-      const scroll = conversation();
-      let top = scroll.scrollTop;
-      observer = new ResizeObserver(() => {
-        // A deliberate scroll during the transition replaces the original anchor.
-        if (scroll.scrollTop !== top) restore = anchorConversation();
-        restore?.();
-        top = scroll.scrollTop;
-      });
-      observer.observe(scroll);
-    }
-    flight = { animation, observer };
-    // Read the timings and scroll position before changing the grid. The first
-    // resize notification restores the anchor once the contents are mounted.
-    animateLayout(change, { part: "reader" });
     const done = () => {
       if (flight?.animation !== animation) return;
-      stopMotion();
-      onFinish?.();
+      if (opening) {
+        stopMotion();
+        reading?.restore();
+      } else onFinish();
+      window.dispatchEvent(new Event("resize"));
     };
+    // Keep the grid until the actual last frame. A separate timeout can expose
+    // the split flex layout again before the outgoing drawer has been hidden.
+    stopMotion();
+    holdLayout(done);
+    const reading = overlay ? undefined : trackConversationResize(conversation(), restore);
+    flight = { animation, reading };
+    document.body.dataset.layoutAnimating = "reader";
+    change();
     animation.finished.then(done, done);
   }
   function hide(afterClose) {
@@ -155,7 +152,7 @@ export function createReaderTools({
     // A click during the exit starts a new opening, even while the old view is still visible.
     panels.setFiles();
     paintToggles();
-    moveDrawer(false, () => (drawer.inert = true), anchorConversation(), finish);
+    moveDrawer(false, () => (drawer.inert = true), flight?.reading?.restore ?? anchorConversation(), finish);
   }
   function layoutMode(mode, tab) {
     markActive(tab);
@@ -168,7 +165,7 @@ export function createReaderTools({
       return;
     }
     if (next !== layout.dataset.reader || drawer.inert) {
-      const restore = resumeConversation ?? anchorConversation();
+      const restore = resumeConversation ?? flight?.reading?.restore ?? anchorConversation();
       const change = () => {
         drawer.hidden = !mode;
         if (next) layout.dataset.reader = next;
@@ -426,7 +423,7 @@ export function createReaderTools({
     findBar,
     mount,
     leave,
-    anchorConversation,
+    conversation,
     /** A PDF is still read a page at a time. */
     changePage(page) {
       if (current) current.position.page = page;

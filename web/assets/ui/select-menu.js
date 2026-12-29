@@ -31,7 +31,7 @@ const escapeText = (text) => text.replace(/[&<>"']/g, (char) => `&#${char.charCo
 
 export function installSelectMenus(doc = document) {
   const view = doc.defaultView;
-  let current; // { select, panel }
+  let current; // { select, panel, followReader }
 
   const options = () =>
     current ? [...current.panel.querySelectorAll('[role="option"]:not([aria-disabled="true"])')] : [];
@@ -43,13 +43,25 @@ export function installSelectMenus(doc = document) {
     panel.remove();
     select.removeAttribute("aria-expanded");
     view.removeEventListener("keydown", keys, true);
-    view.removeEventListener("resize", dismiss);
+    view.removeEventListener("resize", resized);
     doc.removeEventListener("scroll", scrolled, true);
     doc.removeEventListener("pointerdown", outside, true);
     if (restoreFocus && select.isConnected)
       select.focus({ preventScroll: true, focusVisible: restoreFocus === "keyboard" });
   };
-  const dismiss = () => close();
+  const place = ({ panel, select }) => {
+    panel.style.minWidth = `${Math.round(select.getBoundingClientRect().width)}px`;
+    placePopover(panel, select, MAX_HEIGHT, { align: select.dataset.menuAlign });
+  };
+  const resized = (event) => {
+    // Pane transitions also send a resize when they settle. Keep a list
+    // opened during the transition attached to its moving control.
+    const { select, followReader } = current;
+    if (!followReader || event.isTrusted || !select.getClientRects().length || select.closest("[inert]"))
+      return close();
+    current.followReader = false;
+    place(current);
+  };
   const scrolled = (event) => {
     if (current && event.target.contains?.(current.select)) close();
   };
@@ -91,10 +103,11 @@ export function installSelectMenus(doc = document) {
     if (label) panel.setAttribute("aria-label", label);
     panel.innerHTML = render(select);
     doc.body.append(panel);
-    current = { select, panel };
+    const followReader =
+      doc.body.dataset.layoutAnimating === "reader" && Boolean(select.closest("#artifact-drawer"));
+    current = { select, panel, followReader };
     select.setAttribute("aria-expanded", "true");
-    panel.style.minWidth = `${Math.round(select.getBoundingClientRect().width)}px`;
-    placePopover(panel, select, MAX_HEIGHT, { align: select.dataset.menuAlign });
+    place(current);
     const selected = panel.querySelector('[aria-selected="true"]') || options()[0];
     selected?.focus({ preventScroll: true });
     selected?.scrollIntoView({ block: "nearest" });
@@ -108,7 +121,7 @@ export function installSelectMenus(doc = document) {
       if (item && doc.activeElement !== item) item.focus({ preventScroll: true });
     });
     view.addEventListener("keydown", keys, true);
-    view.addEventListener("resize", dismiss);
+    view.addEventListener("resize", resized);
     doc.addEventListener("scroll", scrolled, true);
     doc.addEventListener("pointerdown", outside, true);
   };

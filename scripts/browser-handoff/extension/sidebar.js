@@ -51,6 +51,7 @@ let pendingTarget,
   currentRequest = 0;
 const send = connect(ownTabId ? { windowId, tabId: ownTabId } : { windowId }, onClients, continueChat);
 const request = (payload) => send(client?.id, payload);
+const locateSource = (source) => request({ action: "locate", source });
 await context.follow().catch(report);
 
 function paintControls() {
@@ -149,11 +150,8 @@ function paintDetail(data, prepend) {
   let transcriptChanged = false;
   if (!data.unchanged) {
     stamp = data.stamp;
-    if (JSON.stringify(messages) !== JSON.stringify(data.messages)) {
-      transcriptChanged = true;
-      messages = data.messages;
-      renderTranscript($("messages"), messages, (source) => request({ action: "locate", source }), checks);
-    }
+    transcriptChanged = renderTranscript($("messages"), data.messages, locateSource, checks);
+    if (transcriptChanged) messages = data.messages;
     $("earlier").hidden = !data.more || data.limited || limit >= 100;
   }
   // The recorder may have sealed its deltas before the history reader

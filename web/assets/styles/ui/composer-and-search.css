@@ -146,8 +146,9 @@
   color: var(--ui-danger);
 }
 
-.workspace-resizing {
-  cursor: col-resize;
+/* Each handle captures the pointer and owns its resize cursor. Inheriting
+   these properties from the body would restyle the entire transcript twice. */
+:is(.sidebar-divider, .artifact-drawer-resizer, .work-divider) {
   user-select: none;
 }
 .workspace-resizing iframe,

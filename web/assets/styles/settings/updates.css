@@ -422,6 +422,21 @@ body:has(#settings-entry:not([hidden])) .update-corner {
   mask: radial-gradient(circle, transparent 6px, #000 6.5px);
 }
 
+/* Pass the measured inset through the panel boxes to the two spacers.
+   Neither the notice nor the delivery toggle needs to restyle the chat. */
+@property --update-space {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+#work-entry,
+#agent-pane,
+.chat-body,
+.requirement-panel,
+.conversation-pane,
+.conversation-pane::before {
+  --update-space: inherit;
+}
 /* The composer and the usage control both reach the bottom of the window.
    On a centred start page the matching top spacer yields first when space runs out. */
 body:has(> .update-corner:not(:empty)) :is(.chat-body, .requirement-panel) {

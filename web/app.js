@@ -805,6 +805,7 @@ observation = createObservationSettings({
   },
   showToast
 });
+observation.settingsPages.onSection("general", computerUse.watch);
 const personalAgentSettings = installPersonalAgentSettings({
   host: observation.settingsPages.host,
   client: personalAgentClient,

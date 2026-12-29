@@ -110,6 +110,10 @@ test("Word and Excel artifacts are drawn in the preview, and a damaged one falls
     await expect(sheet.locator("td", { hasText: "日期" })).toHaveCSS("background-color", "rgb(47, 111, 222)");
     const used = (row) => sheet.locator("tbody tr").nth(row).locator("td:not(.office-sheet-pad)");
     await expect(used(2)).toHaveText(["2026-07-01", "78", "¥15,522"]);
+    // A shared delivery column initially fits the used range but may not
+    // have a whole spare column. Widen the same live sheet with the divider.
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await page.locator("[data-divider=side]").press("End");
     // Empty cells past the used range fill the drawer, without a sideways scroll.
     await expect(sheet.locator("thead th", { hasText: /^D$/ })).toBeVisible();
     expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);

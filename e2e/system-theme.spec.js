@@ -369,6 +369,7 @@ test("Ecosia and Yuna keep a plain welcome page and readable selections across p
     await page.goto(dashboard.base);
     const input = page.locator("#composer-input");
     await input.fill("导出 CSV");
+    await expect(page.locator("#send-button")).toBeEnabled();
     await input.press("Enter");
     await expect(page.locator('#conversation [data-answer-kind="final"]')).toContainText("导出完成", {
       timeout: 30_000

@@ -9,13 +9,14 @@ import { createTask } from "./p45-work-helpers.js";
  */
 
 // Records, frame by frame, the moving surface and the layout while `act` runs.
-async function record(page, act, { ms = 700 } = {}) {
-  await page.evaluate(() => {
+async function record(page, act, { ms = 700, group } = {}) {
+  await page.evaluate((name) => {
+    const selector = name ? `[data-gliding~="${name}"] .selection-glide` : ".selection-glide";
     const frames = [];
     window.__motion = { frames, on: true };
     const step = () => {
       if (!window.__motion.on) return;
-      const ghost = document.querySelector(".selection-glide");
+      const ghost = document.querySelector(selector);
       const rect = ghost?.getBoundingClientRect();
       frames.push({
         ghost: rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
@@ -27,7 +28,7 @@ async function record(page, act, { ms = 700 } = {}) {
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
-  });
+  }, group);
   await act();
   await page.waitForTimeout(ms);
   return page.evaluate(() => {
@@ -108,9 +109,11 @@ test("selected backgrounds glide between options and the sidebar eases open and 
     const models = page.locator('.settings-nav-item[data-settings-section="models"]');
     const top = await box(general);
     const bottom = await box(models);
-    frames = await record(page, () => models.click());
+    // The previous entry and scope can still be moving behind Settings.
+    frames = await record(page, () => models.click(), { group: "settings-nav" });
     moving = frames.filter((frame) => frame.ghost);
     expect(moving.some((frame) => between(frame.ghost.y, top.y, bottom.y))).toBe(true);
+    expect(moving.every((frame) => frame.gliding.includes("settings-nav"))).toBe(true);
     await general.click();
     await expect(general).toHaveAttribute("aria-current", "page");
     // The glide starts on the frame after the selection changes.

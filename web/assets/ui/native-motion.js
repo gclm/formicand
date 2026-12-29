@@ -5,6 +5,10 @@ const drawings = {
   "ui-spin": "ring"
 };
 
+// A covered card keeps its layout. Its contents are still visible during
+// the outgoing fade, then neither a native layer nor a Web loop is needed.
+export const inCoveredPanel = (host) => host.closest("[data-covered-panel]:not([data-leaving-panel])");
+
 function colorReader() {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 1;
@@ -246,6 +250,7 @@ export function installNativeMotion(bridge, reducedMotion, onPreference) {
           "hidden",
           "open",
           "inert",
+          "data-leaving-panel",
           "popover",
           "aria-expanded",
           "aria-hidden",
@@ -429,6 +434,8 @@ export function installNativeMotion(bridge, reducedMotion, onPreference) {
     const scene = [];
     const next = new Set();
     const ancestors = new Map();
+    const enabled = !document.hidden && !reducedMotion();
+    let retainAtlas = false;
     for (const [host, item] of candidates) {
       // A re-rendered row can turn the host into another icon, and display:none or
       // reduced motion cancels CSS animations before their async finished rejection
@@ -439,10 +446,22 @@ export function installNativeMotion(bridge, reducedMotion, onPreference) {
         (!host.contains(item.target) ||
           item.animation.playState === "idle" ||
           item.animation.playState === "finished")
-      )
+      ) {
         release(host);
+        continue;
+      }
+      // Keep the atlas during a scroll handoff. A fully covered card
+      // retains its geometry but no longer needs the uploaded sprites.
+      if (
+        enabled &&
+        !atlasUnavailable &&
+        !retainAtlas &&
+        item.kind === "gravity" &&
+        item.visible &&
+        !inCoveredPanel(host)
+      )
+        retainAtlas = true;
     }
-    const enabled = !document.hidden && !reducedMotion();
     if (enabled && !scrolling.has(document) && !refused) {
       for (const [host, item] of candidates) {
         if (scene.length === 64) break;
@@ -456,12 +475,6 @@ export function installNativeMotion(bridge, reducedMotion, onPreference) {
     }
     // Phase matters when starting a layer, never as a reason to send another IPC.
     const stamp = devicePixelRatio + JSON.stringify(scene.map(({ phase: _phase, ...drawing }) => drawing));
-    // Keep the uploaded atlas through a scroll handoff and release it as soon
-    // as the last waiting indicator disappears, even if the native scene was empty.
-    const retainAtlas =
-      enabled &&
-      !atlasUnavailable &&
-      [...candidates.values()].some((item) => item.kind === "gravity" && item.visible);
     if (!retainAtlas) atlasReady = false;
     if (
       (stamp !== previous || retainAtlas !== retainingAtlas) &&
@@ -484,7 +497,7 @@ export function installNativeMotion(bridge, reducedMotion, onPreference) {
         for (const track of item.tracks) track.currentTime = elapsed;
         delete item.started;
       }
-      if (item?.visible && !document.hidden && !reducedMotion()) {
+      if (item?.visible && !document.hidden && !reducedMotion() && !inCoveredPanel(host)) {
         for (const track of item.tracks) track.play();
       }
     }

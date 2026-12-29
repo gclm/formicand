@@ -194,18 +194,32 @@ function checklist(entries, heading, cite, key, checks) {
   return group;
 }
 
-function markdown(parent, value, cite, key, checks) {
-  const lines = value.trim().split(/\r?\n/);
+function markdown(parent, value, cite, key, checks, stream) {
+  const lines = stream ? value.split("\n") : value.trim().split(/\r?\n/);
   const todo = /^\s*[-*+]\s+\[([ xX])\]\s+(.*)$/;
+  // A line in progress can also turn the preceding heading into a
+  // checklist, or a paragraph into a table. Keep the last two whole blocks
+  // mutable. A list or a fence (including its blank lines) is one block.
+  let start,
+    previous = 0,
+    restart = 0,
+    blocks = 0;
+  const append = (block) => {
+    restart = previous;
+    previous = start;
+    blocks++;
+    parent.append(block);
+  };
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) continue;
+    start = i;
     const fence = line.match(/^(`{3,}|~{3,})/);
     if (fence) {
       const code = [];
       const end = new RegExp(`^\\s*${fence[1][0]}{${fence[1].length},}\\s*$`);
       while (++i < lines.length && !end.test(lines[i])) code.push(lines[i]);
-      parent.append(node("pre", "", code.join("\n")));
+      append(node("pre", "", code.join("\n")));
       continue;
     }
     const heading = line.match(/^(?:#{1,6}\s+(.+)|\*\*(.+)\*\*)$/);
@@ -218,7 +232,9 @@ function markdown(parent, value, cite, key, checks) {
         entries.push({ text: match[2], done: match[1] !== " " });
         i++;
       }
-      parent.append(checklist(entries, heading?.[1] || heading?.[2], cite, key + "-" + i, checks));
+      append(
+        checklist(entries, heading?.[1] || heading?.[2], cite, key + "-" + (i + (stream?.line ?? 0)), checks)
+      );
       i--;
       continue;
     }
@@ -244,7 +260,7 @@ function markdown(parent, value, cite, key, checks) {
       i++;
       while (lines[i + 1]?.trim().startsWith("|")) row(lines[++i], "td");
       wrap.append(table);
-      parent.append(wrap);
+      append(wrap);
       continue;
     }
     const list = line.match(/^([-*+]|\d+[.)])\s+(.+)/);
@@ -254,7 +270,7 @@ function markdown(parent, value, cite, key, checks) {
       if (group?.localName !== tag || !lines[i - 1]?.trim()) {
         group = node(tag);
         if (tag === "ol") group.start = parseInt(list[1], 10);
-        parent.append(group);
+        append(group);
       }
       const item = node("li");
       inline(item, list[2], cite);
@@ -262,12 +278,17 @@ function markdown(parent, value, cite, key, checks) {
       continue;
     }
     if (/^(---+|\*\*\*+)$/.test(line)) {
-      parent.append(node("hr"));
+      append(node("hr"));
       continue;
     }
     const paragraph = node(heading ? "h4" : line.startsWith(">") ? "blockquote" : "p");
     inline(paragraph, heading?.[1] || heading?.[2] || line.replace(/^>\s?/, ""), cite);
-    parent.append(paragraph);
+    append(paragraph);
+  }
+  if (stream && blocks > 2) {
+    stream.count += blocks - 2;
+    stream.line += restart;
+    for (let i = 0; i < restart; i++) stream.offset += lines[i].length + 1;
   }
 }
 
@@ -324,41 +345,94 @@ function answer(message, locate, checks, key, showAuthor, pages, open) {
     source.quote ? citation(source, i + 1, locate) : undefined
   );
   const body = node("div", "reply-body");
-  markdown(body, message.text, (n) => citations[n - 1]?.mark(), key, checks);
+  if (!message.live) markdown(body, message.text, (n) => citations[n - 1]?.mark(), key, checks);
   article.append(body);
   if (message.live) return article;
   const entries = citations.filter(Boolean);
   if (entries.length) article.append(citationList(entries, key, open));
-  const actions = node("div", "reply-actions");
-  actions.append(button(t("copy"), () => copy(message.text), "copy"));
-  article.append(actions);
+  article.append(replyActions(message.text));
   return article;
+}
+
+function replyActions(text) {
+  const actions = node("div", "reply-actions");
+  actions.append(button(t("copy"), () => copy(text), "copy"));
+  return actions;
 }
 
 // Preserve completed blocks, selections and scrollable code while the last
 // paragraph grows. Reparse Markdown so a split delimiter may change its type.
-function reconcile(parent, next) {
+function reconcile(parent, next, start = 0) {
   const children = [...next.childNodes];
   for (const [i, child] of children.entries()) {
-    const old = parent.childNodes[i];
+    const old = parent.childNodes[start + i];
     if (!old) parent.append(child);
     else if (old.isEqualNode(child)) continue;
-    else if (old.nodeType === Node.TEXT_NODE && child.nodeType === Node.TEXT_NODE) old.data = child.data;
-    else if (old.nodeName === child.nodeName && ["P", "H4", "PRE"].includes(child.nodeName))
+    else if (old.nodeType === Node.TEXT_NODE && child.nodeType === Node.TEXT_NODE) {
+      if (child.data.startsWith(old.data)) old.appendData(child.data.slice(old.length));
+      else old.data = child.data;
+    } else if (old.nodeName === child.nodeName && ["P", "H4", "PRE"].includes(child.nodeName))
       reconcile(old, child);
     else old.replaceWith(child);
   }
-  while (parent.childNodes.length > children.length) parent.lastChild.remove();
+  while (parent.childNodes.length > start + children.length) parent.lastChild.remove();
+}
+
+const streams = new WeakMap();
+const turns = new WeakMap();
+const normalized = (value) => value.trim().replace(/\r\n/g, "\n");
+const sameDetails = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+// Text is by far the largest field. Only serialize the optional metadata
+// when comparing two independently decoded snapshots of the same turn.
+function sameMessage(a, b) {
+  return (
+    a === b ||
+    (a.role === b.role &&
+      a.timestamp === b.timestamp &&
+      a.text === b.text &&
+      sameDetails(a.files, b.files) &&
+      sameDetails(a.sources, b.sources) &&
+      sameDetails(a.activity, b.activity))
+  );
 }
 
 export function renderLive(parent, messages, partial, checks) {
-  let article = parent.querySelector(".answer[aria-busy=true]");
+  let article = parent.lastElementChild;
+  if (!streams.has(article)) article = undefined;
   // Web references become numbered links only once the backend validates
   // them against the captured passages. Hide a marker split across frames.
-  const text = partial.replace(/\[\[web:[^\]]*(?:\]\]|\]?$)/g, "").replace(/\[\[(?:w(?:eb?)?)?$/, "");
-  if (!text.trim()) return article?.remove();
+  const text = normalized(
+    partial.replace(/\[\[web:[^\]]*(?:\]\]|\]?$)/g, "").replace(/\[\[(?:w(?:eb?)?)?$/, "")
+  );
+  if (!text) return article?.remove();
   const last = messages.at(-1);
   const key = `live-${messages.length}`;
+  let stream = streams.get(article);
+  if (stream?.key !== key || stream.checks !== checks || !text.startsWith(stream.text))
+    stream = { key, checks, text: "", line: 0, offset: 0, count: 0 };
+  if (stream.text === text) return;
+  const body = article?.querySelector(".reply-body");
+  // A continuation of an ordinary word cannot open or close a block,
+  // citation or inline span. Keep the text node and any active selection.
+  if (stream.text && /[\p{L}\p{N}，。！？]/u.test(stream.text.at(-1))) {
+    const block = body.lastElementChild;
+    const tail = block?.lastChild;
+    const delta = text.slice(stream.text.length);
+    if (
+      (block?.localName === "p" || block?.localName === "pre") &&
+      tail?.nodeType === Node.TEXT_NODE &&
+      /^[\p{L}\p{N} ,，。！？、]+$/u.test(delta)
+    ) {
+      tail.appendData(delta);
+      stream.text = text;
+      return;
+    }
+  }
+  const start = stream.count;
+  const next = document.createDocumentFragment();
+  markdown(next, text.slice(stream.offset), () => undefined, key, checks, stream);
+  stream.text = text;
   if (!article) {
     article = answer(
       { text, live: true },
@@ -368,26 +442,71 @@ export function renderLive(parent, messages, partial, checks) {
       last?.role !== "assistant",
       last?.sources ?? []
     );
+    article.querySelector(".reply-body").append(next);
     parent.append(article);
   } else {
-    const next = document.createDocumentFragment();
-    markdown(next, text, () => undefined, key, checks);
-    reconcile(article.querySelector(".reply-body"), next);
+    reconcile(body, next, start);
   }
+  streams.set(article, stream);
 }
 
 export function renderTranscript(parent, messages, locate, checks) {
+  // An unchanged prefix keeps its DOM and handlers. A user turn can own
+  // several siblings (excerpts and activity), so remember its last one.
+  let first = parent.firstElementChild;
+  let start = 0;
+  while (first && start < messages.length) {
+    const row = turns.get(first);
+    if (
+      !row ||
+      row.checks !== checks ||
+      (row.locate !== locate && row.message.sources?.length) ||
+      !sameMessage(row.message, messages[start])
+    )
+      break;
+    first = row.last.nextElementSibling;
+    start++;
+  }
+  // Neither a live reply nor an optimistic send belongs to recorded
+  // history yet. An unchanged snapshot must not erase either one.
+  if (start === messages.length && !turns.has(first)) return false;
+  const stream = streams.get(first);
+  const settled = messages[start];
+  // Only plain, identical answers can be promoted in place. Validated
+  // citations and checklist keys must be built from the recorded turn.
+  if (
+    stream &&
+    stream.checks === checks &&
+    stream.key === `live-${start}` &&
+    settled?.role === "assistant" &&
+    !settled.sources?.length &&
+    normalized(settled.text) === stream.text &&
+    !first.querySelector(".checklist")
+  ) {
+    streams.delete(first);
+    first.removeAttribute("aria-busy");
+    const clock = first.querySelector("time");
+    if (clock) clock.textContent = when(settled.timestamp, true);
+    first.append(replyActions(settled.text));
+    turns.set(first, { message: settled, last: first, checks, locate });
+    first = first.nextElementSibling;
+    start++;
+    if (start === messages.length && !first) return true;
+  }
   const open = new Set(
     [...(parent.closest("#conversation") ?? parent).querySelectorAll("details[open][data-turn]")].map(
       (item) => item.dataset.turn
     )
   );
   const output = document.createDocumentFragment();
-  let pages = [],
-    author = true;
-  for (const [i, message] of messages.entries()) {
+  let pages = messages[start - 1]?.sources ?? [],
+    author = !start || messages[start - 1].role === "user";
+  for (let i = start; i < messages.length; i++) {
+    const message = messages[i];
+    let head;
     if (message.role === "user") {
       const bubble = node("div", "user", message.text);
+      head = bubble;
       for (const name of message.files ?? []) {
         const attachment = node("span", "message-file");
         attachment.append(icon("file"), node("span", "truncate", name));
@@ -402,9 +521,17 @@ export function renderTranscript(parent, messages, locate, checks) {
       }
       author = true;
     } else {
-      output.append(answer(message, locate, checks, message.timestamp ?? i, author, pages, open));
+      head = answer(message, locate, checks, message.timestamp ?? i, author, pages, open);
+      output.append(head);
       author = false;
     }
+    turns.set(head, { message, last: output.lastElementChild, checks, locate });
   }
-  parent.replaceChildren(output);
+  while (first) {
+    const next = first.nextElementSibling;
+    first.remove();
+    first = next;
+  }
+  parent.append(output);
+  return true;
 }

@@ -1,6 +1,7 @@
 import { ui } from "./language.js";
 import { icon } from "./icons.js";
 import { copyFromButton } from "./copy.js";
+import { highlightCode } from "./highlight.js";
 import { renderDiffSplit } from "../rich-blocks.js";
 
 /** A rendered table back to Markdown, cell text only. */
@@ -140,10 +141,27 @@ function zoom(block) {
   dialog.showModal();
 }
 
+function colourRest(button) {
+  const code = button.previousElementSibling?.firstElementChild;
+  const rest = code?.lastElementChild;
+  if (!rest?.hasAttribute("data-code-rest")) return;
+  const source = code.textContent;
+  const start = source.length - rest.textContent.length;
+  // Tokenize from the beginning for context, retaining the visible nodes.
+  rest.innerHTML = highlightCode(code.className.slice("language-".length), source, { start });
+  rest.removeAttribute("data-code-rest");
+}
+
 // Reconciliation inserts the final article just before removing the streaming
 // one. Carry an explicit expansion across that swap, scoped to this reply.
 function keepExpandedCode(records) {
-  for (const { previousSibling: reply, removedNodes } of records) {
+  for (const { target, previousSibling: reply, removedNodes } of records) {
+    // A fence can close before the rest of the reply arrives. Its toggle
+    // survives reconciliation, but the plain code just acquired a preview.
+    if (target.localName === "code" && target.lastElementChild?.hasAttribute("data-code-rest")) {
+      const toggle = target.parentElement?.nextElementSibling;
+      if (toggle?.matches('[data-code-toggle][aria-expanded="true"]')) colourRest(toggle);
+    }
     if (!removedNodes.length || reply?.dataset?.answerKind !== "final") continue;
     for (const pending of removedNodes) {
       if (pending.dataset?.answerKind !== "pending") continue;
@@ -151,7 +169,10 @@ function keepExpandedCode(records) {
       pending.querySelectorAll(".live-answer [data-code-toggle]").forEach((button, index) => {
         const next = buttons[index];
         if (!next || button.getAttribute("aria-expanded") !== "true") return;
-        if (next.dataset.uiOwned === button.dataset.uiOwned) next.replaceWith(button);
+        if (next.dataset.uiOwned === button.dataset.uiOwned) {
+          next.replaceWith(button);
+          colourRest(button);
+        }
       });
     }
   }
@@ -181,6 +202,7 @@ export function installCodeBlockActions(root, { openFile } = {}) {
       button.setAttribute("aria-pressed", String(block.classList.toggle("is-wrapped")));
     } else if (button.hasAttribute("data-code-toggle")) {
       const expanded = button.getAttribute("aria-expanded") !== "true";
+      if (expanded) colourRest(button);
       button.setAttribute("aria-expanded", String(expanded));
       button.querySelector("span").textContent = expanded ? ui("收起") : ui("展开全文");
       if (!expanded) button.scrollIntoView({ block: "nearest", behavior: "instant" });

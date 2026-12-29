@@ -1,13 +1,14 @@
+import { captureConversationAnchor, trackConversationDrag } from "./conversation-layout.js";
 import { ui } from "../ui/language.js";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 /** Size the two shared edges from the actual space left by the directory. */
-export function createPanelWidths({ desk, anchor, resize }) {
+export function createPanelWidths({ desk, scroll, resize }) {
   let designWidth,
     sideWidth,
     limits,
     available,
-    active = false,
+    panels,
     wide = false,
     drag,
     frame;
@@ -29,7 +30,7 @@ export function createPanelWidths({ desk, anchor, resize }) {
         x: event.clientX,
         start: limits[name],
         initial: limits.design + limits.side,
-        restore: anchor()
+        endReading: trackConversationDrag(scroll)
       };
       node.setPointerCapture(event.pointerId);
       document.body.classList.add("workspace-resizing");
@@ -50,13 +51,15 @@ export function createPanelWidths({ desk, anchor, resize }) {
         ArrowRight: limits[name] - 16,
         ArrowLeft: limits[name] + 16
       }[event.key];
-      change(name, value, limits.design + limits.side, anchor());
+      const restore = captureConversationAnchor(scroll);
+      change(name, value, limits.design + limits.side);
+      restore?.();
     });
     node.addEventListener("dblclick", () => {
-      const restore = anchor();
+      const restore = captureConversationAnchor(scroll);
       if (name === "design") designWidth = undefined;
       else sideWidth = undefined;
-      resize();
+      layout(panels);
       restore?.();
     });
     desk.append(node);
@@ -64,38 +67,47 @@ export function createPanelWidths({ desk, anchor, resize }) {
   }
   const canvas = grip("design", ui("调整设计稿宽度"));
   const right = grip("side", ui("调整右栏宽度"));
-  function change(name, value, initial, restore) {
+  function change(name, value, initial) {
     const next = clamp(value, limits[name + "Min"], limits[name + "Max"]);
     if (name === "design") designWidth = next;
     else {
       if (limits.design) designWidth = initial - next;
       sideWidth = next;
     }
-    resize();
-    restore?.();
+    // Dragging changes only the tracks and separator ranges. The stack,
+    // headings, focus and covered documents all stay in place.
+    layout(panels);
   }
   function apply() {
     frame = undefined;
     if (!drag || !wide) return;
-    change(drag.node.dataset.divider, drag.start + drag.left - drag.x, drag.initial, drag.restore);
+    change(drag.node.dataset.divider, drag.start + drag.left - drag.x, drag.initial);
   }
   function finish() {
     if (!drag) return;
     cancelAnimationFrame(frame);
     if (frame !== undefined) apply();
     document.body.classList.remove("workspace-resizing");
+    drag.endReading?.();
     drag = undefined;
   }
+  function value(node, attribute, size) {
+    const text = String(Math.round(size));
+    if (node.getAttribute(attribute) !== text) node.setAttribute(attribute, text);
+  }
   function report(node, name, size) {
-    node.hidden = !size;
+    if (node.hidden !== !size) node.hidden = !size;
     if (!size) return;
-    node.setAttribute("aria-valuemin", Math.round(limits[name + "Min"]));
-    node.setAttribute("aria-valuemax", Math.round(limits[name + "Max"]));
-    node.setAttribute("aria-valuenow", Math.round(size));
+    value(node, "aria-valuemin", limits[name + "Min"]);
+    value(node, "aria-valuemax", limits[name + "Max"]);
+    value(node, "aria-valuenow", size);
   }
   const observer = new ResizeObserver(() => {
     available = undefined;
-    if (active && desk.clientWidth) resize();
+    if (!panels?.active || !desk.clientWidth) return;
+    // A sidebar drag changes the desk width every frame. Rebuild the card
+    // stack only when the available width crosses its breakpoint.
+    if (layout(panels) !== desk.hasAttribute("data-stacked")) resize();
   });
   observer.observe(desk);
 
@@ -107,9 +119,10 @@ export function createPanelWidths({ desk, anchor, resize }) {
       gap: parseFloat(style.getPropertyValue("--panel-gap")) || 6
     };
   }
-  function layout({ active: shown, design, side, expanded }) {
-    active = shown;
-    if (!shown) {
+  function layout(next) {
+    panels = next;
+    const { active, design, side, expanded } = next;
+    if (!active) {
       available = undefined;
       wide = false;
       canvas.hidden = right.hidden = true;

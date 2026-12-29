@@ -172,6 +172,42 @@ test("reduced motion keeps every interaction still", async ({ page }) => {
   }
 });
 
+test("a covered conversation pauses its thinking mark and resumes the same tracks when raised", async ({
+  page
+}) => {
+  const held = Promise.withResolvers();
+  const provider = await modelProtocolFixture("openai-completions", async () => {
+    await held.promise;
+    return { text: "已完成。" };
+  });
+  const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
+  try {
+    await page.setViewportSize({ width: 820, height: 754 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(dashboard.base);
+    await page.locator("#composer-input").fill("检查设计稿");
+    await page.locator("#send-button").click();
+    await expect.poll(() => provider.requests.length).toBe(1);
+    const mark = page.locator("#conversation formicand-thinking").last();
+    await expect.poll(() => mark.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(3);
+    const tracks = await mark.evaluateHandle((node) => node.getAnimations({ subtree: true }));
+    const states = () => tracks.evaluate((items) => items.map((track) => track.playState));
+    await expect.poll(states).toEqual(Array(3).fill("running"));
+    await page.locator("#designs-pane-toggle").click();
+    await expect(mark).toBeHidden();
+    await expect.poll(states).toEqual(Array(3).fill("paused"));
+    await page.locator("[data-raise-panel=chat]").click();
+    await expect(mark).toBeVisible();
+    await expect.poll(states).toEqual(Array(3).fill("running"));
+    held.resolve();
+    await expect(page.locator("#run-control")).toBeHidden();
+  } finally {
+    held.resolve();
+    await dashboard.stop();
+    await provider.close();
+  }
+});
+
 test("looping effects sleep offscreen and the app motion setting overrides the OS", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
   try {

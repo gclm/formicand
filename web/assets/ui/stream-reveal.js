@@ -44,11 +44,21 @@ export function completeMarkdown(text) {
 }
 
 /**
- * Streaming answers render plain Markdown directly without per-word reveal
- * wrappers or trailing cursor icons.
+ * Use the first wait to load the face for bold text and file references.
+ * A first token containing a reference should not rewrap when the font
+ * arrives. Do not request it just for opening a project or reading history.
  */
 export function createStreamReveal() {
+  let requested = false;
   return {
-    apply() {}
+    apply(scroll, roots) {
+      if (requested || !scroll.ownerDocument?.fonts) return;
+      const rows = roots[0] === scroll ? scroll.children : roots;
+      if (!Array.prototype.some.call(rows, (row) => row.dataset?.answerKind === "pending")) return;
+      requested = true;
+      void scroll.ownerDocument.fonts.load('600 13px "Formicand Text"').catch((error) => {
+        console.warn("Unable to load reply font", error);
+      });
+    }
   };
 }

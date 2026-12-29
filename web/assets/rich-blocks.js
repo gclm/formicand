@@ -88,15 +88,20 @@ function proseFence(language, code) {
 
 // Stop at the first hidden line, even while a long fence is still streaming.
 // Keep one highlighted source for wrapping, selection and full-block copy.
-function codeBody(language, code, html, fold) {
-  const content = `<code class="language-${esc(language)}">${html}</code>`;
-  const plain = `<pre>${content}</pre>`;
-  if (!fold) return plain;
+function codeBody(language, code, fold, streaming = false) {
   let end = -1;
-  for (let line = 0; line < CODE_VISIBLE_LINES; line += 1) {
+  for (let line = 0; fold && line < CODE_VISIBLE_LINES; line += 1) {
     end = code.indexOf("\n", end + 1);
-    if (end < 0) return plain;
+    if (end < 0) break;
   }
+  // Colour the blurred edge too. Text below it needs no token DOM until
+  // the reader expands the block. Open fences stay plain as before.
+  const edge = end < 0 ? -1 : code.indexOf("\n", end + 1);
+  const html = streaming
+    ? esc(code)
+    : highlightCode(language, code, { previewEnd: edge < 0 ? Infinity : edge });
+  const content = `<code class="language-${esc(language)}">${html}</code>`;
+  if (end < 0) return `<pre>${content}</pre>`;
   // The visible prefix stays stable while the rest of the source arrives.
   const key = sourceKey(`${language}\n${code.slice(0, end)}`);
   return `<pre data-code-preview-length="${end}">${content}</pre><button type="button" class="code-block-toggle" data-code-toggle data-ui-owned="code-toggle:${key}" aria-expanded="false"><span>${ui("展开全文")}</span>${icon("chevron-down")}</button>`;
@@ -105,7 +110,7 @@ function codeBody(language, code, html, fold) {
 export function codeBlock(language, code, options = {}) {
   const prose = proseFence(language, code);
   const wrap = `data-code-wrap aria-pressed="${prose}"`;
-  const body = codeBody(language, code, highlightCode(language, code), options.foldCode !== false);
+  const body = codeBody(language, code, options.foldCode !== false);
   return `<figure class="code-block${prose ? " is-prose is-wrapped" : ""}" data-ui-owned="${sourceKey(`code:${language}\n${code}`)}"><figcaption class="code-block-head"><span class="code-block-language">${esc(language || "text")}</span>${action(wrap, "wrap-text", ui("换行"), ui("自动换行"))}${copyAction(ui("复制代码"))}</figcaption>${body}</figure>`;
 }
 
@@ -127,7 +132,7 @@ export function streamingCodeBlock(info, code, options = {}) {
   }
   const prose = proseFence(language, code);
   const fold = options.foldCode !== false && kind === "code";
-  return `<figure class="code-block is-streaming${prose ? " is-prose is-wrapped" : ""}"><figcaption class="code-block-head"><span class="code-block-language">${esc(language || "text")}</span></figcaption>${codeBody(language, code, esc(code), fold)}</figure>`;
+  return `<figure class="code-block is-streaming${prose ? " is-prose is-wrapped" : ""}"><figcaption class="code-block-head"><span class="code-block-language">${esc(language || "text")}</span></figcaption>${codeBody(language, code, fold, true)}</figure>`;
 }
 
 /* Interactive views ------------------------------------------------------- */

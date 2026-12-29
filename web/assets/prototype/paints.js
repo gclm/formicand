@@ -16,7 +16,7 @@ function effects(el, spec, vector) {
   const { style } = el;
   const foreground = [],
     background = [];
-  for (const effect of spec.effects ?? []) {
+  for (const effect of spec.effects) {
     if (effect.enabled === false) continue;
     const { type, offset, blur = 0, color = "#000000", spread = 0 } = effect;
     if (type === "shadow") {
@@ -151,8 +151,8 @@ export function drawPaints(el, spec, media) {
     (type === "ellipse" && (spec.innerRadius !== undefined || spec.sweepAngle !== undefined));
   if (vector || spec.strokeAlignment === "outer" || spec.strokeAlignment === "center")
     style.overflow = "visible";
-  effects(el, spec, vector);
-  const defs = svgNode("defs");
+  if (spec.effects?.length) effects(el, spec, vector);
+  let defs;
   if (spec.mask) {
     if (spec.mask === "ellipse") style.clipPath = "ellipse(50% 50% at 50% 50%)";
     else {
@@ -163,15 +163,14 @@ export function drawPaints(el, spec, media) {
         transform: viewTransform(viewBox ?? tightBox(geometry), 1, 1),
         "clip-rule": fillRule
       });
+      defs = svgNode("defs");
       defs.append(svgNode("clipPath", { id, clipPathUnits: "objectBoundingBox" }, [path]));
       style.clipPath = "url(#" + id + ")";
     }
   }
   const text = type === "text" || type === "icon";
-  const fills = spec.paints ?? solid(spec.fill);
-  const strokes = spec.strokePaints ?? solid(spec.stroke);
   if (text && spec.paints) {
-    const top = fills.filter((p) => p.enabled !== false).at(-1);
+    const top = spec.paints.findLast((p) => p.enabled !== false);
     if (top?.type === "color") style.color = top.color;
     if (type === "text" && top && top.type !== "color") {
       const label = el.querySelector("span");
@@ -190,9 +189,10 @@ export function drawPaints(el, spec, media) {
   }
   const drawFill = !text && (vector || spec.paints);
   const drawStroke =
-    strokes.length &&
+    (spec.strokePaints?.length ?? spec.stroke) &&
     (vector || spec.paints || spec.strokePaints || spec.strokeDash || spec.edges || spec.strokeAlignment);
-  if (!drawFill && !drawStroke && !defs.childElementCount) return;
+  if (!drawFill && !drawStroke && !defs) return;
+  defs ??= svgNode("defs");
   const svg = svgNode(
     "svg",
     { "aria-hidden": true, "data-paint": "", viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: "none" },
@@ -271,8 +271,8 @@ export function drawPaints(el, spec, media) {
     }
     svg.append(path);
   };
-  if (drawFill) for (const paint of fills) render(paint, false);
-  if (drawStroke) for (const paint of strokes) render(paint, true);
+  if (drawFill) for (const paint of spec.paints ?? solid(spec.fill)) render(paint, false);
+  if (drawStroke) for (const paint of spec.strokePaints ?? solid(spec.stroke)) render(paint, true);
   if (type === "input") el.append(svg);
   else el.prepend(svg);
 }

@@ -116,10 +116,12 @@ test("code over fifteen lines folds with a blurred edge, keeps wrapping and copi
   );
   const fence = "```";
   const lines = long.split("\n");
+  const folded = short + '\n/* continued\nacross lines */\nconst last = "</code>";';
   const provider = await modelProtocolFixture("openai-completions", () => ({
     parts: [
       [fence + "js", short, fence, "", fence + "json", ...lines.slice(0, 16)].join("\n"),
-      ["", ...lines.slice(16), fence, "", fence, short, "last line", fence].join("\n")
+      ["", ...lines.slice(16), fence, "", fence, short, "last line", fence].join("\n"),
+      ["", "", fence + "js", folded, fence].join("\n")
     ],
     gap: 2500
   }));
@@ -127,13 +129,15 @@ test("code over fifteen lines folds with a blurred edge, keeps wrapping and copi
   try {
     await context.grantPermissions(["clipboard-write", "clipboard-read"]);
     await page.goto(dashboard.base);
-    await page.locator("#composer-input").fill("给我三个代码示例");
+    await page.locator("#composer-input").fill("给我四个代码示例");
     await page.locator("#send-button").click();
     const expand = (block) => block.getByRole("button", { name: "展开全文" });
     const streaming = page.locator("#conversation .code-block.is-streaming");
     await expand(streaming).click({ timeout: 30_000 });
+    const closed = page.locator("#conversation .live-answer .code-block").nth(1);
+    await expect(closed.locator("code .tok-number").last()).toHaveText("24");
     const blocks = page.locator('#conversation [data-answer-kind="final"] .code-block');
-    await expect(blocks).toHaveCount(3, { timeout: 30_000 });
+    await expect(blocks).toHaveCount(4, { timeout: 30_000 });
     await expect(expand(blocks.first())).toHaveCount(0);
     const block = blocks.nth(1);
     const code = block.locator("code");
@@ -141,9 +145,14 @@ test("code over fifteen lines folds with a blurred edge, keeps wrapping and copi
     const collapse = block.getByRole("button", { name: "收起", exact: true });
     // The user's choice survives closing the fence and replacing the streaming reply.
     await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(code.locator(".tok-number").last()).toHaveText("24");
     await collapse.click();
     await expect(expand(block)).toHaveAttribute("aria-expanded", "false");
+    await expect(expand(blocks.nth(2))).toBeVisible();
     await expect(expand(blocks.last())).toBeVisible();
+    const lastCode = blocks.last().locator("code");
+    await expect(lastCode).toHaveText(folded);
+    await expect(lastCode.locator(".tok-keyword")).toHaveCount(15);
     await expect(code).not.toHaveCSS("filter", "none");
     await expect(code).not.toHaveCSS("mask-image", "none");
     const lines = () =>
@@ -168,6 +177,11 @@ test("code over fifteen lines folds with a blurred edge, keeps wrapping and copi
     await expect(expand(block)).toBeInViewport();
     expect(await lines()).toBeCloseTo(16, 1);
     expect(await code.textContent()).toBe(long);
+    await expand(blocks.last()).click();
+    await expect(lastCode.locator(".tok-comment")).toHaveText("/* continued\nacross lines */");
+    await expect(lastCode.locator(".tok-keyword")).toHaveCount(16);
+    await expect(lastCode.locator(".tok-string")).toHaveText('"</code>"');
+    expect(await lastCode.textContent()).toBe(folded);
   } finally {
     await dashboard.stop();
     await provider.close();

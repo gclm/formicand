@@ -2,6 +2,10 @@ import { anchorBox, viewPairs } from "../../../src/kit/prototype/layout.ts";
 const choices = ["radio", "checkbox", "switch"];
 export const isChoice = (layer) => choices.includes(layer.type);
 
+function setState(el, name, value) {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
 // The editable viewer, headless renderer and offline HTML share one state
 // transition implementation. No application services are exposed to a design.
 export function interactions({
@@ -20,7 +24,8 @@ export function interactions({
   // Controls only refer to siblings on their own board. Their values and
   // graph visibility outlive the DOM, including while a board is off screen.
   function refresh(controls) {
-    const pairs = viewPairs(controls.map((item) => item.layer));
+    if (!controls.length) return;
+    let pairs;
     const enabled = new Set();
     for (const { layer } of controls) {
       if (!checked.has(layer.id)) continue;
@@ -28,16 +33,18 @@ export function interactions({
       if (layer.group) enabled.add(layer.group);
     }
     for (const { layer, el } of controls) {
-      if (isChoice(layer)) el.setAttribute("aria-checked", String(checked.has(layer.id)));
+      if (isChoice(layer)) setState(el, "aria-checked", String(checked.has(layer.id)));
       if (layer.enabledBy) {
         const blocked = !enabled.has(layer.enabledBy);
-        el.setAttribute("aria-disabled", String(blocked));
-        if (el.firstChild instanceof HTMLInputElement) el.firstChild.disabled = blocked;
+        setState(el, "aria-disabled", String(blocked));
+        if (el.firstChild instanceof HTMLInputElement && el.firstChild.disabled !== blocked)
+          el.firstChild.disabled = blocked;
       }
       if (layer.toggle) {
         const active = String(visible(layer.toggle));
-        el.setAttribute("aria-expanded", active);
-        if (pairs.has(layer.id)) el.setAttribute("aria-pressed", active);
+        setState(el, "aria-expanded", active);
+        if (layer.alternate) pairs ??= viewPairs(controls.map((item) => item.layer));
+        if (pairs?.has(layer.id)) setState(el, "aria-pressed", active);
         else el.removeAttribute("aria-pressed");
       }
     }

@@ -46,7 +46,7 @@ export function createWorkPanels({
     focus,
     stacked = false;
   const anchor = () => captureConversationAnchor($("#conversation"));
-  const widths = createPanelWidths({ desk, anchor, resize: () => paint() });
+  const widths = createPanelWidths({ desk, scroll: $("#conversation"), resize: () => paint() });
   const flights = createMotionGroup();
   let finishSwitch, sizing;
   const managed = () => layout.hasAttribute("data-work-panels");
@@ -58,7 +58,7 @@ export function createWorkPanels({
     const bar = document.createElement("div");
     bar.className = "work-card-tab";
     bar.hidden = true;
-    bar.innerHTML = `<button type="button" data-raise-panel="${name}" aria-label="${action}" aria-controls="${bodies[name].id || "conversation-pane"}">${glyph}<span>${label}</span></button>${name === "chat" ? "" : `<button type="button" data-dismiss-panel="${name}" aria-label="${close}" title="${close}">${icon("close")}</button>`}`;
+    bar.innerHTML = `<button type="button" data-raise-panel="${name}" aria-label="${action}" aria-controls="${bodies[name].id || "conversation-pane"}">${glyph}<span class="work-card-label">${label}</span></button>${name === "chat" ? "" : `<button type="button" data-dismiss-panel="${name}" aria-label="${close}" title="${close}">${icon("close")}</button>`}`;
     bar.onclick = (event) => {
       if (event.target.closest("[data-dismiss-panel]")) return dismiss(name);
       const keyboard = bar.firstElementChild.matches(":focus-visible");
@@ -129,8 +129,10 @@ export function createWorkPanels({
       if (active) desk.append(task);
       else $("#queen-pane").before(task);
     }
-    if (designOpen()) layout.dataset.designPage = focus ? "full" : "split";
-    else delete layout.dataset.designPage;
+    if (designOpen()) {
+      const page = focus ? "full" : "split";
+      if (layout.dataset.designPage !== page) layout.dataset.designPage = page;
+    } else delete layout.dataset.designPage;
     const reader = focus || fileMode === "full" ? "full" : designOpen() ? "design" : fileMode;
     // A resize during a sidebar fold is not a reader switch. Even writing
     // the same value wakes the layout observer and ends the fold.
@@ -154,7 +156,7 @@ export function createWorkPanels({
       const tucked = active && index >= 0 && name !== last;
       const covered = active && (tucked || (!zooming && expanded && name !== expanded && index < 0));
       const bar = titles[name];
-      bar.hidden = !tucked;
+      if (bar.hidden !== !tucked) bar.hidden = !tucked;
       bar.inert = zooming;
       if (tucked) {
         bar.style.setProperty("--card-top", index * 44 + "px");

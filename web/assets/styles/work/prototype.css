@@ -1,3 +1,16 @@
+/* Register the two layout offsets with the shell. Registering and
+   unregistering them on each canvas change restyles the entire document. */
+@property --canvas-left {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --canvas-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* A design is a single delivery, including when the canvas has many frames. */
 #conversation .chat-message.user.has-prototype-review {
   max-width: min(720px, 100%);

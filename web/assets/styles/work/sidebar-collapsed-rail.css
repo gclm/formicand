@@ -137,9 +137,9 @@ html[data-theme] .conversation-sidebar :is(.rail-item, .rail-grip) {
     :is(
       .new-label,
       .shortcut,
-      .entry-switch-option > span:not(.attention-mark),
+      .entry-switch-option > .sidebar-nav-label,
       .pa-heading .project-name,
-      .observe-views > .nav-item > span:not(.nav-icon)
+      .observe-views > .nav-item > :is(.sidebar-nav-label, .observe-count)
     ) {
     position: absolute;
     width: 1px;

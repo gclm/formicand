@@ -52,8 +52,13 @@ html[data-theme] .app-layout[data-entry="work"] .titlebar-actions:has(#designs-p
     }
   }
 }
-html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
+body[data-layout-animating="reader"] :is(#conversation, #personal-agent-conversation) {
+  overflow-anchor: none;
+}
+html[data-theme] .app-layout {
   --canvas-field: light-dark(#edf0ef, #24282c);
+}
+html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
   & #work-entry:not([hidden]) {
     position: relative;
     display: grid;
@@ -202,7 +207,7 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
     flex: 1;
     min-width: 0;
     height: 100%;
-    & span {
+    & .work-card-label {
       white-space: nowrap;
       text-overflow: ellipsis;
       overflow: hidden;

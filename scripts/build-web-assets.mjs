@@ -4,6 +4,7 @@ import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildMath } from "./build-math.mjs";
 import { buildPrototypeIcons } from "./prototype-icons.mjs";
+import { layerValidator } from "./prototype-validator.mjs";
 
 const web = fileURLToPath(new URL("../web/", import.meta.url));
 const pickerStyles = resolve(web, "../scripts/browser-handoff/extension/model-picker.css");
@@ -103,6 +104,7 @@ const options = {
     {
       name: "shipped-assets",
       setup(builder) {
+        builder.onLoad({ filter: /[/\\]prototype[/\\]check-layer\.ts$/ }, layerValidator);
         // The catalog belongs to the lazy canvas chunk, never the chat entry.
         let iconData;
         builder.onResolve({ filter: /^formicand:prototype-icons$/ }, () => {

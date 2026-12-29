@@ -1,9 +1,10 @@
 import { icon } from "../ui/icons.js";
 import { ui } from "../ui/language.js";
+import { remoteComputer } from "../ui/remote-computer.js";
+import { createVisiblePoll } from "../ui/visible-poll.js";
 
 /** Show the permissions the desktop host can request on this platform. */
 export function installComputerUse(native) {
-  const settings = document.querySelector("#settings-entry");
   const section = document.createElement("details");
   section.className = "computer-setting";
   section.hidden = true;
@@ -20,17 +21,25 @@ export function installComputerUse(native) {
     <p data-computer-error role="alert" hidden></p></div>`;
   document.querySelector("#settings-about").before(section);
   const $ = (selector) => section.querySelector(selector);
+  const buttons = section.querySelectorAll("[data-computer-permission]");
+  const state = $("[data-computer-state]");
+  const shareButton = $("[data-computer-share]");
+  const shared = $("[data-computer-shared]");
   let permissions,
     generation = 0,
-    permissionRequest = 0,
-    timer,
-    picking = false,
-    polling = false;
+    reading,
+    poll,
+    watching = false,
+    picking = false;
   const pendingPermissions = new Set();
 
+  function text(node, value) {
+    if (node.textContent !== value) node.textContent = value;
+  }
   function error(message = "") {
-    $("[data-computer-error]").textContent = message;
-    $("[data-computer-error]").hidden = !message;
+    const alert = $("[data-computer-error]");
+    text(alert, message);
+    alert.toggleAttribute("hidden", !message);
     if (message) section.open = true;
   }
   function permissionGranted(permission) {
@@ -45,75 +54,82 @@ export function installComputerUse(native) {
   }
   function paint() {
     // A host whose system asks for no permissions (Windows) has nothing to show here.
-    section.hidden = !permissions || permissions.requestablePermissions?.length === 0;
+    section.toggleAttribute("hidden", !permissions || permissions.requestablePermissions?.length === 0);
     if (section.hidden) return;
-    for (const button of section.querySelectorAll("[data-computer-permission]")) {
+    for (const button of buttons) {
       const permission = button.dataset.computerPermission;
-      button.hidden = permissions.requestablePermissions?.includes(permission) === false;
+      button.toggleAttribute("hidden", permissions.requestablePermissions?.includes(permission) === false);
       const label =
         permission === "screenRecording"
           ? { enabled: ui("屏幕录制已开启"), pending: ui("正在申请屏幕录制…"), idle: ui("开启屏幕录制") }
           : { enabled: ui("辅助功能已开启"), pending: ui("正在申请辅助功能…"), idle: ui("开启辅助功能") };
       const granted = permissionGranted(permission);
       const pending = pendingPermissions.has(permission);
-      button.disabled = button.hidden || granted || pending;
-      button.textContent = granted ? label.enabled : pending ? label.pending : label.idle;
-      button.setAttribute("aria-busy", String(pending));
+      button.toggleAttribute("disabled", button.hidden || granted || pending);
+      text(button, granted ? label.enabled : pending ? label.pending : label.idle);
+      if (button.getAttribute("aria-busy") !== String(pending))
+        button.setAttribute("aria-busy", String(pending));
     }
     const hostReason = () => (permissions.reason ? ui(permissions.reason) : undefined);
-    $("[data-computer-state]").textContent = !permissions.available
-      ? (hostReason() ?? ui("当前电脑操作不可用"))
-      : !permissionsReady()
-        ? ui("请先开启屏幕录制和辅助功能")
-        : permissions.controlAvailable === false
-          ? (hostReason() ?? ui("桌面暂不可操作"))
-          : ui("已开启");
-    const shareButton = $("[data-computer-share]");
-    shareButton.hidden = !permissions.sharingPickerAvailable || !permissionsReady();
-    shareButton.disabled = shareButton.hidden || picking;
-    const shared = $("[data-computer-shared]");
-    shared.hidden = shareButton.hidden || !permissions.sharedTargetCount;
-    shared.textContent = shared.hidden ? "" : `${ui("已共享目标数")}: ${permissions.sharedTargetCount}`;
+    text(
+      state,
+      !permissions.available
+        ? (hostReason() ?? ui("当前电脑操作不可用"))
+        : !permissionsReady()
+          ? ui("请先开启屏幕录制和辅助功能")
+          : permissions.controlAvailable === false
+            ? (hostReason() ?? ui("桌面暂不可操作"))
+            : ui("已开启")
+    );
+    shareButton.toggleAttribute("hidden", !permissions.sharingPickerAvailable || !permissionsReady());
+    shareButton.toggleAttribute("disabled", shareButton.hidden || picking);
+    shared.toggleAttribute("hidden", shareButton.hidden || !permissions.sharedTargetCount);
+    text(shared, shared.hidden ? "" : `${ui("已共享目标数")}: ${permissions.sharedTargetCount}`);
   }
-  // Permissions change in System Settings, so poll only while they are still missing and settings are open.
-  function needsPolling() {
-    return !section.hidden && !settings.hidden && !permissionsReady();
+  function stopPolling() {
+    poll?.dispose();
+    poll = undefined;
   }
-  function beginPolling() {
-    if (timer || !needsPolling()) return;
-    timer = setInterval(() => {
-      if (polling) return;
-      if (!needsPolling()) {
-        clearInterval(timer);
-        timer = undefined;
-        return;
-      }
-      polling = true;
-      const version = generation;
-      void refreshPermissions()
-        // eslint-disable-next-line no-restricted-syntax -- a failed 1s poll paints the panel's connection notice below and the next tick retries
-        .catch(() => {
+  // Only General shows this computer's permissions. A late reply from a
+  // section we left must not start its timer again.
+  function syncPolling() {
+    if (!watching || remoteComputer() || section.hidden || permissionsReady()) return stopPolling();
+    poll ??= createVisiblePoll({
+      intervalMs: 1000,
+      async run() {
+        if (remoteComputer()) return stopPolling();
+        const version = generation;
+        try {
+          await refreshPermissions();
+          // eslint-disable-next-line no-restricted-syntax -- show the connection notice and retry on the next visible tick
+        } catch {
           if (version === generation) error(ui("连接中断，无法读取执行主机权限"));
-        })
-        .finally(() => {
-          polling = false;
-        });
-    }, 1_000);
+        }
+      }
+    });
   }
-  async function refreshPermissions() {
-    const version = generation;
-    const request = ++permissionRequest;
-    const status = await native({ operation: "status" });
-    if (version !== generation || request !== permissionRequest) return;
-    permissions = status;
-    paint();
+  async function refreshPermissions(afterChange = false) {
+    // Focus and visibility can return together. Only an explicit change
+    // needs a newer status than the read already in flight.
+    if (!afterChange && reading) return reading;
+    const request = native({ operation: "status" });
+    reading = request;
+    try {
+      const status = await request;
+      if (reading !== request) return;
+      permissions = status;
+      paint();
+      syncPolling();
+    } finally {
+      if (reading === request) reading = undefined;
+    }
   }
   async function refresh() {
+    if (remoteComputer()) return;
     const version = generation;
     try {
       await refreshPermissions();
       if (version === generation) error();
-      beginPolling();
       // eslint-disable-next-line no-restricted-syntax -- the host may still be starting when the panel opens; the error state is painted and the next open retries the read
     } catch {
       if (version === generation) error(ui("连接中断，无法读取执行主机权限"));
@@ -128,13 +144,13 @@ export function installComputerUse(native) {
     try {
       const result = await native({ operation: "permissions", permission });
       if (version !== generation || result?.cancelled) return;
-      await refreshPermissions();
+      await refreshPermissions(true);
     } catch (reason) {
       if (version === generation) error(reason.message);
     } finally {
       pendingPermissions.delete(permission);
       paint();
-      beginPolling();
+      syncPolling();
     }
   }
   $("[data-computer-share]").addEventListener("click", async () => {
@@ -144,7 +160,7 @@ export function installComputerUse(native) {
     paint();
     try {
       await native({ operation: "share" });
-      await refreshPermissions();
+      await refreshPermissions(true);
     } catch (reason) {
       error(reason.message);
     } finally {
@@ -152,28 +168,36 @@ export function installComputerUse(native) {
       paint();
     }
   });
-  for (const button of section.querySelectorAll("[data-computer-permission]"))
+  for (const button of buttons)
     button.addEventListener("click", () => void requestPermission(button.dataset.computerPermission));
-  document.querySelector("#user-menu-button").addEventListener("click", () => void refresh());
   const refreshOnReturn = () => {
-    if (!document.hidden && !section.hidden && !settings.hidden) void refresh();
+    if (watching && !document.hidden) void refresh();
   };
   window.addEventListener("focus", refreshOnReturn);
-  document.addEventListener("visibilitychange", refreshOnReturn);
+  document.addEventListener("visibilitychange", () => {
+    if (!poll) refreshOnReturn();
+  });
   window.addEventListener("pagehide", () => {
     generation++;
-    if (timer) clearInterval(timer);
+    reading = undefined;
   });
   paint();
-  void refresh();
   return {
     refresh,
+    watch() {
+      watching = true;
+      refreshOnReturn();
+      return () => {
+        watching = false;
+        stopPolling();
+      };
+    },
     reset() {
       generation++;
+      reading = undefined;
       permissions = undefined;
       pendingPermissions.clear();
-      if (timer) clearInterval(timer);
-      timer = undefined;
+      stopPolling();
       error();
       paint();
     }

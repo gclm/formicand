@@ -321,9 +321,17 @@ function* tokens(spec, code) {
 
 const span = (kind, text) => (kind ? `<span class="tok-${kind}">${escape(text)}</span>` : escape(text));
 
-function tokenize(spec, code) {
+function tokenize(spec, code, start, previewEnd) {
   let html = "";
-  for (const [kind, text] of tokens(spec, code)) html += span(kind, text);
+  let offset = 0;
+  for (const [kind, text] of tokens(spec, code)) {
+    if (offset >= start) html += span(kind, text);
+    offset += text.length;
+    // Split only between complete tokens, even inside multiline comments
+    // or embedded languages. Keep the source available for copy and wrap.
+    if (offset >= previewEnd && offset < code.length)
+      return html + `<span data-code-rest>${escape(code.slice(offset))}</span>`;
+  }
   return html;
 }
 
@@ -331,17 +339,17 @@ function tokenize(spec, code) {
  * Escaped HTML for `code`, coloured when its language is known; plain escaped
  * text otherwise. Safe to insert as innerHTML: every piece of source is escaped.
  */
-export function highlightCode(language, code) {
+export function highlightCode(language, code, { start = 0, previewEnd = Infinity } = {}) {
   const family = languageFamily(language);
-  if (!family || !code || code.length > HIGHLIGHT_LIMIT) return escape(code || "");
-  const key = `${family}\n${code}`;
+  if (!family || !code || code.length > HIGHLIGHT_LIMIT) return escape((code || "").slice(start));
+  const key = `${family}:${start}:${previewEnd}\n${code}`;
   const hit = cache.get(key);
   if (hit !== undefined) {
     cache.delete(key);
     cache.set(key, hit);
     return hit;
   }
-  const html = tokenize(LANGUAGES[family], code);
+  const html = tokenize(LANGUAGES[family], code, start, previewEnd);
   cache.set(key, html);
   if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value);
   return html;

@@ -111,7 +111,8 @@ export function bindConversationScrollback(scroll, button, state, loadEarlier) {
     const more = state.subagent
       ? state.subagent.firstPage > 0
       : state.selected && state.detail?.task?.taskId === state.selected && state.detail.historyPage?.hasMore;
-    button.hidden = !more || scroll.scrollTop > 96;
+    const hidden = !more || scroll.scrollTop > 96;
+    if (button.hidden !== hidden) button.hidden = hidden;
   };
   async function load() {
     if (loading || button.hidden) return;

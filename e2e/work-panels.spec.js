@@ -616,6 +616,36 @@ test("目录、画布底边连成一片，窄屏只露出标题，减少动态�
   }
 });
 
+test("会话在并排与堆叠之间切换时保持跟底，主动上滚后不再跟随", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const resize = (width) => page.setViewportSize({ width, height: 810 });
+  await resize(1512);
+  await withPanels(
+    page,
+    async () => {
+      const scroll = page.locator("#conversation");
+      const desk = page.locator("#work-entry");
+      const gap = () => scroll.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
+      await page.evaluate(() => document.fonts.ready);
+      await scroll.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await resize(752);
+      await expect(desk).toHaveAttribute("data-stacked");
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await resize(1180);
+      await expect(desk).not.toHaveAttribute("data-stacked");
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await resize(1360);
+      await expect.poll(gap).toBeLessThanOrEqual(1);
+      await scroll.evaluate((el) => (el.scrollTop = 180));
+      await expect.poll(gap).toBeGreaterThan(500);
+      await resize(752);
+      await expect(desk).toHaveAttribute("data-stacked");
+      await expect.poll(gap).toBeGreaterThan(500);
+    },
+    "沿途逐一核对天气、接驳和路况。".repeat(450)
+  );
+});
+
 test("放大文件后能直接回到设计稿，换层和调整栏宽保留长回复的阅读位置", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1490, height: 810 });

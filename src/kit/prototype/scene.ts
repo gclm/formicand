@@ -1,11 +1,11 @@
 import { SceneGraph, type NodeType, type SceneNode } from "@open-pencil/scene-graph";
 import { colorToFill } from "@open-pencil/scene-graph/color";
 import { Check, Errors } from "typebox/value";
+import { checkLayer } from "./check-layer.js";
 import {
   boundsSchema,
   documentSchema,
   envelopeSchema,
-  layerSchema,
   maxCoordinate,
   type Board,
   type Layer,
@@ -51,18 +51,17 @@ function validDocument(
   known?: ReadonlyMap<string, Layer>,
   moved?: Set<string>
 ): data is PrototypeDocument {
-  if (!known) return Check(documentSchema, data);
   if (!Check(envelopeSchema, data)) return false;
   for (const board of data.boards) {
     for (const [i, layer] of board.layers.entries()) {
       if (!layer || typeof layer !== "object" || !("id" in layer) || typeof layer.id !== "string")
         return false;
-      const old = known.get(layer.id);
+      const old = known?.get(layer.id);
       if (old && sameValue(old, layer)) {
         board.layers[i] = old;
       } else if (old && moved && matchesWithNewBounds(old, layer)) {
         moved.add(old.id);
-      } else if (!Check(layerSchema, layer)) return false;
+      } else if (!checkLayer(layer)) return false;
     }
   }
   return true;

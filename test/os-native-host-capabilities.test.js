@@ -261,7 +261,8 @@ test("desktop settings ignore stale host permission replies after a reset", asyn
   });
   const state = document.querySelector("[data-computer-state]");
   const section = document.querySelector(".computer-setting");
-  await waitFor(() => !section.hidden);
+  await controller.refresh();
+  assert.equal(section.hidden, false);
   assert.match(state.textContent, /请先开启屏幕录制和辅助功能/);
   assert.equal(document.querySelector("[data-computer-share]").hidden, true);
   status = {
@@ -272,18 +273,20 @@ test("desktop settings ignore stale host permission replies after a reset", asyn
     windows: [],
     reason: "无图形桌面"
   };
-  document.querySelector("#user-menu-button").click();
+  const leaveGeneral = controller.watch();
   await waitFor(() => state.textContent.includes("无图形桌面"));
+  leaveGeneral();
   heldStatus = Promise.withResolvers();
   pendingStatus = Promise.withResolvers();
   const old = heldStatus;
-  document.querySelector("#user-menu-button").click();
+  const leaveAgain = controller.watch();
   await pendingStatus.promise;
   controller.reset();
   status = { available: true, screenRecording: true, accessibility: false, windows: [] };
   await controller.refresh();
   assert.match(state.textContent, /请先开启屏幕录制和辅助功能/);
   old.resolve();
+  leaveAgain();
   await new Promise((done) => setTimeout(done, 20));
   assert.match(state.textContent, /请先开启屏幕录制和辅助功能/);
   assert.doesNotMatch(state.textContent, /无图形桌面/);

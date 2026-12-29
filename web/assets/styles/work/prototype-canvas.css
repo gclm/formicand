@@ -18,16 +18,6 @@
 }
 /* The viewport keeps its usable size. Only the drawing can continue under
    the list or rail. Clip its top edge below the directory's shortcuts. */
-@property --canvas-left {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-@property --canvas-top {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
 #design-pane .prototype-space[data-grid] .prototype-stage {
   overflow: visible;
   clip-path: inset(0 0 0 var(--canvas-left) round 0 0 var(--radius-panel) var(--radius-panel));

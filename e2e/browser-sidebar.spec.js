@@ -163,6 +163,85 @@ test("the extension keeps its two-page picker, with the shared rail, model searc
   await expect(menu).toBeHidden();
 });
 
+test("the sidebar keeps stable turns and parses streamed blocks exactly like a fresh reply", async ({
+  page
+}) => {
+  await openPanel(page, "zh_CN");
+  const result = await page.evaluate(async () => {
+    const { renderTranscript, renderLive } = await import("./sidebar-messages.js");
+    const parent = document.getElementById("messages");
+    const history = [{ role: "user", text: "保留这条消息" }];
+    const checks = new Map();
+    const locate = () => {};
+    renderTranscript(parent, history, locate, checks);
+    const first = parent.firstChild;
+    const sending = document.createElement("div");
+    sending.className = "user";
+    sending.textContent = "刚发送";
+    parent.append(sending);
+    const unchanged =
+      !renderTranscript(parent, structuredClone(history), locate, checks) && sending.isConnected;
+    sending.remove();
+    const source = [
+      "第一段 **强调** 和 [链接](https://example.org)",
+      "",
+      "~~~txt",
+      "一",
+      "",
+      "# 标题",
+      "~~~",
+      "# 事项",
+      "- [ ] 第一项",
+      "- [x] 第二项",
+      "",
+      "| 名称 | 数量 |",
+      "| --- | --- |",
+      "| 格 | 5 |",
+      "1. 会合并",
+      "2. 两项",
+      "普通段落",
+      "最后一段 [[web:abc]]"
+    ].join("\r\n");
+    let prefix;
+    for (let i = 1; i <= source.length; i++) {
+      const partial = source.slice(0, i);
+      const fresh = document.createElement("div");
+      renderLive(fresh, history, partial, checks);
+      renderLive(parent, history, partial, checks);
+      const body = parent.querySelector(".reply-body");
+      if (!body.isEqualNode(fresh.querySelector(".reply-body"))) return { mismatch: i };
+      if (i === 60) prefix = body.firstChild;
+    }
+    const kept = prefix === parent.querySelector(".reply-body").firstChild;
+    const box = parent.querySelector("input[type=checkbox]");
+    box.click();
+    renderLive(parent, history, source + "下一句", checks);
+    const checked = box.isConnected && box.checked;
+    const text = "服务端修订的段落\n\n`完整`";
+    renderLive(parent, history, text, checks);
+    const code = parent.querySelector("code");
+    renderTranscript(parent, [...structuredClone(history), { role: "assistant", text }], locate, checks);
+    return {
+      kept,
+      checked,
+      unchanged,
+      history: first === parent.firstChild,
+      code: code === parent.querySelector("code") && code.textContent,
+      pending: parent.querySelectorAll("[aria-busy=true]").length,
+      actions: parent.querySelectorAll(".reply-actions").length
+    };
+  });
+  expect(result).toEqual({
+    kept: true,
+    checked: true,
+    unchanged: true,
+    history: true,
+    code: "完整",
+    pending: 0,
+    actions: 1
+  });
+});
+
 for (const locale of ["zh_CN", "en"]) {
   test(
     "the " + locale + " sidebar previews, locates and lists citations in place",

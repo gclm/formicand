@@ -58,6 +58,53 @@ test("a host that asks for no system permissions shows no window access settings
   }
 });
 
+test("permission checks pause outside General and refresh immediately on return", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const host = await hostFixture(page);
+  host.status.screenRecording = false;
+  try {
+    await page.clock.install();
+    await page.goto(dashboard.base);
+    await openSettings(page);
+    const state = page.locator("[data-computer-state]");
+    await expect(state).toHaveText("请先开启屏幕录制和辅助功能");
+    // An unchanged status should not replace the live region or its controls.
+    const unchanged = await state.evaluateHandle((node) => {
+      const changes = [];
+      const observer = new MutationObserver((records) => changes.push(...records));
+      observer.observe(node.closest(".computer-setting"), {
+        childList: true,
+        attributes: true,
+        subtree: true
+      });
+      return () => {
+        observer.disconnect();
+        return changes.length;
+      };
+    });
+    const beforePoll = host.operations.length;
+    await page.clock.fastForward(1500);
+    await expect.poll(() => host.operations.length).toBeGreaterThan(beforePoll);
+    await page.locator('[data-settings-section="models"]').click();
+    expect(await unchanged.evaluate((read) => read())).toBe(0);
+    await expect(state).toBeHidden();
+    const count = host.operations.length;
+    await page.clock.fastForward(3000);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.locator('[data-settings-section="skills"]').click();
+    await page.clock.fastForward(3000);
+    expect(host.operations).toHaveLength(count);
+    host.status.screenRecording = true;
+    await page.locator('[data-settings-section="general"]').click();
+    await expect(state).toHaveText("已开启");
+    expect(host.operations).toHaveLength(count + 1);
+    await page.clock.fastForward(3000);
+    expect(host.operations).toHaveLength(count + 1);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("two buttons grant each OS permission independently and then window access is on", async ({ page }) => {
   const dashboard = await startConfiguredDashboard();
   const host = await hostFixture(page);

@@ -151,6 +151,18 @@
     min-width: calc(var(--progress-column) + 10px - var(--panel-gap) - 2px);
   }
 }
+/* Only the work grid uses these tracks. Changing either side must not
+   invalidate the styles of the messages and controls inside it. */
+@property --reader-leading {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --reader-trailing {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 /* The file panel shares the work area with the conversation. Keep its contents
    at the chosen width as the grid uncovers them, just like the progress pane.
    Outside the transition the normal flex layout handles live resizing. */

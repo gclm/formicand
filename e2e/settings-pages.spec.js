@@ -185,7 +185,10 @@ test("providers are edited on the model page and the built-in Agents pick from t
 
     // Models and the Agent editor share the same role bindings.
     await section(page, "models").locator("[data-model-defaults]").click();
-    await expect(section(page, "models").locator("[data-role-model]")).toHaveCount(4);
+    const defaults = section(page, "models").locator("[data-role-model]");
+    await expect
+      .poll(() => defaults.evaluateAll((rows) => rows.map((row) => row.dataset.roleModel)))
+      .toEqual(["main", "executor", "reviewer", "utility", "image"]);
     await page.route("**/api/local-programs", (route) => route.fulfill({ json: { programs: [] } }));
     await chooseRoleModel(page, "executor", "acceptance-model");
     for (const role of ["main", "executor", "reviewer"])

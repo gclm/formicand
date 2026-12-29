@@ -87,7 +87,6 @@ export function createArtifactController({
   const requests = createPreviewRequests({ api: readPreview, render: renderArtifactDrawer });
   /** A file reference that matched several project files, waiting for a choice. */
   let choosing = null;
-  const attachResize = createDrawerResize(() => reader.anchorConversation());
   const office = readFile
     ? createOfficePreview({
         read: (key) => (linked?.key === key ? linked.original(linked.signal) : readFile(key))
@@ -121,6 +120,7 @@ export function createArtifactController({
     shortcut,
     fileTarget
   });
+  const attachResize = createDrawerResize($("#artifact-drawer"), reader.conversation);
   const canvas = createDesignPanel({
     $,
     state,
@@ -945,7 +945,7 @@ export function createArtifactController({
       delete drawer.dataset.signature;
       delete drawer.dataset.tab;
       catalog.render(drawer, tab);
-      attachResize(drawer);
+      attachResize();
       return;
     }
     catalog.leave();
@@ -1081,7 +1081,7 @@ export function createArtifactController({
         ?.focus({ preventScroll: true });
     bindDrawer(drawer, { tab, file, cached, change, urls, files });
     openWith.bind(drawer, state.selected, target);
-    attachResize(drawer);
+    attachResize();
     const officeDraw = mountViews(drawer, { cached, urls, path, file });
     reader.mount(info, { preview: cached, officeDraw, download: downloadHref });
     if (view === "content" || isFile) revealLine();

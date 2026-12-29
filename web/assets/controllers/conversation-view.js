@@ -836,7 +836,7 @@ export function createConversationView({
     if (changed) {
       lastRender = { taskId: task.taskId, firstChild: scroll.firstChild, counts, ...frame };
       if (!virtualScroll && !historyPrepend) animateArrivals(scroll, previous);
-      streamReveal.apply(scroll);
+      streamReveal.apply(scroll, bindRoots);
       bindRecovery(bindRoots, scroll, task);
       bindArtifactLinks(bindRoots);
       hydrateLinkPreviews(bindRoots);

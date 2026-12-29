@@ -331,6 +331,28 @@ test("静态网页与对话并排，源码和放大阅读可往返", async ({ pa
   });
 });
 
+test("开启动画中展开的排序菜单跟随面板，窗口改变时关闭", async ({ page }) => {
+  await withReader(page, async ({ seed, start, drawer }) => {
+    await seed("周报.md", "# 周报");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await start();
+    await page.locator("#files-pane-toggle").click();
+    const sort = drawer.locator("[data-sort]");
+    await sort.press("ArrowDown");
+    const menu = page.locator(".select-menu");
+    await expect(menu).toBeVisible();
+    await expect(page.locator("body")).not.toHaveAttribute("data-layout-animating", "reader");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole("option", { selected: true })).toBeFocused();
+    const control = await sort.boundingBox();
+    const list = await menu.boundingBox();
+    expect(list.x).toBeLessThan(control.x + control.width);
+    expect(list.x + list.width).toBeGreaterThan(control.x);
+    await page.setViewportSize({ width: 1100, height: 770 });
+    await expect(menu).toBeHidden();
+  });
+});
+
 test("文件中心按目录浏览，搜索超过一页的项目文件，关闭后保留草稿", async ({ page }) => {
   await withReader(page, async ({ directory, seed, start, drawer, dashboard, taskId }) => {
     const folder = join(directory, "reports");
@@ -761,6 +783,7 @@ test("上传的独立图表和静态网页共用文件列表，移除草稿附�
 });
 
 test("打开、放大和关闭阅读面板时，长对话保持在原来那一条消息", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
   await withReader(page, async ({ seed, start, drawer, dashboard, taskId }) => {
     await seed("周报.md", "# 项目周报");
     for (let i = 0; i < 5; i++) {
@@ -777,14 +800,52 @@ test("打开、放大和关闭阅读面板时，长对话保持在原来那一�
     await expect(links).toHaveCount(5);
     const bottomGap = () =>
       conversation.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop);
+    const dragSidebar = async (dx) => {
+      const { x, y, width, height } = await page.locator("#sidebar-divider").boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x + width / 2 + dx, y + height / 2, { steps: 12 });
+      await page.mouse.up();
+    };
     await expect.poll(bottomGap).toBeLessThanOrEqual(1);
     await links.last().click();
     await expect(drawer.locator("h1")).toHaveText("项目周报");
     await expect(page.locator("body")).not.toHaveAttribute("data-layout-animating", "reader");
     await expect.poll(bottomGap, { timeout: 1800 }).toBeLessThanOrEqual(1);
+    await dragSidebar(160);
+    await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+    await dragSidebar(-160);
+    await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+    // The last frame can arrive late under load. The conversation must never
+    // shrink back to the split width while the outgoing file is still mounted.
+    const widths = await drawer.evaluate(async (panel) => {
+      const chat = document.querySelector("#conversation");
+      panel.querySelector("[data-close-drawer]").click();
+      const fade = panel.getAnimations().find((animation) => animation.effect.getKeyframes()[0].opacity);
+      fade.playbackRate = 0.5;
+      const samples = [chat.clientWidth];
+      const start = performance.now();
+      while (!panel.hidden && performance.now() - start < 3000) {
+        await new Promise(requestAnimationFrame);
+        samples.push(chat.clientWidth);
+      }
+      return samples;
+    });
+    await expect(drawer).toBeHidden();
+    expect(widths.at(-1)).toBeGreaterThan(widths[0]);
+    expect(widths).toEqual([...widths].sort((a, b) => a - b));
+    await expect.poll(bottomGap).toBeLessThanOrEqual(1);
+    await links.last().click();
+    await expect(drawer.locator("h1")).toHaveText("项目周报");
+    await expect(page.locator("body")).not.toHaveAttribute("data-layout-animating", "reader");
     const message = conversation.getByText("第 2 段记录。", { exact: true });
     await message.evaluate((node) => node.scrollIntoView({ block: "start" }));
     const before = (await message.boundingBox()).y;
+    await dragSidebar(160);
+    await expect.poll(async () => Math.abs((await message.boundingBox()).y - before)).toBeLessThan(4);
+    await dragSidebar(-160);
+    await expect.poll(async () => Math.abs((await message.boundingBox()).y - before)).toBeLessThan(4);
+    await expect(conversation.locator('[style*="content-visibility"]')).toHaveCount(0);
     await drawer.locator("[data-reader-full]").click();
     await page.keyboard.press("Escape");
     await expect
@@ -798,9 +859,28 @@ test("打开、放大和关闭阅读面板时，长对话保持在原来那一�
     // A scroll during the next entrance must take over from following the bottom.
     await conversation.evaluate((node) => (node.scrollTop = node.scrollHeight));
     await page.locator("#files-pane-toggle").click();
-    await message.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await message.evaluate(async (node) => {
+      // Jump before resize delivery. The scroll event itself is queued for the next frame.
+      await new Promise(requestAnimationFrame);
+      node.scrollIntoView({ block: "start" });
+    });
     await expect(page.locator("body")).not.toHaveAttribute("data-layout-animating", "reader");
     await expect(message).toBeInViewport();
+    // A new reading position takes over during a drag too. Subsequent
+    // pointer moves and the release must not restore the previous bottom.
+    await conversation.evaluate((node) => (node.scrollTop = node.scrollHeight));
+    const grip = await drawer.locator(".artifact-drawer-resizer").boundingBox();
+    const x = grip.x + grip.width / 2;
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 32, y, { steps: 4 });
+    await message.evaluate((node) => node.scrollIntoView({ block: "start" }));
+    await expect(message).toBeInViewport();
+    await page.mouse.move(x + 64, y, { steps: 4 });
+    await page.mouse.up();
+    await expect(message).toBeInViewport();
+    await expect(conversation.locator('[style*="content-visibility"]')).toHaveCount(0);
   });
 });
 

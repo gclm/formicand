@@ -1,5 +1,5 @@
 import { installThinkingMarks } from "../../../scripts/browser-handoff/extension/thinking-motion.js";
-import { installNativeMotion } from "./native-motion.js";
+import { inCoveredPanel, installNativeMotion } from "./native-motion.js";
 
 /** Shared playback for the browser and Electron renderer. */
 let nativeMotion;
@@ -42,24 +42,58 @@ export function installMotion() {
       animation.play();
     else animation.pause();
   }
-  const viewport = new IntersectionObserver(
+  const intersecting = new Set();
+  function syncTarget(target, intersects) {
+    const visible = intersects && !inCoveredPanel(target);
+    if (target.localName === "formicand-thinking") {
+      if (target.inViewport !== visible) target.setVisible(visible);
+    } else if (target.localName === "formicand-spinner") {
+      target.toggleAttribute("data-in-viewport", visible);
+    } else {
+      const group = loops.get(target);
+      if (!group || group.visible === visible) return;
+      group.visible = visible;
+      for (const animation of group.animations) syncLoop(animation, visible);
+    }
+  }
+  const observer = new IntersectionObserver(
     (entries) => {
       for (const { target, intersectionRatio } of entries) {
-        const visible = intersectionRatio > 0;
-        if (target.localName === "formicand-thinking") {
-          if (target.isConnected) target.setVisible(visible);
-        } else if (target.localName === "formicand-spinner") {
-          if (target.isConnected) target.toggleAttribute("data-in-viewport", visible);
-        } else {
-          const group = loops.get(target);
-          if (!group) continue;
-          group.visible = visible;
-          for (const animation of group.animations) syncLoop(animation, visible);
-        }
+        // An entry queued just before the last loop finished can arrive
+        // after unobserve, even when its host remains in the document.
+        if (
+          !target.isConnected ||
+          (!loops.has(target) &&
+            target.localName !== "formicand-thinking" &&
+            target.localName !== "formicand-spinner")
+        )
+          continue;
+        const intersects = intersectionRatio > 0;
+        if (intersects) intersecting.add(target);
+        else intersecting.delete(target);
+        syncTarget(target, intersects);
       }
     },
     { threshold: [0, 0.001] }
   );
+  const viewport = {
+    observe: (target) => observer.observe(target),
+    unobserve(target) {
+      intersecting.delete(target);
+      observer.unobserve(target);
+    }
+  };
+  // Stacking the cards changes visibility without moving their boxes.
+  // Watch just the four hosts, without observing their streaming subtrees.
+  const panels = new MutationObserver((changes) => {
+    for (const target of intersecting) {
+      if (changes.some((change) => change.target.contains(target))) syncTarget(target, true);
+    }
+  });
+  for (const panel of document.querySelectorAll(
+    "#work-entry > .chat-body, #design-pane, #artifact-drawer, #agent-pane"
+  ))
+    panels.observe(panel, { attributeFilter: ["data-covered-panel", "data-leaving-panel"] });
   customElements.define(
     "formicand-spinner",
     class extends HTMLElement {
