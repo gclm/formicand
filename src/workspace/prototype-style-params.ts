@@ -1,5 +1,4 @@
-// Option keys follow the local design tool's style picker. These are family
-// names, not bundled resources. Resolve an actual face before measuring text.
+// Resolve each requested font family to an available face before measuring text.
 export const styleFonts = [
   "Anton",
   "Funnel Sans",

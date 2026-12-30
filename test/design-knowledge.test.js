@@ -16,6 +16,8 @@ test("the new design index points to all 25 retrievable references without loadi
     ...new Set([...start.content.matchAll(/\x60((?:guide\/)?[a-z-]+\.md)\x60/g)].map((m) => m[1]))
   ];
   assert.equal(refs.length, 25);
+  assert.ok(refs.includes("formicand-schema.md"));
+  assert.ok(refs.includes("scripts-and-shaders.md"));
   const titles = new Set();
   for (let offset = 0; offset < refs.length; offset += 4) {
     const paths = refs.slice(offset, offset + 4);
@@ -144,7 +146,7 @@ test("the note, selection, group and asset help work together on an editable boa
   assert.equal(doc.boards[1].layers.filter((l) => l.type === "ellipse").length, 2);
 });
 
-for (const path of ["execute", "goodies", "components", "table", "charts"]) {
+for (const path of ["execute", "scripts-and-shaders", "components", "table", "charts"]) {
   test("the " + path + " design reference runs unmodified on a new canvas", async (t) => {
     const { content } = await readDesignSkill({ path });
     const input = content.match(/\x60{3}js\n([\s\S]+?)\x60{3}/)?.[1];

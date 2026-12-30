@@ -45,7 +45,7 @@ const GROUPS = {
   },
   design: {
     description:
-      "Design pages, artwork and interactive prototypes. Includes style guides, browser references and local review threads.",
+      "Design pages, artwork and interactive prototypes. Includes style guides, browser references and revisions from canvas feedback.",
     tools: [
       "design_execute",
       "design_context",
@@ -53,8 +53,7 @@ const GROUPS = {
       "design_style",
       "design_document",
       "design_read_skill",
-      "design_browser",
-      "design_comments"
+      "design_browser"
     ]
   },
   delivery: {

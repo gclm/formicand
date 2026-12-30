@@ -1215,7 +1215,14 @@ export class DesignEditor {
           throw new Error(
             "Choose a stock provider from Assets('info').services.stock: pexels, unsplash, pixabay, wikimedia or auto."
           );
-        this.generations.set(url, { kind: a, query: c.trim(), provider });
+        // The saved document may predate both the target and its chosen fill.
+        // Preserve the paint immediately before the first Generate in this batch.
+        const fill = typeof b === "string" ? this.nodes.get(b)?.props.fill : undefined;
+        const prior =
+          object(fill) && fill.type === "image" && typeof fill.url === "string"
+            ? (this.generations.get(fill.url)?.prior ?? fill)
+            : fill;
+        this.generations.set(url, { kind: a, query: c.trim(), provider, prior });
         return this.update(b, { fill: { type: "image", url, mode: "cover" } }, line);
       }
       case "Assets":

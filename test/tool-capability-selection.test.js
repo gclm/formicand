@@ -25,7 +25,6 @@ const optional = [
   "design_document",
   "design_read_skill",
   "design_browser",
-  "design_comments",
   "design_execute",
   "design_style",
   "design_context",
@@ -119,7 +118,6 @@ test("optional groups are discoverable, explicitly loadable, and durable across 
       .sort(),
     [
       "design_browser",
-      "design_comments",
       "design_context",
       "design_document",
       "design_execute",

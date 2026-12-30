@@ -9,13 +9,13 @@ import { designGuides, guideTopics, type Topic } from "./prototype-guides.js";
 
 const skillFiles = [
   "SKILL.md",
-  "pen-schema.md",
+  "formicand-schema.md",
   "execute.md",
   "generate.md",
   "guide/components.md",
   "guide/logo.md",
   "guide/composition.md",
-  "goodies.md",
+  "scripts-and-shaders.md",
   "new-design.md",
   "whiteboard.md",
   "competitive-research.md",
@@ -86,11 +86,11 @@ const examples: Record<string, [string, string]> = {
   ],
   pages: [
     "kit=Insert(document,{type:'page',name:'Library'}); Print(Pages(),Selection()); Print(Get((n,c)=>c.depth===1?[c.page,n.id,n.name]:undefined))",
-    "Pages returns ordered pages. page is the first page ID. Each page has independent coordinates. Insert into a page, Move a board to another page or reorder pages with Move(kit,document,0). Name, Copy and Delete pages like nodes. Selection() returns an array of {id,type,name} for the current canvas selection or review targets. Read design_comments separately for threads."
+    "Pages returns ordered pages. page is the first page ID. Each page has independent coordinates. Insert into a page, Move a board to another page or reorder pages with Move(kit,document,0). Name, Copy and Delete pages like nodes. Selection() returns an array of {id,type,name} for the current canvas selection or review targets."
   ],
   note: [
     "memo=Insert(page,{type:'note',name:'Observation',width:220,color:'#FEE484',content:'The queue starts at the east door.'}); Update(memo,{content:'Queue starts at the east door at noon.'})",
-    "A note is a visible, editable sticky on the design. color sets the background. Width defaults to 200 and height fits content. For a discussion use design_comments({action:'create',doc,nodeId,body}) or anchor it at x and y. List open threads with design_comments({action:'list',doc}) and reply, resolve or reopen by threadId."
+    "A note is a visible, editable sticky on the design. color sets the background. Width defaults to 200 and height fits content."
   ],
   group: [
     "group=Insert(page,{type:'group',name:'Two dots',width:48,height:20,children:[0,28].map(x=>({type:'ellipse',x,y:0,width:20,height:20,fill:'#303438'}))})",
@@ -205,8 +205,8 @@ const examples: Record<string, [string, string]> = {
     "Use the same CSS pixel dimensions and state. Supply pageId or url and optional width and height for the site viewport. Select a region with selector or fullPage. Design defaults to initial state. Pass state:{show:[grid],hide:[list]} when appropriate. comparisons reports size_mismatch, unavailable, passed or failed. tolerance is per-channel 0–255. maxDifference is the allowed fraction of changed pixels. Images are design, page, then a pink difference map."
   ],
   script: [
-    "WriteAsset('scripts/marks.js',\"return Array.from({length:pencil.input.count},(_,i)=>({type:'rectangle',name:'Mark '+i,x:i*pencil.width/pencil.input.count,width:2,height:i%4?10:22,fill:'#143e32'}))\"); ruler=Insert(page,{name:'Ruler',type:'script',width:360,height:24,scriptUri:'scripts/marks.js',inputs:{count:24}})",
-    "WriteAsset stores a file in this design. ReadAsset(path) returns text. Copy a preset with WriteAsset('scripts/chart.js',ReadAsset('pencil://scripts/chart.js')) or use pencil://shaders/paper.glsl for a shader. See goodies.md. Keep each relative .js, .mjs, .glsl, .frag, .json, .txt or .svg file within 1 MiB. The isolated script returns drawing specs using pencil.width, pencil.height and pencil.input. Update(ruler,{inputs:{count:36}}) or rewrite the file to regenerate. Use ConvertToLayers(ruler) before individual edits. Generated layers persist for offline use. A script input like {ink:'$ink'} resolves in its surrounding theme. You can write assets before creating the first board."
+    "WriteAsset('scripts/marks.js',\"return Array.from({length:formicand.input.count},(_,i)=>({type:'rectangle',name:'Mark '+i,x:i*formicand.width/formicand.input.count,width:2,height:i%4?10:22,fill:'#143e32'}))\"); ruler=Insert(page,{name:'Ruler',type:'script',width:360,height:24,scriptUri:'scripts/marks.js',inputs:{count:24}})",
+    "WriteAsset stores a file in this design. ReadAsset(path) returns text. Copy a preset with WriteAsset('scripts/chart.js',ReadAsset('formicand://scripts/chart.js')) or use formicand://shaders/paper.glsl for a shader. See scripts-and-shaders.md. Keep each relative .js, .mjs, .glsl, .frag, .json, .txt or .svg file within 1 MiB. The isolated script returns drawing specs using formicand.width, formicand.height and formicand.input. Update(ruler,{inputs:{count:36}}) or rewrite the file to regenerate. Use ConvertToLayers(ruler) before individual edits. Generated layers persist for offline use. A script input like {ink:'$ink'} resolves in its surrounding theme. You can write assets before creating the first board."
   ],
   editasset: [
     "WriteAsset('scripts/dot.js',\"return [{type:'ellipse',width:16,height:16,fill:'#153249'}]\"); EditAsset('scripts/dot.js',[{find:'#153249',replace:'#1C5546'}]); Print(ReadAsset('scripts/dot.js'))",
@@ -214,7 +214,7 @@ const examples: Record<string, [string, string]> = {
   ],
   shader: [
     "WriteAsset('shaders/tide.glsl','uniform vec2 u_resolution; uniform float u_time; uniform vec3 ink; void main(){vec2 p=gl_FragCoord.xy/u_resolution; float t=.5+.5*sin(p.x*9.+p.y*4.+u_time); gl_FragColor=vec4(mix(ink,vec3(.19,.51,.57),t),1.); }'); tide=Insert(page,{name:'Tide',width:480,height:240,fill:{type:'shader',url:'shaders/tide.glsl',uniforms:{ink:'#112534'}}})",
-    "One WebGL 1.0 main, up to 8192 characters. No loops, macros or helper functions. Declare up to four uniform sampler2D inputs. Bind each to a task image path, imported image key, pencil:object (prior paints or the whole object for an effect) or pencil:background (earlier layers on this board). Use texture2D(u_image,gl_FragCoord.xy/u_resolution) for upright pixels. A shader effect defaults u_image to pencil:object. Other samplers need an explicit binding. Use vec2 u_resolution, float u_time in seconds and vec2 u_mouse in surface pixels. You may also annotate uniforms with /* @time */, /* @mouse */ or /* @resolution */. Bind other scalar, vector and color uniforms by name. Visible fills animate within the preview budget. Share one shader and vary its uniforms. Excess layers, exports, text, strokes and screenshots use frame zero."
+    "One WebGL 1.0 main, up to 8192 characters. No loops, macros or helper functions. Declare up to four uniform sampler2D inputs. Bind each to a task image path, imported image key, formicand:object (prior paints or the whole object for an effect) or formicand:background (earlier layers on this board). Use texture2D(u_image,gl_FragCoord.xy/u_resolution) for upright pixels. A shader effect defaults u_image to formicand:object. Other samplers need an explicit binding. Use vec2 u_resolution, float u_time in seconds and vec2 u_mouse in surface pixels. You may also annotate uniforms with /* @time */, /* @mouse */ or /* @resolution */. Bind other scalar, vector and color uniforms by name. Visible fills animate within the preview budget. Share one shader and vary its uniforms. Excess layers, exports, text, strokes and screenshots use frame zero."
   ],
   mesh_gradient: [
     "field=Insert(page,{name:'Silk',width:580,height:320,fill:{type:'mesh_gradient',rows:3,columns:3,colors:['#0c2835','#145463','#1a303f','#265465','#efbc84','#29586c','#102935','#24596a','#153746'],points:[[0,0],[0.5,0],[1,0],[0,0.5],{position:[0.68,0.41],leftHandle:[-0.14,0.16]},[1,0.5],[0,1],[0.5,1],[1,1]]}})",
@@ -250,7 +250,7 @@ const examples: Record<string, [string, string]> = {
   ],
   image: [
     "const photos=Assets(); if(photos.length){const cover=Insert(page,{width:640,height:400}); Insert(cover,{width:640,height:400,fill:{type:'image',url:photos[0],mode:'cover'}})}else Print(photos)",
-    "Pass an Assets() entry directly to fill.url, e.g. fill:{type:'image',url:'./hero.png',mode:'cover'}. Paths are relative to this task's artifacts/ directory. Attachments use attachment:<uploadId>. Assets('info').services.stock lists available providers. Add a fourth argument {provider:'pixabay'} to Generate('stock',id,query) to use only pexels, unsplash, pixabay or wikimedia. Omit it for automatic fallback. Configure in Settings > Tools > Stock photos. Use fill:{type:'image',url:'https://…',mode:'cover'} for a public photo. Generate('stock',id,query) or Generate('ai',id,prompt) fills an existing shape or frame. Direct new artwork as a set. Start with AI when configured, include the subject, medium, crop, light and quiet areas for text. Use stock when a generated image is unavailable or a documentary photograph is appropriate. AI may incur charges. Query artwork for svg and icons, vectorize for vectorize-image, and background for remove-background or replace-background. Unsplash requires a connection. Other libraries embed images for offline use. Use short, concrete stock queries. Check mediaPending. failedReplacements retains the prior photo on lookup failure."
+    "Pass an Assets() entry directly to fill.url, e.g. fill:{type:'image',url:'./hero.png',mode:'cover'}. Paths are relative to this task's artifacts/ directory. Attachments use attachment:<uploadId>. Assets('info').services.stock lists available providers. Add a fourth argument {provider:'pixabay'} to Generate('stock',id,query) to use only pexels, unsplash, pixabay or wikimedia. Omit it for automatic fallback. Configure in Settings > Tools > Stock photos. Use fill:{type:'image',url:'https://…',mode:'cover'} for a public photo. Generate('stock',id,query) or Generate('ai',id,prompt) fills an existing shape or frame. Direct new artwork as a set. Start with AI when configured, include the subject, medium, crop, light and quiet areas for text. Use stock when a generated image is unavailable or a documentary photograph is appropriate. AI may incur charges. Query artwork for svg and icons, vectorize for vectorize-image, and background for remove-background or replace-background. Unsplash requires a connection. Other libraries embed images for offline use. Include the subject and palette in stock queries. mediaPending counts active requests. Check images[].status and error for failures. A failed replacement keeps the prior color or photo. failedReplacements lists retained photos."
   ],
   viewport: [
     "CheckLayout(home,[390,768,1440]); TakeScreenshot([home],{widths:[390,768],detail:true}); Play(home,[{click:open,expect:{visible:pop}}],{viewportWidth:390,viewportHeight:800})",
@@ -282,7 +282,7 @@ const examples: Record<string, [string, string]> = {
   ],
   text: [
     "Insert(home,{type:'text',content:'Hello',fontSize:32,fontWeight:'600',fill:'#332418',width:'fill_container',lineHeight:1.3})",
-    "Insert and Update accept content or its alias text on labels and buttons. Get stores content and also exposes .text. textGrowth:'auto' sizes both axes. 'fixed-width' wraps and grows vertically. 'fixed-width-height' keeps both dimensions. Use fontFamily Inter, IBM Plex Mono, Chakra Petch, Space Grotesk, sans, text, serif, mono or a local family name. See LoadFont for embedded faces. Mono keeps code words intact. Give long identifiers enough width. Missing fonts fall back on this machine. Use fontWeight 100–900, fontStyle, letterSpacing and textAlign. lineHeight is a multiplier. For pixels use lineHeightPx. Use hex colors."
+    "Insert and Update accept content or its alias text on labels and buttons. Get stores content and also exposes .text. textGrowth:'auto' sizes both axes. 'fixed-width' wraps and grows vertically. 'fixed-width-height' keeps both dimensions. Use fontFamily Inter, IBM Plex Mono, Chakra Petch, Space Grotesk, sans, text, serif, mono or a local family name. See LoadFont for embedded faces. Mono keeps code words intact. Give long identifiers enough width. Installed PingFang SC and Songti SC use local metrics. Missing fonts use a fallback. Use fontWeight 100–900, fontStyle, letterSpacing and textAlign. lineHeight is a multiplier. For pixels use lineHeightPx. Use hex colors."
   ],
   button: [
     "Insert(home,{type:'button',text:'Next',icon:'arrow-right',iconPosition:'right',fill:'#AA492B',focusBoard:'@atlas'})",
@@ -350,7 +350,7 @@ const examples: Record<string, [string, string]> = {
   ],
   screenshot: [
     "TakeScreenshot([chart],'detail'); TakeScreenshot()",
-    "An overview fits 400px. Use TakeScreenshot([opening,later],'detail') for readable views up to 1440px. Inspect the smallest surrounding frame and reshoot it after repairs. Use screenshots[].image (1-based) to match images in return order. initial shows the saved design, forced applies show/hide/check/uncheck on a copy, played shows a Play step. Play images follow standalone captures even if Play came first. Use TakeScreenshot([pop],'detail',{show:pop,check:mode}) for a forced view. Only Play verifies actions. Inspect layoutIssues, warnings and pending. layoutNotes describes cropped decoration. Without image input use Get and Play."
+    "Pass string IDs such as [chart,Get(title).id]. A Get result is a node object. Hidden nodes need a forced view or a Play step that makes them visible with shot:true. An overview fits 400px. Use TakeScreenshot([opening,later],'detail') for readable views up to 1440px. Inspect the smallest surrounding frame and reshoot it after repairs. Use screenshots[].image (1-based) to match images in return order. initial shows the saved design, forced applies show/hide/check/uncheck on a copy, played shows a Play step. Play images follow standalone captures even if Play came first. Use TakeScreenshot([pop],'detail',{show:pop,check:mode}) for a forced view. Only Play verifies actions. Inspect layoutIssues, warnings and pending. layoutNotes describes cropped decoration. Without image input use Get and Play."
   ],
   play: [
     "Play(home,[{click:mode,expect:{checked:mode,visible:grid}},{click:contact,expect:{visible:pop},shot:home}])",

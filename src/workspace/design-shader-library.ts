@@ -496,8 +496,8 @@ const materials: Record<string, Material> = {
      float line = 0.5+0.5*cos(phase);
      c = c*(1.0-k_strength*line) + k_glow*c*c;`
   ),
-  "pencil-sketch": sampled(
-    { paper: "#f6efd9", pencil: "#232431", tint: "#bd8a72", lineWidth: 1.35, hatchSpacing: 5.4 },
+  "graphite-sketch": sampled(
+    { paper: "#f6efd9", graphite: "#232431", tint: "#bd8a72", lineWidth: 1.35, hatchSpacing: 5.4 },
     `vec2 dx = vec2(texel.x,0.0)*k_lineWidth/zoom;
      vec2 dy = vec2(0.0,texel.y)*k_lineWidth/zoom;
      vec3 gx = texture2D(u_image,at+dx).rgb-texture2D(u_image,at-dx).rgb;
@@ -509,7 +509,7 @@ const materials: Record<string, Material> = {
      float crossHatch = fract(lines.x-0.46*lines.y+0.13*grain);
      float strokes = step(hatch,shade*0.49)+step(crossHatch,max(0.0,shade-0.5)*0.65);
      vec3 base = mix(k_paper,k_tint,0.36*shade);
-     vec3 c = mix(base,k_pencil,clamp(1.75*edge+0.6*strokes+shade*0.29,0.0,1.0)) + grain*0.060;`
+     vec3 c = mix(base,k_graphite,clamp(1.75*edge+0.6*strokes+shade*0.29,0.0,1.0)) + grain*0.060;`
   ),
   "brush-impasto": sampled(
     { impasto: 0.64, dry: 0.22, canvas: 0.17, ragged: 0.36, angle: 25 },

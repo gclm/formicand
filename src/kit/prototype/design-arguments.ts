@@ -28,8 +28,7 @@ export function compactDesignCall(call: Record<string, unknown>) {
       "design_help",
       "design_document",
       "design_read_skill",
-      "design_browser",
-      "design_comments"
+      "design_browser"
     ].includes(String(call.name))
   )
     return call;

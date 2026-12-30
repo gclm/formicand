@@ -1,4 +1,4 @@
-import { shaderInputs } from "../../../src/kit/prototype/surface.ts";
+import { backgroundSampler, objectSampler, shaderInputs } from "../../../src/kit/prototype/surface.ts";
 import { pendingIcons } from "./icons.js";
 import { captureSurface, decodeTexture, scaledTexture } from "./surface-capture.js";
 import { dimensions, surfaceImage } from "./surfaces.js";
@@ -62,8 +62,8 @@ async function processLayer(el, jobs, source, after) {
     try {
       let object;
       const load = (key) => {
-        if (key === "pencil:background") return (backdrop ??= source.capture(el, w, h, true));
-        if (key === "pencil:object")
+        if (key === backgroundSampler) return (backdrop ??= source.capture(el, w, h, true));
+        if (key === objectSampler)
           return (object ??= source.capture(el, w, h, false, after ? undefined : job));
         return source.media(key);
       };
@@ -84,7 +84,7 @@ async function processLayer(el, jobs, source, after) {
         if (!source.current()) return;
         data = source.draw(paint, w, h, inputs);
         if (paint === job.iconFill || !replacesSource(paint)) {
-          const base = await load("pencil:object");
+          const base = await load(objectSampler);
           const layer = await decodeTexture(data);
           const mixed = document.createElement("canvas");
           mixed.width = layer.naturalWidth;

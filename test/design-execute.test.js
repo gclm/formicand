@@ -34,7 +34,7 @@ const verify = `const centers=id=>Get(id,(n,c)=>c.depth===1?c.bounds.x+c.bounds.
 Print(centers(bars),centers(axis)); Print(Get(board,n=>n.id).length-1)`;
 
 for (const extra of [0, 120]) {
-  test(`Pen Atlas script changes eight labels in a ${13 + extra}-layer board without resending siblings`, async (t) => {
+  test(`Atlas script changes eight labels in a ${13 + extra}-layer board without resending siblings`, async (t) => {
     const { run, list, inspect, task } = await fixture(t);
     const start = await run(
       setup +
@@ -693,7 +693,8 @@ test("friendly inputs compile to native paints, typography and layout without lo
   assert.equal(cta.stroke, undefined);
   assert.equal(cta.toggle, undefined);
   assert.equal(stack.fill, "#00000000");
-  assert.match(board.warnings.join(" "), /Noto Serif SC/);
+  assert.equal(title.face, "Noto Serif SC");
+  assert.equal(cta.face, "Noto Sans SC");
   const fallback = await run("Update(title,{fontFamily:'Invented Font'})");
   assert.equal(fallback.status, "saved");
   assert.match(fallback.warnings.join(" "), /Invented Font.*fallback/);
@@ -1004,7 +1005,7 @@ root=Insert("page",{type:'frame',name:'Overview',width:572,height:200,padding:20
 a=Insert(root,{type:'ref',ref:card,name:'Today',descendants:{Title:{content:'Today'}}})
 b=Copy(a,root,{name:'Tomorrow',theme:{mode:'dark'},descendants:{Title:{content:'Tomorrow'}}})
 Print(Pages(),GetVariables(),Get(b,{depth:1}))`;
-test("Pen pages, theme inheritance, named descendants, slots and variant overrides survive delivery", async (t) => {
+test("Pages, theme inheritance, named descendants, slots and variant overrides survive delivery", async (t) => {
   const { task, run, inspect } = await fixture(t);
   const first = await run(kitScript);
   assert.equal(first.status, "saved", JSON.stringify(first));

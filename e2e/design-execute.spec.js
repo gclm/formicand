@@ -411,7 +411,7 @@ test("采样材质随玻璃位置和背景显隐更新，降低动效时显示�
           const shape={type:"rectangle",width:160,height:100}
           Insert(board,{...shape,fill:"#f00"})
           Insert(board,{...shape,x:180,id:"green",fill:"#0f0"})
-          glass=Insert(board,{...shape,id:"glass",fill:{type:"shader",url:"fx/live.glsl",uniforms:{photo:"pencil:background"}}})
+          glass=Insert(board,{...shape,id:"glass",fill:{type:"shader",url:"fx/live.glsl",uniforms:{photo:"formicand:background"}}})
           Insert(board,{id:"toggle",type:"button",text:"切换底色",width:150,height:50,y:120,toggle:"@green"})
         `);
         case 1:

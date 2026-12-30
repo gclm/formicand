@@ -130,11 +130,11 @@ test("text assets survive reopen, stay relative and enforce the size limit in by
     "a/.private/b.txt",
     ".secret.txt",
     "notes.html",
-    "pencil://scripts/chart.js"
+    "formicand://scripts/chart.js"
   ]) {
     assert.equal((await run(`WriteAsset(${JSON.stringify(path)},"no")`)).status, "rolled_back", path);
   }
-  assert.equal((await run("ReadAsset('pencil://scripts/unknown.js')")).status, "rolled_back");
+  assert.equal((await run("ReadAsset('formicand://scripts/unknown.js')")).status, "rolled_back");
   const large = await run("WriteAsset('notes.txt','文'.repeat(350000))");
   assert.equal(large.status, "rolled_back", JSON.stringify(large).slice(0, 300));
   assert.match(large.errors[0].message, /1 MiB/);

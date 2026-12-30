@@ -1,7 +1,7 @@
 /* Formicand visual foundation: light and dark tokens, surfaces, brand and motion.
    The entry shell and product controls consume these tokens. */
 
-/* The two palettes in the Pen document share geometry. The window and
+/* The light and dark themes share geometry. The window and
    reading surfaces are opaque. In the light palette every surface shares one
    warm hue and differs only in lightness. */
 :root {

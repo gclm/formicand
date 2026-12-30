@@ -10,9 +10,11 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
   const provider = await prototypeProvider();
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
   const errors = [],
-    runs = [];
+    runs = [],
+    discussions = [];
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("request", (req) => {
+    if (new URL(req.url()).pathname.endsWith("/design-comments")) discussions.push(req.url());
     if (req.method() === "POST" && /\/(run|interject)$/.test(new URL(req.url()).pathname))
       runs.push(req.postDataJSON());
   });
@@ -92,6 +94,8 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     const input = editor.locator("textarea");
     await select("devicesTitle", 0.16, 0.4);
     await expect(editor.locator("strong")).toHaveText("电脑状态");
+    expect(await tool("threads").count()).toBe(0);
+    expect(await note("post").count()).toBe(0);
     await editor.locator("select").selectOption("computers");
     await input.fill("把电脑状态移到「待我回复」下面，画板加蓝色描边。");
     await shot("04-annotate");
@@ -185,10 +189,9 @@ test("从会话打开多画板原型，暂存元素与区域反馈，一起发�
     await review.locator("button").last().click();
     await expect(editor).toContainText("把「回复」按钮移到两个选项旁边。");
     await expect(review.locator("button").last()).toHaveAttribute("aria-pressed", "true");
-    await editor.locator('[data-note="thread"]').click();
-    await expect(editor.locator(".prototype-thread")).toContainText(payload.comments[1].text);
-    await note("cancel").click();
-    await review.locator("button").last().click();
+    expect(await note("thread").count()).toBe(0);
+    expect(discussions).toEqual([]);
+    for (const comment of payload.comments) expect(comment).not.toHaveProperty("threadId");
     await tool("history").click();
     await expect(drawer.locator(".prototype-pin")).toHaveCount(0);
     await expect(drawer.locator("[data-version]")).toHaveCount(0);
@@ -404,6 +407,13 @@ test("comments stay with their task and document, survive a rejected batch, and 
     await cards.last().click();
     await expect(drawer.locator(".prototype-head strong")).toHaveText("独立稿");
     await expect(tool("pending")).toBeHidden();
+    // Simulate a saved draft from the version that attached discussion IDs.
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.startsWith("formicand.prototype."));
+      const notes = JSON.parse(localStorage.getItem(key));
+      notes[0].threadId = "c" + "a".repeat(32);
+      localStorage.setItem(key, JSON.stringify(notes));
+    });
     await page.goto(dashboard.base + "/?task=review-b");
     await cards.first().click();
     await expect(drawer.locator(".prototype-head strong")).toHaveText("观测首页");
@@ -438,6 +448,9 @@ test("comments stay with their task and document, survive a rejected batch, and 
     expect(posts).toHaveLength(2);
     expect(posts[1].prompt).toBe(posts[0].prompt);
     expect(posts[1].attachmentIds).toEqual([]);
+    expect(posts[1].prompt).toContain("Use a short title");
+    expect(posts[1].prompt).toContain("This refers to the second board");
+    expect(posts[1].prompt).not.toContain("threadId");
     expect(posts[1].prompt).not.toContain("Pending composer text");
     expect(posts[1].prompt).not.toContain("UNSENT");
     await expect(composer).toHaveValue("Pending composer text");

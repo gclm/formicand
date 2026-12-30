@@ -734,7 +734,7 @@ test(
   }
 );
 test(
-  "Pen paint and photo export render to real files, persist once, and never replace local files",
+  "Paint and photo export render to real files, persist once, and never replace local files",
   browserTestOptions,
   async (t) => {
     const { task, run, images } = await fixture(t);
@@ -1133,7 +1133,7 @@ test(
       { input: "Insert(page,{width:200,height:120,fill:" + fill + "})" }
     );
     assert.equal(wrong.status, "saved");
-    assert.equal(wrong.mediaPending, 1);
+    assert.equal(wrong.mediaPending, 0);
     assert.equal(wrong.images[0].status, "failed");
     const neighbor = await readFile(
       join(task.workspaceRoot, "neighbor", "artifacts", wrong.artifactPath),

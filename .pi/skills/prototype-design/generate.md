@@ -24,6 +24,8 @@ Allow up to 12 vector jobs and four image traces per batch. Leave the target fra
 
 ## Inspect before reuse
 
-Use the saved receipt to check pending media, warnings, attribution and availability offline. Check `artwork` for the status, target nodes, method and returned paths of vector jobs. A failed job leaves an unfinished frame. Inspect its error, correct the cause and regenerate before reuse. For a missed subject, refine the image direction before changing sources. When the generator is unavailable, choose an appropriate supplied picture, a stock image or a subject that can be demonstrated faithfully with the available tools. Avoid fabricating a documentary source. An editable trace can simplify curves, so inspect the paths at final size.
+Check `images[].status` and `error` in the saved receipt. `mediaPending` counts requests still running. A failed replacement can leave the original colour or photo visible, so confirm the replacement succeeded. Check attribution and offline availability. For vector jobs, inspect `artwork` for the status, target nodes, method and paths. Correct the cause of a failed job before regenerating.
+
+Repeating a stock search can return the same photo. Refine the subject, colour or composition, for example `"vinyl record warm orange red sleeve"`. When the generator is unavailable, choose an appropriate supplied picture, a stock image or a subject that can be demonstrated faithfully with the available tools. Avoid fabricating a documentary source. An editable trace can simplify curves, so inspect the paths at final size.
 
 Capture the result inside its destination frame. Check the crop against the actual headline, the gaps inside a cutout, the colour of its edges over the final background and the object each annotation points to. Use the same approved artwork elsewhere to keep identity consistent. Recheck the exported file.

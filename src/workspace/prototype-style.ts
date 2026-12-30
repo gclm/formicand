@@ -1,8 +1,7 @@
 import { imageDirections, presets, styleFonts, type StylePreset } from "./prototype-style-params.js";
 import { designGuides, type Topic } from "./prototype-guides.js";
 
-// Keep the Pen style and palette names as lookup keys. The compositions below
-// describe how to realise them with Formicand's editable shapes and type.
+// Style and palette names are stable lookup keys for saved designs and tool calls.
 const palettes = {
   "Alpine Terracotta": [
     "#FFFFFF",
@@ -276,7 +275,7 @@ const directions = {
     typeDirection:
       "Balance upright fine capitals against a brief, legible handwritten accent. Keep ordinary captions in the reading face.",
     imagery:
-      "Plan a single pen stroke from a real detail of the mark. Let it cross still space well away from the smallest type.",
+      "Draw a single stroke from a real detail of the mark. Let it cross still space well away from the smallest type.",
     creativeRange: "A signature can close an invitation or identify the maker under an editioned print.",
     family: "editorial",
     palette: "Parchment Gold",

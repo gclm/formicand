@@ -25,7 +25,7 @@ const sampled = new Set(
     "streak-leak",
     "grain",
     "scanlines",
-    "pencil-sketch",
+    "graphite-sketch",
     "brush-impasto",
     "submerged-type"
   ].map((name) => "shaders/" + name + ".glsl")
@@ -34,7 +34,7 @@ const materials = Object.entries(shaderLibrary).map(([url, fragment]) => ({
   type: "shader",
   url,
   fragment,
-  uniforms: sampled.has(url) ? { u_image: "pencil:object" } : {}
+  uniforms: sampled.has(url) ? { u_image: "formicand:object" } : {}
 }));
 
 test("built-in materials use only the supported WebGL inputs and pass the saved-paint validator", () => {
@@ -48,7 +48,7 @@ test("built-in materials use only the supported WebGL inputs and pass the saved-
     assert.equal(inputs.get("u_image")?.kind, sampled.has(paint.url) ? "sampler2D" : undefined, paint.url);
     checkSurface({ paints: [{ ...paint, uniforms: { ...paint.uniforms, tint: "#eac986", scale: 1.25 } }] });
     if (sampled.has(paint.url))
-      checkSurface({ effects: [{ ...paint, uniforms: { u_image: "pencil:background" } }] });
+      checkSurface({ effects: [{ ...paint, uniforms: { u_image: "formicand:background" } }] });
   }
   assert.throws(
     () => checkSurface({ paints: [{ ...materials[0], uniforms: { u_resolution: [1, 1] } }] }),
@@ -100,7 +100,7 @@ test(
     await page.addScriptTag({ content: bundle.outputFiles[0].text });
     const duotone = {
       ...materials.find((paint) => paint.url === "shaders/duotone.glsl"),
-      uniforms: { u_image: "pencil:background", u_dark: "#0000ff", u_light: "#00ff00", u_contrast: 2 }
+      uniforms: { u_image: "formicand:background", u_dark: "#0000ff", u_light: "#00ff00", u_contrast: 2 }
     };
     checkSurface({ paints: [duotone] });
     const { images, recolored, clean, grainReset, corner } = await page.evaluate(

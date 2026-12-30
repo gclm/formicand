@@ -31,7 +31,7 @@ async function renderer(t) {
     }
     globalThis.paint = {
       type: "shader",
-      uniforms: { photo: "pencil:object" },
+      uniforms: { photo: "formicand:object" },
       fragment:
         "uniform vec2 u_resolution; uniform sampler2D photo; void main(){gl_FragColor=texture2D(photo,gl_FragCoord.xy/u_resolution);}"
     };
@@ -67,7 +67,12 @@ test(
       const fresh = render(source);
       const four = {
         type: "shader",
-        uniforms: { a: "pencil:object", b: "pencil:background", c: "pencil:object", d: "pencil:object" },
+        uniforms: {
+          a: "formicand:object",
+          b: "formicand:background",
+          c: "formicand:object",
+          d: "formicand:object"
+        },
         fragment:
           "uniform sampler2D a; uniform sampler2D b; uniform sampler2D c; uniform sampler2D d; uniform vec2 u_resolution; void main(){vec2 p=gl_FragCoord.xy/u_resolution;gl_FragColor=vec4(texture2D(a,p).r,texture2D(b,p).g,texture2D(c,1.0-p).b,texture2D(d,p).a);}"
       };

@@ -28,7 +28,6 @@ test(
       }
       assert.deepEqual(toolNames.filter((n) => n.startsWith("design_")).sort(), [
         "design_browser",
-        "design_comments",
         "design_context",
         "design_document",
         "design_execute",

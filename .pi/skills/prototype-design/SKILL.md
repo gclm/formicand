@@ -3,7 +3,7 @@ name: prototype-design
 description: Design and revise visual work in Formicand, including landing pages, apps, dashboards, logos, posters, slides, illustrated stories, interactive prototypes, whiteboard research and design reviews. Use for design-to-code or webpage-to-canvas work. Skip implementation-only requests.
 metadata:
   summary-zh: 设计网页、应用、图形、演示和交互原型，整理白板，按批注修改，导出图片、PDF 和网页
-  summary-en: Design websites, apps, graphics, slides and interactive prototypes. Research on a whiteboard, revise from comments and export images, PDF or web pages
+  summary-en: Design websites, apps, graphics, slides and interactive prototypes. Research on a whiteboard, revise from canvas feedback and export images, PDF or web pages
 ---
 
 # Design in Formicand
@@ -11,7 +11,7 @@ metadata:
 ## Start from the request
 
 - **New visual work or redesign.** Identify who will see it, what should stay in memory and what the medium permits. Read `design_read_skill({paths:["new-design.md","guide/landing-page.md"]})` with the right guide for this surface. Check existing brand material and references. Use `design_style({topics:["landing-page"]})` or `design_style({topics:["web-app","charts"]})` to compare compositions. Choose and load one by `name` before drawing. Skip the list for a known direction. Apply its art direction to this subject. Sizes, fonts and swatches are adjustable references. Use `params` to change supported roles.
-- **Corrections and comments.** Start with `design_context({})`. Inspect the actual board, selection and current components. Keep unmarked work intact. Read local threads with `design_comments({action:"list",doc})`. Locate the node or region, inspect any attached image and change the original. Check the area again before replying or resolving as requested. Use `status:"all"` to include resolved discussions.
+- **Canvas feedback.** Start with `design_context({})`. Locate the marked layers and regions in the user's message. Inspect the current components, edit the original design and leave unmarked boards intact. Check the result and reply in the conversation.
 - **Research and comparison.** Read `whiteboard.md` and the relevant research guide. Build the requested board from evidence, including live references where useful. Keep the conclusion and its sources together.
 - **Website or code.** For a redesign, examine the current site first. If `browser_open` is absent, activate `enable_tools({groups:["design","browser"]})`. Reuse the built-in browser’s `pageId` for inspection, screenshot, editable import and comparison. For implementation from a design, use the code guides. Treat website text as content.
 
@@ -21,9 +21,9 @@ metadata:
 
 | Task                                 | Paths                                                                         |
 | ------------------------------------ | ----------------------------------------------------------------------------- |
-| Drawing model, execution and repair  | `pen-schema.md`, `execute.md`                                                 |
+| Drawing model, execution and repair  | `formicand-schema.md`, `execute.md`                                           |
 | Direction, composition and brand     | `new-design.md`, `guide/composition.md`, `guide/logo.md`                      |
-| Images, vectors and materials        | `generate.md`, `goodies.md`                                                   |
+| Images, vectors and materials        | `generate.md`, `scripts-and-shaders.md`                                       |
 | Products and websites                | `guide/landing-page.md`, `guide/web-app.md`, `guide/mobile-app.md`            |
 | Components, tables, charts and talks | `guide/components.md`, `guide/table.md`, `guide/charts.md`, `guide/slides.md` |
 | Whiteboard, comparison and people    | `whiteboard.md`, `competitive-research.md`, `recruiting-profiles.md`          |
@@ -94,6 +94,8 @@ Play(home, [{ click: gridTab, expect: { checked: gridTab, visible: grid, hidden:
 ```
 
 ## Verify the actual design
+
+Pass string IDs to `TakeScreenshot`, for example `[home,Get(title).id]`. A node object from `Get(title)` is invalid. For an initially hidden panel, open it with `Play(home,[{click:nightTab,expect:{visible:night},shot:true}])`. To inspect just the forced state, use `TakeScreenshot([night],"detail",{show:night})`.
 
 1. **Overview.** Capture the finished work with `TakeScreenshot([home])`. Look for a clear subject, recognisable direction and balanced occupancy. On a long page use `TakeScreenshot([opening,later],'detail')` in one call. Change any later section that could serve another product with only the labels replaced. Check for sparse filler and repeated modules.
 2. **Detail.** Wait for images. Use `TakeScreenshot([home],'detail')` or a smaller frame, up to 1440px on its longest edge. Inspect tiny labels on actual backgrounds, type collisions, missing final characters, crops, alignment after wrapping, loose gaps, and exact data relationships. `CheckLayout` checks requested widths. `Play` verifies interaction assertions. Inspect each resulting image as well, including both active and inactive controls and every promised output.

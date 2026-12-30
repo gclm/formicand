@@ -1,4 +1,6 @@
-import { localSampler, shaderInputs } from "../kit/prototype/surface.js";
+import { currentSampler, upgradeSketchControls } from "../kit/prototype/legacy.js";
+import { backgroundSampler, localSampler, objectSampler, shaderInputs } from "../kit/prototype/surface.js";
+import { shaderLibrary } from "./design-shader-library.js";
 import { object, record, type Source, type Props } from "./design-document.js";
 
 // Sampler references cross the same boundary as an image paint. Neither a
@@ -17,6 +19,7 @@ export function shaderProgram(source: Source, paint: Props) {
   const fragment = source.assets[path];
   const inputs = shaderInputs(fragment);
   const uniforms = paint.uniforms === undefined ? {} : record(paint.uniforms, "shader uniforms");
+  if (fragment === shaderLibrary["shaders/graphite-sketch.glsl"]) upgradeSketchControls(uniforms);
   const samplers = [];
   for (const [key, input] of inputs) if (input.kind === "sampler2D") samplers.push(key);
   return { fragment, uniforms, samplers };
@@ -27,7 +30,7 @@ export function shaderProgram(source: Source, paint: Props) {
 export function requireLocalSamplers(source: Source, paint: Props) {
   const { uniforms, samplers } = shaderProgram(source, paint);
   for (const name of samplers) {
-    const value = uniforms[name];
+    const value = currentSampler(uniforms[name]);
     if (
       typeof value === "string" &&
       !localSampler(value) &&
@@ -53,11 +56,14 @@ export function shaderResolver(source: Source, draft: boolean) {
     const program = shaderProgram(source, value);
     const uniforms = { ...program.uniforms };
     for (const key of program.samplers) {
-      if (effect && key === "u_image" && !Object.hasOwn(uniforms, key)) uniforms[key] = "pencil:object";
-      const binding = uniforms[key];
+      if (effect && key === "u_image" && !Object.hasOwn(uniforms, key)) uniforms[key] = objectSampler;
+      const binding = currentSampler(uniforms[key]);
       if (typeof binding !== "string" || !binding)
-        throw new Error("Bind sampler2D " + key + " to a design image, pencil:object or pencil:background.");
-      if (localSampler(binding)) continue;
+        throw new Error(`Bind sampler2D ${key} to a design image, ${objectSampler} or ${backgroundSampler}.`);
+      if (localSampler(binding)) {
+        uniforms[key] = binding;
+        continue;
+      }
       let input =
         source.resources && Object.hasOwn(source.resources, binding)
           ? source.resources[binding].url

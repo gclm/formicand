@@ -2,9 +2,9 @@
 
 ## Documents and scope
 
-Use `design_document({action:"list"})` to locate an existing document, `{action:"open",doc}` to select it or `{action:"new",name:"Field study"}` to start a separate one. Changes save on successful execution. Use `save` to confirm and `close` to finish a document. `design_context({doc})` shows board IDs, editable names, references, assets and pending work. Inspect the marked targets in a review before changing the same design.
+Use `design_document({action:"list"})` to locate an existing document, `{action:"open",doc}` to select it or `{action:"new",name:"Field study"}` to start a separate one. Changes save on successful execution. Use `save` to confirm and `close` to finish a document. `design_context({doc})` shows board IDs, editable names, references, assets and pending work.
 
-`design_comments({action:"list",doc,status:"open"})` reads local threads. Use `nodeId` to filter by a page, board or layer, `threadId` for a discussion and `offset` with the previous `nextOffset` to continue. Numbered `image` values refer to the attached images starting at 1. Pin an unresolved design question with `{action:"create",doc,nodeId,body}` or specify both `x` and `y`. Coordinates are local to the named node or page. Without `nodeId` they refer to the first board’s page. Reply with `{action:"reply",doc,threadId,body}`. Resolve or reopen the thread when requested. Check the new status on the relevant board.
+When the user sends canvas feedback, inspect the marked layers and regions in their message. Region coordinates are relative to the top left of each board. Edit the marked boards in the original document and check each requested change before replying in the conversation.
 
 ## Build and edit
 
@@ -22,7 +22,7 @@ TakeScreenshot([specimen], "detail");
 
 - `Replace(id,spec)` replaces a node. `Delete(id)` removes it. Re-query after structural edits. `FindEmptySpace(id,{direction:"right",width:800,height:500,padding:64})` locates space for a neighbouring board.
 - `Pages()` lists the ordered pages. `page` is the first one. `Selection()` gives an array of `{id,type,name}` for the current canvas selection or review targets. `GetVariables()` and `Get` inspect the document. `SetVariables` changes shared values. Use `Print(Names(frame))` or `Print(Get(frame,(n,c)=>c.problems?[n.id,c.problems]:undefined,{resolveInstances:true}))` to narrow large results.
-- `ReadAsset`, `WriteAsset` and `EditAsset` manage embedded text assets. Use a relative .js, .mjs, .frag, .glsl, .json, .svg or .txt path without hidden folders. Keep each file within 1 MiB and the editable source within 2 MiB. See [materials](goodies.md) for the built-in paths. Read a preset before copying it to a local path, e.g. `WriteAsset("scripts/chart.js",ReadAsset("pencil://scripts/chart.js"))`. `Generate` creates imagery or paths. See [generation](generate.md).
+- `ReadAsset`, `WriteAsset` and `EditAsset` manage embedded text assets. Use a relative .js, .mjs, .frag, .glsl, .json, .svg or .txt path without hidden folders. Keep each file within 1 MiB and the editable source within 2 MiB. See [materials](scripts-and-shaders.md) for the built-in paths. Read a preset before copying it to a local path, e.g. `WriteAsset("scripts/chart.js",ReadAsset("formicand://scripts/chart.js"))`. `Generate` creates imagery or paths. See [generation](generate.md).
 - `Export([specimen],"png","./exports",{scale:2})` writes images. JPEG, WebP and SVG also take a folder. `pdf` combines the selected boards in order as `export.pdf` in the selected folder. `html-css` and `html-tailwind` take an HTML filename. Check the returned paths, then open the actual output.
 
 ## Recover a batch

@@ -9,7 +9,7 @@ A Formicand document has ordered pages containing boards. The board is the top-l
 - Use `alignItems` across the flow and `justifyContent` along it. `padding:[top,right,bottom,left]` insets the container. A negative `gap` overlaps neighbours, e.g. `gap:-8` for adjacent portraits. Use `position:"absolute"` for a freely placed layer in a flow. Check its position after resizing.
 - Name meaningful nodes for later editing. An enclosing `placeholder:true` records unfinished content. Clear it after inspection. Use `hidden:true` to start a panel outside the visible flow. Look up `design_help({topic:"layout,placeholder,views"})` for valid keys.
 
-A `group` defaults to fixed local positions. Give it dimensions. A `note` is an editable sticky visible on the canvas. For example, `Insert(page,{type:"note",color:"#FEE484",content:"Try the side entrance."})` creates a yellow note. `color` sets its background. For a review thread use `design_comments`.
+A `group` defaults to fixed local positions. Give it dimensions. A `note` is an editable sticky visible on the canvas. For example, `Insert(page,{type:"note",color:"#FEE484",content:"Try the side entrance."})` creates a yellow note. `color` sets its background.
 
 ## Visible layers
 
@@ -21,9 +21,9 @@ A `group` defaults to fixed local positions. Give it dimensions. A `note` is an 
 | Icons        | Search `design_help({topic:"icons",query:"calendar"})`. Use the returned icon name and library, with an explicit size.                                                                                                                                               |
 | Controls     | A `button` can target a board or toggle a panel. Paired tabs use reversed `toggle` and `alternate`. Use `activeFill` and `activeColor` for selection, then test each state. Inputs, checkboxes, radio groups and switches have dedicated fields.                     |
 | Reuse        | Mark masters `reusable:true`. Use a `ref`, a linked copy or a variant instance. Work through the [component guide](guide/components.md) before overriding descendants.                                                                                               |
-| Rich content | A `script` draws from stored inputs. A `browser` displays a captured web viewport with an entry to the live page. Use [materials](goodies.md) or [website work](code-website.md) where appropriate.                                                                  |
+| Rich content | A `script` draws from stored inputs. A `browser` displays a captured web viewport with an entry to the live page. Use [materials](scripts-and-shaders.md) or [website work](code-website.md) where appropriate.                                                      |
 
-A shader can bind up to four `sampler2D` uniforms to images, `pencil:object` or `pencil:background`. Use `effect` to process the whole node and its children.
+A shader can bind up to four `sampler2D` uniforms to images, `formicand:object` or `formicand:background`. Use `effect` to process the whole node and its children.
 
 `enabled:false` hides a layer or board. `flipX` and `flipY` mirror the contents within the local frame. `context` and `metadata` preserve annotations without loading external resources. Use `Get` to inspect them. On a browser node, specify `deviceId`, `zoom`, `scrollX` and `scrollY` for the captured state.
 

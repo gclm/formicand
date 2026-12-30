@@ -1,5 +1,6 @@
 import type { Board, InputLayer, Layer } from "./schema.js";
 
+export const serifStack = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
 export const designFonts = ["Chakra Petch", "IBM Plex Mono", "Inter", "Space Grotesk"] as const;
 
 // Two sibling buttons with reciprocal targets select a view. A single

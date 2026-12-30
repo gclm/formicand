@@ -18,6 +18,7 @@ import {
 import { prototypeIcons } from "../kit/prototype/icons.js";
 import { buildScene, validateStructure, maxPrototypeBytes } from "../kit/prototype/scene.js";
 import { visualBounds } from "../kit/prototype/visual-bounds.js";
+import { systemFaceAvailable, systemFontsReady } from "./design-system-fonts.js";
 import { layoutBoard, layoutIssues } from "./prototype-layout.js";
 import { accessibilityIssues } from "./design-accessibility.js";
 import {
@@ -564,8 +565,13 @@ function normalizeAppearance(p: Props, board: boolean, warnings: string[]) {
           ? "mono"
           : undefined;
     if (family) {
-      const warning = "Using " + family + " font stack for " + p.fontFamily + ".";
-      if (!warnings.includes(warning)) warnings.push(warning);
+      if (!systemFaceAvailable(font)) {
+        const warning =
+          systemFontsReady() && /^(pingfang sc|songti sc)$/.test(font)
+            ? p.fontFamily + " is unavailable here. Using the " + family + " fallback."
+            : "Using " + family + " font stack for " + p.fontFamily + ".";
+        if (!warnings.includes(warning)) warnings.push(warning);
+      }
       p.fontFamily = family;
     }
   }
@@ -670,8 +676,10 @@ function convert(
   else if (face?.startsWith("FC-") || face === "-webkit-standard") p.fontFamily = "sans";
   else if (face && p.fontFamily === face) {
     p.fontFamily = "sans";
-    const warning = "Using local " + face + " when installed, with bundled sans fallback.";
-    if (!warnings.includes(warning)) warnings.push(warning);
+    if (!systemFaceAvailable(face)) {
+      const warning = "Using local " + face + " when installed, with bundled sans fallback.";
+      if (!warnings.includes(warning)) warnings.push(warning);
+    }
   }
   const paddingValue = spacingOf(p, "padding");
   if (paddingValue !== undefined) p.padding = paddingValue;
@@ -764,7 +772,7 @@ function convert(
     if (outline !== undefined && typeof outline !== "string")
       fieldError("geometry", "Supply SVG path geometry such as 'M0 0 L50 30'.");
     if (outline === undefined || outline === "") {
-      // A new Pen path can reserve a layout box before it has a contour.
+      // A new path can reserve a layout box before it has a contour.
       // A move alone paints nothing, including with a stroke or a fill.
       out.path = "M0 0";
       if (warnings.length < 32)
@@ -993,6 +1001,7 @@ function measureBoard(
 ) {
   const key = doc + "/" + board.id;
   const signature = createHash("sha256")
+    .update(systemFontsReady() ? "system" : "portable")
     .update(fontMetrics)
     .update(JSON.stringify([board, fit]))
     .digest("hex");

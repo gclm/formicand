@@ -13,6 +13,7 @@ import {
 } from "./schema.js";
 import { maxPrototypeBytes, prototypePath } from "./reference.js";
 import { checkSurface } from "./surface.js";
+import { upgradeSceneSamplers } from "./legacy.js";
 import { clipsFrame } from "./layout.js";
 
 // Both the publishing tool and the read-only renderer compile the same restricted
@@ -79,8 +80,11 @@ export function readPrototype(
   if (new TextEncoder().encode(json).length > maxPrototypeBytes) throw new Error("Prototype exceeds 40 MiB.");
   const data: unknown = JSON.parse(json);
   if (!validDocument(data, known, moved)) {
-    const error = Errors(documentSchema, data)[0];
-    throw new Error(`Invalid prototype at ${error.instancePath}: ${error.message}`);
+    upgradeSceneSamplers(data);
+    if (!validDocument(data, known, moved)) {
+      const error = Errors(documentSchema, data)[0];
+      throw new Error(`Invalid prototype at ${error.instancePath}: ${error.message}`);
+    }
   }
   if (prototypePath(data) !== path) throw new Error("Prototype identity does not match the artifact.");
   validateStructure(data);

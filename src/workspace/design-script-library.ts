@@ -2,7 +2,7 @@
 // independently in the drawing sandbox and stays editable in the saved file.
 // Bound path detail as well as layer counts for large and very dense frames.
 const frame = String.raw`
-const { width: w, height: h, input: p } = pencil;
+const { width: w, height: h, input: p } = formicand;
 const side = Math.min(w, h);
 const layers = [];
 function number(value, fallback, min, max) {

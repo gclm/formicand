@@ -11,7 +11,6 @@ import {
   helpParameters,
   styleParameters
 } from "../../../dist/src/kit/prototype/design-tools.js";
-import { designCommentParameters } from "../../../dist/src/kit/prototype/design-comments.js";
 import { argumentFailure } from "../../../dist/src/kit/prototype/design-arguments.js";
 import { PrototypeBrowser } from "../../../dist/src/workspace/prototype-browser.js";
 import { readDesignImageSettings } from "../../../dist/src/runtime/image-settings.js";
@@ -26,7 +25,6 @@ const truncatedEdit =
 const schemas = new Map<string, TSchema>([
   ["design_document", documentParameters],
   ["design_read_skill", skillParameters],
-  ["design_comments", designCommentParameters],
   ["design_browser", designBrowserParameters],
   ["design_execute", executeParameters],
   ["design_context", contextParameters],
@@ -167,20 +165,6 @@ export function registerDesignTools(
     async execute(callId, params) {
       const { designDocument } = await import("../../../dist/src/workspace/design-documents.js");
       return json(await designDocument(task, params, review, callId));
-    }
-  });
-  pi.registerTool({
-    name: "design_comments",
-    label: "Design comments",
-    executionMode: "sequential",
-    description:
-      "Read local review threads. Pin a question to nodeId or x,y. Reply, resolve or reopen by threadId.",
-    parameters: designCommentParameters,
-    async execute(callId, params, _signal, _update, ctx) {
-      const { designComments } = await import("../../../dist/src/workspace/design-comments.js");
-      const { images, ...data } = await designComments(task, params, { review, callId });
-      const show = ctx.model?.input.includes("image") ?? context.supportsImages;
-      return { content: [...json(data).content, ...(show ? images : [])], details: data };
     }
   });
   pi.registerTool({

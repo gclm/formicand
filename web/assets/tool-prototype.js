@@ -168,15 +168,11 @@ export function prototypeContent({ name, args, result, hint, failed, includeDeta
       sections: includeDetails ? entries.map((g) => article(g.content)) : []
     };
   }
-  if (name === "design_comments" || name === "design_document" || name === "design_browser") {
+  if (name === "design_document" || name === "design_browser") {
     const items =
-      name === "design_comments"
-        ? list(data.threads).map((thread) =>
-            join(firstString(thread.target), firstString(list(thread.messages).at(-1)?.body))
-          )
-        : name === "design_document"
-          ? list(data.documents).map((file) => firstString(file.title, file.doc))
-          : list(data.elements).map((el) => firstString(el.content, el.name, el.tag));
+      name === "design_document"
+        ? list(data.documents).map((file) => firstString(file.title, file.doc))
+        : list(data.elements).map((el) => firstString(el.content, el.name, el.tag));
     return {
       title: label,
       subject: fallback,

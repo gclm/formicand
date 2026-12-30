@@ -7,7 +7,6 @@ import { studioMark, sessionDesigns } from "./messages.js";
 // apply. The design engine is only fetched after opening a prototype.
 export function createPrototypePreview({
   editRequest,
-  commentRequest,
   browserRequest,
   field,
   expanded,
@@ -127,7 +126,6 @@ export function createPrototypePreview({
           backend,
           drawing: session.drawing,
           editRequest: editRequest && ((body, signal) => editRequest(backend, taskId, body, signal)),
-          commentRequest: (body, signal) => commentRequest(backend, taskId, body, signal),
           browserRequest: (body, signal) => browserRequest(backend, taskId, body, signal),
           camera: cameras.get(key(session)),
           items: session.items,

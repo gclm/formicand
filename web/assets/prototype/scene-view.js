@@ -1,6 +1,6 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { interactions, isChoice } from "./interactions.js";
-import { insets, textStyle } from "../../../src/kit/prototype/layout.ts";
+import { insets, serifStack, textStyle } from "../../../src/kit/prototype/layout.ts";
 import { designIcon, designIcons } from "./icons.js";
 import { browserButton } from "./browser-view.js";
 import { surfaceInputs } from "./surface-inputs.js";
@@ -78,8 +78,7 @@ function styleBox(el, spec) {
     }
   }
   if (spec.fontFamily === "text") style.fontFamily = "var(--ui-text-font)";
-  if (spec.fontFamily === "serif")
-    style.fontFamily = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
+  if (spec.fontFamily === "serif") style.fontFamily = serifStack;
   if (
     spec.fontFamily ||
     spec.widthMode ||

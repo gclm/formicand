@@ -98,7 +98,6 @@ const labels = {
   fetch: ["读取网页", "Read web page"],
   design_execute: ["设计原型", "Design prototype"],
   design_document: ["管理设计稿", "Manage designs"],
-  design_comments: ["设计稿评论", "Design comments"],
   design_browser: ["查看网页参考", "Inspect web reference"],
   design_read_skill: ["查阅设计指南", "Read design guide"],
   design_context: ["查看原型", "View prototype"],

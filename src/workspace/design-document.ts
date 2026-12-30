@@ -2,6 +2,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { Type, type Static } from "typebox";
 import { Check } from "typebox/value";
 import type { PrototypeDocument } from "../kit/prototype/schema.js";
+import { upgradeNodeSamplers } from "../kit/prototype/legacy.js";
 import { mediaSchema, fontAssets, assetPattern, maxAssetBytes } from "../kit/prototype/schema.js";
 
 const strict = { additionalProperties: false };
@@ -188,6 +189,7 @@ export function restoreSource(doc: PrototypeDocument): Source {
   if (!Check(sourceSchema, value)) throw new Error("Invalid authoring source.");
   if (value.assets && Object.values(value.assets).some((text) => Buffer.byteLength(text) > maxAssetBytes))
     throw new Error("Invalid authoring source. Asset exceeds 1 MiB.");
+  for (const node of value.nodes) upgradeNodeSamplers(node.props);
   return { ...value, ...(doc.fonts ? { fonts: doc.fonts } : {}), ...(doc.media ? { media: doc.media } : {}) };
 }
 

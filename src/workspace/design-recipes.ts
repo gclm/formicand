@@ -1,4 +1,6 @@
+import { parse } from "acorn";
 import { requireLocalSamplers } from "./design-samplers.js";
+import { legacyAssetKey, legacyScriptParameter, upgradeNodeSamplers } from "../kit/prototype/legacy.js";
 import { assetPattern } from "../kit/prototype/schema.js";
 import { shaderLibrary } from "./design-shader-library.js";
 import { scriptLibrary } from "./design-script-library.js";
@@ -17,16 +19,37 @@ export function assetPath(path: unknown) {
 }
 
 export function readAsset(source: Source, name: unknown) {
-  if (typeof name === "string" && name.startsWith("pencil://")) {
-    const key = name.slice("pencil://".length);
+  const key =
+    typeof name !== "string"
+      ? undefined
+      : name.startsWith("formicand://")
+        ? name.slice("formicand://".length)
+        : legacyAssetKey(name);
+  if (key !== undefined) {
     for (const library of [scriptLibrary, shaderLibrary])
       if (Object.hasOwn(library, key)) return library[key];
-    throw new Error("Unknown built-in asset. Read goodies.md to choose an available script or shader.");
+    throw new Error(
+      "Unknown built-in asset. Read scripts-and-shaders.md to choose an available script or shader."
+    );
   }
   const path = assetPath(name);
   const code = source.assets?.[path];
   if (code === undefined) throw new Error("Missing " + path + ". Use WriteAsset first.");
   return code;
+}
+
+// A saved recipe can redeclare the original argument with var. A new one can
+// use the same word as a local constant. Let the parser distinguish the scopes.
+function recipeParameter(code: string) {
+  if (!code.includes(legacyScriptParameter)) return "";
+  try {
+    parse("function draw(" + legacyScriptParameter + "){\n" + code + "\n}", { ecmaVersion: "latest" });
+    return legacyScriptParameter;
+  } catch (error) {
+    if (!(error instanceof SyntaxError || error instanceof RangeError)) throw error;
+    // QuickJS remains responsible for reporting invalid drawing scripts.
+    return "";
+  }
 }
 
 // Only explicit drawing operations run a recipe. A saved scene already contains
@@ -44,13 +67,15 @@ export function drawRecipe(source: Source, props: Props, theme: Theme, interrupt
     ...theme
   });
   const args = JSON.stringify({ width, height, input });
+  const parameter = recipeParameter(code);
   const deadline = performance.now() + 160;
   const program = [
     '"use strict";',
     "let seed=17; Math.random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);",
-    "JSON.stringify((function(pencil){",
+    "const formicand=" + args + ";",
+    "JSON.stringify((function(" + parameter + "){",
     code,
-    "})(" + args + "))"
+    "})(formicand))"
   ].join("\n");
   const out = QuickJS.evalCode(program, {
     memoryLimitBytes: 12 * 1024 * 1024,
@@ -81,6 +106,7 @@ export function drawRecipe(source: Source, props: Props, theme: Theme, interrupt
       for (const child of Object.values(value)) check(child);
     }
   }
+  result.forEach(upgradeNodeSamplers);
   check(result);
   return result.map((v) => record(v, "script layer"));
 }

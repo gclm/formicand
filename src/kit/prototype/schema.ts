@@ -1,5 +1,6 @@
 import { unsplashImagePattern } from "./stock.js";
 import { designFormat } from "./reference.js";
+import { backgroundSampler, objectSampler } from "./surface.js";
 import { Type, type Static } from "typebox";
 
 const strict = { additionalProperties: false };
@@ -148,7 +149,9 @@ const shader = Type.Object(
           point,
           Type.Boolean(),
           paint,
-          Type.String({ pattern: "^(?:pencil:(?:object|background)|[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})$" }),
+          Type.String({
+            pattern: `^(?:${objectSampler}|${backgroundSampler}|[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})$`
+          }),
           Type.Array(point, { minItems: 2, maxItems: 4 })
         ]),
         strict

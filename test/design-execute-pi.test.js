@@ -97,7 +97,6 @@ test(
       const tools = body.tools.filter((t) => t.function.name.startsWith("design_")).map((t) => t.function);
       assert.deepEqual(tools.map((t) => t.name).sort(), [
         "design_browser",
-        "design_comments",
         "design_context",
         "design_document",
         "design_execute",
@@ -674,23 +673,22 @@ test(
 );
 
 test(
-  "Pi reads guides, opens a named design, pins a comment and reopens the same saved file",
+  "Pi reads guides, opens a named design and reopens the same saved file",
   { timeout: 40000 },
   async (t) => {
     const section = "// section annotation for the next edit\n".repeat(130);
     let doc,
-      threadId,
       finished = false;
     const runner = await sessionContextFixture(t, async (body, step) => {
       if (step === 1) return call("enable_tools", { groups: ["design"] }, step);
       if (step === 2)
-        return call("design_read_skill", { paths: ["guide/components.md", "pen-schema.md"] }, step);
+        return call("design_read_skill", { paths: ["guide/components.md", "formicand-schema.md"] }, step);
       const data = JSON.parse(result(body));
       switch (step) {
         case 3:
           assert.deepEqual(
             data.guides.map((g) => g.path),
-            ["guide/components.md", "pen-schema.md"]
+            ["guide/components.md", "formicand-schema.md"]
           );
           return call("design_document", { action: "new", name: "Field guide" }, step);
         case 4:
@@ -712,35 +710,23 @@ test(
               body.messages.findLast((m) => m.tool_calls).tool_calls[0].function.arguments
             ).input.startsWith(section)
           );
-          return call(
-            "design_comments",
-            { action: "create", doc, nodeId: data.refs.label, body: "Check label" },
-            step
-          );
-        case 6:
-          threadId = data.threads[0].threadId;
-          assert.equal(data.threads[0].messages[0].body, "Check label");
+          assert.ok(data.refs.label);
           return call("design_document", { action: "save", doc }, step);
-        case 7:
+        case 6:
           assert.equal(data.title, "Field guide");
           return call("design_document", { action: "close", doc }, step);
-        case 8:
+        case 7:
           assert.equal(data.closed, true);
           return call("design_document", { action: "open", doc }, step);
-        case 9:
+        case 8:
           assert.equal(data.doc, doc);
-          return call("design_comments", { action: "resolve", threadId }, step);
-        case 10:
-          assert.equal(data.threads[0].status, "resolved");
           finished = true;
-          return { text: "The note has been resolved." };
+          return { text: "The saved design is open again." };
         default:
           throw Error("Unexpected step " + step);
       }
     });
-    await runner.launch(
-      "Read the component guide, create the Field guide design and resolve its label comment."
-    );
+    await runner.launch("Read the component guide, create the Field guide design and reopen it.");
     assert.equal(finished, true);
     assert.equal((await files(runner)).length, 1);
   }

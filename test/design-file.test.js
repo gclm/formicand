@@ -353,9 +353,9 @@ test("a failed photo replacement keeps the embedded pixels, source and credit wi
     { services: { libraries: { wikimedia: async () => [] } } }
   );
   assert.equal(next.saved, true, JSON.stringify(next));
-  assert.equal(next.mediaPending, 1);
+  assert.equal(next.mediaPending, 0);
   assert.equal(next.images[0].status, "failed");
-  assert.deepEqual(next.images[0].nodes, [original.refs.tile]);
+  assert.deepEqual(next.images[0].nodes, [original.refs.tile, original.refs.second]);
   assert.equal(next.failedReplacements[0].node, original.refs.second);
   assert.match(next.failedReplacements[0].error, /No match/);
   const current = await doc(original);
@@ -383,7 +383,7 @@ test("asset failures keep the file visible, do not send private URLs, and a dela
   });
   assert.equal(requested, 0);
   assert.ok(blocked.saved);
-  assert.equal(blocked.mediaPending, 1);
+  assert.equal(blocked.mediaPending, 0);
   assert.deepEqual(blocked.images[0].nodes, [init.refs.tile]);
   const ai = await run("Generate('ai',tile,'mountain')");
   assert.match(ai.images[0].error, /not configured/);
@@ -409,6 +409,155 @@ test("asset failures keep the file visible, do not send private URLs, and a dela
   const latest = await doc(init);
   assert.equal(latest.boards[0].layers[0].fill, "#AABBCC");
   assert.equal(latest.media, undefined);
+});
+
+test("AI image rate limits restore authored fills and leave no work queued after the file reopens", async (t) => {
+  const { run, doc, task } = await fixture(t);
+  let calls = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    calls++;
+    res.writeHead(429, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "private response body" }));
+  });
+  await listenOnFixtureHttpPort(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const services = designServices(undefined, {
+    image: {
+      baseUrl: "http://127.0.0.1:" + server.address().port + "/v1",
+      model: "fixture-image",
+      apiKey: "fixture-secret"
+    }
+  });
+  const first = await run(panel + ";Update(tile,{fill:'#121417'}); Generate('ai',tile,'night sky')", {
+    services
+  });
+  const saved = await doc(first);
+  const tile = first.refs.tile;
+  assert.equal(first.images?.[0].status, "failed", JSON.stringify(first));
+  assert.match(first.images[0].error, /HTTP 429/);
+  assert.deepEqual(first.images[0].nodes, [tile]);
+  assert.deepEqual(
+    [
+      first.mediaPending,
+      saved.boards[0].layers[0].fill,
+      saved.boards[0].layers[0].paints,
+      restoreSource(saved).nodes.find((n) => n.id === tile).props.fill
+    ],
+    [0, "#121417", undefined, "#121417"]
+  );
+  assert.doesNotMatch(JSON.stringify([first, restoreSource(saved)]), /fixture-secret|private response body/);
+  const again = await run("Generate('ai',tile,'still night'); Update(tile,{height:141})", { services });
+  assert.equal(again.images?.[0].status, "failed", JSON.stringify(again));
+  assert.equal(again.mediaPending, 0);
+  assert.equal((await doc(again)).boards[0].layers[0].fill, "#121417");
+  task.runId = "after-reopen";
+  const changed = await run({ doc: first.doc, input: "Update('" + tile + "',{width:197})" }, { services });
+  assert.equal(changed.status, "saved", JSON.stringify(changed));
+  assert.equal(changed.mediaPending, 0);
+  assert.equal(changed.images, undefined);
+  const reopened = (await doc(changed)).boards[0].layers[0];
+  assert.deepEqual([reopened.fill, reopened.width, reopened.height], ["#121417", 197, 141]);
+  assert.equal(calls, 2);
+});
+
+test("one failed image receipt includes both restored fills and an empty target", async (t) => {
+  const { run, doc } = await fixture(t);
+  const result = await run(
+    panel +
+      `
+    dark=Copy(tile,home,{fill:"black"})
+    light=Copy(tile,home,{fill:"white"})
+    clear=Copy(tile,home,{fill:"transparent"})
+    plain=Copy(tile,home,{fill:"#121417"})
+    for (const target of [tile,dark,light,clear,plain]) Generate("ai",target,"same")
+  `,
+    {
+      services: {
+        generate: async () => {
+          throw new Error("Image service HTTP 429");
+        }
+      }
+    }
+  );
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  assert.equal(result.mediaPending, 0);
+  assert.equal(result.images.length, 1);
+  assert.equal(result.images[0].status, "failed");
+  const nodes = restoreSource(await doc(result)).nodes;
+  const byName = (name) => nodes.find((n) => n.id === result.refs[name]).props.fill;
+  assert.deepEqual(["dark", "light", "clear", "plain"].map(byName), [
+    "black",
+    "white",
+    "transparent",
+    "#121417"
+  ]);
+  assert.deepEqual(
+    new Set(result.images[0].nodes),
+    new Set(["tile", "dark", "light", "clear", "plain"].map((name) => result.refs[name]))
+  );
+});
+
+test("a delayed shared AI failure restores each target's paint and respects a newer fill", async (t) => {
+  const { run, task, doc } = await fixture(t);
+  const first = await run(
+    panel +
+      `;
+    Update(tile,{fill:'#242424'});
+    dark=Copy(tile,home);
+    photo=Copy(tile,home,{fill:{type:'image',url:"https://example.test/first.png",mode:'contain'}});
+    edited=Copy(tile,home)`,
+    { services: { download: async () => png() } }
+  );
+  assert.equal(first.status, "saved", JSON.stringify(first));
+  const original = await doc(first);
+  const asset = first.images[0].key;
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  let calls = 0;
+  const slow = run(
+    `
+    SetVariables({shadow:{type:'color',value:'#050709'}});
+    Update(dark,{fill:'$shadow'});
+    for(const target of [tile,dark,photo,edited]) Generate('ai',target,'late')`,
+    {
+      services: {
+        generate: async () => {
+          calls++;
+          started.resolve();
+          await release.promise;
+          throw new Error("Image service HTTP 429");
+        }
+      }
+    }
+  );
+  await Promise.race([started.promise, slow.then((result) => assert.fail(JSON.stringify(result)))]);
+  try {
+    const update = await run("Update(edited,{fill:'#CD5333'});Update(photo,{height:142})");
+    assert.equal(update.mediaPending, 1);
+  } finally {
+    release.resolve();
+  }
+  const result = await slow;
+  assert.equal(calls, 1);
+  assert.equal(result.mediaPending, 0, JSON.stringify(result));
+  assert.equal(result.images?.[0].status, "failed");
+  assert.deepEqual(
+    new Set(result.images[0].nodes),
+    new Set([first.refs.tile, first.refs.dark, first.refs.photo])
+  );
+  assert.equal(result.failedReplacements[0].asset, asset);
+  task.runId = "reopened";
+  const reopened = await run({ doc: first.doc, input: "Update('" + first.refs.tile + "',{width:211})" });
+  assert.equal(reopened.mediaPending, 0, JSON.stringify(reopened));
+  const current = await doc(reopened);
+  const [tile, dark, photo, edited] = current.boards[0].layers;
+  assert.deepEqual([tile.fill, dark.fill, edited.fill], ["#242424", "#050709", "#CD5333"]);
+  assert.equal(restoreSource(current).nodes.find((n) => n.id === first.refs.dark).props.fill, "$shadow");
+  assert.equal(photo.height, 142);
+  assert.deepEqual(photo.paints, original.boards[0].layers[2].paints);
+  assert.deepEqual(current.media, original.media);
+  assert.deepEqual(restoreSource(current).images, restoreSource(original).images);
 });
 
 test("host-configured Images API runs once after validation and returns no credentials to the document", async (t) => {
@@ -653,7 +802,8 @@ test("a named stock request never switches sites, auto skips disabled sources, a
     Generate('stock',three,'shell',{provider:'auto'})`,
     { services }
   );
-  assert.equal(chosen.mediaPending, 2, JSON.stringify(chosen));
+  assert.equal(chosen.mediaPending, 0, JSON.stringify(chosen));
+  assert.equal(chosen.images.filter((img) => img.status === "failed").length, 2);
   assert.deepEqual(calls.sort(), ["pexels", "pexels", "pixabay"]);
   assert.match(chosen.images.find((img) => img.provider === "Pixabay").fallback, /Pexels/);
   assert.doesNotMatch(JSON.stringify(chosen), /private error|disabled-key/);

@@ -14,4 +14,4 @@ For a new filter drawer, compare the same narrow results list before and after c
 
 ## Confirm and deliver
 
-Repeat each finding with the same conditions. Discount loading differences and intentionally changing content. Check the smallest labels in the final board and read the review in order of impact. For a clean result report the flows and sizes checked and the outstanding coverage. Use `design_comments` for requested local annotations. Publishing a review to an external service needs the user's instruction.
+Repeat each finding with the same conditions. Discount loading differences and intentionally changing content. Check the smallest labels in the final board and read the review in order of impact. For a clean result report the flows and sizes checked and the outstanding coverage. Report findings in the conversation. Publishing a review to an external service needs the user's instruction.

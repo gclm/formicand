@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { MeasureFunction, Style } from "@open-pencil/taffy";
 import { designFonts, clipsFrame, insets, textStyle } from "../kit/prototype/layout.js";
+import { systemAdvances, usesSystemHan } from "./design-system-fonts.js";
 import type { Board, Layer, PrototypeDocument } from "../kit/prototype/schema.js";
 
 type Font = (typeof designFonts)[number] | Exclude<NonNullable<Layer["fontFamily"]>, "serif">;
@@ -13,14 +14,14 @@ const advances: Record<
 // and their punctuation together, even when a flex row is short of space.
 function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["fonts"]) {
   const { size, weight, leading, tracking } = textStyle(layer);
-  // The platform serif face varies. Estimate its advances with the bundled
-  // reading face and the same full-width CJK fallback.
+  // Keep the measured face ahead of its fallback, just as the renderer does.
   const family = layer.fontFamily === "serif" ? "text" : (layer.fontFamily ?? "sans");
   const face = designFonts.find((name) => name === layer.face);
   const custom = layer.face ? fonts?.find((font) => font.face === layer.face)?.advances : undefined;
   const table = advances[`${face ?? family}${weight}`];
   const reserve = layer.fontFamily === "serif" ? 1.16 : 1;
-  const ideographs = family === "sans" ? advances.han : advances.full;
+  const system = systemAdvances(layer);
+  const ideographs = family === "sans" && !usesSystemHan(layer.face) ? advances.han : advances.full;
   const tick = layer.type === "switch" ? 2.2 : ["radio", "checkbox"].includes(layer.type) ? 1.05 : 0;
   const tickHeight = tick === 2.2 ? size * 1.25 : tick * size;
   const glyph = layer.type === "button" && layer.icon && layer.iconPosition ? size * 1.15 : 0;
@@ -42,6 +43,7 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
         word,
         (c) =>
           (custom?.[String(c.codePointAt(0))] ??
+            system?.[c] ??
             (table[c] === undefined ? (ideographs[c] ?? 1) : table[c] * reserve)) *
             size +
           tracking

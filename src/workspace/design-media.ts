@@ -1,5 +1,7 @@
-import { localSampler } from "../kit/prototype/surface.js";
-import type { Board, Layer } from "../kit/prototype/schema.js";
+import { currentSampler } from "../kit/prototype/legacy.js";
+import { backgroundSampler, localSampler, objectSampler } from "../kit/prototype/surface.js";
+import { inputLayerSchema, type Board, type Layer } from "../kit/prototype/schema.js";
+import { Check } from "typebox/value";
 import { shaderProgram } from "./design-samplers.js";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
@@ -28,6 +30,7 @@ export type Generation = {
   query: string;
   provider?: StockId;
   source?: string;
+  prior?: unknown;
 };
 export type ImageJob = {
   orientation?: PhotoOrientation;
@@ -38,6 +41,8 @@ export type ImageJob = {
   kind: ImageInfo["kind"];
   input?: { path: string; embedded?: string };
   artwork?: Artwork;
+  priorFills?: Map<string, unknown>;
+  failure?: { info: ImageInfo; nodes: Set<string> };
 };
 
 export async function imageCatalog(task: Task) {
@@ -69,7 +74,8 @@ function scan(
           ? prior.uniforms
           : undefined;
       for (const name of samplers) {
-        const url = uniforms[name];
+        const url = currentSampler(uniforms[name]);
+        if (url !== uniforms[name]) uniforms[name] = url;
         if (typeof url !== "string" || localSampler(url) || url.startsWith("$")) continue;
         const image = { url };
         const asset = previous?.[name];
@@ -197,6 +203,8 @@ export function prepareMedia(source: Source, touched: Set<string>, generations: 
         };
         jobs.set(token, job);
       }
+      if (generation?.prior !== undefined && "fill" in node.props && node.props.fill === paint)
+        (job.priorFills ??= new Map()).set(node.id, generation.prior);
       paint.url = job.key;
       job.nodes.add(node.id);
       used.add(job.key);
@@ -509,10 +517,10 @@ export function linkedPhotos(
             capture = true;
           for (const input of Object.values(paint.uniforms ?? {})) {
             if (typeof input !== "string") continue;
-            if (input === "pencil:background") {
+            if (input === backgroundSampler) {
               for (const url of prior) photos.add(url);
               prior.clear();
-            } else if (input === "pencil:object") {
+            } else if (input === objectSampler) {
               if (effect) capture = true;
               else for (const url of underpaint) photos.add(url);
             } else if (isUnsplashImage(media[input])) photos.add(media[input]);
@@ -595,6 +603,24 @@ export async function stockPreviews(
   };
 }
 
+// The fallback may have been authored and replaced within a single batch.
+// Only reinstate self-contained paints or a current color token. Image fills
+// need their original bytes and credits, handled separately below.
+function restorablePaint(source: Source, fill: unknown) {
+  if (typeof fill === "string") {
+    if (["black", "white", "transparent", "none"].includes(fill)) return true;
+    const token = fill.startsWith("$") && source.variables[fill.slice(1)];
+    return (object(token) && token.type === "color") || Check(inputLayerSchema.properties.fill, fill);
+  }
+  const paints = (Array.isArray(fill) ? fill : [fill]).map((p) =>
+    typeof p === "string" ? { type: "color", color: p } : p
+  );
+  return (
+    paints.every((p) => object(p) && (p.type === "color" || p.type === "gradient")) &&
+    Check(inputLayerSchema.properties.paints, paints)
+  );
+}
+
 // A late result must still match both the target identity and the exact paint.
 export type KeptImage = { node: string; error: string; asset: string };
 
@@ -650,9 +676,18 @@ export function applyImages(
         used.add(asset);
       } else {
         const error = result.error ?? "Images exceed 32 MiB. Use fewer images.";
-        // Restore only an exact single-image fill or a matching input of
-        // the same shader, keeping any other parameter edits from this call.
-        const prior = previous.get(node.id)?.fill;
+        // A shared request can replace different fills. Keep its failure in
+        // the receipt even when every reference to the pending key is removed.
+        const job = result.job;
+        job.failure ??= { info: { ...info, status: "failed", error }, nodes: new Set() };
+        job.failure.nodes.add(node.id);
+        const prior = job.priorFills?.get(node.id) ?? previous.get(node.id)?.fill;
+        if ("fill" in node.props && node.props.fill === paint && restorablePaint(source, prior)) {
+          node.props.fill = structuredClone(prior);
+          return;
+        }
+        // Keep the crop of a previous image, or only the corresponding
+        // sampler binding when the shader's other parameters changed.
         const asset =
           priorSampler ??
           ("fill" in node.props &&
@@ -699,19 +734,27 @@ export function applyImages(
   return touched;
 }
 
-export function mediaSummary(source: Source, prior?: Source) {
+export function mediaSummary(source: Source, prior?: Source, jobs: ImageJob[] = []) {
   const images = Object.entries(source.images ?? {});
-  if (!images.length) return {};
+  // Restored fills have no dangling pending key in the saved source.
+  const restored = new Map<string, Set<string>>();
+  for (const { key, failure } of jobs) {
+    if (!failure) continue;
+    if (!Object.hasOwn(source.images ?? {}, key)) images.push([key, failure.info]);
+    restored.set(key, failure.nodes);
+  }
+  if (!images.length) return { mediaPending: 0 };
+  const mediaPending = images.filter(([, img]) => img.status === "pending").length;
   const missing = images.filter(([, img]) => img.status !== "ready");
   const recent = [...missing, ...images.filter(([, img]) => img.status === "ready")]
     .filter(([key, info]) => !prior || prior.images?.[key]?.status !== info.status)
     .slice(0, 10);
-  if (!recent.length) return { mediaPending: missing.length };
-  const targets = new Map(recent.map(([key]) => [key, new Set<string>()]));
+  if (!recent.length) return { mediaPending };
+  const targets = new Map(recent.map(([key]) => [key, new Set(restored.get(key))]));
   for (const node of source.nodes) scan(source, node.props, (_, key) => targets.get(key)?.add(node.id));
   for (const [id, res] of Object.entries(source.resources ?? {})) targets.get(res.url)?.add(id);
   return {
-    mediaPending: missing.length,
+    mediaPending,
     images: recent.map(([key, info]) => ({
       nodes: [...targets.get(key)!].slice(0, 8),
       key,

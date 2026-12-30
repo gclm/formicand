@@ -38,7 +38,7 @@ async function fixture(t) {
 test("script-backed diagrams resize and reuse a stored recipe across turns, then detach", async (t) => {
   const { run, task, inspect } = await fixture(t);
   const body =
-    "return Array.from({length:pencil.input.n},(_,i)=>({name:'Tick '+i,type:'rectangle',x:i*pencil.width/pencil.input.n,y:0,width:2,height:pencil.height,fill:pencil.input.ink}))";
+    "return Array.from({length:formicand.input.n},(_,i)=>({name:'Tick '+i,type:'rectangle',x:i*formicand.width/formicand.input.n,y:0,width:2,height:formicand.height,fill:formicand.input.ink}))";
   const first = await run(`
  WriteAsset('scripts/ticks.js',${JSON.stringify(body)})
  board=Insert(page,{name:'Clock',width:500,height:80,layout:'none'})
@@ -441,7 +441,7 @@ test("browser destinations can only be created through a captured Browser node",
 test("pre-board scripts persist, copied descendants regenerate and inherit their new theme", async (t) => {
   const { run, inspect } = await fixture(t);
   const recipe =
-    "return Array.from({length:pencil.input.count},(_,i)=>({type:'rectangle',x:i*10,width:6,height:pencil.height,fill:pencil.input.ink}))";
+    "return Array.from({length:formicand.input.count},(_,i)=>({type:'rectangle',x:i*10,width:6,height:formicand.height,fill:formicand.input.ink}))";
   const setup = await run(
     "WriteAsset('scripts/scale.js'," +
       JSON.stringify(recipe) +
@@ -774,19 +774,19 @@ test(
     b=Insert(page,{width:240,height:120,layout:"none",fill:"#fff"})
     const rect={type:"rectangle",width:60,height:60}
     pic=Insert(b,{...rect,fill:invert("./first.png")})
-    under=Insert(b,{...rect,x:60,fill:[{type:"image",url:"./first.png",mode:"stretch"},invert("pencil:object")]})
+    under=Insert(b,{...rect,x:60,fill:[{type:"image",url:"./first.png",mode:"stretch"},invert("formicand:object")]})
     group=Insert(b,{type:"frame",layout:"none",x:120,width:60,height:60,fill:"#0f0",effect:fx})
     child=Insert(group,{...rect,width:30,fill:"#f00"})
     chain=Insert(b,{...rect,x:180,fill:"#f00",effect:[fx,fx]})
     floor1=Insert(b,{...rect,y:60,fill:"#f00"})
     floor2=Insert(b,{...rect,type:"button",x:60,y:60,fill:"#0f0",toggle:"@hiddenFx"})
-    glass=Insert(b,{...rect,y:60,fill:invert("pencil:background")})
+    glass=Insert(b,{...rect,y:60,fill:invert("formicand:background")})
     front=Insert(b,{...rect,y:60,fill:"#00f",opacity:0.2})
     const tile={...rect,width:30,fill:{type:"image",url:"./first.png",mode:"stretch"}}
     const pair=Insert(b,{type:"frame",layout:"none",width:60,height:60,x:120,y:60,flipX:true})
     Insert(pair,tile)
     Insert(pair,{...tile,x:30})
-    Insert(pair,{...rect,rotation:90,fill:invert("pencil:background")})
+    Insert(pair,{...rect,rotation:90,fill:invert("formicand:background")})
     Insert(b,{...rect,type:"ellipse",x:180,y:60,effect:invert("./first.png")})
     Insert(b,{...rect,id:"hiddenFx",fill:"#0f0",effect:fx,hidden:true})
     TakeScreenshot(b,"detail")
@@ -907,7 +907,7 @@ test(
     b=Insert(page,{layout:"none",width:320,height:100,fill:"#fff"})
     const rect={type:"rectangle",width:80,height:100}
     ground=Insert(b,{...rect,fill:"#000073"})
-    const trio={type:"shader",url:"trio.frag",uniforms:{photo:"./sample.png",content:"pencil:object",behind:"pencil:background"}}
+    const trio={type:"shader",url:"trio.frag",uniforms:{photo:"./sample.png",content:"formicand:object",behind:"formicand:background"}}
     const source={type:"shader",url:"source.frag",uniforms:{ink:"./sample.png"}}
     Insert(b,{...rect,fill:["#005400",trio]})
     Insert(b,{...rect,x:80,stroke:source,strokeWidth:10})

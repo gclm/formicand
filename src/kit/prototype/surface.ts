@@ -4,8 +4,11 @@ type Paint = NonNullable<Board["paints"]>[number];
 type Effect = NonNullable<Board["effects"]>[number];
 type Surface = Pick<Board, "paints" | "strokePaints" | "effects" | "browserUrl">;
 
+export const objectSampler = "formicand:object";
+export const backgroundSampler = "formicand:background";
+
 export function localSampler(value: string) {
-  return value === "pencil:object" || value === "pencil:background";
+  return value === objectSampler || value === backgroundSampler;
 }
 
 // Keep directives only when they are complete annotations. Text inside a
@@ -68,7 +71,7 @@ function check(paint: Paint | Effect, media: PrototypeDocument["media"]) {
           (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value) || !Object.hasOwn(media ?? {}, value)))
       )
         throw new Error(
-          "Bind shader sampler2D " + key + " to a design image, pencil:object or pencil:background."
+          `Bind shader sampler2D ${key} to a design image, ${objectSampler} or ${backgroundSampler}.`
         );
     }
     for (const [key, value] of Object.entries(uniforms)) {

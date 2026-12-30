@@ -12,7 +12,7 @@ Use the whole page. Leave space for growth beside each region. Place a compact a
 
 For a library relocation, place a simplified entrance plan in the centre. Group observed obstacles at the relevant doors, then put alternative paths alongside. A dashed route can indicate a proposal if its meaning is clear. Place source and date beside each photograph. End with the decision a visitor or planner needs.
 
-Use `Insert(page,{type:"note",name:"Access",width:220,color:"#FEE484",content:"Ramp entrance beside the returns desk."})` for an editable sticky. Use `design_comments` for a review thread. Reuse one browser session for each live source. From an observed page, call `ScreenshotWeb(page,{pageId,selector})` for a fixed crop. Use `ImportWeb` for editable content. Keep private details outside the crop. See [website work](code-website.md).
+Use `Insert(page,{type:"note",name:"Access",width:220,color:"#FEE484",content:"Ramp entrance beside the returns desk."})` for an editable sticky. Reuse one browser session for each live source. From an observed page, call `ScreenshotWeb(page,{pageId,selector})` for a fixed crop. Use `ImportWeb` for editable content. Keep private details outside the crop. See [website work](code-website.md).
 
 ## Review the board
 

@@ -1,4 +1,4 @@
-# Custom geometry and surface detail
+# Drawing scripts and shaders
 
 ## Choose a technique
 
@@ -13,10 +13,10 @@ The length of each subdivision follows its interval. One input resizes the patte
 ```js
 WriteAsset(
   "scripts/exposure.js",
-  `return Array.from({length:pencil.input.steps+1},(_,i)=>({
+  `return Array.from({length:formicand.input.steps+1},(_,i)=>({
   type:"rectangle", name:"Stop "+i,
-  x:i*(pencil.width-2)/pencil.input.steps, y:0, width:2,
-  height:i%4===0?pencil.height:pencil.height/2,
+  x:i*(formicand.width-2)/formicand.input.steps, y:0, width:2,
+  height:i%4===0?formicand.height:formicand.height/2,
   fill:"#163A30"
 }))`
 );
@@ -31,14 +31,14 @@ const exposure = Insert(page, {
 Print(ReadAsset("scripts/exposure.js"));
 ```
 
-Use `Update(exposure,{inputs:{steps:24}})` to regenerate. `EditAsset("scripts/exposure.js",[{find:"pencil.height/2",replace:"pencil.height/3"}])` edits all uses of the file. Inspect the neighbouring instances. Use `ConvertToLayers(exposure)` where individual marks need independent edits.
+Use `Update(exposure,{inputs:{steps:24}})` to regenerate. `EditAsset("scripts/exposure.js",[{find:"formicand.height/2",replace:"formicand.height/3"}])` edits all uses of the file. Inspect the neighbouring instances. Use `ConvertToLayers(exposure)` where individual marks need independent edits.
 
 ## Built-in drawing scripts
 
 Copy a recipe once into the design. Give each instance a fixed size and its own `inputs`. The local file can be edited and the result detached. Use actual values for data displays. Defaults illustrate a sample.
 
 ```js
-WriteAsset("scripts/chart.js", ReadAsset("pencil://scripts/chart.js"));
+WriteAsset("scripts/chart.js", ReadAsset("formicand://scripts/chart.js"));
 const trend = Insert(page, {
   type: "script",
   name: "Departures",
@@ -55,7 +55,7 @@ const trend = Insert(page, {
 });
 ```
 
-Choose a file under `pencil://scripts/` and use the same name under `scripts/`.
+Choose a file under `formicand://scripts/` and use the same name under `scripts/`.
 
 - `contours.js` draws terrain. Set `lines, color, stroke, relief, detail, seed`. Keep the seed to reuse a landscape.
 - `dot-field.js` controls density with `spacing, maxSize, color`. Use `focusX, focusY` from 0 to 1, `falloff` for decay and `jitter` from 0 to 1.
@@ -72,18 +72,18 @@ Write one WebGL 1 fragment `main`, avoiding loops, macros and helper functions. 
 
 ## Built-in materials
 
-Copy a local variation with `WriteAsset("shaders/paper.glsl",ReadAsset("pencil://shaders/paper.glsl"))`. Then set `fill:{type:"shader",url:"shaders/paper.glsl",uniforms:{scale:1.2,tint:"#FFE6BA"}}`. Omit tint to keep the original colours. Use up to four `uniform sampler2D` inputs. Sample upright pixels with `texture2D(u_image,gl_FragCoord.xy/u_resolution)`.
+Copy a local variation with `WriteAsset("shaders/paper.glsl",ReadAsset("formicand://shaders/paper.glsl"))`. Then set `fill:{type:"shader",url:"shaders/paper.glsl",uniforms:{scale:1.2,tint:"#FFE6BA"}}`. Omit tint to keep the original colours. Use up to four `uniform sampler2D` inputs. Sample upright pixels with `texture2D(u_image,gl_FragCoord.xy/u_resolution)`.
 
 Use the same path with another name before `.glsl`. The following materials sample `u_image`.
 
-- For duotone, halftone, dither, film-leak-image or fluted-glass, set `uniforms:{u_image:"./photo.png"}` on the fill. Use `"pencil:object"` to read earlier paints, including an image cropped to the shape.
-- For liquid-glass through streak-leak below, use `uniforms:{u_image:"pencil:background"}` on a shape above the subject. Only earlier layers on the same board contribute.
-- For grain through submerged-type, use `effect:{type:"shader",url:"shaders/grain.glsl"}`. Its `u_image` defaults to `"pencil:object"` and includes child layers. Effects run in order.
+- For duotone, halftone, dither, film-leak-image or fluted-glass, set `uniforms:{u_image:"./photo.png"}` on the fill. Use `"formicand:object"` to read earlier paints, including an image cropped to the shape.
+- For liquid-glass through streak-leak below, use `uniforms:{u_image:"formicand:background"}` on a shape above the subject. Only earlier layers on the same board contribute.
+- For grain through submerged-type, use `effect:{type:"shader",url:"shaders/grain.glsl"}`. Its `u_image` defaults to `"formicand:object"` and includes child layers. Effects run in order.
 
 - Light and colour — color-field, aurora, cobalt-glow, speed-streaks, thermal, earth, geo-pattern, oval-stagger, silk, electric-aurora, heated-shapes.
 - Material and print — paper, linen, plaster, brushed-metal, print-dots, fine-grid, duotone, halftone, dither.
 - Glass and reflections — film-leak-image, fluted-glass, liquid-glass, soft-cap-glass, ribbed-glass, frost, glass-lens, film-leak, crt, ripple, streak-leak.
 - Relief and metallic surfaces — gummy, soft-shape, plastic-buttons, puffy-chrome, title-gold, ruby-gold, mercury-shape, auro-flow, auro-flow-iridescent-folds, auro-bevel, grunge-concrete, gold-cloth, extruded-metal, rim-glass, liquid-holo.
-- Texture and type — grain, scanlines, pencil-sketch, brush-impasto, submerged-type.
+- Texture and type — grain, scanlines, graphite-sketch (set `u_graphite` for the stroke colour), brush-impasto, submerged-type.
 
 Check the saved result at two sizes. Verify the first and last tick, repeated spacing, frame-zero legibility and the live surface in preview. Remove effects that obscure the subject at the intended size.

@@ -74,9 +74,33 @@ const examples = {
 function draw(name, inputs) {
   const scriptUri = "scripts/" + name + ".js";
   const source = emptySource();
-  source.assets = { [scriptUri]: readAsset(source, "pencil://" + scriptUri) };
+  source.assets = { [scriptUri]: readAsset(source, "formicand://" + scriptUri) };
+  assert.match(source.assets[scriptUri], /\bformicand\b/);
   return drawRecipe(source, { scriptUri, inputs, width: 400, height: 240 }, {});
 }
+
+test("saved drawing helpers can still copy presets using their original addresses", () => {
+  const source = emptySource();
+  assert.equal(
+    readAsset(source, "pencil://scripts/chart.js"),
+    readAsset(source, "formicand://scripts/chart.js")
+  );
+  const sketch = readAsset(source, "pencil://shaders/pencil-sketch.glsl");
+  assert.equal(sketch, readAsset(source, "formicand://shaders/graphite-sketch.glsl"));
+  assert.match(sketch, /uniform vec4 u_graphite;/);
+  assert.throws(() => readAsset(source, "pencil://scripts/../chart.js"), /unknown/i);
+});
+
+test("drawing scripts can use their own local names alongside the Formicand context", () => {
+  const source = emptySource();
+  const scriptUri = "scripts/drawing.js";
+  source.assets = {
+    [scriptUri]: "const pencil = '#334455'; return [{type:'rectangle',width:formicand.width,fill:pencil}]"
+  };
+  const [layer] = drawRecipe(source, { scriptUri, width: 60, height: 20 }, {});
+  assert.equal(layer.fill, "#334455");
+  assert.equal(layer.width, 60);
+});
 
 test("built-in recipes run standalone and generate repeatable editable geometry", () => {
   for (const [name, inputs] of Object.entries(examples)) {
@@ -91,7 +115,7 @@ test("built-in recipes run standalone and generate repeatable editable geometry"
     assert.deepEqual(custom, draw(name, inputs), name);
     assert.notDeepEqual(custom, sample, name);
   }
-  assert.throws(() => readAsset(emptySource(), "pencil://scripts/../chart.js"), /unknown/i);
+  assert.throws(() => readAsset(emptySource(), "formicand://scripts/../chart.js"), /unknown/i);
 });
 
 test("fields and instruments respect seeds, colour, density and highlights", () => {
@@ -177,7 +201,7 @@ test(
     const input = [
       "const board=Insert(page,{name:'Samples',width:1200,height:440,layout:'none',fill:'#ffffff'})",
       ...items.flatMap((spec) => [
-        "WriteAsset('" + spec.scriptUri + "',ReadAsset('pencil://" + spec.scriptUri + "'))",
+        "WriteAsset('" + spec.scriptUri + "',ReadAsset('formicand://" + spec.scriptUri + "'))",
         "Insert(board," + JSON.stringify(spec) + ")"
       ]),
       "TakeScreenshot([board],'detail')"

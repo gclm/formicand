@@ -175,15 +175,6 @@ export function createDesignPanel({
       if (result.notices?.length) showToast(result.notices[0]);
       return result;
     },
-    commentRequest(backend, taskId, body, signal) {
-      if (getBackend() !== backend) throw new Error(ui("评论已中断"));
-      return api("/api/tasks/" + encodeURIComponent(taskId) + "/design-comments", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal
-      });
-    },
     browserRequest(backend, taskId, body, signal) {
       if (getBackend() !== backend) throw new Error(ui("网页预览已中断"));
       return api("/api/tasks/" + encodeURIComponent(taskId) + "/design-browser", {

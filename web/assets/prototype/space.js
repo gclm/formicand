@@ -25,7 +25,6 @@ function shell({ title, boards }) {
     <i></i>
     <button type="button" data-studio="boards" aria-label="${boardCount(boards.length)}" aria-haspopup="true" aria-expanded="false">${icon("grid")}<span>${boardCount(boards.length)}</span>${icon("chevron-down")}</button>
     <span class="prototype-spacer"></span>
-    <button type="button" data-studio="threads" aria-expanded="false" aria-haspopup="true" title="${ui("评论列表")}" aria-label="${ui("评论列表")}">${icon("chat")}</button>
     <button type="button" data-studio="pending" aria-expanded="false" aria-haspopup="true" hidden><span>${ui("待发送")}</span><b class="prototype-number"></b>${icon("chevron-down")}</button>
     <button type="button" data-studio="expand"></button>
     ${tool("close", "close", ui("关闭设计稿"))}
@@ -162,14 +161,12 @@ export function mountSpace(root, options) {
     if (mode !== "play") web.close();
     if (mode !== "inspect") inspector.clear();
     if (mode !== "pan") pastMode = mode;
-    const showThreads = mode === "comment" && root.dataset.mode !== mode;
     root.dataset.mode = mode;
     world.inert = mode !== "play";
     for (const key of ["pan", "play", "comment", "inspect"])
       button(key).setAttribute("aria-pressed", String(key === mode));
     view.clearHover();
     comments?.paint();
-    if (showThreads) void comments?.refreshThreads();
     if (pending) queueMicrotask(flush);
   }
   function paintFull() {
@@ -180,7 +177,6 @@ export function mountSpace(root, options) {
     const send = button("pending");
     send.hidden = !notes.length || comments.isHistory;
     send.querySelector("b").textContent = notes.length;
-    if (opened === "threads") paintMenu();
     if (opened === "pending") {
       if (send.hidden) closeMenu();
       else paintMenu();
@@ -239,7 +235,6 @@ export function mountSpace(root, options) {
       title.textContent = title.title = scene.doc.title;
       inspector.refresh();
       comments.paint();
-      if (mode === "comment" || opened === "threads") void comments.refreshThreads();
       updateHeader();
       options.viewed(next.ref);
     } catch (error) {
@@ -279,7 +274,7 @@ export function mountSpace(root, options) {
     const box = root.getBoundingClientRect();
     // Popovers live inside the drawer so they also follow its resize/motion.
     placePopover(menu, anchor, Math.min(480, Math.max(120, box.height - 68)), {
-      align: opened === "pending" || opened === "threads" ? "end" : "start",
+      align: opened === "pending" ? "end" : "start",
       gap: 7
     });
     const left = Number.parseFloat(menu.style.left) - box.left;
@@ -289,11 +284,7 @@ export function mountSpace(root, options) {
   function paintMenu() {
     menu.hidden = false;
     menu.dataset.menu = opened;
-    if (opened === "threads") {
-      const scroll = menu.querySelector("div")?.scrollTop ?? 0;
-      menu.innerHTML = comments.threadListMarkup();
-      menu.querySelector("div").scrollTop = scroll;
-    } else if (opened === "pending") {
+    if (opened === "pending") {
       menu.innerHTML = comments.listMarkup();
       menu.querySelector("ol").inert = comments.busy;
     } else if (opened === "designs") {
@@ -308,13 +299,11 @@ export function mountSpace(root, options) {
   function toggleMenu(key) {
     if (opened === key) return closeMenu();
     closeMenu();
-    if (key === "threads" && !comments.isHistory && !comments.canStart()) return;
     if (key === "pending" && !comments.canStart() && !comments.busy) return;
     if (key === "pending") comments.close();
     opened = key;
     button(key).setAttribute("aria-expanded", "true");
-    if (key === "threads") void comments.refreshThreads();
-    else paintMenu();
+    paintMenu();
   }
   const observer = new ResizeObserver(positionMenu);
   observer.observe(root);
@@ -352,11 +341,11 @@ export function mountSpace(root, options) {
       if (!control || control.disabled) return;
       const { note, index, studio, board } = control.dataset;
       if (note) {
-        if (note === "edit" || note === "open" || note === "thread") closeMenu();
-        comments.action(note, Number(index), control.dataset.thread);
+        if (note === "edit" || note === "open") closeMenu();
+        comments.action(note, Number(index));
         return;
       }
-      if (["pending", "threads", "boards", "designs"].includes(studio)) return toggleMenu(studio);
+      if (["pending", "boards", "designs"].includes(studio)) return toggleMenu(studio);
       closeMenu();
       if (board) return view.focus(board);
       if (control.dataset.designPath) {

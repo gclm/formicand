@@ -16,6 +16,7 @@ import type { ReviewScope } from "../kit/prototype/review.js";
 import { readIconCatalog, type Task } from "./prototype.js";
 import { previewPrototype, type Preview } from "./prototype-snapshot.js";
 import { DesignError, type Problem } from "./design-document.js";
+import { prepareSystemFonts } from "./design-system-fonts.js";
 import { nameIndex } from "./design-query.js";
 import {
   imageCatalog,
@@ -197,7 +198,7 @@ async function editorFor(document: Document, review?: ReviewScope) {
   );
 }
 
-function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"]>) {
+function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"]>, jobs?: ImageJob[]) {
   const { doc, pending, warnings, issues, notes, expanded, origins } = editor.compile();
   const previousNotes = new Set(before?.notes);
   const layoutNotes = notes.filter((note) => !previousNotes.has(note)).slice(0, 5);
@@ -344,7 +345,7 @@ function status(editor: DesignEditor, before?: ReturnType<DesignEditor["compile"
   return {
     incomplete,
     ...(emptyBoards.length ? { emptyBoards } : {}),
-    ...mediaSummary(editor.source, before ? editor.initial : undefined),
+    ...mediaSummary(editor.source, before ? editor.initial : undefined, jobs),
     layoutIssues: recent.slice(0, 10),
     ...(layoutNotes.length ? { layoutNotes } : {}),
     ...(issues.length > recent.length || issues.length > 10 ? { issueCount: issues.length } : {}),
@@ -451,6 +452,7 @@ export async function designContext(task: Task, params: ContextRequest = {}, opt
       activate(store, document);
       await store.save();
     }
+    await prepareSystemFonts(task, document.source, [], options);
     const editor = await editorFor(document, options.review);
     const { doc, geometry } = editor.compile();
     const { refs } = document.source;
@@ -592,6 +594,7 @@ type Batch = {
   failedPaths: Playback[];
   saved: ReturnType<typeof receipt>;
   kept?: KeptImage[];
+  mergedMedia?: ReturnType<typeof mediaSummary>;
   selected?: Map<string, Selected>;
   removed?: ReturnType<typeof removedContent>;
 };
@@ -692,6 +695,7 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
   try {
     options.canvas?.(editor);
     const code = [input, ...Object.values(editor.helpers)];
+    const checkedFonts = await prepareSystemFonts(task, editor.source, code, options);
     if (!options.review && code.some((s) => /\b(?:Libraries|Import|Link)\b/.test(s)))
       editor.libraries = await libraries(task, store, document.id);
     if (code.some((s) => /\bAssets\b/.test(s))) editor.assets = await imageCatalog(task);
@@ -706,6 +710,10 @@ async function saveBatch(task: Task, store: Workspace, request: ExecuteRequest, 
     }
     await editor.finishDrawings(task, options.signal, options.webBrowser);
     const { source } = editor;
+    // Generated layers and computed property names can introduce a family
+    // only after the script has run. Invalidate any earlier bounds in that case.
+    if (!checkedFonts && editor.touched.size && (await prepareSystemFonts(task, source, [], options)))
+      editor.refreshMedia();
     if (editor.fontJobs.length || (source.fonts && editor.touched.size)) {
       const { prepareFonts } = await import("./design-fonts.js");
       if (await prepareFonts(task, source, editor.fontJobs, options)) editor.refreshMedia();
@@ -859,6 +867,7 @@ async function finishImages(task: Task, batch: Batch, options: Options) {
     }
     if (kept.length) batch.kept = kept.slice(0, 12);
     if (!touched.size) return same && batch.artwork ? "current" : false;
+    if (!same) batch.mergedMedia = mediaSummary(editor.source, current.source, batch.jobs);
     const after = editor.compile();
     if (options.review)
       assertScope(options.review, (await editorFor(current)).compile(), after, current.source, editor.source);
@@ -909,7 +918,7 @@ async function finishImages(task: Task, batch: Batch, options: Options) {
 async function checkDesign(task: Task, batch: Batch, options: Options) {
   const { editor, doc, changed, changedBoards, saved } = batch;
   const compiled = editor.compile();
-  const feedback = status(editor, batch.before);
+  const feedback = status(editor, batch.before, batch.jobs);
   const result: Record<string, unknown> = {
     doc,
     status: changed ? "saved" : "read",
@@ -1271,7 +1280,8 @@ export async function executeDesign(task: Task, request: unknown, options: Optio
       ...batch.saved,
       ...(batch.artwork ? { artwork: batch.artwork } : {}),
       ...(batch.kept ? { failedReplacements: batch.kept } : {}),
-      message: "Saved matching images on the updated canvas. Use design_context to check the latest content."
+      ...batch.mergedMedia,
+      message: "Updated image results on the latest canvas. Use design_context to check the saved content."
     };
   return checkDesign(task, batch, options);
 }

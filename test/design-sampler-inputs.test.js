@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
@@ -9,7 +9,7 @@ import { checkSurface, shaderInputs } from "../dist/src/kit/prototype/surface.js
 import { buildScene, readPrototype } from "../dist/src/kit/prototype/scene.js";
 import { publishTaskArtifact } from "../dist/src/workspace/artifact-store.js";
 import { executeDesign } from "../dist/src/workspace/design.js";
-import { restoreSource } from "../dist/src/workspace/design-document.js";
+import { encodeSource, restoreSource } from "../dist/src/workspace/design-document.js";
 import { linkedPhotos } from "../dist/src/workspace/design-media.js";
 import { readScene } from "../dist/src/workspace/prototype.js";
 import { PrototypeBrowser } from "../dist/src/workspace/prototype-browser.js";
@@ -79,8 +79,8 @@ test("shader uniforms distinguish real sampler declarations from comments, annot
     assert.throws(() => shaderInputs(declaration + main), undefined, declaration);
   for (const field of ["paints", "strokePaints", "effects"]) {
     const check = (value, media) => checkSurface({ [field]: [sampled(value)] }, media);
-    check("pencil:object");
-    check("pencil:background");
+    check("formicand:object");
+    check("formicand:background");
     check("saved", { saved: "data:image/png;base64,AA==" });
     for (const value of [
       null,
@@ -90,7 +90,7 @@ test("shader uniforms distinguish real sampler declarations from comments, annot
       "#ffffff",
       "unknown",
       "constructor",
-      "pencil:input",
+      "formicand:input",
       photo,
       "../photo.jpg",
       "file:///foo.png"
@@ -100,7 +100,10 @@ test("shader uniforms distinguish real sampler declarations from comments, annot
       () =>
         checkSurface({
           [field]: [
-            { ...sampled("pencil:object"), uniforms: { u_image: "pencil:object", u_resolution: [1, 2] } }
+            {
+              ...sampled("formicand:object"),
+              uniforms: { u_image: "formicand:object", u_resolution: [1, 2] }
+            }
           ]
         }),
       /u_resolution/
@@ -119,7 +122,7 @@ test(
  const texture={...fx,uniforms:{u_image:'${photo}'}};
  const pinned={...fx,uniforms:{u_image:Import('${photo}')}};
  board=Insert(page,{width:200,height:180,effect:fx,fill:texture});
- child=Insert(board,{type:'rectangle',width:140,height:110,fill:'#123456',stroke:pinned,strokeWidth:4,effect:[texture,{...fx,uniforms:{u_image:'pencil:background'}}]});
+ child=Insert(board,{type:'rectangle',width:140,height:110,fill:'#123456',stroke:pinned,strokeWidth:4,effect:[texture,{...fx,uniforms:{u_image:'formicand:background'}}]});
  Print(Get(board).bounds)`
     );
     assert.equal(result.status, "saved", JSON.stringify(result));
@@ -133,18 +136,18 @@ test(
       const input = item.paints[0].uniforms.u_image;
       assert.ok(snapshot.media[input]?.startsWith("data:image/png;base64,"));
       assert.ok(PNG.sync.read(Buffer.from(snapshot.media[input].split(",")[1], "base64")).width > 0);
-      assert.equal(item.effects[0].uniforms.u_image, "pencil:object");
+      assert.equal(item.effects[0].uniforms.u_image, "formicand:object");
       assert.equal(item.layers[0].strokePaints[0].uniforms.u_image, input);
       assert.deepEqual(
         item.layers[0].effects.map((value) => value.uniforms.u_image),
-        [input, "pencil:background"]
+        [input, "formicand:background"]
       );
       assert.ok(!JSON.stringify(item).includes(photo));
     }
     const doc = await inspect(result);
     assert.deepEqual(Object.keys(doc.media), [key]);
     assert.equal(restoreSource(doc).nodes[0].props.fill.uniforms.u_image, key);
-    for (const forged of ["gone", photo, "pencil:fake", "file:///tmp/bad.png", false]) {
+    for (const forged of ["gone", photo, "formicand:fake", "file:///tmp/bad.png", false]) {
       const clone = structuredClone(doc);
       clone.boards[0].layers[0].effects[0].uniforms.u_image = forged;
       assert.throws(
@@ -168,6 +171,75 @@ test(
   }
 );
 
+test("opening an older design upgrades sampler bindings and preserves its script and labels", async (t) => {
+  const { run, task, inspect, requests } = await fixture(t);
+  const script =
+    "return [{type:'rectangle',width:formicand.width,height:formicand.height,fill:formicand.input.ink}]";
+  const result = await run(
+    setup +
+      `
+    board=Insert(page,{name:'pencil:object',width:180,height:120,fill:{...fx,uniforms:{u_image:'formicand:background'}}});
+    WriteAsset('tile.js',${JSON.stringify(script)});
+    tile=Insert(board,{type:'script',scriptUri:'tile.js',width:60,height:20,inputs:{ink:'#678abc'},effect:fx})`
+  );
+  assert.equal(result.status, "saved", JSON.stringify(result));
+  const path = join(task.workspaceRoot, task.taskId, "artifacts", result.artifactPath);
+  const doc = await inspect(result);
+  const source = restoreSource(doc);
+  const original = "var pencil; /* const pencil */ " + script.replaceAll("formicand.", "pencil.");
+  const opaque = { type: "shader", uniforms: { u_image: "pencil:object" } };
+  source.nodes[0].props.metadata = { example: opaque };
+  source.nodes[1].props.inputs.example = opaque;
+  source.assets["tile.js"] = original;
+  source.nodes[0].props.fill.uniforms.u_image = "pencil:background";
+  doc.authoring = encodeSource(source);
+  doc.boards[0].paints[0].uniforms.u_image = "pencil:background";
+  doc.boards[0].layers[0].effects[0].uniforms.u_image = "pencil:object";
+  const before = JSON.stringify(doc);
+  await writeFile(path, before);
+  const reopened = await inspect(result);
+  assert.equal(reopened.boards[0].paints[0].uniforms.u_image, "formicand:background");
+  assert.equal(reopened.boards[0].layers[0].effects[0].uniforms.u_image, "formicand:object");
+  const restored = restoreSource(reopened);
+  assert.equal(restored.nodes[0].props.fill.uniforms.u_image, "formicand:background");
+  assert.deepEqual(restored.nodes[0].props.metadata.example, opaque);
+  assert.deepEqual(restored.nodes[1].props.inputs.example, opaque);
+  const escaped = readPrototype(before.replaceAll("pencil:", "pencil\\u003a"), result.artifactPath);
+  assert.equal(escaped.boards[0].paints[0].uniforms.u_image, "formicand:background");
+  assert.equal(await readFile(path, "utf8"), before);
+  task.runId = "reopen";
+  const edited = await run(
+    "Update(tile,{width:90});Print(Get(board).name,ReadAsset('tile.js'),Get(Children(tile)[0]).bounds.width)"
+  );
+  assert.deepEqual(edited.output, [["pencil:object", original, 90]], JSON.stringify(edited));
+  const saved = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(saved.boards[0].paints[0].uniforms.u_image, "formicand:background");
+  assert.equal(saved.boards[0].layers[0].effects[0].uniforms.u_image, "formicand:object");
+  assert.equal(restoreSource(saved).assets["tile.js"], original);
+  assert.deepEqual(restoreSource(saved).nodes[0].props.metadata.example, opaque);
+  assert.deepEqual(restoreSource(saved).nodes[1].props.inputs.example, opaque);
+  assert.deepEqual(requests, []);
+});
+
+test("saved drawing helpers use current shader keys when they resume", async (t) => {
+  const { run, inspect, requests } = await fixture(t);
+  const start = await run(`
+    board=Insert(page,{width:140,height:120,fill:'#ebdfc6'});
+    sketch=(p)=>{
+      WriteAsset('ink.glsl',ReadAsset('pencil://shaders/pencil-sketch.glsl'));
+      Insert(p,{type:'rectangle',width:100,height:80,fill:{type:'shader',url:'ink.glsl',
+        uniforms:{u_image:'pencil:background',u_pencil:'#836342'}}});
+    }`);
+  assert.equal(start.status, "saved", JSON.stringify(start));
+  const resumed = await run("sketch(board)");
+  assert.equal(resumed.status, "saved", JSON.stringify(resumed));
+  const scene = await inspect(resumed);
+  const paint = scene.boards[0].layers[0].paints[0];
+  assert.deepEqual(paint.uniforms, { u_image: "formicand:background", u_graphite: "#836342" });
+  assert.deepEqual(restoreSource(scene).nodes[1].props.fill.uniforms, paint.uniforms);
+  assert.deepEqual(requests, []);
+});
+
 test(
   "a task image survives a themed binding, a generated layer and cross-document component imports",
   browserTestOptions,
@@ -189,7 +261,7 @@ test(
     const key = initial.images[0].key;
     assert.match(key, /^asset_/);
     const body =
-      "return [{type:'rectangle',width:40,height:40,fill:{type:'shader',url:'fx.frag',uniforms:{u_image:pencil.input.image}}}]";
+      "return [{type:'rectangle',width:40,height:40,fill:{type:'shader',url:'fx.frag',uniforms:{u_image:formicand.input.image}}}]";
     task.runId = "second";
     const update = await run(`
  const fx={type:'shader',url:'fx.frag'};
@@ -243,7 +315,7 @@ test(
         "../bad.png",
         "file:///tmp/p.png",
         "http://example.org/unsafe.png",
-        "pencil:camera",
+        "formicand:camera",
         "missing_key"
       ].map((value) => "Update(board,{effect:{...fx,uniforms:{u_image:'" + value + "'}}})")
     ]) {
@@ -278,7 +350,7 @@ test("offline exports resolve shader textures, object descendants and preceding 
         height: 200,
         layers: [
           photoLayer("under"),
-          { id: "object", type: "frame", width: 80, height: 80, effects: [sampled("pencil:object")] },
+          { id: "object", type: "frame", width: 80, height: 80, effects: [sampled("formicand:object")] },
           photoLayer("child", "object"),
           {
             id: "target",
@@ -286,10 +358,10 @@ test("offline exports resolve shader textures, object descendants and preceding 
             width: 80,
             height: 80,
             paints: [sampled("texture")],
-            strokePaints: [sampled("pencil:background")]
+            strokePaints: [sampled("formicand:background")]
           },
           photoLayer("after"),
-          { ...photoLayer("hidden", undefined, true), effects: [sampled("pencil:object")] }
+          { ...photoLayer("hidden", undefined, true), effects: [sampled("formicand:object")] }
         ]
       }
     ]
@@ -374,7 +446,7 @@ test(
     const layer = await exported(
       `
   Update(board,{effect:null});
-  glass=Insert(board,{type:'rectangle',width:100,height:100,fill:{...fx,uniforms:{u_image:'pencil:background'}}});
+  glass=Insert(board,{type:'rectangle',width:100,height:100,fill:{...fx,uniforms:{u_image:'formicand:background'}}});
   Export(glass,'png','./glass')`,
       4
     );
