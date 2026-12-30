@@ -11,6 +11,7 @@ interface MainPromptState {
   cwd: string;
   goalAlreadyVisible?: boolean;
   work?: string;
+  clearedResults?: number;
 }
 
 const MAX_MAIN_CONTEXT_CHARS = 12_000;
@@ -31,7 +32,9 @@ export function mainRuntimeContext(state: MainPromptState): string {
           `Last runtime event: ${excerpt(runtime.runtimeLastEvent.type, 80)}${runtime.runtimeLastEvent.summary ? ` — ${excerpt(runtime.runtimeLastEvent.summary, 240)}` : ""}`
         ]
       : []),
-    "Use search_history and read_history for original conversation evidence."
+    state.clearedResults
+      ? `已收起 ${state.clearedResults} 条历史工具结果，可通过 \`read_history\` 按 ID 查看原文。`
+      : "Use search_history and read_history for original conversation evidence."
   ];
   const open = MAIN_RUNTIME_CONTEXT_OPEN;
   const close = MAIN_RUNTIME_CONTEXT_CLOSE;
@@ -69,8 +72,8 @@ export function withMainRuntimeContext(
   const context = mainRuntimeContext({ ...state, goalAlreadyVisible });
   const block = { type: "text" as const, text: context };
   const last = messages.at(-1);
-  // Riding inside the newest user message or tool result keeps the roles the
-  // model sees: a tool loop is not turned into a new user turn.
+  // Keep the user's words last, even for a short follow-up. A tool loop keeps
+  // its original role and the result first.
   if (last?.role === "user")
     return [
       ...messages.slice(0, -1),
@@ -78,8 +81,8 @@ export function withMainRuntimeContext(
         ...last,
         content:
           typeof last.content === "string"
-            ? [{ type: "text", text: last.content }, block]
-            : [...last.content, block]
+            ? [block, { type: "text", text: last.content }]
+            : [block, ...last.content]
       }
     ];
   if (last?.role === "toolResult")

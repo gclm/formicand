@@ -99,6 +99,26 @@ interface CleanupCandidate {
 export const cleanupPriority = (item: CleanupCandidate) =>
   item.marked ? 0 : item.duplicate ? 1 : item.refetchable ? 2 : 3;
 
+/** Short tool steps can age a result out of the step guard while it is still
+ * close to the end of the conversation. Apply the same tail to both cache orders. */
+function settledResults<T extends CleanupCandidate>(candidates: readonly T[], budget: ContextBudget) {
+  const settled = candidates.filter((item) => !item.fresh);
+  if (budget.usedTokens > budget.noticeAt) return settled;
+
+  const tail = Math.min(20_000, Math.floor(budget.editAt / 5));
+  // Protecting a read must not make a batch start clearing one-off output.
+  const recoverable = settled.reduce(
+    (sum, item) => (item.marked || item.duplicate || item.refetchable ? sum + item.savings : sum),
+    0
+  );
+  return settled.filter(
+    (item) =>
+      item.marked ||
+      item.duplicate ||
+      (item.suffixTokens > tail && (item.refetchable || recoverable < budget.targetSavings))
+  );
+}
+
 function batch<T extends CleanupCandidate>(
   ordered: T[],
   budget: ContextBudget,
@@ -132,7 +152,7 @@ export function planCleanup<T extends CleanupCandidate>(
   if (budget.usedTokens <= budget.editAt) return;
   if (!budget.pressure && requestsSinceEdit !== null && requestsSinceEdit <= 2) return;
   const byPriority = (a: T, b: T) => cleanupPriority(a) - cleanupPriority(b);
-  const settled = candidates.filter((item) => !item.fresh);
+  const settled = settledResults(candidates, budget);
   const ordered = [...settled].sort(byPriority);
   let plan = batch(ordered, budget, cacheRead);
   // Past the pressure line the next request may still fit. Above zero, it does not.

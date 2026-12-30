@@ -50,19 +50,99 @@ for (const [name, contextWindow, compaction, usage, expected] of [
   });
 }
 
-for (const cacheRead of [undefined, 44000]) {
+test(
+  "Maestro keeps a recent read across short steps and reports the eventual batch once",
+  { timeout: 60000 },
+  async (t) => {
+    const fixture = await sessionContextFixture(t, (_body, step) => {
+      if (step <= 4) return read("source-" + step);
+      if (step <= 11) return read("tiny", step === 9 ? 36000 : step === 10 ? 50000 : 1000);
+      return { text: "Finished." };
+    });
+    for (let i = 1; i <= 4; i++)
+      await writeFile(
+        join(fixture.project, "source-" + i),
+        "SOURCE_" + i + "x".repeat(i === 4 ? 12000 : 18000)
+      );
+    await writeFile(join(fixture.project, "tiny"), "latest");
+    await fixture.launch("评价一下");
+
+    const requests = fixture.requests;
+    const message = requests[0].messages.at(-1);
+    assert.equal(message.role, "user");
+    assert.match(providerText({ messages: [message] }), /<\/formicand_main_context>\s*评价一下$/);
+    // All four reads are old enough by step count. The last one is still within the rolling tail.
+    assert.match(providerText(requests[9]), /SOURCE_4/);
+    assert.doesNotMatch(providerText(requests[9]), /read_history id/);
+    const cleared = providerText(requests[10]);
+    assert.doesNotMatch(cleared, /SOURCE_4/);
+    assert.equal(cleared.match(/read_history id/g)?.length, 4);
+    assert.match(cleared, /已收起 4 条历史工具结果，可通过 `read_history` 按 ID 查看原文。/);
+    assert.equal(requests.filter((body) => providerText(body).includes("已收起 4 条")).length, 1);
+    assert.match(providerText(requests[11]), /read_history id/);
+    const entries = await fixture.history();
+    assert.equal(entries.filter((e) => e.type === "context_edit").length, 4);
+    assert.doesNotMatch(JSON.stringify(entries), /已收起 4 条/);
+  }
+);
+
+test(
+  "a 503 after cleanup keeps the notice on Pi's retry until a successful response",
+  { timeout: 60000 },
+  async (t) => {
+    const fixture = await sessionContextFixture(
+      t,
+      (_body, step) => {
+        if (step === 1) return read("early.txt");
+        if (step <= 6) return read("recent.txt", step === 6 ? 14500 : 1000);
+        if (step === 7) return { errorStatus: 503, error: "Synthetic service temporarily unavailable" };
+        if (step === 8) return read("recent.txt");
+        return { text: "Finished." };
+      },
+      {
+        contextWindow: 32768,
+        compaction: { enabled: true },
+        retry: { enabled: true, maxRetries: 1, baseDelayMs: 5, provider: { maxRetries: 0 } }
+      }
+    );
+    await writeFile(join(fixture.project, "early.txt"), "EARLY_" + "x".repeat(14000));
+    await writeFile(join(fixture.project, "recent.txt"), "RECENT");
+    await fixture.launch("Check the file again.");
+    const entries = await fixture.history();
+    const failed = entries.find((entry) => entry.message?.stopReason === "error");
+    assert.ok(failed, "the failure reached Pi's session retry handler");
+    assert.ok(
+      entries.some((e) => e.type === "context_edit" && e.targetId === failed.id && e.replacement === null)
+    );
+    assert.equal(fixture.requests.length, 9);
+    const [attempt, retry, next] = fixture.requests.slice(6).map(providerText);
+    for (const request of [attempt, retry, next]) assert.match(request, /read_history id/);
+    assert.match(attempt, /已收起 1 条历史工具结果/);
+    assert.match(retry, /已收起 1 条历史工具结果/);
+    assert.doesNotMatch(next, /已收起/);
+  }
+);
+
+for (const [condition, cacheRead, protectLatest, firstCleared] of [
+  ["no cache receipt", undefined, false, 0],
+  ["a cache hit", 44000, false, 1],
+  ["a cache hit and the latest read still protected", 44000, true, 0]
+]) {
   test(
-    "Pi chooses a batch with " + (cacheRead ? "a cache hit" : "no cache receipt"),
+    "Pi selects four results from five logs for cleanup with " + condition,
     { timeout: 60000 },
     async (t) => {
       const fixture = await sessionContextFixture(t, (_body, step) => {
         if (step <= 5) return read("log-" + step);
+        // Move the fifth log beyond the 6,400-token tail without changing its step count.
+        if (step === 6 && !protectLatest) return read("more");
         if (step < 10) return read("tiny");
         if (step === 10) return { ...read("tiny", 46000), cacheRead };
         return { text: "Done.", usage: 20000, cacheRead: cacheRead && 18000 };
       });
       for (let i = 1; i <= 5; i++)
         await writeFile(join(fixture.project, "log-" + i), "SECRET_" + i + "x".repeat(17000));
+      await writeFile(join(fixture.project, "more"), "x".repeat(10000));
       await writeFile(join(fixture.project, "tiny"), "latest");
       await fixture.launch("Check all five log files.");
       const entries = await fixture.history();
@@ -70,7 +150,7 @@ for (const cacheRead of [undefined, 44000]) {
       const edits = entries.filter((e) => e.type === "context_edit");
       assert.deepEqual(
         new Set(edits.map((e) => e.targetId)),
-        new Set(results.slice(cacheRead ? 1 : 0, cacheRead ? 5 : 4).map((e) => e.id))
+        new Set(results.slice(firstCleared, firstCleared + 4).map((e) => e.id))
       );
       const decisions = entries.filter((e) => e.customType === "formicand-context-budget");
       assert.equal(decisions.length, 1);

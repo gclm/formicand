@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { SettingsManager, shouldCompact } from "@earendil-works/pi-coding-agent";
+import { SessionManager, SettingsManager, shouldCompact } from "@earendil-works/pi-coding-agent";
 import {
   contextBudget,
   planCleanup,
@@ -110,6 +110,42 @@ test("choose a later equivalent batch for a reported cache hit, without crossing
   assert.deepEqual(plan([marked, { ...latest, duplicate: true }], 145000).selected, [marked]);
   assert.deepEqual(plan([duplicate, { ...latest, refetchable: true }], 145000).selected, [duplicate]);
   assert.deepEqual(plan([read, latest], 145000).selected, [read]);
+});
+
+test("both cache orders protect recent evidence across many small steps until the notice line", () => {
+  const budget = contextBudget(1_000_000, 100_464, defaults);
+  const read = { refetchable: true };
+  const older = candidate(41000, 70000, read);
+  const evidence = candidate(9000, 15095, read);
+  const command = candidate(10000, 85000);
+  const items = [command, older, evidence];
+  const complete = candidate(50000, 96000, read);
+  assert.deepEqual(planCleanup([complete, older, evidence], budget, 98560, null).selected, [complete]);
+  for (const cacheRead of [null, 98560]) {
+    // A command result must not pay for protecting a read when the reads alone would suffice.
+    assert.equal(planCleanup(items, budget, cacheRead, null), undefined);
+    const more = candidate(9500, 29000, read);
+    assert.deepEqual(
+      new Set(planCleanup([command, older, more, evidence], budget, cacheRead, null).selected),
+      new Set([older, more])
+    );
+  }
+  const aboveNotice = contextBudget(1_000_000, budget.noticeAt + 1, defaults);
+  assert.deepEqual(planCleanup(items, aboveNotice, null, null).selected, [older, evidence]);
+});
+
+test("the rolling tail scales down and still lets spent results and older commands go", () => {
+  const budget = contextBudget(64000, 36000, off);
+  const old = candidate(12000, 28000);
+  const boundary = candidate(4000, 6400);
+  assert.equal(planCleanup([old, boundary], budget, null, null), undefined);
+  for (const change of [{ suffixTokens: 6401 }, { duplicate: true }, { marked: true }]) {
+    const other = { ...boundary, ...change };
+    assert.deepEqual(new Set(planCleanup([old, other], budget, null, null).selected), new Set([old, other]));
+  }
+  const read = candidate(4000, 10000, { refetchable: true });
+  const recentRead = { ...boundary, refetchable: true };
+  assert.deepEqual(planCleanup([old, read, recentRead], budget, null, null).selected, [read, old]);
 });
 
 test("batch release stops at its target, accepts a worthwhile partial batch and rejects crumbs", () => {
@@ -272,6 +308,30 @@ test("trusted control previews keep whole recent receipts within their allowance
   assert.ok(preview.recentInputs.length < calls.length);
   assert.equal(preview.recentInputs.at(-1).requestId, "request-49");
   assert.deepEqual(receipt(64), { dispatchStatus: "sent", requiresObservation: true });
+});
+
+test("only a visible successful reply consumes the cleanup notice on its branch", () => {
+  const { clearedResults } = registerToolResultTrim(fakeEventHandlers());
+  const session = SessionManager.inMemory();
+  const reply = (stopReason) =>
+    session.appendMessage({ ...response(1000).message, stopReason, content: [], timestamp: Date.now() });
+  const before = reply("toolUse");
+  const batch = session.appendCustomEntry("formicand-context-budget", { results: 4 });
+  reply("error");
+  reply("aborted");
+  assert.equal(clearedResults(session), 4);
+  const success = reply("stop");
+  assert.equal(clearedResults(session), 0);
+  session.appendContextEdit(success, null);
+  assert.equal(clearedResults(session), 4);
+  session.appendContextEdit(success, { content: "Restored answer" });
+  assert.equal(clearedResults(session), 0, "only the latest edit of the reply applies");
+  session.branch(before);
+  assert.equal(clearedResults(session), 0);
+  session.branch(batch);
+  assert.equal(clearedResults(session), 4);
+  session.appendCompaction("New window", batch, 50000);
+  assert.equal(clearedResults(session), 0, "a window change expires the notice even with a retained tail");
 });
 
 test("parallel images debit the turn, nested calls do not, and model selection resets the allowance", async (t) => {

@@ -336,7 +336,12 @@ export async function registerMainExtension(pi: ExtensionAPI) {
       }
     }
     return {
-      messages: withMainRuntimeContext(messages, { runtime, cwd: files.cwd(), work: files.context() })
+      messages: withMainRuntimeContext(messages, {
+        runtime,
+        cwd: files.cwd(),
+        work: files.context(),
+        clearedResults: folding.clearedResults(ctx.sessionManager)
+      })
     };
   });
 

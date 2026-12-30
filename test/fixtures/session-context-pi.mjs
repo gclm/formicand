@@ -36,6 +36,7 @@ export async function sessionContextFixture(
     contextWindow = 64000,
     config = {},
     compaction,
+    retry = { enabled: false },
     summarize = () => ({ text: `<analysis>notes</analysis><summary>${FIXTURE_SUMMARY}</summary>` })
   } = {}
 ) {
@@ -61,10 +62,11 @@ export async function sessionContextFixture(
         usage = 1000,
         cacheRead,
         error,
+        errorStatus = 400,
         ...reply
       } = summary ? await summarize(body, sequence) : await handle(body, sequence);
       if (error) {
-        res.writeHead(400, { "content-type": "application/json" });
+        res.writeHead(errorStatus, { "content-type": "application/json" });
         res.end(JSON.stringify({ error }));
         return;
       }
@@ -115,7 +117,7 @@ export async function sessionContextFixture(
   await writeFile(
     join(root, "pi", "settings.json"),
     JSON.stringify({
-      retry: { enabled: false },
+      retry,
       compaction: compaction ?? { enabled: false }
     })
   );

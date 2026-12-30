@@ -57,7 +57,7 @@ function fakePi() {
 }
 
 /** What a turn's hooks read from Pi: a session with no earlier entries. */
-const TURN_CONTEXT = { ui: { notify() {} }, sessionManager: { buildContextEntries: () => [] } };
+const TURN_CONTEXT = { ui: { notify() {} }, sessionManager: SessionManager.inMemory() };
 
 async function loadExtension() {
   const { createJiti } = requirePi("jiti");

@@ -690,6 +690,30 @@ export function registerToolResultTrim(pi: ExtensionAPI, options: ToolResultTrim
     if (entries.length) return { entries: [...event.entries, ...entries] };
   });
   return {
+    /** Keep the notice through retries until this branch has a visible reply
+     * or changes windows. Pi persists failed attempts before omitting them. */
+    clearedResults(session: ExtensionContext["sessionManager"]) {
+      const omitted = new Map<string, boolean>();
+      let entry = session.getLeafEntry();
+      while (entry && entry.type !== "compaction") {
+        // Walking backwards, the first edit for each target is the one Pi applies.
+        if (entry.type === "context_edit" && !omitted.has(entry.targetId))
+          omitted.set(entry.targetId, entry.replacement === null);
+        if (
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          !["error", "aborted"].includes(entry.message.stopReason) &&
+          !omitted.get(entry.id)
+        )
+          break;
+        if (entry.type === "custom" && entry.customType === BUDGET_DECISION) {
+          const count = (entry.data as { results?: unknown } | undefined)?.results;
+          return typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? count : 0;
+        }
+        entry = entry.parentId ? session.getEntry(entry.parentId) : undefined;
+      }
+      return 0;
+    },
     advice(ctx: ExtensionContext, event: TurnEndEvent, budget: ContextBudget) {
       return nextBatchAdvice(
         eligibleResults(event.context.contextEntries, ctx, options, refetchable).candidates,

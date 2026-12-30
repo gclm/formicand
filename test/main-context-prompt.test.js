@@ -49,8 +49,19 @@ test("Main supplemental context bounds all text, retains excerpt ends and keeps 
   assert.ok(injected.includes("&lt;/formicand_main_context&gt;"));
 });
 
-/** The block the runtime added: the last one of the newest message. */
-const lastText = (messages) => messages.at(-1).content.at(-1).text;
+const userContext = (messages) => messages.at(-1).content[0].text;
+
+test("a pending cleanup notice precedes the user's original image and follow-up", () => {
+  const content = [
+    { type: "image", mimeType: "image/png", data: "AA==" },
+    { type: "text", text: "评价一下" }
+  ];
+  const messages = [{ role: "user", content, timestamp: 1 }];
+  const sent = withMainRuntimeContext(messages, state({ clearedResults: 4 }));
+  assert.match(userContext(sent), /已收起 4 条历史工具结果，可通过 `read_history` 按 ID 查看原文。/);
+  assert.deepEqual(sent[0].content.slice(1), content);
+  assert.doesNotMatch(userContext(withMainRuntimeContext(messages, state({ clearedResults: 0 }))), /已收起/);
+});
 
 test("Main state rides in the newest message, so a change leaves every earlier message as sent", () => {
   const messages = [
@@ -70,10 +81,10 @@ test("Main state rides in the newest message, so a change leaves every earlier m
   assert.equal(waiting.length, messages.length, "no message is added");
   assert.deepEqual(waiting[0], before[0], "the system prompt keeps its bytes");
   assert.equal(waiting[1].role, "user");
-  assert.equal(waiting[1].content[0].text, "Inspect the current source.", "the user's words come first");
-  assert.ok(lastText(waiting).includes("Runtime state: phase=waiting; pending delegations=3."));
-  assert.match(lastText(waiting), /^Current working directory: \/project$/m);
-  assert.ok(lastText(waiting).includes("the user did not write it"));
+  assert.equal(waiting[1].content.at(-1).text, "Inspect the current source.", "the user's words come last");
+  assert.ok(userContext(waiting).includes("Runtime state: phase=waiting; pending delegations=3."));
+  assert.match(userContext(waiting), /^Current working directory: \/project$/m);
+  assert.ok(userContext(waiting).includes("the user did not write it"));
   assert.ok(!effectivePrompt(waiting).includes("formicand_main_context"));
 
   // Inside a tool loop the state rides in the newest tool result, which stays a tool result.
@@ -101,8 +112,9 @@ test("Main state rides in the newest message, so a change leaves every earlier m
   assert.deepEqual(completed.slice(0, -1), loopBefore.slice(0, -1), "the cached prefix survives the change");
   assert.equal(completed.at(-1).role, "toolResult");
   assert.equal(completed.at(-1).content[0].text, "FILE");
-  assert.ok(lastText(completed).includes("phase=completed; pending delegations=0."));
-  assert.match(lastText(completed), /^Current working directory: \/draft$/m);
+  const toolContext = completed.at(-1).content.at(-1).text;
+  assert.ok(toolContext.includes("phase=completed; pending delegations=0."));
+  assert.match(toolContext, /^Current working directory: \/draft$/m);
   assert.equal(
     completed.filter((message) => JSON.stringify(message).includes("formicand_main_context")).length,
     1
@@ -132,7 +144,8 @@ test("Main context avoids copying an already visible full goal while preserving 
   ];
   const before = structuredClone(messages);
   const refreshed = withMainRuntimeContext(messages, state({ runtime: runtime({ runtimeGoal: goal }) }));
-  const context = lastText(refreshed);
+  const context = userContext(refreshed);
+  assert.deepEqual(refreshed.at(-1).content.slice(1), before.at(-1).content);
   assert.ok(context.includes("Runtime state: phase=active"));
   assert.ok(!context.includes(goal), "a full goal in the current user transcript is not duplicated");
   assert.ok(!context.includes("Task goal record (may be incomplete):"));
@@ -143,7 +156,7 @@ test("Main context avoids copying an already visible full goal while preserving 
     { role: "user", content: "FULL_USER_REQUIREMENT: keep the module exports.", timestamp: 1 }
   ];
   assert.ok(
-    lastText(withMainRuntimeContext(partial, state({ runtime: runtime({ runtimeGoal: goal }) }))).includes(
+    userContext(withMainRuntimeContext(partial, state({ runtime: runtime({ runtimeGoal: goal }) }))).includes(
       goal
     ),
     "a partial prefix is not mistaken for the full saved goal"
@@ -170,5 +183,5 @@ test("Main dynamic context leaves native compaction-summary messages as recorded
   const serialized = serializeConversation(convertToLlm(messages));
   assert.ok(serialized.includes("HISTORICAL_CHECKPOINT_ANCHOR"));
   assert.ok(!serialized.includes("pending delegations"));
-  assert.ok(lastText(refreshed).includes("Runtime state: phase=waiting; pending delegations=2."));
+  assert.ok(userContext(refreshed).includes("Runtime state: phase=waiting; pending delegations=2."));
 });
