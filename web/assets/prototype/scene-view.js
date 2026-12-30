@@ -1,6 +1,12 @@
 import { colorToCSS } from "@open-pencil/scene-graph/color";
 import { interactions, isChoice } from "./interactions.js";
-import { insets, serifStack, textStyle } from "../../../src/kit/prototype/layout.ts";
+import {
+  designFonts,
+  fontBaselineOffset,
+  insets,
+  serifStack,
+  textStyle
+} from "../../../src/kit/prototype/layout.ts";
 import { designIcon, designIcons } from "./icons.js";
 import { browserButton } from "./browser-view.js";
 import { surfaceInputs } from "./surface-inputs.js";
@@ -88,6 +94,7 @@ function styleBox(el, spec) {
   ) {
     const { leading, weight, tracking } = textStyle(spec);
     el.dataset.typeset = "";
+    style.fontKerning = designFonts.includes(spec.face) ? "normal" : "none";
     style.fontWeight = spec.fontWeight ?? weight;
     style.lineHeight = leading + "px";
     style.letterSpacing = tracking + "px";
@@ -183,6 +190,12 @@ function draw(node, layer, board, media, live) {
     }
   }
   styleBox(el, spec);
+  if (type === "text" || type === "button") {
+    const baseline = fontBaselineOffset(spec);
+    if (baseline)
+      for (const label of el.children)
+        if (label.tagName === "SPAN") label.style.transform = `translateY(${baseline}px)`;
+  }
   drawPaints(el, spec, media, live);
   if (live && spec.browserUrl) el.append(browserButton(spec.browserUrl));
   if (layer && (isChoice(layer) || layer.toggle || layer.focusBoard || type === "button")) {

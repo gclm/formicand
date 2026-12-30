@@ -6,7 +6,7 @@ import * as engine from "@open-pencil/taffy";
 import { Check, Errors } from "typebox/value";
 import { Compile } from "typebox/compile";
 import type { TSchema } from "typebox";
-import { designFonts, anchorBox, boxedLayer, paintError } from "../kit/prototype/layout.js";
+import { designFonts, anchorBox, boxedLayer, fontLineHeight, paintError } from "../kit/prototype/layout.js";
 import {
   boardSchema,
   documentSchema,
@@ -863,7 +863,8 @@ function convert(
     out.lineHeight = p.lineHeight * Number(p.fontSize ?? 14);
   }
   if (kind === "text") {
-    out.lineHeight ??= Math.round(Number(p.fontSize ?? 14) * 1.21);
+    if (out.lineHeight === undefined && !fontLineHeight(out))
+      out.lineHeight = Math.round(Number(p.fontSize ?? 14) * 1.21);
     out.textAlignVertical ??= "top";
   }
   if (p.textGrowth !== undefined) {

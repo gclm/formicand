@@ -5,12 +5,12 @@ import { systemAdvances, usesSystemHan } from "./design-system-fonts.js";
 import type { Board, Layer, PrototypeDocument } from "../kit/prototype/schema.js";
 
 type Font = (typeof designFonts)[number] | Exclude<NonNullable<Layer["fontFamily"]>, "serif">;
-const advances: Record<
-  `${Font}${400 | 600}` | "han" | "full",
-  Record<string, number | undefined>
-> = JSON.parse(await readFile(new URL("./prototype-advances.json", import.meta.url), "utf8"));
+const advances: Record<`${Font}${400 | 600}` | "han" | "full", Record<string, number | undefined>> &
+  Partial<Record<`${Font}${400 | 600}Kerning`, Record<string, number | undefined>>> = JSON.parse(
+  await readFile(new URL("./prototype-advances.json", import.meta.url), "utf8")
+);
 
-// Match the bundled faces with unkerned advances. Code keeps identifiers
+// Match the bundled faces with the same kerning and no ligatures. Code keeps identifiers
 // and their punctuation together, even when a flex row is short of space.
 function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["fonts"]) {
   const { size, weight, leading, tracking } = textStyle(layer);
@@ -21,6 +21,7 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
   const table = advances[`${face ?? family}${weight}`];
   const reserve = layer.fontFamily === "serif" ? 1.16 : 1;
   const system = systemAdvances(layer);
+  const kerning = custom || system ? undefined : advances[`${face ?? family}${weight}Kerning`];
   const ideographs = family === "sans" && !usesSystemHan(layer.face) ? advances.han : advances.full;
   const tick = layer.type === "switch" ? 2.2 : ["radio", "checkbox"].includes(layer.type) ? 1.05 : 0;
   const tickHeight = tick === 2.2 ? size * 1.25 : tick * size;
@@ -37,28 +38,36 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
     ? /(?:[\x21-\x2c\x2e-\x7e\p{Script=Latin}\p{Mark}]+-*|-+|.)[，。；：、！？）》】”’]*/gu
     : /(?:[¥$€£]?[\p{Script=Latin}\p{Number}\p{Mark}_]+|.)[，。；：、！？）》】”’]*/gu;
   let minWidth = 0;
-  const lines = (layer.text ?? "").split(/\r\n?|\n/).map((line) =>
-    (line.match(pattern) ?? []).map((word) => {
-      const chars = Array.from(
-        word,
-        (c) =>
+  const lines = (layer.text ?? "").split(/\r\n?|\n/).map((line) => {
+    let previous = "";
+    return (line.match(pattern) ?? []).map((word) => {
+      const pairs: number[] = [];
+      const chars = Array.from(word, (c) => {
+        pairs.push(previous ? (kerning?.[previous + c] ?? 0) * size : 0);
+        previous = c;
+        return (
           (custom?.[String(c.codePointAt(0))] ??
             system?.[c] ??
             (table[c] === undefined ? (ideographs[c] ?? 1) : table[c] * reserve)) *
             size +
           tracking
-      );
-      const width = chars.reduce((sum, x) => sum + x, 0);
-      if (code && word !== " ") minWidth = Math.max(minWidth, width);
-      return { chars, space: word === " ", width };
-    })
-  );
+        );
+      });
+      const width = chars.reduce((sum, x) => sum + x, 0) + pairs.reduce((sum, x) => sum + x, 0);
+      if (code && word !== " ") minWidth = Math.max(minWidth, width - pairs[0]);
+      return { chars, pairs, space: word === " ", width };
+    });
+  });
   // A fractional fit width can round down when a float32 layout is painted
   // on Chromium's subpixel grid. Round only the intrinsic size, never an
   // imposed column width or the threshold used to diagnose clipped text.
   const width = Math.max(...lines.map((line) => line.reduce((sum, t) => sum + t.width, 0))) + extra;
+  // Remove only binary accumulation noise at an integer boundary, not a
+  // general rounding offset. Real fractional advances still round upward.
   const intrinsic =
-    layer.type === "text" && layer.widthMode === "hug" && !checkFit && !custom ? Math.ceil(width) : width;
+    layer.type === "text" && layer.widthMode === "hug" && !checkFit && !custom
+      ? Math.ceil(width - 1e-9)
+      : width;
   const measure: MeasureFunction = (known, available) => {
     const constraint = known.width ?? (typeof available.width === "number" ? available.width : Infinity);
     const wrap = layer.type !== "input" && (layer.widthMode !== "hug" || layer.type === "text");
@@ -69,21 +78,25 @@ function textMetrics(layer: Layer, checkFit = false, fonts?: PrototypeDocument["
       for (const line of lines) {
         let used = 0;
         for (const word of line) {
-          if (used && !word.space && used + word.width > max + 0.01) {
+          let wordWidth = word.width - (used ? 0 : word.pairs[0]);
+          if (used && !word.space && used + wordWidth > max + 0.01) {
             rows++;
             used = 0;
+            wordWidth = word.width - word.pairs[0];
           }
-          if (!code && word.width > max && word.chars.length > 1) {
-            for (const w of word.chars) {
+          if (!code && wordWidth > max && word.chars.length > 1) {
+            for (const [index, advance] of word.chars.entries()) {
+              let w = advance + (used ? word.pairs[index] : 0);
               if (used && used + w > max + 0.01) {
                 rows++;
                 used = 0;
+                w = advance;
               }
               used += w;
               widest = Math.max(widest, used);
             }
           } else {
-            used += word.width;
+            used += wordWidth;
             if (!word.space) widest = Math.max(widest, used);
           }
         }

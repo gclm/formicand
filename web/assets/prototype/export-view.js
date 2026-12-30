@@ -230,6 +230,11 @@ function vectorText(parent, label, origin, brush) {
       "dominant-baseline": "central",
       "xml:space": "preserve"
     });
+    Object.assign(line.style, {
+      fontKerning: style.fontKerning,
+      fontVariantLigatures: style.fontVariantLigatures,
+      textRendering: style.textRendering
+    });
     line.textContent = text;
     group.append(line);
   }

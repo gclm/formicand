@@ -1,9 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { convert } from "fontverter";
-import { Blob, Face, Font } from "harfbuzzjs";
+import { Blob, Buffer as ShapingBuffer, Face, Feature, Font, shape } from "harfbuzzjs";
 
-// The renderer uses these static faces with kerning and ligatures disabled.
-// Extract advances at build time. Remote agents need neither a GUI nor a
+// The renderer uses these static faces with ligatures disabled. Extract
+// advances and verified kerning pairs at build time. Remote agents need neither a GUI nor a
 // font installation. Keep the two weights' identical Han metrics only once.
 export async function prototypeAdvances() {
   const tables = {};
@@ -37,6 +37,30 @@ export async function prototypeAdvances() {
       const glyph = font.nominalGlyph(code);
       if (glyph !== undefined) table[String.fromCodePoint(code)] ??= font.glyphHAdvance(glyph) / face.upem;
     }
+    if (!/^(?:Inter|IBM Plex Mono|Space Grotesk|Chakra Petch)/.test(key)) continue;
+    const pairs = {};
+    const characters = Object.keys(table).filter((char) => !/[\p{Cc}\p{Cf}]/u.test(char));
+    const buffer = new ShapingBuffer();
+    const features = ["liga", "clig", "dlig", "hlig", "calt", "rlig"].map((tag) => new Feature(tag, 0));
+    const unkernedFeatures = [...features, new Feature("kern", 0)];
+    const measurePair = (left, right, features) => {
+      buffer.addText(left + right);
+      buffer.guessSegmentProperties();
+      shape(font, buffer, features);
+      const glyphs = buffer.getGlyphInfos().map((glyph) => glyph.codepoint);
+      const advance = buffer.getGlyphPositions().reduce((sum, position) => sum + position.xAdvance, 0);
+      buffer.clearContents();
+      return { glyphs, advance };
+    };
+    for (const left of characters)
+      for (const right of characters) {
+        const kerned = measurePair(left, right, features);
+        const unkerned = measurePair(left, right, unkernedFeatures);
+        if (kerned.glyphs.join() !== unkerned.glyphs.join()) continue;
+        const adjustment = (kerned.advance - unkerned.advance) / face.upem;
+        if (adjustment) pairs[left + right] = adjustment;
+      }
+    if (Object.keys(pairs).length) tables[`${key}Kerning`] = pairs;
   }
   return tables;
 }

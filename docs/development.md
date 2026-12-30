@@ -517,7 +517,11 @@ Formicand 的界面标志在所有主题和使用位置都保留右上角的品�
 
 采样输入和输出的长边至多 1024 像素。[局部采样](../web/assets/prototype/surface-capture.js)排除实时网页、编辑器和当前绘制结果。每张画板每轮最多绘制 33,554,432 个采样输出像素，单张合成输入限 40 MiB，整轮累计的合成和输出数据预算为 128 MiB。每个预览同时使用最多 12 个着色器程序和 32 个动态画布，每帧最多处理 8,388,608 个输入像素和 4,194,304 个输出像素，超过动画预算的图层保留首帧。
 
-[图片描摹](../src/workspace/design-trace.ts)把已有位图按色块转成路径。[自定义字体](../src/workspace/design-fonts.ts)经离线 Chromium 解码并测量，字形和字宽随稿件保存。内置拉丁字体由[构建脚本](../scripts/prototype-fonts.mjs)计算字宽。[系统字体度量](../src/workspace/design-system-fonts.ts)在首次使用苹方、宋体等本机字体时通过离线 Chromium 测量一组固定字符，按字体和字重在当前进程内缓存。系统字体不会嵌入文件。自动宽度、`Bounds`、`layoutIssues` 和 `CheckLayout` 共用同一套字宽。
+[图片描摹](../src/workspace/design-trace.ts)把已有位图按色块转成路径。
+
+[自定义字体](../src/workspace/design-fonts.ts)经离线 Chromium 解码并测量，字形和字宽随稿件保存。[系统字体度量](../src/workspace/design-system-fonts.ts)在首次使用苹方、宋体等本机字体时通过离线 Chromium 测量一组固定字符，按字体和字重在当前进程内缓存。系统字体不会嵌入文件。
+
+[构建脚本](../scripts/prototype-fonts.mjs)为内置拉丁字体计算字符宽度，并为 Inter、IBM Plex Mono、Space Grotesk、Chakra Petch 提取字偶距。[排版规则](../src/kit/prototype/layout.ts)根据这四种字体的上升部、下降部和行间隙确定默认行高和基线。显式指定的 `lineHeight` 按字号倍数计算，`lineHeightPx` 保留像素值。[布局测量](../src/workspace/prototype-layout.ts)和[画布](../web/assets/prototype/scene-view.js)对同一字体采用一致的字偶距设置，[SVG 导出](../web/assets/prototype/export-view.js)保留计算后的文字样式。自动宽度、`Bounds`、`layoutIssues` 和 `CheckLayout` 共用同一套字宽。
 
 `design_execute` 接受一批同步 JS。`design_help({topic:"ellipse,gauge,ruler,radar,paints"})` 一次可查最多八个主题，合并查询保留各节点的[字段、取值和示例](../src/workspace/design-help.ts)。例如用 `type:'ellipse',innerRadius:0.88,startAngle:90,sweepAngle:-295.2` 从顶部顺时针绘制 82% 的圆环。未完成的容器可标为 `placeholder:true`，检查后用 `Update(id,{placeholder:false})` 清除。
 

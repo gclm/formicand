@@ -3,6 +3,42 @@ import type { Board, InputLayer, Layer } from "./schema.js";
 export const serifStack = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif';
 export const designFonts = ["Chakra Petch", "IBM Plex Mono", "Inter", "Space Grotesk"] as const;
 
+const fontMetrics: Record<
+  (typeof designFonts)[number],
+  { ascent: number; descent: number; lineGap: number; unitsPerEm: number }
+> = {
+  Inter: { ascent: 1984, descent: 494, lineGap: 0, unitsPerEm: 2048 },
+  "IBM Plex Mono": { ascent: 1025, descent: 275, lineGap: 0, unitsPerEm: 1000 },
+  "Space Grotesk": { ascent: 984, descent: 292, lineGap: 0, unitsPerEm: 1000 },
+  "Chakra Petch": { ascent: 992, descent: 308, lineGap: 0, unitsPerEm: 1000 }
+};
+
+export function fontLineHeight(layer: Pick<Layer, "face" | "fontSize">) {
+  const face = designFonts.find((name) => name === layer.face);
+  const metrics = face && fontMetrics[face];
+  return (
+    metrics &&
+    Math.round(
+      ((metrics.ascent + metrics.descent + metrics.lineGap) * (layer.fontSize ?? 14)) / metrics.unitsPerEm
+    )
+  );
+}
+
+export function fontBaselineOffset(layer: Layer) {
+  // Only an unstored bundled default can use the unrounded font ascent.
+  // Explicit values, old documents and system faces keep their browser line box.
+  if (layer.lineHeight !== undefined) return 0;
+  const face = designFonts.find((name) => name === layer.face);
+  const metrics = face && fontMetrics[face];
+  if (!metrics) return 0;
+  const size = layer.fontSize ?? 14;
+  const leading = textStyle(layer).leading;
+  const ascent = Math.round((size * metrics.ascent) / metrics.unitsPerEm);
+  const descent = Math.round((size * metrics.descent) / metrics.unitsPerEm);
+  const browserBaseline = Math.floor((leading - ascent - descent) / 2 + ascent);
+  return ascent - browserBaseline;
+}
+
 // Two sibling buttons with reciprocal targets select a view. A single
 // button or switch still toggles. The player and the path planner use the
 // same pairing so an active tab never turns its own panel off.
@@ -131,6 +167,7 @@ export function textStyle(layer: Layer) {
     weight,
     leading:
       layer.lineHeight ??
+      fontLineHeight(layer) ??
       (layer.widthMode || layer.heightMode || layer.letterSpacing !== undefined
         ? Math.ceil(size * 1.35)
         : size * 1.35),
