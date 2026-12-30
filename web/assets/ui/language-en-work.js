@@ -647,6 +647,7 @@ export default {
   版本历史: "Version history",
   "发现更新，查看 Formicand 更新": "Update available. View Formicand updates",
   "更新暂时不可用，请稍后重试": "Updates unavailable. Try again later.",
+  "GitHub 无法连接，请检查网络或代理配置": "GitHub is unreachable. Check your network or proxy settings.",
   无法读取更新状态: "Could not load update status",
   会话操作: "Conversation actions",
   置顶会话: "Pin conversation",

@@ -55,6 +55,10 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 10px;
+  /* Keep the hit area inside the card; draw the cue over its outer border. */
+  &::before {
+    transform: translateX(-6px);
+  }
 }
 @media (max-width: 639px) {
   #agent-pane > .work-divider {

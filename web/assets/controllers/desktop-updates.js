@@ -6,6 +6,15 @@ import { reconcileMarkup } from "../ui/reconcile.js";
 
 const MB = 1024 * 1024;
 
+function updateErrorMessage(failure) {
+  const message = failure?.message;
+  if (typeof message === "string" && message.includes("无法连接 GitHub"))
+    return ui("GitHub 无法连接，请检查网络或代理配置");
+  if (typeof message === "string" && message && !message.startsWith("Error invoking remote method '"))
+    return message;
+  return ui("更新暂时不可用，请稍后重试");
+}
+
 /**
  * Host-owned updates without paths, commands or download URLs on the page: the About section in
  * settings, a bar in the lower right when an update needs a decision, and a pill while one downloads.
@@ -350,7 +359,7 @@ export function installDesktopUpdates({ host, runningTasks = () => 0 } = {}) {
         phase: "error",
         busy: false,
         applying: false,
-        error: failure?.message || ui("更新暂时不可用，请稍后重试")
+        error: updateErrorMessage(failure)
       });
     } finally {
       pending = false;

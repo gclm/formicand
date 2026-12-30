@@ -454,11 +454,13 @@ test("about checks on request, keeps failures retryable and turns automatic chec
     await expect(about.locator("[data-update-status]")).toContainText("已是最新版本");
     await expect(about.locator("[data-update-status]")).toContainText("上次检查 2 分钟前");
     await page.evaluate(() => {
-      window.__checkError = "网络暂时不可用，请重试";
+      window.__checkError =
+        "Error invoking remote method 'formicand:check-updates': Error: 无法连接 GitHub 检查更新，请稍后重试。";
     });
     const check = about.getByRole("button", { name: "检查更新", exact: true });
     await check.click();
-    await expect(about.locator("[data-update-error]")).toContainText("网络暂时不可用");
+    await expect(about.locator("[data-update-error]")).toHaveText("GitHub 无法连接，请检查网络或代理配置");
+    await expect(about.locator("[data-update-error]")).not.toContainText("Error invoking remote method");
     await expect(page.locator(".update-bar")).toHaveCount(0);
     await page.evaluate(() => {
       window.__checkError = undefined;

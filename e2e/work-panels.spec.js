@@ -198,6 +198,12 @@ test("文件收起后交付视图保留右栏宽度，独立拖宽后重新打�
     await expect(task).toBeVisible();
     expect(await width(task)).toBe(initial + 164);
     await expect(grip).toBeVisible();
+    const cueCenter = await grip.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const transform = getComputedStyle(node, "::before").transform;
+      return box.x + box.width / 2 + new DOMMatrixReadOnly(transform).m41;
+    });
+    expect(cueCenter).toBe((await task.boundingBox()).x);
     await widen(80);
     await expect.poll(() => width(task)).toBe(initial + 244);
     await grip.press("ArrowRight");
