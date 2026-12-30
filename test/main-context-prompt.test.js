@@ -58,9 +58,11 @@ test("a pending cleanup notice precedes the user's original image and follow-up"
   ];
   const messages = [{ role: "user", content, timestamp: 1 }];
   const sent = withMainRuntimeContext(messages, state({ clearedResults: 4 }));
-  assert.match(userContext(sent), /已收起 4 条历史工具结果，可通过 `read_history` 按 ID 查看原文。/);
+  assert.match(userContext(sent), /4 omitted tool results, .*search_history.*read_history.*by ID\./);
   assert.deepEqual(sent[0].content.slice(1), content);
-  assert.doesNotMatch(userContext(withMainRuntimeContext(messages, state({ clearedResults: 0 }))), /已收起/);
+  const normal = userContext(withMainRuntimeContext(messages, state({ clearedResults: 0 })));
+  assert.match(normal, /Use search_history and read_history for original conversation evidence\./);
+  assert.doesNotMatch(normal, /omitted tool result/);
 });
 
 test("Main state rides in the newest message, so a change leaves every earlier message as sent", () => {

@@ -77,12 +77,12 @@ test(
     const cleared = providerText(requests[10]);
     assert.doesNotMatch(cleared, /SOURCE_4/);
     assert.equal(cleared.match(/read_history id/g)?.length, 4);
-    assert.match(cleared, /已收起 4 条历史工具结果，可通过 `read_history` 按 ID 查看原文。/);
-    assert.equal(requests.filter((body) => providerText(body).includes("已收起 4 条")).length, 1);
+    assert.match(cleared, /4 omitted tool results, .*search_history.*read_history.*by ID\./);
+    assert.equal(requests.filter((body) => providerText(body).includes("omitted tool result")).length, 1);
     assert.match(providerText(requests[11]), /read_history id/);
     const entries = await fixture.history();
     assert.equal(entries.filter((e) => e.type === "context_edit").length, 4);
-    assert.doesNotMatch(JSON.stringify(entries), /已收起 4 条/);
+    assert.doesNotMatch(JSON.stringify(entries), /omitted tool result/);
   }
 );
 
@@ -117,9 +117,10 @@ test(
     assert.equal(fixture.requests.length, 9);
     const [attempt, retry, next] = fixture.requests.slice(6).map(providerText);
     for (const request of [attempt, retry, next]) assert.match(request, /read_history id/);
-    assert.match(attempt, /已收起 1 条历史工具结果/);
-    assert.match(retry, /已收起 1 条历史工具结果/);
-    assert.doesNotMatch(next, /已收起/);
+    for (const request of [attempt, retry])
+      assert.match(request, /1 omitted tool result, .*search_history.*read_history.*by ID\./);
+    assert.doesNotMatch(next, /omitted tool result/);
+    assert.match(next, /Use search_history and read_history for original conversation evidence\./);
   }
 );
 

@@ -18,7 +18,7 @@ const MAX_MAIN_CONTEXT_CHARS = 12_000;
 
 /** Current machine state is refreshed separately from the historical checkpoint. */
 export function mainRuntimeContext(state: MainPromptState): string {
-  const runtime = state.runtime;
+  const { runtime, clearedResults } = state;
   const parts = [
     "Current persisted Task context, added by the runtime to this request; the user did not write it. This snapshot does not establish that work or verification completed. Later user messages and explicit execution evidence update historical records.",
     `Runtime state: phase=${runtime.runtimePhase ?? "unknown"}; pending delegations=${runtime.runtimePendingDelegations ?? 0}.`,
@@ -32,8 +32,8 @@ export function mainRuntimeContext(state: MainPromptState): string {
           `Last runtime event: ${excerpt(runtime.runtimeLastEvent.type, 80)}${runtime.runtimeLastEvent.summary ? ` — ${excerpt(runtime.runtimeLastEvent.summary, 240)}` : ""}`
         ]
       : []),
-    state.clearedResults
-      ? `已收起 ${state.clearedResults} 条历史工具结果，可通过 \`read_history\` 按 ID 查看原文。`
+    clearedResults
+      ? `For the ${clearedResults} omitted tool result${clearedResults === 1 ? "" : "s"}, use search_history to find entries or read_history to view the original output by ID.`
       : "Use search_history and read_history for original conversation evidence."
   ];
   const open = MAIN_RUNTIME_CONTEXT_OPEN;
