@@ -1,11 +1,13 @@
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
-import { studioMark, sessionDesigns } from "./messages.js";
-import { createPreviewCache } from "./light-preview.js";
+import { designField, designHeader, paintDesignSize, sessionDesigns } from "./messages.js";
+import { fileBudget } from "../controllers/file-cache.js";
+import { createPreviewCache, createRecentScene } from "./light-preview.js";
+import { createDesignReader } from "./reader.js";
 
 // The normal attachment index, caps, backend binding and cancellation still
-// apply. The stylesheet and the design file belong to the open preview.
+// apply. The local canvas stylesheet can serve subsequent views.
 export function createPrototypePreview({
   editRequest,
   browserRequest,
@@ -16,14 +18,19 @@ export function createPrototypePreview({
   readDesign,
   viewed,
   sendPrototypeComments,
-  showToast,
-  settled
+  showToast
 }) {
   let active, engine, stylesheet, stylesheetReady;
   const cameras = new Map();
   const previewCache = createPreviewCache();
+  const recent = createRecentScene(fileBudget);
+  const reader = createDesignReader();
   const key = ({ backend, taskId, ref }) => JSON.stringify([backend, taskId, ref.id]);
-  function prepare() {
+  function prepareReader(ref) {
+    if (ref && !recent.has(ref)) reader.prepare(ref.size);
+  }
+  function prepare(ref) {
+    prepareReader(ref);
     if (engine) return;
     engine = import("./space.js");
     void engine.catch((error) => {
@@ -51,11 +58,6 @@ export function createPrototypePreview({
     document.head.append(link);
     return stylesheetReady;
   }
-  function removeStyles() {
-    stylesheet?.remove();
-    stylesheet = undefined;
-    stylesheetReady = undefined;
-  }
   function stash() {
     if (!active || active.stashed || !active.view) return;
     active.stashed = true;
@@ -68,17 +70,20 @@ export function createPrototypePreview({
     previewCache.set(snapshot);
   }
   // Closing or reversing cancels in-flight preparation at once. Keep the DOM
-  // and stylesheet for the exit animation; leave() releases them at the end.
+  // for the exit animation; leave() releases it at the end.
   function cancel() {
     if (!active || !active.pending) return;
     active.cancelled = true;
     active.controller?.abort();
     active = undefined;
   }
-  function leave() {
+  function leave({ remember } = {}) {
     stash();
+    if (remember) {
+      active?.view?.keepScene();
+      reader.clear();
+    }
     active?.controller?.abort();
-    removeStyles();
     active = undefined;
   }
   function render({ drawer, tab, cached, taskId, backend, artifacts, intent, drawing, running, completed }) {
@@ -89,9 +94,6 @@ export function createPrototypePreview({
       leave();
       return false;
     }
-    // A direct open can skip hover and focus. Load the code in parallel
-    // with the file, without attaching a second stylesheet.
-    if (cached.status === "loading") prepare();
     const same = active?.taskId === taskId && active.backend === backend && active.ref.id === ref.id;
     if (same && active.view) {
       active.stashed = false;
@@ -100,7 +102,7 @@ export function createPrototypePreview({
       if (intent) active.intent = intent;
       // A fast run can finish while its last saved batch is still loading.
       // Let that batch reach the live scene before finishing the cursor.
-      if (cached.status === "loading") return true;
+      if (!cached || cached.status === "loading") return true;
       if (cached !== active.cached) {
         active.cached = cached;
         if (cached.status !== "ready" || cached.previewKind !== "text" || cached.truncated) {
@@ -123,7 +125,12 @@ export function createPrototypePreview({
       }
       return true;
     }
-    if (cached.status === "error") {
+    // A quick open can start the separate worker without posting any data.
+    // Keep module evaluation off the entrance frames, then overlap the file.
+    const saved = !drawing && !intent?.review && ref;
+    if (!cached) prepareReader(saved);
+    else if (cached.status === "loading") prepare(saved);
+    if (cached?.status === "error") {
       leave();
       return false;
     }
@@ -138,22 +145,31 @@ export function createPrototypePreview({
       return true;
     }
     const pending = intent ?? (same ? active.intent : undefined);
+    // The panel can finish moving well before the file and lazy styles
+    // arrive. Keep the same header, focused controls and grid throughout.
+    const opening = same && active.cached?.status !== "ready" && active.root;
     leave();
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
-    // Keep the open canvas and its controls through the first file and CSS
-    // requests. mountSpace replaces the preparation view in the same panel.
     const preparing = drawer.querySelector(".design-preparing")?.parentElement;
-    const root = preparing ?? document.createElement("section");
+    const root = opening || preparing || document.createElement("section");
     root.className = "prototype-space";
     root.setAttribute("aria-label", ui("交互原型"));
-    const placeholder = (message) =>
-      `<header class="prototype-head">${studioMark}<strong>${esc(ref.title)}</strong><span class="prototype-spacer"></span></header><div class="drawer-state" role="status">${message}</div>`;
-    if (!preparing) {
-      root.innerHTML = placeholder(ui("正在加载原型…"));
+    function placeholder(error) {
+      const body = error
+        ? `<div class="drawer-state" role="status">${ui("无法打开原型")} · ${esc(error.message)}</div>`
+        : designField();
+      root.innerHTML = designHeader(ref.title, ref.count, !error && items.length > 1) + body;
+      const expand = root.querySelector('[data-studio="expand"]');
+      paintDesignSize(expand, expanded());
+      expand.onclick = toggleFull;
+    }
+    if (!preparing && !opening) {
+      placeholder();
       drawer.replaceChildren(root);
     }
     const session = {
+      root,
       drawing: drawing || finishing,
       finishing,
       items,
@@ -167,7 +183,7 @@ export function createPrototypePreview({
       controller: new AbortController()
     };
     active = session;
-    if (cached.status === "ready") {
+    if (cached?.status === "ready") {
       const mount = async (mountSpace) => {
         if (active !== session || session.cancelled) return;
         if (cached.truncated || cached.previewKind !== "text") throw new Error(ui("原型文件过大或格式有误"));
@@ -179,7 +195,8 @@ export function createPrototypePreview({
           taskId,
           backend,
           previewCache,
-          settled,
+          recent,
+          reader,
           get drawing() {
             return session.drawing;
           },
@@ -214,8 +231,7 @@ export function createPrototypePreview({
         if (active !== session) return;
         session.controller.abort();
         session.failed = true;
-        removeStyles();
-        root.innerHTML = placeholder(ui("无法打开原型") + " · " + esc(error.message));
+        placeholder(error);
       };
       // Measure the viewport only after its dimensions and controls are styled.
       void Promise.all([engine ?? import("./space.js"), ensureStyles()])
@@ -225,6 +241,12 @@ export function createPrototypePreview({
     return true;
   }
   return {
+    sync: recent.sync,
+    reset() {
+      leave();
+      reader.clear();
+      recent.clear();
+    },
     prepare,
     render,
     stash,

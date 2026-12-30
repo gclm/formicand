@@ -1,3 +1,5 @@
+import { copyFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { test, expect, fixtureRequest } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
 import { designContext } from "../dist/src/workspace/design.js";
@@ -79,6 +81,51 @@ test("直接改文字、拖动、重做并重新打开同一设计稿", async ({
     await card.click();
     await expect(layer("title")).toHaveText("New text");
     expect(errors).toEqual([]);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("重开同一稿件时复用嵌入字体，恢复图层的初始显隐状态", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-reopen";
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", { data: { taskId, goal: "预览字体" } });
+    const task = { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "maker" };
+    const dir = join(task.workspaceRoot, taskId, "artifacts");
+    await mkdir(dir, { recursive: true });
+    await copyFile("web/assets/fonts/FormicandDesignIBMPlexMono-Regular.woff2", join(dir, "brand.woff2"));
+    const saved = await publishDesign(task, [
+      "LoadFont('Studio','./brand.woff2')",
+      "home=Insert(page,{width:400,height:230,layout:'none'})",
+      "title=Insert(home,{id:'title',type:'text',x:24,y:24,content:'Gallery',fontFamily:'Studio',fontSize:26})",
+      "Insert(home,{id:'switch',type:'button',x:24,y:100,width:150,height:60,text:'Toggle',toggle:title})"
+    ]);
+    await seedAssistantMessage(
+      page,
+      dashboard,
+      taskId,
+      "[" + saved.displayName + "](<" + saved.absolutePath + ">)"
+    );
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const toggle = page.locator("#designs-pane-toggle");
+    const title = page.locator('.prototype-world [data-layer="title"]');
+    await toggle.click();
+    await expect(title).toBeVisible();
+    const font = await page.evaluateHandle(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].find((entry) => /FC-[a-f0-9]{32}/.test(entry.family));
+    });
+    expect(await font.evaluate((face) => face.status)).toBe("loaded");
+    await page.locator('.prototype-world [data-layer="switch"]').click();
+    await expect(title).toBeHidden();
+    await toggle.click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    expect(await font.evaluate((face) => document.fonts.has(face))).toBe(false);
+    await toggle.click();
+    await expect(title).toBeVisible();
+    expect(await font.evaluate((face) => document.fonts.has(face))).toBe(true);
+    await font.dispose();
   } finally {
     await dashboard.stop();
   }

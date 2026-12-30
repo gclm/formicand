@@ -688,14 +688,6 @@
   }
 }
 @container reader (max-width:610px) {
-  :is(#design-pane, #artifact-drawer) .prototype-head {
-    gap: 5px;
-    padding-inline: 10px;
-    & [data-studio="boards"] span,
-    & [data-studio="pending"] span {
-      display: none;
-    }
-  }
   :is(#design-pane, #artifact-drawer) .prototype-dock {
     padding: 5px;
     gap: 1px;
@@ -708,10 +700,6 @@
   }
 }
 @container reader (max-width:455px) {
-  :is(#design-pane, #artifact-drawer) .prototype-head .prototype-mark {
-    width: 24px;
-    height: 24px;
-  }
   :is(#design-pane, #artifact-drawer) .prototype-dock {
     & button {
       padding-inline: 5px;

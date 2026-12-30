@@ -26,23 +26,57 @@ function revealConversation(chat, desk, cards, opening, play) {
 
 // As with the file reader, move the dividing edge and keep the canvas at
 // its chosen width. Interrupted transitions start at the current edge.
-export function animateConversation(chat, pane, opening, { columns: start, expanded, play }) {
+export function animateConversation(
+  chat,
+  pane,
+  opening,
+  { columns: start, expanded, play, transcript, directory }
+) {
   const desk = pane.parentElement;
   if (expanded) {
     revealConversation(chat, desk, expanded.cards, opening, play);
     return true;
   }
   if (!Number.isFinite(start.design) || desk.matches("[data-stacked], [data-panel-focus]")) return;
-  const { design: column } = targetColumns(desk);
+  const { design: column, side: targetSide } = targetColumns(desk);
   if (!column) return;
   const pair = desk.hasAttribute("data-pair");
   let side = "var(--side-column)";
   if (!opening && !pair) {
-    side = desk.querySelector("#artifact-drawer").hidden ? deliveryColumn(desk) : readerColumn;
+    side = desk.querySelector("#artifact-drawer").hidden
+      ? deliveryColumn(desk)
+      : (directory?.side ?? readerColumn);
   }
+  // The standalone file reader can occupy the directory's track. Restore
+  // that track and move its contents in step with the left edge of the chat.
+  const left = directory?.pane.getBoundingClientRect().left;
+  const shift = directory ? left - directory.start : 0;
   desk.toggleAttribute("data-design-reveal", true);
   const frames = [start, { design: opening ? column : 0, side }].map(columnFrame);
   play(desk, frames);
+  if (directory) {
+    const offsets = [-shift, opening ? 0 : directory.left - left];
+    play(
+      chat,
+      offsets.map((x) => ({ marginLeft: x + "px" }))
+    );
+    play(
+      directory.sidebar,
+      offsets.map((x) => ({ translate: x + "px" }))
+    );
+  }
+  if (transcript) {
+    // The transcript moves with the card; its lines wrap just once at the
+    // incoming width. The composer and header still follow the moving edge.
+    const width = transcript.width + start.design + start.side - column - targetSide - shift;
+    if (width > 0 && width < transcript.width) {
+      const frame = { width: width + "px", "--reading-span": width + "px" };
+      play(transcript.scroll, [
+        { ...frame, translate: `calc(${transcript.inset}px - var(--reading-inset))` },
+        { ...frame, translate: "0px" }
+      ]);
+    }
+  }
   // With both side panels open the conversation already has a title row.
   if (!pair) {
     const header = chat.querySelector(".work-chat-head");

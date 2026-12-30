@@ -77,7 +77,9 @@ export function readPrototype(
   known?: ReadonlyMap<string, Layer>,
   moved?: Set<string>
 ) {
-  if (new TextEncoder().encode(json).length > maxPrototypeBytes) throw new Error("Prototype exceeds 40 MiB.");
+  // A UTF-16 code unit needs at most three UTF-8 bytes, even for unpaired surrogates.
+  if (json.length * 3 > maxPrototypeBytes && new TextEncoder().encode(json).length > maxPrototypeBytes)
+    throw new Error("Prototype exceeds 40 MiB.");
   const data: unknown = JSON.parse(json);
   if (!validDocument(data, known, moved)) {
     upgradeSceneSamplers(data);

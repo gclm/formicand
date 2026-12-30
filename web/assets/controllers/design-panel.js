@@ -1,6 +1,6 @@
 import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { normalizeArtifactPreview } from "../artifacts.js";
-import { paintDesignSize, sessionDesigns, studioMark } from "../prototype/messages.js";
+import { designField, paintDesignSize, sessionDesigns, studioMark } from "../prototype/messages.js";
 import { designPointer, pointerColors } from "../prototype/pointers.js";
 import { createDesignStreams } from "../prototype/streams.js";
 import { createPrototypePreview } from "../prototype/preview.js";
@@ -26,18 +26,19 @@ export function createDesignPanel({
   reader
 }) {
   const drawer = $("#design-pane");
+  const desk = drawer.parentElement;
   const chat = $("#work-entry > .chat-body");
   const flights = createMotionGroup();
   const sessions = new Map();
   const requests = createPreviewRequests({ api: readPreview, render });
   let session, path, intent, trigger, reveal, reading, waiting;
+  let fileLayout, deferred;
 
   function stopReveal() {
     reading?.disconnect();
     reading = undefined;
     reveal?.cancel();
     flights.cancel();
-    const desk = drawer.parentElement;
     desk.removeAttribute("data-design-reveal");
     desk.style.removeProperty("grid-template-columns");
     reveal = undefined;
@@ -48,7 +49,6 @@ export function createDesignPanel({
   }
 
   function captureReveal(opening) {
-    const desk = drawer.parentElement;
     const full = panels.designExpanded();
     return {
       columns: full ? undefined : splitColumns(desk),
@@ -76,6 +76,30 @@ export function createDesignPanel({
       start.opacity = Number(style.opacity);
     }
     const scroll = $("#conversation");
+    if (motion.columns && panels.filesOpen()) {
+      const pane = scroll.parentElement;
+      if (opening && !desk.parentElement.hasAttribute("data-work-panels")) {
+        const sidebar = $("#conversation-sidebar");
+        if (!sidebar.getClientRects().length)
+          fileLayout = {
+            sidebar,
+            left: pane.getBoundingClientRect().left,
+            side: motion.columns.side,
+            width: window.innerWidth
+          };
+      }
+      if (fileLayout?.width === window.innerWidth && !desk.hasAttribute("data-pair"))
+        motion.directory = { ...fileLayout, pane, start: pane.getBoundingClientRect().left };
+    }
+    if (opening && motion.columns && scroll.clientHeight && scroll.scrollHeight > scroll.clientHeight * 3) {
+      const pane = scroll.parentElement.getBoundingClientRect();
+      motion.transcript = {
+        scroll,
+        width: pane.width,
+        inset:
+          scroll.getBoundingClientRect().left - pane.left + parseFloat(getComputedStyle(scroll).paddingLeft)
+      };
+    }
     restore ??= captureConversationAnchor(scroll);
     stopReveal();
     panels.clearMotion();
@@ -98,7 +122,7 @@ export function createDesignPanel({
       // Keep the original line through teardown. Measuring it again after
       // removing the animated grid would briefly lay out the old split.
       const anchor = reading?.restore;
-      if (!opening) return reset(false, anchor);
+      if (!opening) return reset({ restore: anchor });
       stopReveal();
       anchor?.();
     };
@@ -148,6 +172,7 @@ export function createDesignPanel({
       unread
     };
     sessions.set(key, session);
+    preview.sync(session.latest);
     status();
   }
 
@@ -214,16 +239,7 @@ export function createDesignPanel({
       if (!preview.truncated && preview.previewKind === "text") return preview.content;
     },
     sendPrototypeComments,
-    showToast,
-    // The opening clip/grid animation owns the handoff timing. Reduced motion
-    // or a hidden document resolves immediately.
-    settled: () =>
-      reveal
-        ? reveal.finished.then(
-            () => {},
-            () => {}
-          )
-        : Promise.resolve()
+    showToast
   });
 
   function empty(loading, failed = false) {
@@ -232,23 +248,52 @@ export function createDesignPanel({
     if (drawer.dataset.tab === tab) return;
     preview.leave();
     drawer.dataset.tab = tab;
-    const message = preparing
-      ? designPointer
-      : failed
-        ? ui("无法打开原型")
-        : loading
-          ? ui("正在加载原型…")
-          : `${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong><span>${ui("首次保存后，设计稿会出现在这里。")}</span>`;
+    const body = loading
+      ? designField()
+      : preparing
+        ? `<div class="design-empty design-preparing" role="status">${designPointer}</div>`
+        : failed
+          ? `<div class="design-empty" role="status">${ui("无法打开原型")}</div>`
+          : `<div class="design-empty" role="status">${studioMark}<strong>${ui("当前会话还没有设计稿")}</strong><span>${ui("首次保存后，设计稿会出现在这里。")}</span></div>`;
     drawer.innerHTML = `<section class="prototype-space">
       <header class="prototype-head">${studioMark}<strong>${ui("设计稿")}</strong><span class="prototype-spacer"></span>
       ${preparing ? `<span class="prototype-status" role="status">${ui("正在准备画布")}</span>` : ""}
       <button type="button" data-studio="expand"></button>
       <button type="button" data-studio="close" aria-label="${ui("关闭设计稿")}" title="${ui("关闭设计稿")}">${icon("close")}</button></header>
-      <div class="design-empty${preparing ? " design-preparing" : ""}" role="status">${message}</div></section>`;
+      ${body}</section>`;
     if (preparing) drawer.querySelector(".design-preparing").style.color = pointerColors(1)[0];
     const expand = drawer.querySelector('[data-studio="expand"]');
     paintDesignSize(expand, panels.designExpanded());
     expand.onclick = panels.toggleDesignSize;
+  }
+
+  function selectDesign(items, path) {
+    return (
+      items.find((item) => item.path === path) ??
+      items.find((item) => item.id === session?.lastId) ??
+      items[0]
+    );
+  }
+
+  // Leave the entire entrance to the panel, including on a cache hit. Read
+  // the current selection again after the clip settles: the user may have
+  // changed files, or a live design may have saved again in the meantime.
+  function previewFile(tab) {
+    const motion = reveal ?? panels.designTransition();
+    if (!motion) return deferred ? undefined : requests.preview(fileEntry(tab));
+    if (deferred === motion) return;
+    deferred = motion;
+    const resume = () => {
+      if (deferred !== motion) return;
+      deferred = undefined;
+      render();
+    };
+    // Give the final panel frame a chance to paint before a synchronous
+    // cache hit can start building layers.
+    const afterPaint = () => {
+      if (deferred === motion) setTimeout(resume, 0);
+    };
+    motion.finished.then(afterPaint, afterPaint);
   }
 
   function render() {
@@ -269,10 +314,7 @@ export function createDesignPanel({
       if (!path && items.length) return close(false);
       waiting = false;
     }
-    const selected =
-      items.find((item) => item.path === path) ??
-      items.find((item) => item.id === session?.lastId) ??
-      items[0];
+    const selected = selectDesign(items, path);
     if (!selected) {
       path = undefined;
       requests.cancel();
@@ -282,7 +324,7 @@ export function createDesignPanel({
     }
     path = selected.path;
     const tab = { kind: "attachment", id: "attachment:" + path, path };
-    const cached = requests.preview(fileEntry(tab));
+    const cached = previewFile(tab);
     const pending = intent;
     intent = undefined;
     if (
@@ -323,11 +365,13 @@ export function createDesignPanel({
     render();
   }
 
-  function reset(keep, restore) {
+  function reset({ keep, restore, switching } = {}) {
+    deferred = undefined;
     stopReveal();
-    preview.leave();
+    if (switching) preview.reset();
+    else preview.leave({ remember: true });
     requests.clear();
-    path = intent = trigger = undefined;
+    path = intent = trigger = fileLayout = undefined;
     waiting = false;
     drawer.replaceChildren();
     delete drawer.dataset.tab;
@@ -335,6 +379,8 @@ export function createDesignPanel({
   }
   function close(restore = true) {
     if (drawer.hidden) return;
+    deferred = undefined;
+    requests.cancel();
     streams.dismiss();
     preview.stash();
     preview.cancel();
@@ -342,7 +388,7 @@ export function createDesignPanel({
     if (restore && !drawer.inert && !reducedMotion() && !document.hidden) {
       panels.finishDesignSize();
       revealPanel(false);
-    } else reset(false);
+    } else reset();
     if (restore) {
       const target =
         opener?.isConnected &&
@@ -355,12 +401,18 @@ export function createDesignPanel({
     }
   }
 
-  // Warm only the local renderer on intent. The design itself is still
-  // selected and fetched on open, including after switching conversations.
-  const prepare = () => {
-    if (drawer.hidden && session?.latest.size) preview.prepare();
-  };
+  // A quick click fires pointerenter and focus just before the entrance.
+  // Only a sustained hover or focus should evaluate the renderer ahead of it.
   const toggle = $("#designs-pane-toggle");
+  const prepare = () => {
+    if (!drawer.hidden || !session?.latest.size) return;
+    const current = session;
+    requestAnimationFrame(() => {
+      if (!drawer.hidden || session !== current || !toggle.matches(":hover, :focus")) return;
+      const items = sessionDesigns(state.detail?.artifacts, state.selected);
+      preview.prepare(selectDesign(items, current.unread.values().next().value));
+    });
+  };
   toggle.addEventListener("pointerenter", prepare);
   toggle.addEventListener("focus", prepare);
   drawer.addEventListener("click", (event) => {
@@ -392,7 +444,7 @@ export function createDesignPanel({
       else if (!panels.raise("design")) close();
     },
     reset(keep) {
-      reset(keep);
+      reset({ keep, switching: true });
       streams.reset();
       session = undefined;
       status();

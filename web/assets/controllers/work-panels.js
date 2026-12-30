@@ -385,6 +385,7 @@ export function createWorkPanels({
     managed,
     designOpen: () => designOpen() && !design.hasAttribute("data-closing"),
     designExpanded: () => fullCanvas,
+    designTransition: () => sizing,
     captureFold() {
       if (!managed() || design.hasAttribute("data-closing") || fileMode === "full") return;
       clearMotion();

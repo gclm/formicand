@@ -142,6 +142,8 @@ Describe the main object and the state you want to see. Try “Design a mixer wi
 
 The three icons at the top right are **Designs**, **Files** and **Delivery view**, from left to right. Select the **Designs** icon to open the canvas. The icon pulses while Maestro draws. An orange dot marks new or changed designs you have not viewed. The most recently updated unread design opens first. Select the title at the top left of the canvas to switch designs.
 
+When you open a saved design, the canvas slides into place with the design name and board count. Once the panel is open, the design starts loading. A ripple of light moves across the dots in the center of the canvas, and the design fades into place when ready. You can expand or close the canvas at any time. With **Reduce motion** on, loading starts immediately. For designs with many layers, a preview appears first and the remaining layers fill in without shifting the view. If you reopen a design shortly afterward, the canvas checks its version and can reuse unchanged content.
+
 When there’s enough room, the conversation and canvas sit side by side. **Delivery view** and **Files** share the right column. Click an exposed title to bring that panel forward. The × beside a title closes just that panel. In a narrow window, the conversation and canvas join the stack. Switching panels keeps your message draft and your place in the open file.
 
 When you switch conversations in the sidebar, the canvas follows your selection and stays expanded or in split view. On your first visit, it shows the most recently saved design or an empty state if there are no designs. Returning to a conversation restores the last design, canvas position and zoom.

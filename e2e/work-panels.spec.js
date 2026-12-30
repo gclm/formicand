@@ -30,6 +30,9 @@ async function withPanels(page, check, message = "首页已经完成，附上路
     await page.locator("#output-pane-toggle").click();
     await page.locator("#files-pane-toggle").click();
     await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-reveal");
+    // The right column has an independent entrance. All measurements of
+    // the initial three-column layout start once both panels have docked.
+    await expect(page.locator("#work-entry > [data-side-reveal]")).toHaveCount(0);
     await check();
     expect(errors).toEqual([]);
   } finally {
@@ -1273,6 +1276,88 @@ async function jumpDuringSplit(marker, button) {
     node.scrollIntoView({ block: "start" });
     grid.currentTime = grid.effect.getTiming().duration / 4;
   }, button);
+}
+
+for (const width of [1490, 1120, 980]) {
+  test(`打开设计稿时长回复只按目标栏宽换行一次，首行沿原来的左边缘开始移动（${width}px）`, async ({
+    page
+  }) => {
+    await page.addInitScript(() => localStorage.setItem("formicand.sidebar-share", String(273 / 1512)));
+    await page.setViewportSize({ width: 1490, height: 810 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await withPanels(
+      page,
+      async () => {
+        await page.locator("[data-dismiss-panel=task]").click();
+        if (width === 1490) await page.locator("#artifact-drawer [data-close]").click();
+        await page.locator("#designs-pane-toggle").click();
+        await expect(page.locator("#design-pane")).toBeHidden();
+        if (width !== 1490) {
+          await page.setViewportSize({ width, height: 810 });
+          await expect(page.locator("#conversation-sidebar")).toBeHidden();
+        }
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        const paragraph = page.locator("#conversation .markdown-body p").first();
+        const samples = await paragraph.evaluate(async (node) => {
+          await document.fonts.ready;
+          const measure = () => {
+            const { left, width, height } = node.getBoundingClientRect();
+            return { left, width, height };
+          };
+          const before = measure();
+          const toggle = document.querySelector("#designs-pane-toggle");
+          toggle.click();
+          const desk = node.closest("#work-entry");
+          const pane = desk.querySelector("#design-pane");
+          const motion = pane.getAnimations()[0];
+          const targets = [
+            desk,
+            pane,
+            node.closest(".chat-body"),
+            node.closest("#conversation"),
+            desk.querySelector(".work-chat-head"),
+            document.querySelector("#conversation-sidebar")
+          ];
+          const animations = () =>
+            targets
+              .flatMap((element) => element.getAnimations())
+              .filter((animation) => animation.timeline === document.timeline);
+          const duration = motion.effect.getTiming().duration;
+          const seek = (part) => {
+            for (const a of animations()) {
+              a.pause();
+              a.currentTime = duration * part;
+            }
+            return measure();
+          };
+          const frames = [0, 0.15, 0.45, 0.99].map(seek);
+          for (const a of animations()) a.play();
+          await motion.finished;
+          const after = measure();
+          toggle.click();
+          seek(0.5);
+          const edge = () => node.closest("#conversation-pane").getBoundingClientRect().left;
+          const halfway = edge();
+          toggle.click();
+          seek(0);
+          const jump = Math.abs(edge() - halfway);
+          for (const a of animations()) a.finish();
+          return { before, frames, after, jump };
+        });
+        const { before, frames, after } = samples;
+        expect(samples.jump).toBeLessThan(1);
+        expect(Math.abs(before.left - frames[0].left)).toBeLessThan(1);
+        expect(before.width).toBeGreaterThan(after.width);
+        expect(frames[1].left).toBeLessThan(Math.max(before.left, after.left));
+        expect(frames[1].left).toBeGreaterThan(Math.min(before.left, after.left));
+        for (const frame of frames) {
+          expect(Math.abs(frame.width - after.width)).toBeLessThan(1);
+          expect(frame.height).toBe(after.height);
+        }
+      },
+      "沿途逐一核对天气、接驳和路况。".repeat(380)
+    );
+  });
 }
 
 test("点莫比乌斯环打开设计稿时，跳转的段落随标题移到阅读区顶部", async ({ page }) => {

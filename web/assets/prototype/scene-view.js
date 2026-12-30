@@ -265,6 +265,26 @@ export function createLightPreview(scene, selected) {
   return container;
 }
 
+// The parsed asset belongs to one saved revision. Reuse its decoded face
+// while that document is kept, but register it only while a view is open.
+const embeddedFonts = new WeakMap();
+function embeddedFont(asset) {
+  const cached = embeddedFonts.get(asset);
+  if (cached) return cached;
+  const { face, data, weight } = asset;
+  const encoded = data.slice(data.indexOf(",") + 1);
+  const bytes = Uint8Array.fromBase64
+    ? Uint8Array.fromBase64(encoded)
+    : Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0));
+  const font = new FontFace(face, bytes, { weight: String(weight) });
+  embeddedFonts.set(asset, font);
+  font.loaded.catch((error) => {
+    embeddedFonts.delete(asset);
+    console.warn("Invalid embedded font", error.name);
+  });
+  return font;
+}
+
 export function mountScene(
   world,
   scene,
@@ -278,14 +298,13 @@ export function mountScene(
   const fonts = new Map();
   function syncFonts() {
     const active = new Set();
-    for (const { face, data, weight } of scene.doc.fonts ?? []) {
+    for (const asset of scene.doc.fonts ?? []) {
+      const { face } = asset;
       active.add(face);
       if (fonts.has(face)) continue;
-      const bytes = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), (c) => c.charCodeAt(0));
-      const loaded = new FontFace(face, bytes, { weight: String(weight) });
+      const loaded = embeddedFont(asset);
       fonts.set(face, loaded);
       document.fonts.add(loaded);
-      loaded.loaded.catch((error) => console.warn("Invalid embedded font", error.name));
     }
     for (const [name, font] of fonts)
       if (!active.has(name)) {
