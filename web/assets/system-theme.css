@@ -228,11 +228,20 @@ html[data-theme] {
   :is(.chat-pane, .att-inspector) .markdown-body :is(h1, h2, h3, h4, h5, h6) {
     color: var(--ui-text);
   }
-  :is(.chat-pane, .att-inspector) .markdown-body blockquote {
-    color: var(--ui-secondary);
-    background: var(--control-fill);
-    border-color: var(--ui-border-hover);
-    border-radius: 0 6px 6px 0;
+  .markdown-body blockquote {
+    color: var(--reply-ink);
+    background: color-mix(in srgb, var(--color-action) 5%, transparent);
+    border-color: color-mix(in srgb, var(--color-action) 75%, var(--color-line-strong));
+
+    /* A list's first and last item margins can collapse through its edges. */
+    & > :first-child,
+    & > :first-child > li:first-child {
+      margin-top: 0;
+    }
+    & > :last-child,
+    & > :last-child > li:last-child {
+      margin-bottom: 0;
+    }
   }
   .tool-result pre {
     background: var(--control-fill);

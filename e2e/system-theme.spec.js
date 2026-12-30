@@ -103,7 +103,9 @@ async function textContrast(locator, pseudo = null) {
   return locator.evaluate((element, pseudoElement) => {
     const rgba = (color) => {
       const values = color.match(/[\d.]+/g).map(Number);
-      return [...values.slice(0, 3), values[3] ?? 1];
+      // color-mix() serializes sRGB channels in the range 0–1.
+      const scale = color.startsWith("color(srgb ") ? 255 : 1;
+      return [...values.slice(0, 3).map((value) => value * scale), values[3] ?? 1];
     };
     const composite = (foreground, background) =>
       foreground
@@ -141,6 +143,10 @@ test("a real conversation keeps light markdown readable and user messages inside
       "",
       "> 引用内容同样可读。",
       "",
+      "> #### 验收清单",
+      "> - 核对正文",
+      "> - 检查代码",
+      "",
       "使用 `inline-value` 检查代码。",
       "",
       "```text",
@@ -150,8 +156,10 @@ test("a real conversation keeps light markdown readable and user messages inside
   }));
   const dashboard = await startDashboard({ modelEndpoint: provider.baseUrl });
   try {
+    await page.addInitScript(() => localStorage.setItem("formicand.appearance", "light"));
     await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
     await page.goto(dashboard.base);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
     await page.locator("#composer-input").fill("请展示一段包含标题和代码的项目进展。");
     await page.locator("#composer-input").press("Enter");
     const answer = page.locator('.chat-message.main[data-answer-kind="final"] .markdown-body');
@@ -164,6 +172,19 @@ test("a real conversation keeps light markdown readable and user messages inside
       await expect(text).toBeVisible();
       const colors = await textContrast(text);
       expect.soft(colors.ratio, `${selector}: ${JSON.stringify(colors)}`).toBeGreaterThanOrEqual(4.5);
+    }
+    const quotes = answer.locator("blockquote");
+    await expect(quotes).toHaveCount(2);
+    for (const quote of await quotes.all()) {
+      const gaps = await quote.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return {
+          top: node.firstElementChild.getBoundingClientRect().top - box.top,
+          bottom: box.bottom - node.lastElementChild.getBoundingClientRect().bottom
+        };
+      });
+      expect(gaps.top).toBeGreaterThan(0);
+      expect(gaps.bottom).toBeCloseTo(gaps.top);
     }
     const user = page.locator(".chat-message.user");
     await expect(user).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
