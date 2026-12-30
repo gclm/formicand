@@ -215,12 +215,8 @@ test("settings persist per program, hidden models remain valid and local profile
     ["local:codex#mini"]
   );
   assert.equal(localPrograms[0].runPermission, "full");
-  for (const path of [
-    "/api/models",
-    "/api/models?role=main",
-    "/api/models?role=router",
-    "/api/models?role=utility"
-  ]) {
+  assert.deepEqual((await f.json("/api/models?role=main")).localPrograms, picker.localPrograms);
+  for (const path of ["/api/models", "/api/models?role=router", "/api/models?role=utility"]) {
     const main = await f.json(path);
     assert.equal("localPrograms" in main, false);
     assert.deepEqual(main.providers, []);
@@ -269,6 +265,23 @@ test("settings persist per program, hidden models remain valid and local profile
   assert.equal(publicRole.effective.runPermission, "auto");
   assert.equal(publicRole.effective.thinkingLevel, "high");
   assert.equal("connectionId" in publicRole.effective, false);
+});
+
+test("disabling a project's local Maestro leaves the picker available for a replacement", async (t) => {
+  const f = await backend(
+    t,
+    providerConfig([{ id: "relay", model: "beta", baseUrl: "http://127.0.0.1:1/v1", apiKey: "fixture" }])
+  );
+  const target = { scope: "project", projectId: f.dashboard.projectId };
+  await f.json("/api/agents/builtin", { target, name: "main", settings: { profileId } });
+  await f.json(root + "/settings", { program: "codex", settings: { enabled: false } });
+  const catalog = await f.json(
+    "/api/models?role=main&projectDirectory=" + encodeURIComponent(f.dashboard.workspaceRoot)
+  );
+  assert.equal(catalog.connectionProfileId, profileId);
+  assert.equal(catalog.configured, false);
+  assert.equal(catalog.providers[0].models[0].profileId, "relay#beta");
+  assert.deepEqual(catalog.localPrograms, []);
 });
 
 test("known missing models and disabled programs have actionable problems for both built-in and custom Agents", async (t) => {
@@ -347,7 +360,7 @@ test("HTTP refuses command injection and unknown settings before consulting any 
   assert.match((await f.json(root + "/login", { program: "codex" }, 400)).error, /找不到 Codex/);
 });
 
-test("attempts to send a local profile to Main, utility or provider testing cause no requests to a live API endpoint", async (t) => {
+test("Main accepts local profiles while malformed requests and API-only roles never contact an API endpoint", async (t) => {
   const calls = [];
   const server = createServer((req, res) => {
     calls.push(req.url);
@@ -376,18 +389,18 @@ test("attempts to send a local profile to Main, utility or provider testing caus
     }
   }
   assert.match((await f.json("/api/model-settings/utility", { profileId }, 400)).error, /辅助模型只能用 API/);
-  assert.match(
-    (await f.json("/api/agents/builtin", { name: "main", target, settings: { profileId } }, 400)).error,
-    /主对话只能用 API/
-  );
+  await f.json("/api/agents/builtin", { name: "main", target, settings: { profileId } });
+  const selected = await f.json("/api/models");
+  assert.equal(selected.connectionProfileId, profileId);
+  assert.equal(selected.current, "model");
   assert.match(
     (await f.json("/api/agents/builtin", { name: "router", target, settings: { profileId } }, 400)).error,
     /路由模型只能用 API/
   );
   await f.json("/api/tasks", { taskId: "local-main", goal: "check", projectId: f.dashboard.projectId }, 201);
-  for (const selection of [{ profileId }, { model: profileId }]) {
+  for (const selection of [{ profileId, model: "different" }, { model: profileId }]) {
     const result = await f.json("/api/tasks/local-main/run", { prompt: "do not call", ...selection }, 400);
-    assert.match(result.error, /主对话只能用 API/);
+    assert.match(result.error, /profileId/);
   }
   assert.deepEqual(calls, []);
   assert.deepEqual(await f.calls(), []);

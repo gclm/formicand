@@ -42,20 +42,14 @@ export function createMainRunGuardian({
   let mainGuardianNudged = false;
 
   async function runMainGuardianCycle(): Promise<MainSupervisorCycleResult[]> {
-    if (
-      isStopping() ||
-      mainGuardianStopped ||
-      mainGuardianDisabled() ||
-      !mainGuardian ||
-      !mainGuardian.modelConfigured()
-    )
-      return [];
+    if (isStopping() || mainGuardianStopped || mainGuardianDisabled() || !mainGuardian) return [];
     const results: MainSupervisorCycleResult[] = [];
     for (const workspaceRoot of await mainGuardian.workspaceRoots()) {
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- stop() 可在读取工作区期间置位，此时不能再启动新周期
       if (isStopping() || mainGuardianStopped) break;
       const supervisor = new MainSupervisor({
         workspaceRoot,
+        modelConfigured: mainGuardian.modelConfigured,
         // A Run this host owns is alive even before its heartbeat is written.
         isRunning: (taskId) => residentMain(taskId) !== undefined || activeRuns.has(taskId),
         launch: async ({ taskId, runId }) => {

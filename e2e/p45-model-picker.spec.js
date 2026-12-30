@@ -38,6 +38,7 @@ async function withComposer(page, data, check) {
     await page.goto(dashboard.base);
     const trigger = page.locator("#model-select");
     await expect(trigger.locator(".model-name")).toHaveText(data.current);
+    expect(probes).toBe(0);
     const menu = page.locator("#model-menu");
     await check({
       menu,
@@ -47,7 +48,6 @@ async function withComposer(page, data, check) {
       list: menu.getByRole("listbox", { name: "选择模型" }),
       sources: menu.getByRole("listbox", { name: "模型来源" })
     });
-    expect(probes).toBe(0);
     expect(errors).toEqual([]);
   } finally {
     await dashboard.stop();
@@ -673,7 +673,7 @@ test("a model's /models limits fill its parameters and reach the run, until a fi
     const context = params.locator('[data-model-field="contextWindow"]');
     await expect(context).toHaveValue("40000");
     await expect(params.locator('[data-auto-tag="contextWindow"]')).toBeVisible();
-    await expect(params.locator('[data-model-field="mainMaxTokens"]')).toHaveValue("65536");
+    await expect(params.locator('[data-model-field="mainMaxTokens"]')).toHaveValue("20000");
     const images = params.locator('[data-model-switch="supportsImages"]');
     await expect(images).toHaveAttribute("aria-checked", "true");
     await expect(params.locator('[data-auto-tag="images"]')).toBeVisible();

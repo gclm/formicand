@@ -60,14 +60,14 @@ export function parseLocalSelection(value: string | undefined): LocalSelection |
 }
 
 /** Both the immediate dispatch and a queued item's start check the profile and model together. */
-export function delegatedLocalSelection(profileId: string | undefined, model: string | undefined) {
+export function localModelSelection(profileId: string | undefined, model: string | undefined) {
   const local = parseLocalSelection(profileId);
   if (isLocalModelReference(model) || (local && model && model !== local.model))
     throw new LocalSelectionError("本机模型编号与选择不一致，请通过 profileId 指定程序和模型");
   return local;
 }
 
-export function assertApiSelection(value: unknown, label = "主对话"): void {
+export function assertApiSelection(value: unknown, label = "API 连接"): void {
   if (typeof value === "string" && value.trim().startsWith("local:"))
     throw new LocalSelectionError(label + "只能用 API 供应商的模型");
 }
@@ -77,6 +77,9 @@ export function isLocalModelReference(value: unknown): boolean {
   return typeof value === "string" && value.trim().startsWith("local:") && value.includes("#");
 }
 
-export function assertApiModel(value: unknown, label = "主对话"): void {
-  if (isLocalModelReference(value)) throw new LocalSelectionError(label + "只能用 API 供应商的模型");
+export function assertApiModel(value: unknown, label?: string): void {
+  if (isLocalModelReference(value))
+    throw new LocalSelectionError(
+      label ? label + "只能用 API 供应商的模型" : "请通过 profileId 指定本机程序和模型"
+    );
 }

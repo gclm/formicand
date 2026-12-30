@@ -403,7 +403,13 @@ test("each built-in and global Agent edits its actual binding without rewriting 
     const results = menu.locator(".model-results");
     const trigger = (key) => roleButton(page, key);
     await trigger("main").click();
-    await expect(sources.locator("[data-source]")).toHaveText(["最近用过", "Relay"]);
+    await expect(sources.locator("[data-source]")).toHaveText([
+      "最近用过",
+      "Claude",
+      "Codex",
+      "Antigravity",
+      "Relay"
+    ]);
     await savedClick(page, results.locator('[data-model="beta"]'), "agents/builtin");
     await savedClick(page, menu.locator('[data-thinking-level="high"]'), "agents/builtin");
     await page.keyboard.press("Escape");
@@ -824,15 +830,13 @@ test("changing the executable path supports cancellation, validation, a desktop 
   });
 });
 
-test("first use offers the API presets first, and returns from a local program without adding a connection", async ({
-  page
-}) => {
+test("first use can select Maestro from a local program without adding an API provider", async ({ page }) => {
   await withPrograms(
     page,
     async ({ panel, request, logins }) => {
       await openSettings(page, "models");
       const setup = panel.locator(".provider-empty");
-      await expect(setup.locator("h3")).toHaveText(["用 API Key 连接", "子助手还可以用这台电脑上的程序"]);
+      await expect(setup.locator("h3")).toHaveText(["用 API Key 连接", "使用本机程序"]);
       await expect(setup.locator("[data-setup-program]")).toHaveCount(3);
       const dialog = page.locator(".provider-dialog.is-add");
       for (const [id, name] of [
@@ -850,13 +854,21 @@ test("first use offers the API presets first, and returns from a local program w
       await setup.locator('[data-open-program="claude"]').click();
       await expect(panel.locator(".program-detail")).toHaveAttribute("data-program", "claude");
       await panel.locator("[data-model-defaults]").click();
-      await expect(setup).toBeVisible();
+      await expect(roleButton(page, "main")).toBeEnabled();
       expect((await request("model-settings")).providers).toEqual([]);
       await closeSettings(page);
       await page.locator('[data-first-use="model"]').click();
       await expect(dialog).toBeVisible();
+      await dialog.locator("[data-use-program]").click();
+      const menu = page.locator("#default-model-menu");
+      await menu.locator('[data-source="local:claude"]').click();
+      await savedClick(page, menu.locator('[data-model="lite"]'), "agents/builtin");
       await page.keyboard.press("Escape");
-      await expect(setup).toBeVisible();
+      await expect(roleButton(page, "main")).toContainText("Lite");
+      expect((await request("model-settings")).providers).toEqual([]);
+      await closeSettings(page);
+      await expect(page.locator("#model-select .model-name")).toHaveText("Lite");
+      await expect(page.locator("#composer-input")).toBeEnabled();
     },
     { config: {}, setup: (fake) => fake.set("codex", "login") }
   );
@@ -884,11 +896,12 @@ for (const [status, label] of [
       await openSettings(page, "models");
       const row = panel.locator('[data-setup-program="claude"]');
       await expect(row).toContainText(label);
+      await expect(row.getByRole("button")).toHaveAccessibleName(new RegExp(label));
       const state = row.locator(".setup-program-state");
       await (status === "ready" ? state : state.locator("svg")).click();
       await expect(panel.locator(".program-detail")).toHaveAttribute("data-program", "claude");
       await panel.locator("[data-model-defaults]").click();
-      await expect(row.getByRole("button")).toHaveAccessibleName(new RegExp(label));
+      await expect(roleButton(page, "main")).toBeEnabled();
     } finally {
       await dashboard.stop();
     }

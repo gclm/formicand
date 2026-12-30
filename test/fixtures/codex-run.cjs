@@ -319,6 +319,69 @@ async function run(p, ok) {
   ok({ turn });
   if (count > 1) return complete("Continued the task.");
   notify("thread/tokenUsage/updated", { tokenUsage: { total: usage, last: usage } });
+  if (text.includes("MAESTRO_DRAFT")) {
+    const original = realpathSync(join(home, "project"));
+    if (process.cwd() === original) {
+      const enabled = await call("enable_tools", { groups: ["project_preview"] });
+      log("enable-preview", {
+        success: !enabled.isError,
+        listed: JSON.stringify(enabled).includes("call_enabled_tool")
+      });
+      const result = await call("call_enabled_tool", {
+        name: "project_preview",
+        arguments: { action: "direct", draftId: "new", title: "Maestro" }
+      });
+      log("old-process-continued", { result });
+      return complete("Unexpected continuation in original checkout");
+    }
+    const write = await call("write", { path: "maestro.txt", content: "draft only" });
+    const denied = await call("write", { path: join(original, "should-not-exist"), content: "leak" });
+    log("draft-write", { write, denied, cwd: process.cwd() });
+    return complete("Edited Maestro draft");
+  }
+  if (text.includes("MAESTRO_DELEGATE") && !flag("delegated")) {
+    writeFileSync(join(home, "delegated"), "1");
+    const assigned = await call("call_subagent", { role: "executor", task: "handle this work" });
+    log("assigned", { assigned });
+    if (!assigned.isError) log("received", { result: await call("wait_for_subagents", {}) });
+    return complete("Maestro received work");
+  }
+  if (text.includes("MAESTRO_CHECK")) {
+    notify("item/completed", {
+      turnId,
+      item: {
+        type: "commandExecution",
+        id: "local-read-" + turnId,
+        commandActions: [{ type: "read", path: "local.txt" }],
+        status: "completed",
+        exitCode: 0,
+        aggregatedOutput: "Native file result."
+      }
+    });
+    notify("item/completed", {
+      turnId,
+      item: {
+        type: "commandExecution",
+        id: "local-check-" + turnId,
+        command: "git status",
+        status: "completed",
+        exitCode: 0,
+        aggregatedOutput: "Native command result."
+      }
+    });
+    log("maestro", { status: await call("get_task_status", {}) });
+    notify("item/completed", {
+      turnId,
+      item: {
+        type: "mcpToolCall",
+        id: "local-mcp-" + turnId,
+        server: serviceName,
+        tool: "get_task_status",
+        status: "completed"
+      }
+    });
+    return complete("Maestro reply from codex");
+  }
   if (mode === "stream") return stream();
   if (mode === "mcp-collision") {
     const remote = Object.keys(config.mcp_servers).find(

@@ -151,9 +151,11 @@ export async function codexConfig(
   const policy = full ? { sandbox: "danger-full-access" } : { permissions: profile };
   const instructions = [
     tools.prompt,
-    "Read applicable project AGENTS.md and CLAUDE.md files. Work directly. Use the " +
-      formicand +
-      " MCP server for ask_main and coordination. Never wait for local user input or spawn other agents.",
+    input.main
+      ? "Use the " + formicand + " MCP server for Maestro tools, including delegation and questions."
+      : "Read applicable project AGENTS.md and CLAUDE.md files. Work directly. Use the " +
+        formicand +
+        " MCP server for ask_main and coordination. Never wait for local user input or spawn other agents.",
     ...Array.from(aliases, ([id, name]) =>
       id !== name && name !== "formicand"
         ? "Use the " + id + " MCP server for the assigned " + name + " tools."
@@ -161,7 +163,7 @@ export async function codexConfig(
     ),
     reviewer
       ? "Do not edit source files or use apply_patch. Run tests in this temporary checkout and write review outputs only in the deliverables directory."
-      : !edit
+      : !edit && !input.main
         ? "Do not edit files or use apply_patch. Use read-only commands to inspect the work."
         : "",
     !inherit

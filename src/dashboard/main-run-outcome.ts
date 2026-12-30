@@ -11,7 +11,7 @@ export class MainRunOutput {
   private discarding = false;
   message?: ConversationMessage;
 
-  constructor(private readonly onEvent?: (type: string) => void) {}
+  constructor(private readonly onEvent?: (type: string, limit?: unknown) => void) {}
 
   write(chunk: Buffer): void {
     this.consume(this.decoder.write(chunk));
@@ -44,7 +44,7 @@ export class MainRunOutput {
   }
 
   private readLine(line: string): void {
-    let event: { type?: unknown; message?: Record<string, unknown> };
+    let event: { type?: unknown; message?: Record<string, unknown>; limit?: unknown };
     try {
       const value: unknown = JSON.parse(line);
       if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -53,7 +53,7 @@ export class MainRunOutput {
     } catch {
       return;
     }
-    if (typeof event.type === "string") this.onEvent?.(event.type);
+    if (typeof event.type === "string") this.onEvent?.(event.type, event.limit);
     if (event.type === "agent_start") {
       this.message = undefined;
       return;

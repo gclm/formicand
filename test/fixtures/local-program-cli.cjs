@@ -195,6 +195,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         return;
       case "account/read":
         if (mode === "missing-account-type") return success({ account: {} });
+        if (mode === "api-key") return success({ account: { type: "apiKey" } });
         if (mode === "old-rpc") return fail(-32601, "missing");
         if (mode === "abrupt") return process.exit(1);
         if (mode === "delayed-account" || mode === "available-delayed") {
@@ -242,6 +243,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
           nextCursor: "next"
         });
       case "account/rateLimits/read":
+        if (mode === "api-key") return fail(-32600, "chatgpt authentication required to read rate limits");
         if (mode === "no-usage") return fail(-32601, "unsupported");
         if (mode === "slow-usage") return;
         return success({

@@ -266,6 +266,17 @@ html[data-theme] .program-choice select[data-program-permission] {
 .provider-empty h3 {
   margin: 0;
 }
+.setup-program-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.setup-program-heading .settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 .provider-empty h2 {
   text-align: center;
   font: 600 24px/33px var(--ui-font);

@@ -50,7 +50,9 @@ export function emptyProviderMarkup(locked) {
       .join("")}
       <button type="button" data-preset="custom" data-provider-add${disabled}>${ui("自定义")}</button>
     </div>
-    <h3>${ui("子助手还可以用这台电脑上的程序")}</h3>
+    <div class="setup-program-heading"><h3>${ui("使用本机程序")}</h3>
+      <button type="button" class="settings-link" data-setup-defaults>${ui("选择默认模型")}${icon("chevron-right")}</button>
+    </div>
     <div data-setup-programs data-ui-owned="setup-programs"></div>
   </div>`;
 }

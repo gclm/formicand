@@ -77,10 +77,22 @@ export async function runClaude(input: LocalRun) {
   const enqueue = (text: string, uuid: ReturnType<typeof randomUUID>) => {
     signal.throwIfAborted();
     if (uuid !== initial) waiting.set(uuid, false);
+    const images = uuid === initial ? input.images : undefined;
     stream.push({
       type: "user",
       session_id: sessionId ?? "",
-      message: { role: "user", content: text },
+      message: {
+        role: "user",
+        content: images?.length
+          ? [
+              { type: "text", text },
+              ...images.map(({ data, mimeType }) => ({
+                type: "image" as const,
+                source: { type: "base64" as const, data, media_type: mimeType }
+              }))
+            ]
+          : text
+      },
       parent_tool_use_id: null,
       uuid,
       client_composed: true

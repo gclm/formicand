@@ -1,4 +1,5 @@
 import { RequestInputError } from "../kit/request-input-error.js";
+import { prepareLocalLaunch } from "../local-agents/launch.js";
 import type { ChildProcess } from "node:child_process";
 
 import { createTaskLifecycle } from "./task-lifecycle.js";
@@ -44,6 +45,7 @@ export function createDashboardRunService({
   locateTask,
   readWindowDevelopment,
   resolveMainModel,
+  localPrograms,
   resolveUtilityModel = () => undefined,
   applyModelMetadata = async (selection) => selection,
   onRunSettled = () => {},
@@ -151,6 +153,7 @@ export function createDashboardRunService({
     residentMain,
     normalizeModel,
     resolveMainModel,
+    localPrograms,
     pendingTurns,
     appendRunEvent,
     interjectionTargets
@@ -167,6 +170,7 @@ export function createDashboardRunService({
 
   const { prepareMainRun, acceptMainRun, spawnResidentMain } = createMainRunProcess({
     resolveMainModel,
+    localPrograms,
     normalizeModel,
     isStopping,
     appendRunEvent,
@@ -263,8 +267,11 @@ export function createDashboardRunService({
     // the user's. The Task keeps only the selected profile id, model and level.
     // A field the connection leaves to the endpoint takes this model's own value.
     const resolved = resolveMainModel(roleRequest);
-    const selection = await applyModelMetadata(resolved);
-    if (!selection.baseUrl || !selection.apiKey)
+    const selection =
+      "kind" in resolved
+        ? { ...resolved, ...(await prepareLocalLaunch(resolved, localPrograms.forDispatch)) }
+        : await applyModelMetadata(resolved);
+    if (!("kind" in selection) && (!selection.baseUrl || !selection.apiKey))
       throw new RequestInputError("模型 API 未配置：请填写 config.json 或 .formicand/config.json");
     // This demand owns its place and its model: the settled resident that
     // served the previous Run can be replaced now without stranding the demand

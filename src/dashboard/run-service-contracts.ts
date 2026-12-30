@@ -5,9 +5,23 @@ import type { WindowDevelopment } from "../runtime/session-handoff.js";
 import { CoordinatorRuntime } from "../runtime/coordinator-runtime.js";
 import { type PiThinkingLevel } from "../kit/model/model-settings.js";
 import type { MainCapacityDecision, MainCapacityRequest } from "../domain/main-capacity.js";
-import { type ModelRoleRequest, type ResolvedModelRole } from "../runtime/role-models.js";
+import type {
+  MainModelRole,
+  ModelRoleRequest,
+  ResolvedModelRole,
+  ResolvedLocalModelRole
+} from "../runtime/role-models.js";
+import type { LocalLaunch } from "../local-agents/launch.js";
+import type { LocalPrograms } from "../local-agents/programs.js";
 
 import type { TaskLocation } from "./workspace-directory.js";
+
+export type MainRunModel =
+  | ResolvedModelRole
+  | (ResolvedLocalModelRole<"main"> & {
+      launch: LocalLaunch;
+      modelName?: string;
+    });
 
 /** A fresh object per Main process; runId alone can be reused after a stop. */
 export interface InterjectionTarget {
@@ -119,7 +133,8 @@ export interface RunServicePorts {
    * starts later reads the settings in force then. The returned snapshot is
    * fixed for the life of the process.
    */
-  resolveMainModel(request: ModelRoleRequest): ResolvedModelRole;
+  resolveMainModel(request: ModelRoleRequest): MainModelRole;
+  localPrograms: Pick<LocalPrograms, "forDispatch" | "recordLimit">;
   /** The host's model for context summaries; absent, or returning undefined, uses Main's. */
   resolveUtilityModel?: () => ResolvedModelRole | undefined;
   /** The chosen connection with the model's current metadata applied. */
@@ -182,13 +197,8 @@ export interface RunServicePorts {
    */
   mainGuardian?: {
     workspaceRoots(): Promise<string[]>;
-    /**
-     * Whether this host has a Main model connection.
-     *
-     * Read every cycle, not at startup: a connection completed later applies
-     * on the next tick, while a host without one takes no launch decision.
-     */
-    modelConfigured(): boolean;
+    /** Include one-off local selections even on a host without an API connection. */
+    modelConfigured(task: TaskLocation["task"]): boolean;
   };
   normalizeModel(value: unknown): string | undefined;
   appendRunEvent(

@@ -775,6 +775,18 @@ async function prompt(p, id, ok, fail) {
     if (reply) message(reply);
     ok({ stopReason: "end_turn", usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 }, ...result });
   };
+  if (text.includes("MAESTRO_CHECK")) {
+    running("local-mcp-status", "call_mcp_tool");
+    update({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "local-mcp-status",
+      status: "in_progress",
+      rawInput: { ServerName: "formicand", ToolName: "get_task_status", Arguments: {} }
+    });
+    log("maestro", { status: await call("get_task_status", {}) });
+    done("local-mcp-status", { text: "status" });
+    return complete("Maestro reply from antigravity");
+  }
   count++;
   if (
     (count === 1 &&

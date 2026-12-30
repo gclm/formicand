@@ -156,7 +156,7 @@ export class CodexMessages {
           assigned === "formicand"
             ? text(item.tool)
             : "mcp__" + (assigned ?? server) + "__" + text(item.tool);
-        this.events.toolStart(id, name, item.arguments);
+        this.events.toolStart(id, name, item.arguments, assigned === "formicand");
         if (done)
           this.events.toolEnd(
             id,

@@ -3,7 +3,9 @@ import { createHttpTransport } from "../kit/model/http-transport.js";
 import { createModels, createProvider } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import { createFormicandModel } from "../kit/model/model-profile.js";
-import { rolePrices, type ResolvedModelRole } from "./role-models.js";
+import { rolePrices, type MainModelRole, type ResolvedModelRole } from "./role-models.js";
+import { RequestInputError } from "../kit/request-input-error.js";
+import { DEFAULT_CONTEXT_WINDOW } from "../kit/model/model-settings.js";
 import {
   withFallbackModel,
   type SummaryCompletion,
@@ -13,7 +15,7 @@ import {
 /** Compression, titles and draft polishing share one host setting and fallback. */
 export function utilityCompletion(
   resolveUtility: () => ResolvedModelRole | undefined,
-  session: ResolvedModelRole
+  session: MainModelRole
 ): SummaryModel {
   let utility: ResolvedModelRole | undefined;
   try {
@@ -28,6 +30,17 @@ export function utilityCompletion(
     complete: roleCompletion(selection),
     contextWindow: selection.profile.contextWindow
   });
+  // An unattended title or polish must never start a tool-enabled CLI or
+  // silently send a local conversation to an unrelated API connection.
+  if ("kind" in session)
+    return utility
+      ? model(utility)
+      : {
+          contextWindow: DEFAULT_CONTEXT_WINDOW,
+          complete: async () => {
+            throw new RequestInputError("本机程序会话使用此功能需要在设置中选择辅助模型");
+          }
+        };
   return withFallbackModel(utility && model(utility), model(session));
 }
 

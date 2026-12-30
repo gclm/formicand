@@ -94,7 +94,10 @@ export function claudePermissions(launch: LocalLaunch, tools: LocalTools, contro
 
   async function check(name: string, raw: unknown, id?: string, cwd?: string) {
     await controls.beforeTool();
-    if (name === "AskUserQuestion") return "Use mcp__formicand__ask_main with a question and assumption.";
+    if (name === "AskUserQuestion")
+      return tools.names.includes("ask_main")
+        ? "Use mcp__formicand__ask_main with a question and assumption."
+        : "Use the Formicand tools to ask the user.";
     const input = name === "NotebookEdit" && isRecord(raw) ? { ...raw, file_path: raw.notebook_path } : raw;
     const mapped = toolName(name);
     if (excluded.includes(name) && (mapped === "edit" || mapped === "write"))

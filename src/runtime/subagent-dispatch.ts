@@ -1,5 +1,5 @@
 import {
-  delegatedLocalSelection,
+  localModelSelection,
   parseLocalSelection,
   LocalSelectionError,
   type LocalProgram,
@@ -120,6 +120,7 @@ export interface SubagentDispatchPorts {
   agent?(input: { taskId: string; name: string }): Promise<AgentEntry & { definition: AgentDefinition }>;
   /** What the user set for a built-in role in this project, read when the item is dispatched. */
   builtinAgent?(input: { role: "executor" | "reviewer"; projectDirectory?: string }): BuiltinAgentSettings;
+  mainProfile?(directory?: string): string | undefined;
   roleProfile?(role: "executor" | "reviewer", directory?: string): string | undefined;
   checkLocal?(selection: LocalSelection): Promise<unknown>;
   recordLimit?(program: LocalProgram, limit: ExhaustedLimit): void;
@@ -294,9 +295,19 @@ export class SubagentDispatchService {
         ? (named.entry ?? (await this.ports.agent({ taskId, name: continued.agentDefinition.name })))
             .definition
         : agentDefinition;
-    const profileId = request.profileId?.trim() || currentAgent?.profile;
+    // Pin the actual connection across API/program overrides. An unbound
+    // delegation cannot recover a local program from an API environment.
+    const roleProfile = this.ports.roleProfile?.(role, task.projectDirectory);
+    const defaultMain = this.ports.mainProfile?.(task.projectDirectory);
+    const mainProfile = task.mainSelection?.profileId ?? defaultMain;
+    const profileId =
+      request.profileId?.trim() ||
+      currentAgent?.profile ||
+      (!roleProfile && (parseLocalSelection(defaultMain) || parseLocalSelection(mainProfile))
+        ? mainProfile
+        : undefined);
     const explicitModel = request.model?.trim() || undefined;
-    const local = delegatedLocalSelection(profileId, explicitModel);
+    const local = localModelSelection(profileId, explicitModel);
     const model =
       explicitModel ??
       (local || parseLocalSelection(currentAgent?.profile) ? undefined : currentAgent?.model);
@@ -316,10 +327,7 @@ export class SubagentDispatchService {
         "Reviewer 需要冻结的候选版本。仅预览时请用 Executor 只读核对当前草稿，正式交付时用 promote_direct 和 freeze_candidate。"
       );
     if (request.reviewId && (role !== "reviewer" || continued)) throw new Error("reviewId 只能用于独立审查");
-    const selected = delegatedLocalSelection(
-      profileId ?? this.ports.roleProfile?.(role, task.projectDirectory),
-      model
-    );
+    const selected = localModelSelection(profileId ?? roleProfile, model);
     if (continued) {
       const session = await continuationSession(continued.directory, selected?.program);
       if (!session) {
@@ -682,7 +690,7 @@ export class SubagentDispatchService {
     const role = payload.delegation?.role === "reviewer" ? "reviewer" : "executor";
     const delegation: DelegatedModelRequest = payload.delegation ?? { role };
     if (this.ports.roleProfile) {
-      const selected = delegatedLocalSelection(
+      const selected = localModelSelection(
         delegation.profileId ?? this.ports.roleProfile(role, delegation.projectDirectory),
         delegation.model
       );

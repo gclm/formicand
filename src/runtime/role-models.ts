@@ -3,7 +3,7 @@ import {
   assertApiSelection,
   assertApiModel,
   parseLocalSelection,
-  delegatedLocalSelection,
+  localModelSelection,
   LocalSelectionError,
   PROGRAM_LABELS,
   runPermissionSchema,
@@ -135,14 +135,18 @@ export interface DelegatedModelRequest {
 }
 
 /** Already safe to display. A local selection has no API connection, endpoint or key. */
-export interface ResolvedLocalModelRole extends LocalSelection {
+export interface ResolvedLocalModelRole<
+  Role extends BuiltinRole = DelegatedModelRole
+> extends LocalSelection {
   kind: "local";
-  role: DelegatedModelRole;
+  role: Role;
   source: "explicit" | "project" | "host";
   profileId: string;
   thinkingLevel?: PiThinkingLevel;
   runPermission: RunPermission;
 }
+
+export type MainModelRole = ResolvedModelRole | ResolvedLocalModelRole<"main">;
 
 export interface ResolvedModelRole {
   role: ModelRoleKey;
@@ -241,7 +245,7 @@ function parseRunPermission(value: unknown): RunPermission {
 }
 
 export function assertRoleProfile(role: unknown, profileId: unknown) {
-  if (role === "main" || role === "router") assertApiSelection(profileId, apiRoleLabel(role));
+  if (role === "router") assertApiSelection(profileId, apiRoleLabel(role));
 }
 
 function apiRoleLabel(role: ModelRoleKey): string {
@@ -435,8 +439,7 @@ export function resolveModelRole(
   const settings = roleSettings(config, role, request.projectDirectory);
   const label = apiRoleLabel(role);
   assertApiSelection(request.profileId, label);
-  if (!request.profileId?.trim() || !isDelegatedModelRole(role))
-    assertApiSelection(settings.profileId, label);
+  if (!request.profileId?.trim() || role === "router") assertApiSelection(settings.profileId, label);
   assertApiModel(request.model, label);
   assertApiModel(request.retryModel, label);
   const registry = modelConnections(config);
@@ -482,9 +485,13 @@ export function resolveModelRole(
     const active = connection.id === registry.activeId;
     // An environment key belongs to the forced endpoint, so only the active
     // connection may fall back to it; a role connection must keep its own key.
-    const apiKey = active
-      ? env.FORMICAND_API_KEY || connection.apiKey || config.apiKey || ""
-      : connection.apiKey || "";
+    const forced = env.FORMICAND_API_BASE;
+    const envKey =
+      active && (!forced || sameModelServer(forced, connection.baseUrl)) ? env.FORMICAND_API_KEY : undefined;
+    const saved = config.baseUrl || config.apiBase;
+    const savedKey =
+      active && (!saved || sameModelServer(saved, connection.baseUrl)) ? config.apiKey : undefined;
+    const apiKey = envKey || connection.apiKey || savedKey || "";
     if (!apiKey)
       throw new RequestInputError(
         `${ROLE_LABELS[role]} 角色引用的模型连接「${connection.name}」缺少可用的 API Key，请在执行主机重新填写`
@@ -616,8 +623,34 @@ export function resolveDelegatedModelRole(
   const settings = roleSettings(config, role, projectDirectory);
   const profileId = explicitProfileId ?? settings.profileId;
   if (!profileId && !explicitModel) return undefined;
-  const local = delegatedLocalSelection(profileId, explicitModel);
+  const local = localModelSelection(profileId, explicitModel);
   if (!local || !profileId) return resolveModelRole(config, request, env);
+  return localRole(config, role, request, profileId, local);
+}
+
+/** Resolve the program before touching the API registry, including when both offer the same model. */
+export function resolveMainModelRole(
+  config: FormicandConfig,
+  request: ModelRoleRequest = {},
+  env: NodeJS.ProcessEnv = process.env
+): MainModelRole {
+  const profileId =
+    request.profileId?.trim() || roleSettings(config, "main", request.projectDirectory).profileId;
+  const local = localModelSelection(profileId, request.model?.trim());
+  if (!local || !profileId) return resolveModelRole(config, { ...request, role: "main" }, env);
+  if (request.retryModel) throw new LocalSelectionError("重试原 API 请求需要原模型连接，请重新选择模型。");
+  return localRole(config, "main", request, profileId, local);
+}
+
+function localRole<Role extends BuiltinRole>(
+  config: FormicandConfig,
+  role: Role,
+  request: Omit<DelegatedModelRequest, "role">,
+  profileId: string,
+  local: LocalSelection
+): ResolvedLocalModelRole<Role> {
+  const { projectDirectory } = request;
+  const settings = roleSettings(config, role, projectDirectory);
   const program = programSettings(config.localPrograms, local.program);
   if (!program.enabled)
     throw new LocalSelectionError(PROGRAM_LABELS[local.program] + " 已停用，请在设置中启用该程序");
@@ -628,7 +661,7 @@ export function resolveDelegatedModelRole(
   return {
     kind: "local",
     role,
-    source: explicitProfileId
+    source: request.profileId?.trim()
       ? "explicit"
       : projectRoleSettings(config, role, projectDirectory)?.profileId
         ? "project"
@@ -670,7 +703,7 @@ export interface PublicModelRole {
   role: ModelRoleKey;
   wired: boolean;
   host: RoleSettings | null;
-  effective: ModelRoleSnapshot | ResolvedLocalModelRole | null;
+  effective: ModelRoleSnapshot | ResolvedLocalModelRole<BuiltinRole> | null;
   error?: string;
 }
 
@@ -693,7 +726,7 @@ export function publicModelRoles(config: FormicandConfig): PublicModelRoles {
       // effective connection — delegations inherit the launching Run's.
       const selection = isDelegatedModelRole(role)
         ? resolveDelegatedModelRole(config, { role })
-        : resolveModelRole(config, { role });
+        : resolveMainModelRole(config);
       if (!selection) return { role, wired, host, effective: null };
       if ("kind" in selection) return { role, wired, host, effective: selection };
       return {

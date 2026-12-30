@@ -321,11 +321,13 @@ test("Reviewer opens on the local model, keyboard selection saves its exact prof
       await leaveSettings(page);
       await page.locator("#model-select").click();
       const main = page.locator("#model-menu");
-      await expect(main.getByText("本机程序")).toHaveCount(0);
+      await expect(main.getByText("本机程序")).toBeVisible();
       await main.getByText("最近用过").click();
-      await expect(main.getByText("还没有最近用过的模型")).toBeVisible();
+      await expect(main.locator('[data-profile="local:codex#model"]').first()).toBeVisible();
       await main.getByRole("searchbox").fill("Codex");
-      await expect(main.getByText("没有匹配的模型")).toBeVisible();
+      await main.locator('[data-profile="local:codex#model"]').click();
+      await expect(page.locator("#model-select .model-name")).toHaveText("Model");
+      await expect(page.locator("#model-select [data-logo=codex]")).toBeVisible();
     }
   );
 });
@@ -508,7 +510,7 @@ for (const theme of ["light", "dark"]) {
           await expect(main.locator(".model-sources")).toHaveCSS("width", "152px");
           await expect(main.getByRole("slider")).toBeInViewport({ ratio: 1 });
           await main.getByText("最近用过").click();
-          await expect(main.locator(".model-result-source")).toHaveText(["当前连接"]);
+          await expect(main.locator(".model-result-source")).toHaveText(["Claude", "当前连接"]);
         }
       );
     }

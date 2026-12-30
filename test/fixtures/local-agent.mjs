@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { createSubagentBackend } from "../../dist/src/dashboard/subagent-backend.js";
 import { agentLocations, resolveAgent } from "../../dist/src/runtime/agent-definitions.js";
 import { createLocalPrograms } from "../../dist/src/local-agents/programs.js";
+import { PROGRAM_COMMANDS } from "../../dist/src/local-agents/selection.js";
 import { DurableScheduler, InboxStore } from "../../dist/src/runtime/scheduler.js";
 import { LocalWorkspaceStore } from "../../dist/src/workspace/workspace-store.js";
 import { attachmentGrants } from "../../dist/src/workspace/attachment-capabilities.js";
@@ -52,6 +53,32 @@ export async function installFixture(program, executablePath) {
       '@"' + process.execPath + '" "%~dp0node_modules\\@anthropic-ai\\claude-code\\cli.js" %*\r\n'
     );
   } else await writeFile(executablePath, "#!/usr/bin/env node\n" + script, { mode: 0o755 });
+}
+
+export async function maestroPrograms(home) {
+  const localPrograms = {};
+  await mkdir(join(home, "codex-home"));
+  await mkdir(join(home, "project"));
+  for (const [program, command] of Object.entries(PROGRAM_COMMANDS)) {
+    const executablePath = join(home, command + (process.platform === "win32" ? ".cmd" : ""));
+    await installFixture(program, executablePath);
+    localPrograms[program] = { executablePath, inheritUserConfig: false };
+  }
+  return {
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      CODEX_HOME: join(home, "codex-home"),
+      JAVA_HOME: "java",
+      FORMICAND_MODEL: "",
+      SSH_CONNECTION: "",
+      SSH_CLIENT: "",
+      SSH_TTY: "",
+      ANTIGRAVITY_HOME: join(home, "agy-home"),
+      GEMINI_HOME: join(home, "gemini")
+    },
+    config: { localPrograms }
+  };
 }
 
 // A real backend, durable queue, isolated work sites and the actual SDK transport.

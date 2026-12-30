@@ -179,7 +179,8 @@ test("a host without a Main connection takes no recovery decision until one is c
   const f = await fixture(t, { tasks: [{ taskId }], modelConfigured: () => configured });
   const runEvents = join(f.workspaceRoot, taskId, "runs", RUN(taskId), "run_events.jsonl");
 
-  assert.deepEqual(await f.service.runMainGuardianCycle(), [], "no connection means no launch decision");
+  const [waiting] = await f.service.runMainGuardianCycle();
+  assert.equal(decisionFor(waiting, taskId).reason, "model_unconfigured");
   assert.equal(f.spawned(taskId).length, 0);
   assert.equal(await readFile(runEvents, "utf8"), "", "an unconfigured host records no resume attempt");
 
@@ -286,12 +287,18 @@ test("the guardian implementation imports no retired monitoring modules", async 
   assert.match(runService, /createMainRunGuardian\(/, "the Run service owns the guardian");
   assert.match(guardian, /new MainSupervisor\(/, "the guardian runs the Main supervisor");
   assert.match(guardian, /queueWhenFull: true/, "a full budget queues the wake");
-  assert.match(guardian, /modelConfigured\(\)/, "each cycle checks the host's model connection");
+  assert.match(
+    guardian,
+    /modelConfigured: mainGuardian.modelConfigured/,
+    "each task checks its model connection"
+  );
 
   const application = await readFile(resolve("src/dashboard/application.ts"), "utf8");
-  assert.match(application, /modelConfigured: \(\) =>/, "the host supplies the model gate");
-  assert.match(application, /runtimeValue\("FORMICAND_API_BASE"\)/);
-  assert.match(application, /runtimeValue\("FORMICAND_API_KEY"\)/);
+  assert.match(
+    application,
+    /modelConfigured: \(task\) =>/,
+    "the host checks the conversation's own selection"
+  );
 });
 
 /**

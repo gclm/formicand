@@ -1,6 +1,11 @@
 import { type IncomingMessage, type ServerResponse } from "node:http";
-import { isDelegatedModelRole, projectRoleSettings, resolveModelRole } from "../runtime/role-models.js";
-import { assertApiSelection, assertApiModel } from "../local-agents/selection.js";
+import {
+  isDelegatedModelRole,
+  projectRoleSettings,
+  resolveMainModelRole,
+  roleSettings
+} from "../runtime/role-models.js";
+import { assertApiSelection, assertApiModel, parseLocalSelection } from "../local-agents/selection.js";
 import { readJsonBody, sendJson } from "./http.js";
 
 import type { DashboardRoutePorts } from "./routes.js";
@@ -78,8 +83,16 @@ export async function handleModelSettingsRequest(
     const projectDirectory = url.searchParams.get("projectDirectory")?.trim();
     const config = ports.modelSettings.config();
     const own = projectDirectory ? projectRoleSettings(config, "main", projectDirectory) : undefined;
-    if (own?.profileId || own?.thinkingLevel) {
-      const selection = resolveModelRole(config, { role: "main", projectDirectory });
+    const settings = roleSettings(config, "main", projectDirectory);
+    const saved = parseLocalSelection(settings.profileId);
+    if (saved && settings.profileId && config.localPrograms?.[saved.program]?.enabled === false) {
+      // A disabled default must not block discovery of a replacement model.
+      current = saved.model;
+      connectionProfileId = settings.profileId;
+      mainProviderId = connectionProfileId.split("#")[0];
+      mainEffort = settings.thinkingLevel;
+    } else if (own?.profileId || own?.thinkingLevel) {
+      const selection = resolveMainModelRole(config, { role: "main", projectDirectory });
       mainEffort = selection.thinkingLevel;
       const projectProfileId = own.profileId;
       if (selection.source === "project" && projectProfileId) {
@@ -89,7 +102,10 @@ export async function handleModelSettingsRequest(
       }
     }
     const owner = status.providers.find((provider) => provider.id === mainProviderId);
-    const models = await availableModels();
+    const local = parseLocalSelection(connectionProfileId);
+    const apiConfigured = Boolean(runtimeValue("FORMICAND_API_BASE") && runtimeValue("FORMICAND_API_KEY"));
+    const models = local ? [] : await availableModels();
+    const role = url.searchParams.get("role");
     sendJson(response, 200, {
       current,
       connectionProfileId,
@@ -98,8 +114,8 @@ export async function handleModelSettingsRequest(
       // Every usable provider's models, so the composer can switch a run to
       // another provider by its profile id.
       mainProviderId,
-      // A delegated picker may reuse the cached local catalog. Never put it in Main's providers.
-      ...(ports.localPrograms && isDelegatedModelRole(url.searchParams.get("role"))
+      // Discovery is opt-in. A normal startup read must not spawn all installed CLIs.
+      ...(ports.localPrograms && (role === "main" || isDelegatedModelRole(role))
         ? {
             localPrograms: ports.localPrograms
               .status()
@@ -129,7 +145,7 @@ export async function handleModelSettingsRequest(
       models: models.map((model) => model.id),
       // Each model's reasoning levels and where they came from (#27).
       levels: Object.fromEntries(models.map(({ id, levels, source }) => [id, { levels, source }])),
-      configured: Boolean(runtimeValue("FORMICAND_API_BASE") && runtimeValue("FORMICAND_API_KEY"))
+      configured: local ? config.localPrograms?.[local.program]?.enabled !== false : apiConfigured
     });
     return true;
   }

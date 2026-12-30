@@ -1,4 +1,5 @@
 import { RuntimeOutputRecorder } from "../runtime/runtime-output.js";
+import type { LocalLaunch } from "../local-agents/launch.js";
 import { isStopRecord, isMainControlType } from "../runtime/main-inbox-delivery.js";
 import { AgentProcessHost, type AgentProcessRecord } from "../runtime/agent-process.js";
 import type { InboxMessage } from "../domain/types.js";
@@ -25,6 +26,8 @@ export interface ResidentMain {
   /** A stop during launch waits for the OS identity. Failed launches have no process. */
   record: AgentProcessRecord | Promise<AgentProcessRecord | undefined>;
   output: MainRunOutput;
+  /** A changed executable or permission must take effect before the next turn. */
+  local?: LocalLaunch;
   /** Writes the process's runtime log; only a process this backend spawned. */
   runtimeOutput?: RuntimeOutputRecorder;
   /**

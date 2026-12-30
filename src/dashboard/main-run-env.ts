@@ -1,5 +1,6 @@
 import { formicandDataPaths } from "../../scripts/data-home.cjs";
 import type { PiThinkingLevel } from "../kit/model/model-settings.js";
+import { mainLocalEnv, type LocalLaunch } from "../local-agents/launch.js";
 import { roleConnectionEnv, type ResolvedModelRole } from "../runtime/role-models.js";
 import { MAIN_MODEL_FROM_CONFIG, MAIN_TURN_MODEL, MAIN_TURN_PROFILE } from "../runtime/main-turn-model.js";
 
@@ -33,6 +34,7 @@ export interface MainRunEnvInput {
    * their existing path: the child reads the same configuration file.
    */
   selection?: ResolvedModelRole;
+  local?: LocalLaunch;
   /** Per-request override; omitted so the child inherits the connection default. */
   thinkingLevel?: PiThinkingLevel;
   /** The model the message asked for, which later turns keep on this connection. */
@@ -46,12 +48,13 @@ export function mainRunEnv(input: MainRunEnvInput): Record<string, string> {
     FORMICAND_API_BASE: input.baseUrl,
     FORMICAND_API_KEY: input.apiKey,
     FORMICAND_MODEL: input.model,
+    ...(input.local ? mainLocalEnv(input.local) : {}),
     ...(!input.selection?.connectionId && input.selection?.prices
       ? { FORMICAND_MODEL_PRICES: JSON.stringify(input.selection.prices) }
       : {}),
     ...(input.selection?.connectionId
       ? roleConnectionEnv(input.selection)
-      : input.thinkingLevel
+      : input.thinkingLevel && !input.local
         ? { FORMICAND_REASONING_EFFORT: input.thinkingLevel }
         : {}),
     // A named profile refreshes only itself. An unbound launch follows the

@@ -19,7 +19,7 @@ import { cancelled, type AgyClient, type Frame } from "./protocol.js";
 import { select } from "./session.js";
 import { agyOutput, agyTool, mergeCall } from "./tool-calls.js";
 
-type Prompt = { text: string; uuid?: string };
+type Prompt = { text: string; uuid?: string; images?: LocalRun["images"] };
 function operation(id: string, call: Frame, hint?: string) {
   const { native, name, files } = agyTool(call);
   const target = files[0] && basename(files[0]);
@@ -104,7 +104,7 @@ export class AgyTurn {
     const known = this.calls.get(id);
     const call = mergeCall(known, update);
     this.calls.set(id, call);
-    const { name, args, detached, subagent } = agyTool(call);
+    const { name, args, detached, subagent, native, mcp, input } = agyTool(call);
     const { events } = this.input;
     const terminal = call.status === "completed" || call.status === "failed" || call.status === "cancelled";
     if (
@@ -120,7 +120,14 @@ export class AgyTurn {
       this.messages.advance();
       this.boundary = this.reply = false;
     }
-    if (name !== "tool" || terminal) events.toolStart(id, name, args);
+    // ACP can deliver call_mcp_tool before its server name. Wait for the
+    // routing data so Maestro does not also log a generic native tool.
+    const pendingServer = this.input.main && native === "call_mcp_tool" && !input.ServerName;
+    if ((name !== "tool" && !pendingServer) || terminal) {
+      const viaFormicand =
+        mcp && (input.ServerName === "formicand" || native?.startsWith("mcp_formicand_") === true);
+      events.toolStart(id, name, args, viaFormicand);
+    }
     const { text, failed, exit } = agyOutput(call);
     if (terminal || detached) {
       if (!failed && !detached)
@@ -314,7 +321,10 @@ export class AgyTurn {
       this.messages.waiting();
       const result = await client.request("session/prompt", {
         sessionId: this.sessionId,
-        prompt: [{ type: "text", text: next.text }]
+        prompt: [
+          { type: "text", text: next.text },
+          ...(next.images ?? []).map(({ data, mimeType }) => ({ type: "image" as const, data, mimeType }))
+        ]
       });
       const final = await this.settle(result);
       if (next.uuid) await controls.accepted([next.uuid]);
@@ -360,7 +370,7 @@ export async function runTurns(
   let active: AgyTurn | undefined;
   await controls.start((text, uuid) => queue.push({ text, uuid }));
   await controls.onPause(() => active?.pause());
-  let next: Prompt = { text: brief };
+  let next: Prompt = { text: brief, images: input.images };
   let denials = 0;
   for (;;) {
     active = new AgyTurn(input, client, profile, sessionId, background, permissions);

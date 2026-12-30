@@ -135,7 +135,7 @@ export class ClaudeMessages {
       const input = part.input;
       const args =
         isRecord(input) && typeof input.file_path === "string" ? { ...input, path: input.file_path } : input;
-      this.events.toolStart(part.id, toolName(part.name), args);
+      this.events.toolStart(part.id, toolName(part.name), args, part.name.startsWith("mcp__formicand__"));
     }
   }
   observe(frame: Frame) {
@@ -154,7 +154,12 @@ export class ClaudeMessages {
       typeof frame.tool_use_id === "string" &&
       typeof frame.tool_name === "string"
     ) {
-      this.events.toolStart(frame.tool_use_id, toolName(frame.tool_name), {});
+      this.events.toolStart(
+        frame.tool_use_id,
+        toolName(frame.tool_name),
+        {},
+        frame.tool_name.startsWith("mcp__formicand__")
+      );
       const description =
         typeof frame.description === "string"
           ? frame.description

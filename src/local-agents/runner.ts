@@ -20,9 +20,11 @@ import {
   type LocalSession
 } from "./launch.js";
 import { PROGRAM_LABELS } from "./selection.js";
+import type { MainTurn } from "./main-turn.js";
 import { localTools, type LocalTools } from "./tools.js";
 
 export interface LocalRun {
+  main?: boolean;
   launch: LocalLaunch;
   executablePath: string;
   env: NodeJS.ProcessEnv;
@@ -31,10 +33,21 @@ export interface LocalRun {
   sessionDirectory: string;
   original?: LocalSession;
   brief: string;
+  images?: MainTurn["images"];
   tools: LocalTools;
   controls: ReturnType<typeof localControls>;
   events: LocalEvents;
   signal: AbortSignal;
+}
+
+export async function executeLocal(input: LocalRun) {
+  const execute =
+    input.launch.program === "antigravity"
+      ? (await import("./antigravity/agent.js")).runAntigravity
+      : input.launch.program === "codex"
+        ? (await import("./codex/agent.js")).runCodex
+        : (await import("./claude/agent.js")).runClaude;
+  return execute(input);
 }
 
 async function readBrief() {
@@ -94,13 +107,7 @@ async function run() {
       }
     }
     signal.throwIfAborted();
-    const execute =
-      launch.program === "antigravity"
-        ? (await import("./antigravity/agent.js")).runAntigravity
-        : launch.program === "codex"
-          ? (await import("./codex/agent.js")).runCodex
-          : (await import("./claude/agent.js")).runClaude;
-    const text = await execute({
+    const text = await executeLocal({
       ...found,
       launch,
       sessionDirectory,

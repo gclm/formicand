@@ -1,4 +1,5 @@
 import { RequestInputError } from "../kit/request-input-error.js";
+import { exhaustedLimit } from "../local-agents/launch.js";
 import { formicandProviderId } from "../kit/model/connection-profile.js";
 import { MAIN_PROMPT_REUSE } from "../runtime/main-prompt-snapshot.js";
 import { RuntimeOutputRecorder } from "../runtime/runtime-output.js";
@@ -36,11 +37,13 @@ import { AgentProcessHost, type AgentProcessRecord } from "../runtime/agent-proc
 import { InboxStore } from "../runtime/scheduler.js";
 import { MainRunOutput } from "./main-run-outcome.js";
 import { normalizeReasoningEffort } from "../kit/model/model-settings.js";
-import { modelRoleSnapshot, type ModelRoleRequest, type ResolvedModelRole } from "../runtime/role-models.js";
+import { modelRoleSnapshot, type ModelRoleRequest } from "../runtime/role-models.js";
+import { PROGRAM_LABELS } from "../local-agents/selection.js";
 import { now } from "../domain/types.js";
 import type { TaskLocation } from "./workspace-directory.js";
 import {
   type RunServicePorts,
+  type MainRunModel,
   type MainLaunchReceipt,
   type MainLaunchSubmission,
   type MainLaunchAdmission,
@@ -53,6 +56,7 @@ import type { createResidentMainSettlement } from "./resident-main-settlement.js
 
 export function createMainRunProcess({
   resolveMainModel,
+  localPrograms,
   normalizeModel,
   isStopping,
   appendRunEvent,
@@ -74,6 +78,7 @@ export function createMainRunProcess({
   onRunExit
 }: {
   resolveMainModel: RunServicePorts["resolveMainModel"];
+  localPrograms: RunServicePorts["localPrograms"];
   normalizeModel: RunServicePorts["normalizeModel"];
   isStopping: () => boolean;
   appendRunEvent: RunServicePorts["appendRunEvent"];
@@ -158,12 +163,13 @@ export function createMainRunProcess({
     // the new pick, while the snapshot still belongs to the original account.
     // Compare at the archived address so editing an existing endpoint alone
     // cannot authorize moving a replay to another server.
+    const target =
+      retryRequest && picked && submission?.profileId ? resolveMainModel(roleRequestBase) : undefined;
     const changedProvider = Boolean(
       retryRequest &&
-      picked &&
-      submission?.profileId &&
-      formicandProviderId(retryRequest.model.baseUrl, resolveMainModel(roleRequestBase).connectionId) !==
-        retryRequest.model.provider
+      target &&
+      ("kind" in target ||
+        formicandProviderId(retryRequest.model.baseUrl, target.connectionId) !== retryRequest.model.provider)
     );
     const changedSelection =
       retryRequest &&
@@ -192,12 +198,15 @@ export function createMainRunProcess({
     const configuredSelection = resolveMainModel(roleRequest);
     if (retryRequest && !changedProvider) {
       const endpoint = (value: string) => value.replace(/\/+$/, "").replace(/\/v1$/, "");
-      if (endpoint(configuredSelection.baseUrl) !== endpoint(retryRequest.model.baseUrl))
+      if (
+        "kind" in configuredSelection ||
+        endpoint(configuredSelection.baseUrl) !== endpoint(retryRequest.model.baseUrl)
+      )
         throw new MainRequestConflictError(
           "原请求的模型连接已变化，已有内容仍保留。请恢复原连接后重试，或发送新消息。"
         );
     }
-    if (!configuredSelection.baseUrl || !configuredSelection.apiKey)
+    if (!("kind" in configuredSelection) && (!configuredSelection.baseUrl || !configuredSelection.apiKey))
       throw new RequestInputError("模型 API 未配置：请填写 config.json 或 .formicand/config.json");
     if (prompt.includes("\0")) throw new RequestInputError("消息包含不支持的二进制字符，请移除附件后重试");
     if (Buffer.byteLength(prompt, "utf8") > 512 * 1024)
@@ -270,7 +279,7 @@ export function createMainRunProcess({
       edit,
       rememberSelection
     }: PreparedMainRun,
-    selection: ResolvedModelRole
+    selection: MainRunModel
   ) {
     const { task, workspaceRoot: taskWorkspace } = location;
     const { taskId } = task;
@@ -307,7 +316,11 @@ export function createMainRunProcess({
       await saveAcceptedMainMessage(taskWorkspace, taskId, input);
       await requestStore.clear();
     }
-    if (retryRequest) await requestStore.reassignRun(retryRequest, runId);
+    if (retryRequest) {
+      // A program resumes the Pi conversation. It cannot replay an HTTP body.
+      if ("kind" in selection) await requestStore.clear();
+      else await requestStore.reassignRun(retryRequest, runId);
+    }
     // A rejected launch must leave questions intact. Edit transactions
     // already own their retirement and rollback.
     if (!edit && task.activeRunId && task.activeRunId !== runId) {
@@ -319,8 +332,13 @@ export function createMainRunProcess({
     await location.store.updateTask(taskId, {
       goal: edit?.goalForTask ?? (task.goal || stripReferencesBlock(prompt).slice(0, 4_000)),
       model,
-      ...(rememberSelection
-        ? { mainSelection: { profileId: selection.profileId, thinkingLevel: selection.thinkingLevel } }
+      ...(rememberSelection || "kind" in selection
+        ? {
+            mainSelection: {
+              profileId: selection.profileId,
+              thinkingLevel: "kind" in selection ? selection.launch.effort : selection.thinkingLevel
+            }
+          }
         : {}),
       activeRunId: runId,
       ...(task.pause ? { pause: undefined } : {})
@@ -334,7 +352,21 @@ export function createMainRunProcess({
       await forwardTaskNotices(taskWorkspace, taskId, task.activeRunId, runId);
     await appendRunEvent(taskWorkspace, taskId, runId, "main.run_spawned", {
       model,
-      modelSelection: modelRoleSnapshot(selection),
+      modelSelection:
+        "kind" in selection
+          ? {
+              role: "main",
+              kind: "local",
+              program: selection.program,
+              model,
+              modelName: selection.modelName,
+              profileId: selection.profileId,
+              source: selection.source,
+              thinkingLevel: selection.launch.effort,
+              runPermission: selection.runPermission,
+              connectionName: PROGRAM_LABELS[selection.program]
+            }
+          : modelRoleSnapshot(selection),
       prompt: prompt.slice(0, 4_000),
       resumed: continueSession,
       ...(continuation ? { continuation: true } : {})
@@ -409,12 +441,13 @@ export function createMainRunProcess({
     submission: MainLaunchSubmission | undefined,
     { runId, continuation, continueSession, retryRequest, roleRequest, versionSessionFile }: PreparedMainRun,
     { inputPath, input }: Awaited<ReturnType<typeof acceptMainRun>>,
-    selection: ResolvedModelRole,
+    selection: MainRunModel,
     admission: MainLaunchAdmission
   ): Promise<MainLaunchReceipt> {
     const { task, workspaceRoot: taskWorkspace } = location;
     const { taskId } = task;
-    const { baseUrl, apiKey, model } = selection;
+    const { model } = selection;
+    const api = "kind" in selection ? undefined : selection;
     const scoped = await externalRunCredential?.(taskId);
     const credential = scoped ?? runCredential;
     // This Run has a message that opens its first turn; the process is started
@@ -427,8 +460,8 @@ export function createMainRunProcess({
       FORMICAND_EXTERNAL_JOB: scoped ? "1" : "",
       FORMICAND_RUN_BACKEND_ENDPOINT: runBackendEndpoint,
       ...mainRunEnv({
-        baseUrl,
-        apiKey,
+        baseUrl: api?.baseUrl ?? "",
+        apiKey: api?.apiKey ?? "",
         model,
         taskWorkspace,
         projectDirectory: task.projectDirectory,
@@ -437,7 +470,8 @@ export function createMainRunProcess({
         dashboardUrl,
         piAgentDir: process.env.PI_CODING_AGENT_DIR,
         projectRoot,
-        selection,
+        selection: api,
+        local: "kind" in selection ? selection.launch : undefined,
         ...(roleRequest.model ? { chosenModel: roleRequest.model } : {}),
         thinkingLevel:
           retryRequest && roleRequest.model
@@ -454,7 +488,7 @@ export function createMainRunProcess({
       // Admission is this process's budget decision; the launcher must not
       // ask for a second slot for the same Run.
       ...(admission.requestId ? { FORMICAND_MAIN_CAPACITY_GRANTED: admission.requestId } : {}),
-      FORMICAND_MAIN_RETRY_REQUEST_ID: retryRequest?.requestId ?? "",
+      FORMICAND_MAIN_RETRY_REQUEST_ID: api ? (retryRequest?.requestId ?? "") : "",
       // Keep the snapshot id for either path. Only a byte replay pins Pi to the old provider.
       FORMICAND_MAIN_RETRY_MODEL:
         retryRequest && roleRequest.retryModel ? JSON.stringify(retryRequest.model) : "",
@@ -467,9 +501,13 @@ export function createMainRunProcess({
     // The turn boundary is the Process's own event stream: a resident Main
     // starts and settles turns while the backend watches.
     const runtimeOutput = new RuntimeOutputRecorder(outputPath);
-    const runOutput = new MainRunOutput((type) => {
+    const runOutput = new MainRunOutput((type, limit) => {
       const current = residentMains.get(taskId);
       if (!current || current.runId !== runId) return;
+      if (type === "formicand_local_limit" && current.local) {
+        const parsed = exhaustedLimit.safeParse(limit);
+        if (parsed.success) localPrograms.recordLimit(current.local.program, parsed.data);
+      }
       if (type === "agent_start") {
         current.turnActive = true;
         // The accepted turn is running: its first boundary is what will settle
@@ -525,6 +563,7 @@ export function createMainRunProcess({
       host,
       record: launched,
       output: runOutput,
+      ...("kind" in selection ? { local: selection.launch } : {}),
       runtimeOutput,
       // The turn this launch enqueued has been accepted; it clears when Pi
       // reports the Run settled.

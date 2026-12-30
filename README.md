@@ -99,7 +99,7 @@ Add the [Formicand extension](https://chromewebstore.google.com/detail/formicand
 
 ## A model for every role
 
-Choose from 30 preset providers, including Ollama and LM Studio on your own machine. Executors and Reviewers can also use the Claude, Codex or Antigravity you’re already signed in to, within your existing subscription. [Models and roles](docs/en/guide.md#models-and-roles)
+Choose from 30 preset providers, including Ollama and LM Studio on your own machine. Maestro, Executors and Reviewers can also use Codex, Claude Code or Antigravity (`agy`) with your existing sign-in and quota. [Models and roles](docs/en/guide.md#models-and-roles)
 
 <p align="center">
   <picture>
@@ -176,7 +176,7 @@ Download the installer from [GitHub Releases](https://github.com/suntianc/formic
 
 ### First steps
 
-1. **Connect a model.** Go to **Settings → Models**, choose a provider, enter an API key and pick a model that supports streaming and tool calls. **Check** sends one real request. You’re ready when you see “Connected, tool calls available.” [Detailed steps](docs/en/guide.md#connect-a-model)
+1. **Connect a model.** Open **Settings → Models**. If you’re signed in to a local program, click **Choose a default model** and pick a model for Maestro. You can also add an API provider, select a model that supports streaming and tool calls, and click **Check**. [Detailed steps](docs/en/guide.md#connect-a-model)
 2. **Add a project.** Select `+` next to **Project** in the sidebar, then choose a local folder or clone a Git repository. Project agents and skills can run scripts, so check their source before granting trust.
 3. **Start a session.** Select `+` next to the project name and send Maestro this message.
 

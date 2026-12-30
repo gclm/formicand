@@ -6,7 +6,7 @@ import { InboxStore } from "./scheduler.js";
 import { HumanRequestStore } from "./human.js";
 import { LocalWorkspaceStore } from "../workspace/workspace-store.js";
 import { JsonlEventStore } from "../storage/event-store.js";
-import { id, now } from "../domain/types.js";
+import { id, now, type TaskRecord } from "../domain/types.js";
 import { mainIsAlive, readHeartbeat } from "./main-heartbeat.js";
 import { clearSleep, readSleep } from "./main-sleep.js";
 import { isStopRecord } from "./main-inbox-delivery.js";
@@ -46,6 +46,7 @@ export interface MainSupervisorOptions {
    * owner of the process supplies that fact instead of racing the disk.
    */
   isRunning?: (taskId: string) => boolean;
+  modelConfigured?: (task: TaskRecord) => boolean;
 }
 
 export interface MainSupervisorDecision {
@@ -60,6 +61,7 @@ export interface MainSupervisorDecision {
     | "awaiting_human"
     | "task_closed"
     | "no_run"
+    | "model_unconfigured"
     | "launch_failed"
     | "backoff";
   pendingCallbacks?: number;
@@ -132,6 +134,8 @@ export class MainSupervisor {
     }
     const runId = task.activeRunId;
     if (!runId) return { taskId, action: "skipped", reason: "no_run" };
+    if (this.options.modelConfigured && !this.options.modelConfigured(task))
+      return { taskId, action: "skipped", reason: "model_unconfigured" };
     if (task.pause || task.status === "paused") return { taskId, action: "skipped", reason: "paused" };
 
     // A Task parked on a question belongs to the user until they answer it.

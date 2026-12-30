@@ -209,7 +209,10 @@ test("图片生成模型留在默认模型，工具页单独管理图库", async
     await expect(pixabay).toContainText("已填密钥");
     await pixabay.locator("[data-service-expand]").click();
     await expect(pixabay.locator("input")).toHaveValue("");
-    await pixabay.locator("[data-service-clear]").click();
+    const clear = pixabay.locator("[data-service-clear]");
+    await clear.click();
+    // The switch also locks during the save. The clear action goes away after the saved response.
+    await expect(clear).toBeHidden();
     await expect(pixabay.getByRole("switch")).toBeDisabled();
     const status = await request("/api/stock-settings");
     expect(JSON.stringify(status.body)).not.toContain("fixture-stock-");

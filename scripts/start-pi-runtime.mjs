@@ -14,7 +14,18 @@ import {
 } from "../dist/src/kit/model/model-settings.js";
 import { ensurePiRetryDefaults } from "../dist/src/runtime/model-retry.js";
 import { piShellEnvironment } from "../dist/src/platform/project-shell.js";
-import { launchKeyProblem, resolveModelRole, roleConnectionEnv } from "../dist/src/runtime/role-models.js";
+import {
+  launchKeyProblem,
+  resolveMainModelRole,
+  roleConnectionEnv,
+  roleSettings
+} from "../dist/src/runtime/role-models.js";
+import {
+  localLaunch,
+  mainLocalProvider,
+  mainLocalEnv,
+  prepareLocalLaunch
+} from "../dist/src/local-agents/launch.js";
 import { modelConnections } from "../dist/src/runtime/model-providers.js";
 import { installSearchToolAdapters } from "./search-tool-adapter.mjs";
 import { formicandDataPaths } from "./data-home.cjs";
@@ -83,8 +94,6 @@ async function preparePi() {
     try {
       // Host credentials supply the effective model keys.
       launchConfig = readHostFormicandConfig(process.cwd());
-      const problem = launchKeyProblem(launchConfig);
-      if (problem) throw new Error(problem);
     } catch (error) {
       console.error(error.message);
       process.exit(1);
@@ -146,20 +155,22 @@ async function preparePi() {
       console.error(error.message);
       process.exit(1);
     }
-    const roleBinding =
-      launchConfig.roleModels?.host?.main ??
-      (taskProjectId ? launchConfig.roleModels?.projects?.[taskProjectId]?.main : undefined);
+    const roleBinding = roleSettings(launchConfig, "main", projectDirectory);
+    let local = process.env.FORMICAND_MAIN_LOCAL
+      ? localLaunch.parse(JSON.parse(process.env.FORMICAND_MAIN_LOCAL))
+      : undefined;
     let mainRole;
     if (
-      (roleBinding || launchConfig.priceOverrides) &&
+      !local &&
+      (Object.keys(roleBinding).length || launchConfig.priceOverrides) &&
       !process.env.FORMICAND_API_BASE &&
       !process.env.FORMICAND_MODEL
     ) {
       const modelIndex = optionArgs.lastIndexOf("--model");
       const requestedModel = modelIndex >= 0 ? optionArgs[modelIndex + 1] : undefined;
       try {
-        mainRole = resolveModelRole(launchConfig, {
-          ...(taskProjectId ? { projectId: taskProjectId } : {}),
+        mainRole = resolveMainModelRole(launchConfig, {
+          projectDirectory,
           ...(requestedModel ? { model: requestedModel } : {}),
           ...(thinkingIndex >= 0 ? { thinkingLevel } : {})
         });
@@ -168,9 +179,37 @@ async function preparePi() {
         process.exit(1);
       }
       configuredModel = mainRole.model;
-      if (thinkingIndex < 0) thinkingLevel = mainRole.thinkingLevel;
-      supportsReasoningEffort = mainRole.profile.supportsReasoningEffort;
-      supportsPromptCacheKey = mainRole.profile.supportsPromptCacheKey;
+      if ("kind" in mainRole) {
+        const { createLocalPrograms } = await import("../dist/src/local-agents/programs.js");
+        const programs = createLocalPrograms({
+          config: () => launchConfig.localPrograms,
+          changed: async () => {},
+          save: async () => {
+            throw new Error("请在设置里保存本机程序");
+          }
+        });
+        try {
+          local = (await prepareLocalLaunch(mainRole, programs.forDispatch)).launch;
+        } finally {
+          await programs.stop();
+        }
+      } else {
+        if (thinkingIndex < 0) thinkingLevel = mainRole.thinkingLevel;
+        supportsReasoningEffort = mainRole.profile.supportsReasoningEffort;
+        supportsPromptCacheKey = mainRole.profile.supportsPromptCacheKey;
+      }
+    }
+    if (local) {
+      configuredModel = local.model;
+      thinkingLevel = local.effort ?? "off";
+      supportsReasoningEffort = Boolean(local.effort);
+      supportsPromptCacheKey = false;
+    } else {
+      const problem = launchKeyProblem(launchConfig);
+      if (problem) {
+        console.error(problem);
+        process.exit(1);
+      }
     }
 
     const sessionDirectoryArg = optionArgs.lastIndexOf("--session-dir");
@@ -211,7 +250,7 @@ async function preparePi() {
     }
     const connections = modelConnections(launchConfig);
     const activeConnection = connections.profiles.find((profile) => profile.id === connections.activeId);
-    const roleEnv = mainRole ? roleConnectionEnv(mainRole) : {};
+    const roleEnv = local ? mainLocalEnv(local) : mainRole ? roleConnectionEnv(mainRole) : {};
     // Use the host-selected connection when the run has no explicit override.
     const connectionId =
       roleEnv.FORMICAND_CONNECTION_ID ??
@@ -219,16 +258,18 @@ async function preparePi() {
       activeConnection?.contextId ??
       activeConnection?.id ??
       "";
-    const providerId = process.env.FORMICAND_MAIN_RETRY_MODEL
-      ? parseMainRequestModel(process.env.FORMICAND_MAIN_RETRY_MODEL).provider
-      : formicandProviderId(
-          roleEnv.FORMICAND_API_BASE ||
-            process.env.FORMICAND_API_BASE ||
-            launchConfig.baseUrl ||
-            launchConfig.apiBase ||
-            "",
-          connectionId
-        );
+    const providerId = local
+      ? mainLocalProvider(local.program)
+      : process.env.FORMICAND_MAIN_RETRY_MODEL
+        ? parseMainRequestModel(process.env.FORMICAND_MAIN_RETRY_MODEL).provider
+        : formicandProviderId(
+            roleEnv.FORMICAND_API_BASE ||
+              process.env.FORMICAND_API_BASE ||
+              launchConfig.baseUrl ||
+              launchConfig.apiBase ||
+              "",
+            connectionId
+          );
     const args = [
       // Pi's MCP client stays on for Main, but its servers come only from the
       // extension (`~/.formicand/mcp.json`, see .pi/runtime/mcp.ts). Ignoring
@@ -239,7 +280,11 @@ async function preparePi() {
       // Formicand resolves one catalog itself and hands it to the prompt.
       "--no-skills",
       ...(hasExtension ? [] : ["--extension", resolve(harnessRoot, ".pi", "extensions", "formicand.ts")]),
-      ...(hasModel ? [] : ["--provider", providerId, "--model", configuredModel]),
+      ...(hasModel
+        ? local && !optionArgs.includes("--provider")
+          ? ["--provider", providerId]
+          : []
+        : ["--provider", providerId, "--model", configuredModel]),
       // Pass the level explicitly: Pi otherwise restores old session defaults,
       // including the "off" value written by earlier Formicand launches.
       ...(thinkingIndex >= 0 ? [] : ["--thinking", thinkingLevel]),

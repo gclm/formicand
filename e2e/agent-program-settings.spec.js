@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { test, expect, fixtureRequest } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
 import { providerConfig } from "../test/model-provider-fixture.mjs";
-import { openSettings, expectNoHorizontalOverflow } from "./settings-helper.js";
+import { openSettings, expectNoHorizontalOverflow, uiColors } from "./settings-helper.js";
 
 const shots = process.env.FORMICAND_AGENT_SHOTS;
 const levels = ["low", "medium", "high", "xhigh"];
@@ -221,7 +221,7 @@ test("Reviewer keeps local additions and permission independently of its API too
       await expect(menu.getByText("Gemini 4 Carbon")).toBeVisible();
       const reviewer = panel.locator('[data-agent-select="builtin:reviewer"]');
       await expect(reviewer).toHaveAttribute("aria-current", "true");
-      await expect(reviewer).toHaveCSS("background-color", "rgb(39, 40, 42)");
+      await expect(reviewer).toHaveCSS("background-color", (await uiColors(page)).selectedFill);
       await shot(page, "09-Agent-Reviewer选择模型-深.png");
       await page.keyboard.press("Escape");
       await expect(detail.locator("#agent-name, #agent-description")).toHaveCount(0);
@@ -550,7 +550,7 @@ test("the overview row opens at its label and repeated closes release transient 
     const bounds = await row.boundingBox();
     await page.mouse.click(bounds.x + 8, bounds.y + bounds.height / 2);
     await expect(menu).toBeVisible();
-    await expect(menu.locator('[data-source^="local:"]')).toHaveCount(0);
+    await expect(menu.locator('[data-source^="local:"]')).toHaveCount(3);
     await page.keyboard.press("Escape");
     await expect(trigger).toBeFocused();
     await expectNoHorizontalOverflow(page, panel);

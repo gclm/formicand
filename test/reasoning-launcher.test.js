@@ -12,6 +12,7 @@ import { MainInboxDelivery } from "../dist/src/runtime/main-inbox-delivery.js";
 import { LocalWorkspaceStore } from "../dist/src/workspace/workspace-store.js";
 import { startSubagentBackend } from "./fixtures/subagent-backend-fixture.mjs";
 import { fakeEventHandlers } from "./fixtures/fake-pi-events.mjs";
+import { maestroPrograms } from "./fixtures/local-agent.mjs";
 
 const runFile = promisify(execFile);
 const launcherPath = resolve("scripts/start-pi.mjs");
@@ -39,6 +40,8 @@ async function launch({ args = [], config = {}, env = {} } = {}) {
 console.log(JSON.stringify({
   args: process.argv.slice(2),
   dataHome: process.env.FORMICAND_HOME,
+  local: process.env.FORMICAND_MAIN_LOCAL && JSON.parse(process.env.FORMICAND_MAIN_LOCAL),
+  hasApiKey: Boolean(process.env.FORMICAND_API_KEY),
   globalIndex: process.env.FORMICAND_GLOBAL_INDEX,
   thinkingLevel: process.env.FORMICAND_REASONING_EFFORT,
   supportsReasoningEffort: process.env.FORMICAND_SUPPORTS_REASONING_EFFORT
@@ -124,6 +127,28 @@ test("Pi launcher rejects misspelled or missing effort before starting the model
       return true;
     });
   }
+});
+
+test("a direct Pi launch resolves the local Maestro program and keeps the saved API key private", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "formicand-local-launch-"));
+  t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
+  const { env, config } = await maestroPrograms(home);
+  const result = await launch({
+    env,
+    config: {
+      ...config,
+      baseUrl: "https://saved.example.test/v1",
+      apiKey: "saved-key",
+      model: "api-model",
+      roleModels: { version: 1, host: { main: { profileId: "local:codex#mini" } } }
+    }
+  });
+  assert.equal(result.local.program, "codex");
+  assert.equal(result.local.model, "mini");
+  assert.equal(result.args[result.args.indexOf("--provider") + 1], "formicand-local-codex");
+  assert.equal(result.args[result.args.indexOf("--model") + 1], "mini");
+  assert.equal(thinkingArg(result), "low");
+  assert.equal(result.hasApiKey, false);
 });
 
 test("Pi launcher keeps a saved key from another server that the environment names", async () => {

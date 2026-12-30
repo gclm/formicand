@@ -1,4 +1,4 @@
-import { assertApiSelection } from "../local-agents/selection.js";
+import { localModelSelection } from "../local-agents/selection.js";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
@@ -11,7 +11,8 @@ import {
   pagePartText
 } from "../runtime/browser-pages.js";
 import { saveBrowserPart } from "../runtime/browser-snapshots.js";
-import { resolveModelRole } from "../runtime/role-models.js";
+import { resolveMainModelRole } from "../runtime/role-models.js";
+import { NEW_CONNECTION_PROFILE } from "../kit/model/connection-profile.js";
 import { mainContextUsagePath, type SessionContextUsage } from "../runtime/session-context-usage.js";
 import { conversationModelRequest } from "./main-launch-choice.js";
 import { readJsonFile } from "./event-stream.js";
@@ -371,19 +372,20 @@ export async function browserSidebar(ports: Ports, input: SidebarRequest) {
     if (stopped.refused) throw new HttpError(409, "当前没有正在运行的回合");
     return { taskId };
   }
-  assertApiSelection(input.profileId);
   const model = input.model === undefined ? undefined : ports.normalizeModel(input.model);
+  localModelSelection(input.profileId, model);
   const thinkingLevel =
     input.thinkingLevel === undefined
       ? undefined
       : normalizeReasoningEffort(input.thinkingLevel, "thinkingLevel");
   let prompt = input.question;
   if (input.pages.length) {
-    const { profile } = resolveModelRole(ports.modelSettings.config(), {
+    const selection = resolveMainModelRole(ports.modelSettings.config(), {
       ...conversationModelRequest(location.task),
       ...(model && { model }),
       ...(input.profileId && { profileId: input.profileId })
     });
+    const profile = "kind" in selection ? NEW_CONNECTION_PROFILE : selection.profile;
     const usage = await readJsonFile<SessionContextUsage | null>(
       mainContextUsagePath(location.workspaceRoot, taskId),
       null

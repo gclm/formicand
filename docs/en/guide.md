@@ -21,10 +21,13 @@ For installers, first launch and a first task, see the [product page](../../READ
 
 ### Connect a model
 
-1. On the welcome screen, choose **Open settings** next to **Connect model**, or go to **Settings → Models**.
-2. Under **Connect with an API key**, choose a provider and enter an API key if needed. Choose **Custom** for the full list or to enter the endpoint and API format yourself. If you already have a provider, click **Add** next to **API providers**.
-3. Select **Add and fetch models**, pick a model that supports **streaming and tool calls**, then choose **Add models**. If the list is empty, choose **Add manually** in the provider details and enter a model ID.
-4. Select **Check** in the provider details. Look for “Connected, tool calls available.” The check sends a real request to the first model in the list and may incur a small charge. You can [assign different models to each role](#models-and-roles).
+If you’re signed in to Codex, Claude Code or Antigravity (`agy`) on the computer running the backend, click **Open settings** next to **Connect model** on the welcome screen, then **Use a local program**. Pick a program and model to start chatting without adding an API key. You can also open **Settings → Models** and click **Choose a default model** to select one for Maestro.
+
+To connect an API provider, follow these steps.
+
+1. Under **Settings → Models → Connect with an API key**, choose a provider and enter an API key if needed. Choose **Custom** for the full list or to enter the endpoint and API format yourself. If you already have a provider, click **Add** next to **API providers**.
+2. Select **Add and fetch models**, pick a model that supports **streaming and tool calls**, then choose **Add models**. If the list is empty, choose **Add manually** in the provider details and enter a model ID.
+3. Select **Check** in the provider details. Look for “Connected, tool calls available.” The check sends a real request to the first model in the list and may incur a small charge. You can [assign different models to each role](#models-and-roles).
 
 ### First task
 
@@ -547,15 +550,15 @@ If you reach a spend limit, the error tells you whether it applies to the API ke
 
 </details>
 
-| What to change                                        | Where to change it                                                                                                                                                      |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Model and reasoning effort for this session           | Click the model beside the input box. The next turn uses your selection. Other sessions keep theirs.                                                                    |
-| Default models for all projects                       | In **Settings → Models → Default models**, click the model beside a role. Maestro uses API providers. Executor, Reviewer and custom agents can also use local programs. |
-| Models, skills, MCP services and instructions by role | Open **Settings → Agent**. Project overrides take precedence over global settings for each field.                                                                       |
-| Prompt polishing, automatic titles and summaries      | In **Settings → Models → Default models → Utility model**, keep **Same as the session** or choose an API model. There is no reasoning effort setting here.              |
-| Appearance and language                               | In **Settings → General**, choose System, Light, Dark, Ecosia or Yuna and switch between English and Simplified Chinese.                                                |
-| Font size                                             | In **Settings → General**, drag the slider to preview text from 90% to 150%. Release to apply it on this device. The default is 100%.                                   |
-| Notification sounds                                   | In **Settings → General**, mute the workspace and Queen together. Sounds are on by default. Unread indicators and system notifications stay on.                         |
+| What to change                                        | Where to change it                                                                                                                                                   |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model and reasoning effort for this session           | Click the model beside the input box. The next turn uses your selection. Other sessions keep theirs.                                                                 |
+| Default models for all projects                       | In **Settings → Models → Default models**, click the model beside a role. Maestro, Executor, Reviewer and custom agents can all use local programs or API providers. |
+| Models, skills, MCP services and instructions by role | Open **Settings → Agent**. Project overrides take precedence over global settings for each field.                                                                    |
+| Prompt polishing, automatic titles and summaries      | API sessions use the current model by default. For local programs, choose an API model under **Settings → Models → Default models → Utility model**.                 |
+| Appearance and language                               | In **Settings → General**, choose System, Light, Dark, Ecosia or Yuna and switch between English and Simplified Chinese.                                             |
+| Font size                                             | In **Settings → General**, drag the slider to preview text from 90% to 150%. Release to apply it on this device. The default is 100%.                                |
+| Notification sounds                                   | In **Settings → General**, mute the workspace and Queen together. Sounds are on by default. Unread indicators and system notifications stay on.                      |
 
 <details>
 <summary>Which messages play a sound?</summary>
@@ -569,7 +572,7 @@ The session or topic you are viewing stays quiet while the window has focus. If 
 <details>
 <summary>Switch models and reasoning effort</summary>
 
-Click the model at the lower right of the composer. The picker opens at your current model. Choose an API provider on the left and a model on the right, or search by model name, ID or provider. Each search result shows its source. **Recently used** stores up to eight choices on this device for each connected computer. Pick one to restore its source, model and effort together. Each source and model pair keeps its latest choice. Unavailable choices are hidden.
+Click the model at the lower right of the composer. The picker opens at your current model. Choose a local program or API provider on the left and a model on the right, or search by model name, ID or source. Each search result shows its source. **Recently used** stores up to eight choices on this device for each connected computer. Pick one to restore its source, model and effort together. Each source and model pair keeps its latest choice. Unavailable choices are hidden.
 
 Click or drag the slider to change reasoning effort. When switching models, a manual choice moves to the nearest supported level. The slider is hidden when the model has one level or no adjustable effort. Changes take effect immediately and the picker stays open. Use Tab to move between controls, the arrow keys to navigate, Enter to select and Esc to close.
 
@@ -582,11 +585,13 @@ If a model request fails, you can switch models in the composer before clicking 
 <details>
 <summary>Manage local programs and API providers</summary>
 
-In **Settings → Models**, choose Claude, Codex or Antigravity on the left. Switching computers shows the programs on the selected computer.
+In **Settings → Models**, choose Claude (Claude Code), Codex or Antigravity (`agy`) on the left. Switching computers shows the programs on the selected computer. Claude Code requires version 2.1.326 or later.
+
+Maestro can still use workspace tools, delegate work and receive reports. It resumes a matching local session on the next turn. When you switch programs or models, Formicand uses the current conversation to bring the new model up to date. If a program is unavailable, check the reason shown. You can sign in again, wait for quota to reset or select another model.
 
 - Choose **Sign in via terminal** or **Installation guide** as needed, then **… → Check again**. When the program reports usage, you can see the percentage used and any reset times. The bar changes color above 80%. When Antigravity reports multiple quota groups, the model picker shows the selected model’s group. The program details show all groups.
 - Use the switch at the top to enable or disable a program. Each model has a **Default effort** and a **Show** switch. Turn off **Show** to hide it from the picker. Choose **… → Change program path** to enter an absolute executable path or return to **Detect automatically**.
-- The program’s **Default permissions** apply unless a role overrides them. **Automatic** checks operations against Formicand’s rules. **Full access** skips those checks.
+- The program’s **Default permissions** apply unless a role overrides them. With **Automatic**, Maestro uses Formicand tools to run commands and edit files. **Full access** lets the program perform these operations directly in the original project. In a Direct draft or development checkout, both modes use Formicand tools to check where changes are written.
 - Local skills and MCP servers are enabled by default. When you change this setting, Formicand checks the program again in the background. You can keep editing its settings during the check.
 - Claude subscribers can turn on **Run under the Formicand name**. It is off by default and unavailable with API key sign-in. Click the info icon for details.
 
@@ -657,9 +662,9 @@ The desktop-managed backend uses `~/.formicand/model-config.json` by default. A 
 
 The optional `localPrograms` section stores separate settings for `claude`, `codex` and `antigravity`. Set `executablePath` to the absolute path of `claude`, `codex` or `agy`. Both `enabled` and `inheritUserConfig` default to true. Use `hiddenModels` to hide models and `modelEfforts` to select a default reasoning level by model ID. Only Claude supports `formicandEntrypoint`, which defaults to false. Sign in through each program and keep account details and tokens out of this file.
 
-Executor and Reviewer store `local:program#model-id` in `profileId`. Custom agents use `profile`. For built-in subagents, `localTools` controls the three additional tools. Omitting it enables all three and an empty array disables all three. For a custom agent, `tools` lists every allowed tool, including file and command tools. Set `runPermission` to `auto` (automatic handling) or `full` (full access). Project settings inherit each unspecified built-in role field from the global settings. When a role or custom agent omits the permission, it uses the program default, initially `auto`. Maestro, the router and the utility model require an API provider.
+Maestro, Executor and Reviewer store `local:program#model-id` in `profileId`. Custom agents use `profile`. For built-in subagents, `localTools` controls the three additional tools. Omitting it enables all three and an empty array disables all three. For a custom agent, `tools` lists every allowed tool, including file and command tools. Set `runPermission` to `auto` (automatic handling) or `full` (full access). Project settings inherit each unspecified built-in role field from the global settings. When a role or custom agent omits the permission, it uses the program default, initially `auto`. The router and the utility model require an API provider.
 
-Sign in to Claude Code, Codex or Antigravity on the backend computer and check the available models. For example, if Codex lists `gpt-5.4-mini`, set the Executor's `"profileId": "local:codex#gpt-5.4-mini"`. If Claude offers `sonnet`, use `"profileId": "local:claude#sonnet"`. The subagent uses that sign-in and needs no separate API key. Check the program and model in **Observe**. When `formicandEntrypoint` is enabled and a subscription is detected, Claude runs with the Formicand entrypoint.
+Sign in to Claude Code, Codex or Antigravity on the backend computer and check the available models. For example, if Codex lists `gpt-5.4-mini`, set `"profileId": "local:codex#gpt-5.4-mini"` under `roleModels.host.main` for Maestro. If Claude offers `sonnet`, use `"profileId": "local:claude#sonnet"`. All three roles use the program’s sign-in and need no separate API key. Check the program and model in **Observe**. When `formicandEntrypoint` is enabled and a subscription is detected, Claude runs with the Formicand entrypoint.
 
 Antigravity requires `agy` 1.5.1 or later. Run `agy acp --login` in a terminal, then check the program again in Settings. If it lists `gemini-4-neon`, you can use `"profileId": "local:antigravity#gemini-4-neon"`. Each check and each assignment gets a separate temporary directory. Formicand keeps the conversation for rework in the subagent's session directory.
 

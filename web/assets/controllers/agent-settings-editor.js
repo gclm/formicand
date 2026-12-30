@@ -19,15 +19,8 @@ const detailAction = (data, glyph, label, danger = false) =>
 
 /** Local programs always bring their own file and shell tools. The remaining choices are Formicand tools. */
 export function agentAccessMarkup({ draft, locked, options, model }) {
-  if (draft.builtin && draft.name === "main") return "";
   const fixed = locked || draft.builtin;
   const local = model.source?.program;
-  const tools =
-    draft.builtin && local
-      ? (draft.localTools ?? LOCAL_TOOLS)
-      : (draft.tools ?? DEFAULT_TOOLS[draft.permission]);
-  const allowed = new Set(options?.tools[draft.permission] ?? []);
-  const choices = local ? LOCAL_TOOLS : draft.builtin ? tools : (options?.tools.write ?? []);
   const permission = model.permission;
   const runtime = local
     ? `<label class="agent-run-choice">${icon("shield-check")}
@@ -36,6 +29,16 @@ export function agentAccessMarkup({ draft, locked, options, model }) {
       ${["auto", "full"].map((value) => `<option value="${value}"${value === permission ? " selected" : ""}>${runLabel(value)}</option>`).join("")}
     </select>${icon("chevron-down")}</label>`
     : "";
+  if (draft.builtin && draft.name === "main")
+    return local
+      ? `<div class="mcp-field"><span class="mcp-field-label">${ui("运行权限")}</span><span></span><div class="agent-access">${runtime}</div></div>`
+      : "";
+  const tools =
+    draft.builtin && local
+      ? (draft.localTools ?? LOCAL_TOOLS)
+      : (draft.tools ?? DEFAULT_TOOLS[draft.permission]);
+  const allowed = new Set(options?.tools[draft.permission] ?? []);
+  const choices = local ? LOCAL_TOOLS : draft.builtin ? tools : (options?.tools.write ?? []);
   return ui`<div class="mcp-field">
           <span class="mcp-field-label">权限</span><span></span>
           <div class="agent-access">
@@ -141,7 +144,7 @@ export function agentEditorMarkup({
         <h3 class="settings-group-title agent-resources">权限与资源</h3>
         ${identity}
         ${agentModelRow(model, { locked, hint: modelHint })}
-        ${main ? "" : `<div class="agent-definition agent-access-fields">${agentAccessMarkup({ draft, locked, options, model })}</div>`}
+        <div class="${main ? "" : "agent-definition "}agent-access-fields">${agentAccessMarkup({ draft, locked, options, model })}</div>
         ${skillField}
         ${mcpField}
     <div class="mcp-field agent-instruction">

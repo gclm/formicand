@@ -104,11 +104,15 @@ export async function probeCodex(context: ProbeContext, inherit = true): Promise
           : [];
         return programModel("codex", row.id, row.displayName, efforts, row.defaultReasoningEffort);
       });
+      // Codex returns an authentication error for the ChatGPT-only limits
+      // endpoint even after a successful API key login.
       const usage = rateLimits(
-        await optionalUsage(
-          (signal) => untilAborted(request("account/rateLimits/read", {}), signal),
-          context.signal
-        )
+        account.account.type === "apiKey"
+          ? undefined
+          : await optionalUsage(
+              (signal) => untilAborted(request("account/rateLimits/read", {}), signal),
+              context.signal
+            )
       );
       const plan = displayText(account.account.planType) ?? usage.plan;
       return {

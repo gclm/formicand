@@ -12,6 +12,7 @@ import {
   parseBuiltinAgentSettings,
   publicModelRoles,
   resolveDelegatedModelRole,
+  resolveMainModelRole,
   resolveModelRole,
   saveRoleSettings
 } from "../dist/src/runtime/role-models.js";
@@ -56,11 +57,50 @@ test("a local choice cannot become an API connection, even with a same-name prov
   assert.deepEqual(resolveDelegatedModelRole(after, delegation), result);
 });
 
-test("main, router and utility reject local profiles explicitly, including one-off model and saved values", () => {
-  for (const [role, label] of [
-    ["main", /主对话只能用 API/],
-    ["router", /路由模型只能用 API/]
-  ]) {
+test("Maestro resolves a local program without API credentials, honours project and one-off choices and never falls back", async (t) => {
+  const { root, reopen } = await configFile(t, {});
+  const settings = createModelSettings(root, {}, { credentialsPath: join(root, "credentials.json") });
+  await settings.saveRole({ role: "main", settings: local });
+  const config = reopen();
+  const selection = resolveMainModelRole(config, {}, {});
+  assert.equal(selection.kind, "local");
+  assert.equal(selection.role, "main");
+  assert.equal(selection.program, "codex");
+  assert.equal(selection.runPermission, "full");
+  assert.equal("apiKey" in selection, false);
+  assert.deepEqual(publicModelRoles(config).roles[0].effective, selection);
+  const projectDirectory = join(root, "project");
+  const project = saveRoleSettings(config, {
+    role: "main",
+    projectDirectory,
+    settings: { profileId: "local:claude#sonnet[1m]", thinkingLevel: "high" }
+  });
+  const scoped = resolveMainModelRole(project, { projectDirectory }, {});
+  assert.equal(scoped.program, "claude");
+  assert.equal(scoped.thinkingLevel, "high");
+  assert.equal(scoped.source, "project");
+  const once = resolveMainModelRole(
+    project,
+    { projectDirectory, profileId: "local:antigravity#pro", model: "pro" },
+    {}
+  );
+  assert.equal(once.program, "antigravity");
+  assert.equal(once.source, "explicit");
+  assert.throws(() => resolveMainModelRole(project, { profileId, model: "other" }, {}), /不一致/);
+  assert.throws(() => resolveMainModelRole(project, { profileId: "local:bad#model" }, {}), /本机程序/);
+  const mixed = { ...api, ...config };
+  assert.equal(resolveMainModelRole(mixed, { profileId: "codex#model" }, {}).apiKey, "only-for-api");
+  const forced = { FORMICAND_API_BASE: "https://other.invalid/v1", FORMICAND_API_KEY: "other-endpoint" };
+  assert.equal(resolveMainModelRole(mixed, { profileId: "codex#model" }, forced).apiKey, "only-for-api");
+  assert.equal(resolveMainModelRole(mixed, {}, forced).program, "codex");
+  assert.throws(
+    () => resolveMainModelRole({ ...mixed, localPrograms: { codex: { enabled: false } } }, {}, {}),
+    /已停用/
+  );
+});
+
+test("router and utility reject local profiles explicitly, including one-off model and saved values", () => {
+  for (const [role, label] of [["router", /路由模型只能用 API/]]) {
     assert.throws(() => saveRoleSettings(api, { role, settings: { profileId } }), label);
     assert.throws(() => resolveModelRole(api, { role, profileId }, {}), label);
     assert.throws(() => resolveModelRole(api, { role, model: profileId }, {}), label);
@@ -295,11 +335,14 @@ test("invalid saved role, utility or local settings are rejected on reload", asy
   const { path, reopen } = await configFile(t, {});
   for (const [input, reason] of [
     [{ localPrograms: { codex: { runPermission: "unlimited" } } }, /本机程序/],
-    [{ roleModels: { version: 1, host: { main: { profileId } } } }, /主对话只能/],
+    [{ roleModels: { version: 1, host: { main: { profileId: "local:codex" } } } }, /本机模型/],
     [{ roleModels: { version: 1, host: { router: { profileId } } } }, /路由模型只能/],
-    [{ roleModels: { version: 1, projects: { [tmpdir()]: { main: { profileId } } } } }, /主对话只能/],
+    [
+      { roleModels: { version: 1, projects: { [tmpdir()]: { main: { profileId: "local:no#model" } } } } },
+      /本机程序/
+    ],
     [{ roleModels: { version: 1, host: { reviewer: { runPermission: "ask" } } } }, /运行权限/],
-    [{ model: profileId }, /主对话只能/],
+    [{ model: profileId }, /profileId/],
     [{ utilityModel: { profileId } }, /辅助模型只能/]
   ]) {
     await writeFile(path, JSON.stringify(input));
@@ -307,7 +350,7 @@ test("invalid saved role, utility or local settings are rejected on reload", asy
   }
 });
 
-test("external Main refuses local models before writing a queued demand or claiming a slot", async () => {
+test("external Main refuses a mismatched local model before writing a demand or claiming a slot", async () => {
   const ledger = createMainCapacityLedger({
     host: "fixture",
     settings: () => ({ resident: 1, continuation: 0 }),
@@ -321,8 +364,8 @@ test("external Main refuses local models before writing a queued demand or claim
     kind: "regular",
     prompt: "hello"
   };
-  await assert.rejects(ledger.enqueue({ ...request, submission: { profileId } }), /主对话只能/);
-  await assert.rejects(ledger.admit({ ...request, model: profileId }), /主对话只能/);
+  await assert.rejects(ledger.enqueue({ ...request, model: "other", submission: { profileId } }), /不一致/);
+  await assert.rejects(ledger.admit({ ...request, model: profileId }), /profileId/);
 });
 
 test("legacy API model names such as local:latest still survive saving, restart, resolution and Agent Markdown", async (t) => {

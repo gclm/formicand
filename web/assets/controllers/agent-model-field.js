@@ -80,9 +80,10 @@ export function createAgentModelField({
   function acceptModels(models) {
     view.modelsFailed = !models;
     if (models) {
-      view.sources = apiSources(models);
+      view.sources = apiSources(models.configured === false ? { ...models, models: [] } : models);
       view.main = {
         model: models.current,
+        profileId: models.connectionProfileId?.startsWith("local:") ? models.connectionProfileId : undefined,
         providerId: models.mainProviderId,
         thinkingLevel: models.reasoningEffort
       };
@@ -101,8 +102,7 @@ export function createAgentModelField({
     paint();
     popover.render();
   }
-  const local = () => !view.draft.builtin || view.draft.name !== "main";
-  const sources = () => (local() ? [...programs.current(), ...view.sources] : view.sources);
+  const sources = () => [...programs.current(), ...view.sources];
   const entry = (profileId) => profileId && findModel(sources(), { profileId });
   const inherited = () => inheritedChoice(view, view.draft, builtinOf);
 
@@ -166,7 +166,7 @@ export function createAgentModelField({
     const catalog = choices(draft, parent);
     // Even with local programs available, keep the API's loading/error state
     // reachable while the very first provider list is unavailable.
-    if (local() && !view.sources.length && (loading || view.modelsFailed)) {
+    if (!view.sources.length && (loading || view.modelsFailed)) {
       catalog.push({ key: "api", name: ui("当前连接"), models: [] });
     }
     return {
@@ -244,7 +244,7 @@ export function createAgentModelField({
     popover.toggle(trigger);
     if (!popover.isOpen) return;
     void refresh();
-    if (local()) programs.changed();
+    programs.changed();
   }
   return {
     acceptModels,

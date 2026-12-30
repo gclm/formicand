@@ -578,6 +578,9 @@
   flex-direction: column;
   gap: inherit;
 }
+.agent-access-fields:empty {
+  display: none;
+}
 .agent-summary,
 .agent-intro,
 .agent-resources {

@@ -1,6 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { z } from "zod";
+import { fitLevel } from "../kit/model/model-levels.js";
+import { DEFAULT_CONTEXT_WINDOW, DEFAULT_MAX_TOKENS } from "../kit/model/model-settings.js";
+import type { BuiltinRole, ResolvedLocalModelRole } from "../runtime/role-models.js";
+import type { LocalPrograms } from "./programs.js";
 import { atomicWrite } from "../storage/atomic-file.js";
 import {
   isLocalModelId,
@@ -14,11 +18,25 @@ import { localEffort } from "./settings.js";
 
 const model = z.string().refine(isLocalModelId);
 const program = z.enum(LOCAL_PROGRAMS);
+export const mainScope = z.enum(["project", "checkout", "unavailable"]);
 const session = z.object({
   program,
   sessionId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/),
   model,
-  version: z.string().max(100)
+  version: z.string().max(100),
+  // A new CLI session first saves just its identity. Only a successful Main
+  // reply may attach the checkpoint that permits a later Pi turn to resume it.
+  main: z
+    .object({
+      responseId: z.string(),
+      taskId: z.string(),
+      cwd: z.string(),
+      scope: mainScope,
+      runPermission: runPermissionSchema,
+      inheritUserConfig: z.boolean(),
+      windowStart: z.number()
+    })
+    .optional()
 });
 export type LocalSession = z.infer<typeof session>;
 
@@ -35,6 +53,49 @@ export const localLaunch = z.strictObject({
 });
 export type LocalLaunch = z.infer<typeof localLaunch>;
 
+/** Maestro and delegated roles use the same probe, quota check and effort mapping. */
+export async function prepareLocalLaunch(
+  selection: ResolvedLocalModelRole<BuiltinRole>,
+  checkLocal: LocalPrograms["forDispatch"]
+) {
+  const { settings, executablePath, version, subscription, offered, modelName } = await checkLocal(selection);
+  const requested = selection.thinkingLevel ?? offered?.defaultEffort;
+  const effort =
+    offered && requested
+      ? offered.levels.length
+        ? fitLevel(requested, offered.levels)
+        : undefined
+      : requested;
+  const launch: LocalLaunch = {
+    program: selection.program,
+    model: selection.model,
+    effort,
+    runPermission: selection.runPermission,
+    executablePath,
+    version,
+    inheritUserConfig: settings.inheritUserConfig,
+    formicandEntrypoint: subscription && settings.formicandEntrypoint
+  };
+  return { launch, modelName };
+}
+
+export const mainLocalProvider = (program: LocalProgram) => "formicand-local-" + program;
+
+export function mainLocalEnv(launch: LocalLaunch) {
+  return {
+    FORMICAND_MAIN_LOCAL: JSON.stringify(launch),
+    FORMICAND_MODEL: launch.model,
+    FORMICAND_API_BASE: "",
+    FORMICAND_API_KEY: "",
+    FORMICAND_CONNECTION_ID: "",
+    FORMICAND_REASONING_EFFORT: launch.effort ?? "off",
+    FORMICAND_SUPPORTS_IMAGES: "1",
+    FORMICAND_SUPPORTS_REASONING_EFFORT: launch.effort ? "1" : "0",
+    FORMICAND_CONTEXT_WINDOW: String(DEFAULT_CONTEXT_WINDOW),
+    FORMICAND_MAIN_MAX_TOKENS: String(DEFAULT_MAX_TOKENS)
+  };
+}
+
 export async function saveLocalSession(directory: string, value: LocalSession) {
   await atomicWrite(join(directory, "local-session.json"), JSON.stringify(session.parse(value)) + "\n");
 }
@@ -42,7 +103,7 @@ export async function saveLocalSession(directory: string, value: LocalSession) {
 export const NEW_WORK = "请改派新任务，把原任务的要点写进任务书。";
 
 /** No guessing from a model name or from a stale transcript belonging to another program. */
-export async function continuationSession(directory: string, selected?: LocalProgram) {
+export async function readLocalSession(directory: string) {
   let original: LocalSession | undefined;
   try {
     const text = await readFile(join(directory, "local-session.json"), "utf8");
@@ -53,6 +114,11 @@ export async function continuationSession(directory: string, selected?: LocalPro
     if (error instanceof SyntaxError) throw new LocalSelectionError("原本机会话记录损坏。" + NEW_WORK);
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  return original;
+}
+
+export async function continuationSession(directory: string, selected?: LocalProgram) {
+  const original = await readLocalSession(directory);
   if (original?.program !== selected) {
     const from = original ? PROGRAM_LABELS[original.program] : "Pi 或缺少本机会话记录";
     const to = selected ? PROGRAM_LABELS[selected] : "Pi";

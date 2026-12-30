@@ -1,4 +1,6 @@
 import { RequestInputError } from "../kit/request-input-error.js";
+import { isDeepStrictEqual } from "node:util";
+import { prepareLocalLaunch } from "../local-agents/launch.js";
 import { randomUUID } from "node:crypto";
 import { saveAcceptedMainMessage } from "../runtime/main-message-edit.js";
 import { readQueuedUserTurn } from "../runtime/queued-user-turn.js";
@@ -24,6 +26,7 @@ export function createResidentMainTurnDelivery({
   residentMain,
   normalizeModel,
   resolveMainModel,
+  localPrograms,
   pendingTurns,
   appendRunEvent,
   interjectionTargets
@@ -31,6 +34,7 @@ export function createResidentMainTurnDelivery({
   residentMain: ReturnType<typeof createResidentMainRegistry>["residentMain"];
   normalizeModel: RunServicePorts["normalizeModel"];
   resolveMainModel: RunServicePorts["resolveMainModel"];
+  localPrograms: RunServicePorts["localPrograms"];
   pendingTurns: Map<string, number>;
   appendRunEvent: RunServicePorts["appendRunEvent"];
   interjectionTargets: Map<string, InterjectionTarget>;
@@ -72,22 +76,28 @@ export function createResidentMainTurnDelivery({
     // The Task also carries the binding when this backend adopted an existing
     // process. A different profile can use the same model id on another account.
     let choice = task.mainSelection;
-    if (submission?.profileId || input.requestedModel) {
+    if ((!choice && !continuation) || submission?.profileId || input.requestedModel) {
       const selected = resolveMainModel({
         projectDirectory: task.projectDirectory,
         profileId: submission?.profileId,
         model: input.requestedModel,
         thinkingLevel: submission?.thinkingLevel
       });
-      if (selected.model !== task.model || selected.profileId !== choice?.profileId) return undefined;
-      // Only a new user message on a configurable process can carry a level change.
-      if (
-        (continuation || selected.source === "environment") &&
-        choice &&
-        choice.thinkingLevel !== selected.thinkingLevel
-      )
-        return undefined;
-      choice = { profileId: selected.profileId, thinkingLevel: selected.thinkingLevel };
+      if ("kind" in selected) {
+        if (!resident.local || selected.profileId !== choice?.profileId) return undefined;
+        const { launch } = await prepareLocalLaunch(selected, localPrograms.forDispatch);
+        if (!isDeepStrictEqual(launch, resident.local)) return undefined;
+      } else if (submission?.profileId || input.requestedModel) {
+        if (selected.model !== task.model || selected.profileId !== choice?.profileId) return undefined;
+        // Only a new user message on a configurable process can carry a level change.
+        if (
+          (continuation || selected.source === "environment") &&
+          choice &&
+          choice.thinkingLevel !== selected.thinkingLevel
+        )
+          return undefined;
+        choice = { profileId: selected.profileId, thinkingLevel: selected.thinkingLevel };
+      }
     }
     if (prompt.includes("\0")) throw new RequestInputError("消息包含不支持的二进制字符，请移除附件后重试");
     if (Buffer.byteLength(prompt, "utf8") > 512 * 1024)
@@ -160,7 +170,7 @@ export function createResidentMainTurnDelivery({
         runId: resident.runId,
         attachmentIds: submission?.attachmentIds,
         textAttachments: submission?.textAttachments,
-        ...(choice || submission?.thinkingLevel
+        ...(choice?.thinkingLevel || submission?.thinkingLevel
           ? {
               thinkingLevel:
                 choice?.thinkingLevel ?? normalizeReasoningEffort(submission?.thinkingLevel, "thinkingLevel")

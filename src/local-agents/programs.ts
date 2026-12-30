@@ -113,6 +113,10 @@ async function inspect(
     const version = /(?:^|[^\d.])(\d+\.\d+\.\d+)(?!\d)/.exec(output)?.[1];
     if (!version) throw new ProbeFailure();
     info.version = version;
+    // The SDK sends authenticated MCP configuration over stdin. Older
+    // versions can list models but exit before receiving the first prompt.
+    if (program === "claude" && version.localeCompare("2.1.326", "en", { numeric: true }) < 0)
+      return { ...info, status: "outdated", error: "Claude Code 版本过低，请更新到 2.1.326 或更高版本" };
     if (program === "antigravity" && compareAntigravityVersions(version, [1, 5, 1]) < 0)
       return { ...info, status: "outdated", error: "Antigravity 版本过低，请更新到 1.5.1 或更高版本" };
     const result =

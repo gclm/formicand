@@ -413,15 +413,18 @@ export function createAgentSettings({
       <button type="button" data-agent-follow-model>${icon("undo")}${ui("跟随全局")}</button>`;
   }
 
-  // Maestro uses only API providers. Reading its settings must not launch any CLI probes.
   let active = false;
   let unwatch;
+  let watchedDraft;
   function watchPrograms(draft) {
-    if (active && draft && !(draft.builtin && draft.name === "main")) {
-      unwatch ??= programs.watch(() => modelField.update());
+    if (active && draft) {
+      if (!unwatch) unwatch = programs.watch(() => modelField.update());
+      else if (watchedDraft !== draft) programs.changed();
+      watchedDraft = draft;
     } else {
       unwatch?.();
       unwatch = undefined;
+      watchedDraft = undefined;
     }
   }
 

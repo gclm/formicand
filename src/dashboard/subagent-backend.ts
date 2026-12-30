@@ -39,8 +39,7 @@ import type { TaskLocation } from "./workspace-directory.js";
 import { createFailureLog } from "./failure-log.js";
 import { createLocalPrograms, type LocalPrograms } from "../local-agents/programs.js";
 import { PROGRAM_LABELS } from "../local-agents/selection.js";
-import type { LocalLaunch } from "../local-agents/launch.js";
-import { fitLevel } from "../kit/model/model-levels.js";
+import { prepareLocalLaunch } from "../local-agents/launch.js";
 
 /**
  * The serving backend for delegated agent processes.
@@ -168,6 +167,7 @@ export function createSubagentBackend(ports: SubagentBackendPorts): SubagentBack
       builtinAgent: ({ role, projectDirectory }) =>
         builtinAgentSettings(ports.config(), role, projectDirectory),
       roleProfile: (role, directory) => roleSettings(ports.config(), role, directory).profileId,
+      mainProfile: (directory) => roleSettings(ports.config(), "main", directory).profileId,
       checkLocal,
       recordLimit: programs.recordLimit,
       // A settled item can be the prerequisite that unblocks another one.
@@ -188,25 +188,7 @@ export function createSubagentBackend(ports: SubagentBackendPorts): SubagentBack
         const config = ports.config();
         const selection = resolveDelegatedModelRole(config, input.delegation, {});
         if (selection && "kind" in selection) {
-          const { settings, executablePath, version, subscription, offered, modelName } =
-            await checkLocal(selection);
-          const requested = selection.thinkingLevel ?? offered?.defaultEffort;
-          const effort =
-            offered && requested
-              ? offered.levels.length
-                ? fitLevel(requested, offered.levels)
-                : undefined
-              : requested;
-          const launch: LocalLaunch = {
-            program: selection.program,
-            model: selection.model,
-            effort,
-            runPermission: selection.runPermission,
-            executablePath,
-            version,
-            inheritUserConfig: settings.inheritUserConfig,
-            formicandEntrypoint: subscription && settings.formicandEntrypoint
-          };
+          const { launch, modelName } = await prepareLocalLaunch(selection, checkLocal);
           const configPath = ports.configPath?.();
           return {
             env: {
@@ -222,7 +204,7 @@ export function createSubagentBackend(ports: SubagentBackendPorts): SubagentBack
             snapshot: {
               ...selection,
               ...(modelName ? { modelName } : {}),
-              thinkingLevel: effort,
+              thinkingLevel: launch.effort,
               connectionName: PROGRAM_LABELS[selection.program]
             }
           };

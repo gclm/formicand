@@ -118,9 +118,13 @@ export async function openSession(client: AgyClient, input: LocalRun, full: bool
   const { version, append, eager, resume, load } = await initialize(client);
   const instructions = [
     tools.prompt,
-    "Read the project's AGENTS.md and CLAUDE.md when present. Use the formicand MCP tools for this assignment. Ask Maestro through ask_main, never an interactive prompt. Work directly without delegating or scheduling background work.",
+    input.main
+      ? "Use the formicand MCP server for Maestro tools, including delegation and questions."
+      : "Read the project's AGENTS.md and CLAUDE.md when present. Use the formicand MCP tools for this assignment. Ask Maestro through ask_main, never an interactive prompt. Work directly without delegating or scheduling background work.",
     !launch.inheritUserConfig ? "Do not add your signature or a co-author trailer to commits." : "",
-    !tools.allowed.includes("edit") && !tools.allowed.includes("write") ? "This role cannot edit files." : ""
+    !input.main && !tools.allowed.includes("edit") && !tools.allowed.includes("write")
+      ? "This role cannot edit files."
+      : ""
   ]
     .filter(Boolean)
     .join("\n\n");

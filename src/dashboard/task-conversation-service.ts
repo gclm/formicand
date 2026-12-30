@@ -27,7 +27,8 @@ import { readJsonFile, readJsonLines } from "./event-stream.js";
 import { mainIsAlive, readHeartbeat } from "../runtime/main-heartbeat.js";
 import { readSleep } from "../runtime/main-sleep.js";
 import { createModelSettings } from "./model-settings.js";
-import { projectRoleSettings, resolveModelRole } from "../runtime/role-models.js";
+import { projectRoleSettings, resolveMainModelRole } from "../runtime/role-models.js";
+import { parseLocalSelection } from "../local-agents/selection.js";
 import { createWorkspaceDirectory } from "./workspace-directory.js";
 import { HttpError } from "./http.js";
 import { copyMainConversation } from "../runtime/conversation-fork.js";
@@ -261,9 +262,11 @@ export function createTaskConversationService({
   /** The model the next Main run of a Task in this project uses: the project's own, else the host's. */
   function idleMainModel(projectDirectory: string | undefined): string | undefined {
     const config = modelSettings.config();
-    if (!projectDirectory || !projectRoleSettings(config, "main", projectDirectory)?.profileId)
-      return runtimeValue();
-    return resolveModelRole(config, { role: "main", projectDirectory }).model;
+    const profileId = projectRoleSettings(config, "main", projectDirectory)?.profileId;
+    if (!profileId) return runtimeValue();
+    const local = parseLocalSelection(profileId);
+    if (local) return local.model;
+    return resolveMainModelRole(config, { role: "main", projectDirectory }).model;
   }
 
   async function messageVersion(taskId: string, versionId: string) {

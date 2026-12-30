@@ -10,7 +10,7 @@ import { apiSources, findModel, modelEffort, modelLabel, PROGRAMS, sourceLogo } 
 const target = { scope: "global" };
 const agentsPath = "/api/agents?scope=global";
 const roles = [
-  ["main", ROLE_NAMES.main, ui("主对话，拆解和派活，只能用 API 供应商")],
+  ["main", ROLE_NAMES.main, ui("主对话、拆解任务和派活")],
   ["executor", ROLE_NAMES.executor, ui("写代码")],
   ["reviewer", ROLE_NAMES.reviewer, ui("审查改动")],
   ["utility", ui("辅助模型"), ui("标题、润色和换窗摘要，只能用 API 供应商")],
@@ -119,10 +119,17 @@ export function createModelDefaults({
     const { profileId, model } = binding(key);
     const selected = !profileId && !model;
     if (key === "image") return { label: ui("未启用"), selected };
-    if (key === "utility") return { label: ui("跟随会话模型"), selected };
     const main = binding("main");
+    if (key === "utility")
+      return {
+        label: main.profileId?.startsWith("local:") ? ui("仅跟随 API 会话") : ui("跟随会话模型"),
+        selected
+      };
     const first = api[0]?.models[0];
-    const connection = snapshot.configured && !snapshot.providers?.length ? snapshot.model : undefined;
+    const connection =
+      snapshot.configured && !snapshot.providers?.length && !main.profileId?.startsWith("local:")
+        ? snapshot.model
+        : undefined;
     if (key === "main")
       return {
         label: connection || ui("第一个可用模型"),
@@ -145,7 +152,7 @@ export function createModelDefaults({
     const key = active;
     const choice = binding(key);
     const inherit = inherited(key);
-    const local = key !== "main" && !isService(key);
+    const local = !isService(key);
     const sources = key === "image" ? images : local ? [...programs.current(), ...api] : api;
     return {
       sources,
@@ -181,8 +188,7 @@ export function createModelDefaults({
       !isCustom(key) &&
       ((key === "image" && !images.length && !choice.profileId) ||
         (!isService(key) && !roleOf(snapshot, key)) ||
-        ((snapshot.managedByEnvironment || !snapshot.providers?.length) &&
-          (key === "main" || key === "utility")));
+        ((snapshot.managedByEnvironment || !snapshot.providers?.length) && key === "utility"));
     const open = active === key && picker?.isOpen;
     return `<div class="model-default-setting" data-view-key="${esc(key)}">
       <div class="model-setting-label"><span>${esc(label)}</span><small title="${esc(note)}">${esc(note)}</small></div>

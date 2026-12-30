@@ -52,6 +52,7 @@ export function installModelProviders({
   let snapshot;
   let selectedId = "";
   let programId = "";
+  let showDefaults = false;
   let backend;
   let visit;
   let reading = 0;
@@ -98,7 +99,7 @@ export function installModelProviders({
 
   const managed = () => snapshot?.managedByEnvironment === true;
   const providers = () => snapshot?.providers || [];
-  const firstUse = () => !providers().length && !snapshot?.configured && !managed();
+  const firstUse = () => !showDefaults && !providers().length && !snapshot?.configured && !managed();
   const selected = () => providers().find((provider) => provider.id === selectedId);
   const displayed = (provider) =>
     busy?.toggle?.id === provider.id ? { ...provider, enabled: busy.toggle.enabled } : provider;
@@ -287,10 +288,16 @@ export function installModelProviders({
 
   function navigate(provider = "", program = "") {
     navigation++;
+    showDefaults = !provider && !program;
     selectedId = provider;
     programId = program;
     renderList();
     renderDetail();
+  }
+
+  function chooseMaestro() {
+    navigate();
+    detail.querySelector('[data-role-model="main"]')?.click();
   }
 
   const apply = (next, before = defaults.revision()) => {
@@ -308,6 +315,7 @@ export function installModelProviders({
     if (backend !== identity()) {
       backend = identity();
       snapshot = undefined;
+      showDefaults = false;
       query = selectedId = programId = "";
       availability = "all";
       expandedConnection = undefined;
@@ -347,6 +355,7 @@ export function installModelProviders({
     });
     return () => {
       visit = undefined;
+      showDefaults = false;
       reading++;
       unwatch();
       local.close();
@@ -522,11 +531,17 @@ export function installModelProviders({
             : ""
         }
       </div>`;
-    addDialog.foot.innerHTML = `<span data-add-error class="provider-dialog-error" role="alert"></span><span class="settings-row-spacer"></span>
+    addDialog.foot.innerHTML = `<span data-add-error class="provider-dialog-error" role="alert"></span>
+      ${firstUse() ? `<button type="button" class="settings-link" data-use-program>${ui("使用本机程序")}</button>` : ""}
+      <span class="settings-row-spacer"></span>
       <button type="button" class="app-button is-secondary" data-add-cancel>${ui("取消")}</button>
       <button type="button" class="app-button is-primary" data-add-submit>${ui("添加并获取模型")}</button>`;
   };
   addDialog.backdrop.addEventListener("click", async (event) => {
+    if (event.target.closest("[data-use-program]")) {
+      addDialog.close();
+      return chooseMaestro();
+    }
     const toggle = event.target.closest("[data-toggle-key]");
     if (toggle) {
       const key = addDialog.body.querySelector('[data-add="apiKey"]');
@@ -1115,6 +1130,7 @@ export function installModelProviders({
     const target = event.target;
     if (target.closest("[data-model-retry]")) return void refresh();
     if (target.closest("[data-model-defaults]")) return navigate();
+    if (target.closest("[data-setup-defaults]")) return chooseMaestro();
     const program = target.closest("[data-program-id], [data-open-program]");
     if (program) {
       navigate("", program.dataset.programId ?? program.dataset.openProgram);

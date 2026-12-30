@@ -647,6 +647,7 @@ const recent = createRecentModels(draftStorage, backendId);
 const programs = createProgramCatalog({ api, identity: settingsIdentity, showToast });
 const composerModel = createComposerModel({
   recent,
+  programs,
   $,
   api,
   storage: draftStorage,

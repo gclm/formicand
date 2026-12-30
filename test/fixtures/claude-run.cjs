@@ -185,6 +185,13 @@ async function handle(msg) {
   if (msg.type !== "user") return;
   const text = msg.message.content;
   record("prompt", { text, uuid: msg.uuid });
+  if (text.includes("MAESTRO_CHECK")) {
+    send({ type: "system", subtype: "init", claude_code_version: version, model: "sonnet" });
+    const { tools } = await mcp("tools/list");
+    record("list", { names: tools.map((tool) => tool.name) });
+    record("maestro", { status: await call("get_task_status", {}) });
+    return result("Maestro reply from claude", msg.uuid);
+  }
   if (!text.startsWith("Task from Maestro:")) {
     record("steering", { text });
     await wait("accept");

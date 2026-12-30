@@ -1,5 +1,5 @@
 import { firstMainExchange } from "../runtime/main-message-edit.js";
-import type { ResolvedModelRole } from "../runtime/role-models.js";
+import type { MainModelRole, ResolvedModelRole } from "../runtime/role-models.js";
 import { writeSessionTitle } from "../runtime/session-title.js";
 import type { TaskLocation } from "./workspace-directory.js";
 
@@ -14,7 +14,7 @@ import type { TaskLocation } from "./workspace-directory.js";
 export function createSessionTitles(ports: {
   /** The utility model, or undefined to use the conversation's own. */
   utilityModel(): ResolvedModelRole | undefined;
-  mainModel(location: TaskLocation): ResolvedModelRole;
+  mainModel(location: TaskLocation): MainModelRole;
   /** Save the title unless the conversation got one meanwhile. */
   saveTitle(taskId: string, title: string): Promise<void>;
 }) {
@@ -31,8 +31,11 @@ export function createSessionTitles(ports: {
       tried.delete(task.taskId);
       return;
     }
+    const main = ports.mainModel(location);
+    const utility = "kind" in main ? ports.utilityModel() : undefined;
+    if ("kind" in main && !utility) return;
     const { utilityCompletion } = await import("../runtime/role-completion.js");
-    const { complete } = utilityCompletion(ports.utilityModel, ports.mainModel(location));
+    const { complete } = utilityCompletion(utility ? () => utility : ports.utilityModel, main);
     const title = await writeSessionTitle(exchange, complete);
     if (title) await ports.saveTitle(task.taskId, title);
   }

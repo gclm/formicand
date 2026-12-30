@@ -15,12 +15,25 @@ type Send = (text: string, uuid: ReturnType<typeof randomUUID>) => void;
 export type LocalControls = ReturnType<typeof localControls>;
 
 /** The runner, not the CLI, owns durable delivery, holds and write protection. */
-export function localControls(context: SubagentContext, signal: AbortSignal) {
+type MainContext = Pick<
+  SubagentContext,
+  "workspaceRoot" | "taskWorkspace" | "taskId" | "runId" | "workingDirectory"
+> & {
+  role: "main";
+  agentId: "main";
+  callId?: undefined;
+};
+
+export function localControls(context: SubagentContext | MainContext, signal: AbortSignal) {
   const { workspaceRoot, taskWorkspace, taskId, runId, agentId, callId, workingDirectory } = context;
   const runRoot = join(taskWorkspace, "runs", runId);
   const directory = join(runRoot, "agents", "subagents", agentId);
   const eventsPath = join(runRoot, "run_events.jsonl");
-  const inbox = new AgentInboxDelivery({ directory, taskId, runId, recipientAgentId: agentId, eventsPath });
+  // The resident Pi session owns Maestro's Inbox, wake channel and pause boundary.
+  const inbox =
+    context.role === "main"
+      ? undefined
+      : new AgentInboxDelivery({ directory, taskId, runId, recipientAgentId: agentId, eventsPath });
   const events = new JsonlEventStore(eventsPath);
   const guard = taskProtectedPaths(workingDirectory);
   const receipts = new Map<string, string>();
@@ -50,7 +63,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
 
   async function deliver() {
     const enqueue = send;
-    if (!enqueue || signal.aborted) return;
+    if (!inbox || !enqueue || signal.aborted) return;
     await inbox.deliver((message) => {
       const text = formatAgentInboxMessage(message);
       if (!text) return "discard";
@@ -60,7 +73,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
       return "delivered";
     });
   }
-  const pauseState = () => readSubagentPause(workspaceRoot, taskId, runId);
+  const pauseState = async () => (inbox ? readSubagentPause(workspaceRoot, taskId, runId) : undefined);
   async function waitForResume() {
     const paused = await pauseState();
     if (!paused) return;
@@ -135,6 +148,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
     // Codex executes sandboxed tools without calling back for approval. Interrupt
     // that turn on pause and continue in the same thread once Maestro resumes.
     async onPause(interrupt: () => void) {
+      if (!inbox) return;
       const check = async () => {
         if (!signal.aborted && (await pauseState())) interrupt();
       };
@@ -167,6 +181,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
       if (blocked) return refuse(name, id, blocked);
     },
     async start(enqueue: Send) {
+      if (!inbox) return;
       send = enqueue;
       const wake = () => void deliver().catch(report);
       await startAgentWake().catch(report);
@@ -180,6 +195,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
       return receipts.size;
     },
     async accepted(uuids: readonly string[]) {
+      if (!inbox) return;
       const seen = new Set<string>();
       for (const uuid of uuids) {
         const message = receipts.get(uuid);
@@ -190,6 +206,7 @@ export function localControls(context: SubagentContext, signal: AbortSignal) {
       for (const uuid of uuids) receipts.delete(uuid);
     },
     async stop() {
+      if (!inbox) return;
       send = undefined;
       for (const unsubscribe of stop) unsubscribe();
       await stopAgentWake().catch(report);

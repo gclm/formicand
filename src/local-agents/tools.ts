@@ -112,7 +112,7 @@ export async function localTools(
     .filter(Boolean)
     .join("\n\n");
   const servers = await selectedServers(context.servers);
-  const service = await serve(tools, controls, abort.signal);
+  const service = await serveLocalTools(tools, controls, abort.signal);
   return {
     ...service,
     names: [...tools.keys()],
@@ -132,7 +132,11 @@ function textResult(text: string, isError = false) {
 }
 
 /** Each request gets a stateless transport. A long ask_main must not block another tool. */
-async function serve(tools: Map<string, RuntimeTool>, controls: LocalControls, signal: AbortSignal) {
+export async function serveLocalTools(
+  tools: Map<string, RuntimeTool>,
+  controls: LocalControls,
+  signal: AbortSignal
+) {
   const authorization = "Bearer " + randomBytes(32).toString("hex");
   type PreToolUse = (req: IncomingMessage, res: ServerResponse) => Promise<void>;
   let preToolUse: PreToolUse | undefined;

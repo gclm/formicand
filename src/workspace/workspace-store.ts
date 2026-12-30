@@ -453,10 +453,15 @@ async function taskRecord(row: TaskRow): Promise<TaskRecord> {
       ? {
           mainSelection: {
             profileId: value.mainSelection.profileId,
-            thinkingLevel: normalizeReasoningEffort(
-              value.mainSelection.thinkingLevel,
-              "mainSelection.thinkingLevel"
-            )
+            ...(value.mainSelection.thinkingLevel === undefined &&
+            value.mainSelection.profileId?.startsWith("local:")
+              ? {}
+              : {
+                  thinkingLevel: normalizeReasoningEffort(
+                    value.mainSelection.thinkingLevel,
+                    "mainSelection.thinkingLevel"
+                  )
+                })
           }
         }
       : {}),

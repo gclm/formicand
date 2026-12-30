@@ -74,9 +74,13 @@ import { createProjectDevelopmentClient } from "../../dist/src/runtime/project-d
 import type { WindowDevelopment } from "../../dist/src/runtime/session-handoff.js";
 import { registerSessionHistoryTools } from "./tools/session-history.ts";
 import { mainContextUsagePath } from "../../dist/src/runtime/session-context-usage.js";
+import { localLaunch, mainLocalProvider } from "../../dist/src/local-agents/launch.js";
 
 export async function registerMainExtension(pi: ExtensionAPI) {
   const config = loadConfig();
+  const local = process.env.FORMICAND_MAIN_LOCAL
+    ? localLaunch.parse(JSON.parse(process.env.FORMICAND_MAIN_LOCAL))
+    : undefined;
   const runtimeEnv = runtimeSettingsEnv(config);
   const supportsImages = configuredSupportsImages(runtimeEnv);
   const supportsReasoningEffort = configuredSupportsReasoningEffort(runtimeEnv);
@@ -168,7 +172,12 @@ export async function registerMainExtension(pi: ExtensionAPI) {
     taskId,
     projectDirectory,
     harnessRoot,
-    promptModel: () => (currentModel ? `${currentModel.provider}/${currentModel.id}` : modelId),
+    promptModel: () =>
+      local
+        ? mainLocalProvider(local.program) + "/" + local.model
+        : currentModel
+          ? `${currentModel.provider}/${currentModel.id}`
+          : modelId,
     readMemoryIndex: () => memoryIndexSection(),
     replaying: () => requestRetry?.isReplaying === true
   });
@@ -460,7 +469,19 @@ export async function registerMainExtension(pi: ExtensionAPI) {
     for (const secret of secrets)
       if (secret && !recordedSecrets.includes(secret)) recordedSecrets.push(secret);
   };
-  if (baseUrl && apiKey) {
+  if (local) {
+    const { registerMainLocalProvider } = await import("./main-local-provider.ts");
+    registerMainLocalProvider(pi, {
+      launch: local,
+      workspaceRoot,
+      taskId,
+      runId: mainRunId,
+      location: () =>
+        files.unavailable()
+          ? { cwd: join(taskWorkspace, "agents", "main", "work"), scope: "unavailable" }
+          : { cwd: files.cwd(), scope: files.phase() ? "checkout" : "project" }
+    });
+  } else if (baseUrl && apiKey) {
     const retryId = process.env.FORMICAND_MAIN_RETRY_REQUEST_ID || undefined;
     const archivedModel = process.env.FORMICAND_MAIN_RETRY_MODEL;
     const model = archivedModel
@@ -664,7 +685,7 @@ export async function registerMainExtension(pi: ExtensionAPI) {
       await cuaScripts.reset();
       await browserTools.closeAll();
     }
-    if (!baseUrl || !apiKey) ctx.ui.notify("请在 Formicand 的模型设置中配置连接。", "warning");
+    if (!local && (!baseUrl || !apiKey)) ctx.ui.notify("请在 Formicand 的模型设置中配置连接。", "warning");
     else {
       const activeTools = shellTools(pi.getActiveTools());
       // tool_search stays declared with no MCP server at all, so the first server

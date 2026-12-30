@@ -21,10 +21,15 @@ export class LocalEvents {
   private readonly updates = new Map<string, string>();
   private readonly ended = new Set<string>();
   private turn = false;
-  constructor(private readonly secrets: string[]) {}
+  constructor(
+    private readonly secrets: string[],
+    private readonly mainSink?: (event: unknown) => void
+  ) {}
   private write(type: string, fields: Record<string, unknown> = {}) {
     const event = { type, occurredAt: new Date().toISOString(), ...fields };
-    process.stdout.write(JSON.stringify(sanitizeRecording(event, this.secrets)) + "\n");
+    const clean = sanitizeRecording(event, this.secrets);
+    if (this.mainSink) this.mainSink(clean);
+    else process.stdout.write(JSON.stringify(clean) + "\n");
   }
 
   private defer() {
@@ -91,7 +96,9 @@ export class LocalEvents {
     this.write("turn_end");
     this.turn = false;
   }
-  toolStart(id: string, name: string, args: unknown) {
+  toolStart(id: string, name: string, args: unknown, viaFormicand = false) {
+    // Pi already reports Maestro's own MCP calls. A native command can share their display name.
+    if (this.mainSink && viaFormicand) return;
     if (this.running.has(id) || this.ended.has(id)) return;
     this.flush();
     const tool = { toolCallId: id, toolName: name };

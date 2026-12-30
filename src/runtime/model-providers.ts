@@ -219,7 +219,8 @@ export function providerConnections(config: FormicandConfig): ModelConnection[] 
 export function modelConnections(config: FormicandConfig): ModelConnections {
   const profiles = providerConnections(config);
   const bound = config.roleModels?.host?.main?.profileId?.trim();
-  assertApiSelection(bound);
+  // A local Maestro has no API connection. Keep the API catalog available for
+  // explicitly bound roles and for switching back from the composer.
   const activeId = profiles.find((profile) => profile.id === bound)?.id ?? profiles[0]?.id;
   return { version: 1, ...(activeId ? { activeId } : {}), profiles };
 }

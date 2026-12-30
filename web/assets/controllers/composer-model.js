@@ -1,8 +1,7 @@
 import { ui } from "../ui/language.js";
 import { createModelPopover } from "./model-popover.js";
-import { apiSources, findModel } from "./model-sources.js";
+import { apiSources, findModel, PROGRAMS, sourceLogo } from "./model-sources.js";
 import { rememberedTaskMap } from "../remembered-choices.js";
-import { providerLogo } from "./model-provider-display.js";
 import { DEFAULT_LEVELS, LEVEL_LABELS, nearestLevel } from "./model-picker.js";
 
 export function createComposerModel({
@@ -10,6 +9,7 @@ export function createComposerModel({
   api,
   storage,
   recent,
+  programs,
   selectedTask,
   composerProjectDirectory,
   onReadinessChange = () => {},
@@ -104,7 +104,7 @@ export function createComposerModel({
     const label = String(value || "").trim();
     if (!label) return;
     const name = $(".model-name");
-    if (name) name.textContent = currentEntry()?.name || label;
+    if (name) name.textContent = currentEntry()?.name || programs?.displayName(localProfile()) || label;
     else $(".model-select").textContent = label;
     paintModelProvider();
     paintModelButton();
@@ -113,9 +113,12 @@ export function createComposerModel({
   let renderedProviderLogo;
   function paintModelProvider() {
     const slot = $("#model-select .model-logo");
-    const shown = currentEntry()?.source || modelState.modelProvider;
+    const program = localProfile()?.slice(6).split("#")[0];
+    const shown =
+      currentEntry()?.source ||
+      (program && Object.hasOwn(PROGRAMS, program) ? { program } : modelState.modelProvider);
     if (!slot) return;
-    const markup = providerLogo(shown, 16, modelState.model || modelState.defaultModel);
+    const markup = sourceLogo(shown ?? {}, 16, modelState.model || modelState.defaultModel);
     if (markup === renderedProviderLogo) return;
     slot.innerHTML = markup;
     renderedProviderLogo = markup;
@@ -130,10 +133,31 @@ export function createComposerModel({
     button.setAttribute("aria-label", ui`模型：${model}，推理强度：${level}`);
   }
 
+  const catalog = () => [...(programs?.current() ?? []), ...modelState.sources];
+  function localProfile() {
+    const profile =
+      modelState.profileId ??
+      (modelState.model === modelState.defaultModel ? modelState.connectionProfileId : undefined);
+    return profile?.startsWith("local:") ? profile : undefined;
+  }
+  let stopWatching;
+  function watchPrograms() {
+    if (!programs) return;
+    if (picker.isOpen || localProfile()) {
+      stopWatching ??= programs.watch(() => {
+        setModelLabel(modelState.model);
+        setThinkingLabel(modelState.thinkingLevel);
+        picker.render();
+      });
+    } else {
+      stopWatching?.();
+      stopWatching = undefined;
+    }
+  }
   function currentSelection() {
     return {
       model: modelState.model || modelState.defaultModel,
-      profileId: modelState.profileId,
+      profileId: modelState.profileId ?? localProfile(),
       providerId: modelState.mainProviderId,
       thinkingLevel: modelState.thinkingLevel,
       fallback: fallbackThinkingLevel()
@@ -141,8 +165,8 @@ export function createComposerModel({
   }
 
   function currentEntry() {
-    return findModel(modelState.sources, {
-      profileId: modelState.profileId,
+    return findModel(localProfile() ? catalog() : modelState.sources, {
+      profileId: modelState.profileId ?? localProfile(),
       providerId: modelState.mainProviderId,
       model: modelState.model || modelState.defaultModel
     });
@@ -152,6 +176,12 @@ export function createComposerModel({
   }
   /** The level the connection this run uses applies when nothing is picked. */
   function baseThinkingLevel() {
+    if (localProfile())
+      return (
+        (localProfile() === modelState.connectionProfileId ? modelState.mainThinkingLevel : null) ??
+        currentEntry()?.defaultEffort ??
+        null
+      );
     if (modelState.profileId === modelState.connectionProfileId) return modelState.mainThinkingLevel;
     if (!modelState.profileId) return modelState.mainThinkingLevel;
     return currentEntry()?.defaultEffort || modelState.mainThinkingLevel || null;
@@ -187,7 +217,9 @@ export function createComposerModel({
   function preferredEntry() {
     const profileId = readPreferredProfile();
     const model = readPreferredModel();
-    const entry = findModel(modelState.sources, { profileId, model, providerId: modelState.mainProviderId });
+    const entry = findModel(catalog(), { profileId, model, providerId: modelState.mainProviderId });
+    if (!entry && profileId?.startsWith("local:") && profileId.endsWith("#" + model))
+      return { id: model, profileId };
     return entry?.id === model ? entry : undefined;
   }
 
@@ -243,6 +275,7 @@ export function createComposerModel({
     }
     modelState.defaultModel = model;
     modelState.model ||= model;
+    watchPrograms();
     setModelLabel(modelState.model);
     setThinkingLabel(modelState.thinkingLevel);
   }
@@ -274,7 +307,7 @@ export function createComposerModel({
           ? data.current.trim()
           : models[0] || "glm-5.3";
       // Providers first: restoring a remembered provider looks its model up.
-      modelState.sources = apiSources({ ...data, models });
+      modelState.sources = apiSources({ ...data, models: data.configured === false ? [] : models });
       modelState.mainProviderId = typeof data.mainProviderId === "string" ? data.mainProviderId : "";
       modelState.modelProvider = data.provider ?? null;
       syncModelConnection(defaultModel, data.connectionProfileId, data.reasoningEffort ?? null, scope);
@@ -302,10 +335,15 @@ export function createComposerModel({
   const picker = createModelPopover({
     id: "model-menu",
     recent,
+    programs,
+    onClose: watchPrograms,
     view: () => ({
-      sources: modelState.sources,
+      sources: catalog(),
       selection: currentSelection(),
-      defaultModel: findModel(modelState.sources, {
+      defaultModel: findModel(catalog(), {
+        profileId: modelState.connectionProfileId?.startsWith("local:")
+          ? modelState.connectionProfileId
+          : undefined,
         providerId: modelState.mainProviderId,
         model: modelState.defaultModel
       }),
@@ -331,6 +369,9 @@ export function createComposerModel({
         modelState.thinkingLevelByTask.set(taskId, thinkingLevel ?? (levelOnly ? "" : null));
       modelState.thinkingLevel = thinkingLevel;
       setThinkingLabel(thinkingLevel);
+      watchPrograms();
+      updateSendButton();
+      if (modelState.modelConfigured === false) onReadinessChange();
     }
   });
   function composerBounds() {
@@ -343,6 +384,7 @@ export function createComposerModel({
   }
   function toggleModelMenu() {
     picker.toggle(button, { verticalBounds: composerBounds, preferAbove: true, align: "end" });
+    watchPrograms();
     if (picker.isOpen && !modelState.loading) void loadModels();
   }
   button.addEventListener("click", toggleModelMenu);
@@ -379,6 +421,7 @@ export function createComposerModel({
       taskId,
       detail?.runtime?.model || taskModel || modelState.defaultModel || modelState.model
     );
+    watchPrograms();
     setModelLabel(modelState.model);
     setThinkingLabel(modelState.thinkingLevel);
   }
@@ -387,6 +430,7 @@ export function createComposerModel({
     const preferred = preferredEntry();
     modelState.model = preferred?.id || modelState.defaultModel;
     modelState.profileId = preferred?.profileId ?? null;
+    watchPrograms();
     setModelLabel(modelState.model);
     modelState.thinkingLevel = null;
     setThinkingLabel(modelState.thinkingLevel);
@@ -412,7 +456,7 @@ export function createComposerModel({
       void loadModels();
   }
   function connectionChanged() {
-    modelState.model = null;
+    if (!modelState.profileId) modelState.model = null;
     return loadModels();
   }
   function resetBackend() {
@@ -431,6 +475,7 @@ export function createComposerModel({
     modelState.mainByScope.clear();
     modelState.deferredDefaults.clear();
     picker.close(false);
+    watchPrograms();
     modelState.loading = false;
     modelState.failed = false;
     modelState.sources = [];
@@ -454,7 +499,7 @@ export function createComposerModel({
     setLabel: setModelLabel,
     sentThinkingLevel,
     get configured() {
-      return modelState.modelConfigured;
+      return modelState.profileId && (localProfile() || currentEntry()) ? true : modelState.modelConfigured;
     },
     get model() {
       return modelState.model;
@@ -463,7 +508,7 @@ export function createComposerModel({
       return modelState.defaultModel;
     },
     get profileId() {
-      return modelState.profileId;
+      return modelState.profileId ?? localProfile();
     }
   };
 }

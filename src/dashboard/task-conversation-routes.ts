@@ -1,4 +1,4 @@
-import { assertApiSelection } from "../local-agents/selection.js";
+import { localModelSelection } from "../local-agents/selection.js";
 import { RequestInputError } from "../kit/request-input-error.js";
 import { type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, join } from "node:path";
@@ -317,7 +317,7 @@ async function runTask({ request, response, ports }: Ask, taskId: string): Promi
   if (body.profileId !== undefined && (typeof body.profileId !== "string" || !body.profileId.trim()))
     throw new HttpError(400, "模型连接 ID 不合法");
   const profileId = typeof body.profileId === "string" ? body.profileId.trim() : undefined;
-  assertApiSelection(profileId);
+  localModelSelection(profileId, model);
   const thinkingLevel =
     body.thinkingLevel === undefined
       ? undefined

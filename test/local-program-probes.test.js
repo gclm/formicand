@@ -58,6 +58,24 @@ test("Codex reads all model pages, account and rate limits without starting a th
   assert.deepEqual(requests[4].params, { cursor: "next" });
 });
 
+test("a Codex API key login can select models without ChatGPT subscription limits", async (t) => {
+  const f = await fakePrograms(t);
+  const status = await run(f, "codex", "api-key");
+  assert.equal(status.status, "ready");
+  assert.equal(status.loggedIn, true);
+  assert.equal(status.models[0].profileId, "local:codex#model");
+  assert.ok(!(await f.calls()).some((row) => row.method === "account/rateLimits/read"));
+});
+
+test("Claude Code must support receiving authenticated MCP configuration over stdin", async (t) => {
+  const f = await fakePrograms(t);
+  const old = await run(f, "claude", "ready", "2.1.167");
+  assert.equal(old.status, "outdated");
+  assert.match(old.error, /2\.1\.326/);
+  assert.equal((await f.calls()).length, 1);
+  assert.equal((await run(f, "claude", "ready", "2.1.326")).status, "ready");
+});
+
 test("Claude uses the SDK control channel without a message, transcript scan, user hook or parent session", async (t) => {
   const f = await fakePrograms(t);
   const status = await run(f, "claude");

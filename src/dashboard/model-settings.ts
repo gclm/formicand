@@ -67,14 +67,18 @@ export function createModelSettings(
   const status = () => {
     const error = store.error;
     const environmentError = launchKeyProblem(config);
+    const local = parseLocalSelection(config.roleModels?.host?.main?.profileId);
     return {
       ...publicProviders(config),
-      model: process.env.FORMICAND_MODEL || config.model || "",
-      configured: Boolean(
-        (process.env.FORMICAND_API_BASE || config.baseUrl || config.apiBase) &&
-        (process.env.FORMICAND_API_KEY || config.apiKey) &&
-        !environmentError
-      ),
+      ...(local ? { activeProfileId: config.roleModels?.host?.main?.profileId ?? "" } : {}),
+      model: local?.model || process.env.FORMICAND_MODEL || config.model || "",
+      configured: local
+        ? config.localPrograms?.[local.program]?.enabled !== false
+        : Boolean(
+            (process.env.FORMICAND_API_BASE || config.baseUrl || config.apiBase) &&
+            (process.env.FORMICAND_API_KEY || config.apiKey) &&
+            !environmentError
+          ),
       managedByEnvironment: managed(),
       ...(environmentError ? { environmentError } : {}),
       ...(error ? { credentialError: error } : {}),
@@ -240,11 +244,13 @@ export function createModelSettings(
      */
     async saveRole(value: { role: unknown; projectDirectory?: string; settings: RoleSettings }) {
       const id = value.settings.profileId?.trim();
-      const local = isDelegatedModelRole(value.role) && (!id || Boolean(parseLocalSelection(id)));
+      const local =
+        (isDelegatedModelRole(value.role) || value.role === "main") &&
+        (!id || Boolean(parseLocalSelection(id)));
       // Launch environment overrides apply to API connections. Local programs keep their own settings.
       await update((previous) => {
         const saved = saveRoleSettings(previous, value);
-        return local ? saved : withActiveConnection(saved);
+        return local && value.role !== "main" ? saved : withActiveConnection(saved);
       }, !local);
       return status();
     },

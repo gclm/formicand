@@ -14,10 +14,16 @@ import { CodexMessages } from "./messages.js";
 import type { CodexClient } from "./transport.js";
 
 type Frame = Record<string, unknown>;
-type Prompt = { text: string; uuid: string };
-const prompt = ({ text, uuid }: Prompt) => ({
+type Prompt = { text: string; uuid: string; images?: LocalRun["images"] };
+const prompt = ({ text, uuid, images }: Prompt) => ({
   clientUserMessageId: uuid,
-  input: [{ type: "text", text, text_elements: [] }]
+  input: [
+    { type: "text", text, text_elements: [] },
+    ...(images ?? []).map(({ data, mimeType }) => ({
+      type: "image",
+      url: "data:" + mimeType + ";base64," + data
+    }))
+  ]
 });
 
 async function waitForCommands(client: CodexClient, threadId: string) {
@@ -235,7 +241,7 @@ export async function runTurns(
     turn?.steer();
   });
   await controls.onPause(() => turn?.pause());
-  let next: Prompt = { text: input.brief, uuid: randomUUID() };
+  let next: Prompt = { text: input.brief, uuid: randomUUID(), images: input.images };
   for (;;) {
     await untilAborted(controls.beforeTool(), client.signal);
     turn = new CodexTurn(client, threadId, input, queue, config);

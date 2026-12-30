@@ -5,7 +5,7 @@ import { createMcpService } from "./mcp-service.js";
 import { createComposerService } from "./composer-service.js";
 import { createProjectFileIndex } from "../workspace/project-file-index.js";
 import { createLocalPrograms } from "../local-agents/programs.js";
-import { assertApiModel } from "../local-agents/selection.js";
+import { assertApiModel, isLocalModelId, parseLocalSelection } from "../local-agents/selection.js";
 import { createAgentService } from "./agent-service.js";
 import { createMemoryService } from "./memory-service.js";
 import { closeDirect } from "./direct-workspace-service.js";
@@ -44,7 +44,7 @@ import { InputStore } from "../workspace/input-store.js";
 import { readJsonFile } from "./event-stream.js";
 import { readHeartbeat } from "../runtime/main-heartbeat.js";
 import { createModelSettings } from "./model-settings.js";
-import { launchKeyProblem, resolveModelRole } from "../runtime/role-models.js";
+import { launchKeyProblem, resolveModelRole, resolveMainModelRole } from "../runtime/role-models.js";
 import { resolveUtilityModel } from "../runtime/utility-model.js";
 import { createSessionTitles } from "./session-titles.js";
 import { publishTask } from "./catalog-publication.js";
@@ -458,7 +458,7 @@ export function createDashboardApplication(options: DashboardOptions) {
   });
   const sessionTitles = createSessionTitles({
     utilityModel: () => resolveUtilityModel(runtimeConfig),
-    mainModel: ({ task }) => resolveModelRole(runtimeConfig, conversationModelRequest(task)),
+    mainModel: ({ task }) => resolveMainModelRole(runtimeConfig, conversationModelRequest(task)),
     saveTitle: async (taskId, title) => {
       // A title the user gave while the request ran is theirs to keep.
       if ((await locateTask(taskId)).task.title) return;
@@ -501,12 +501,19 @@ export function createDashboardApplication(options: DashboardOptions) {
     mainCapacity,
     mainGuardian: {
       workspaceRoots: knownWorkspaceRoots,
-      // A host with no Main connection has nothing to launch, and a connection
-      // added later is seen on the next cycle.
-      modelConfigured: () => Boolean(runtimeValue("FORMICAND_API_BASE") && runtimeValue("FORMICAND_API_KEY"))
+      modelConfigured: (task) => {
+        try {
+          const selection = resolveMainModelRole(runtimeConfig, conversationModelRequest(task));
+          return "kind" in selection || Boolean(selection.baseUrl && selection.apiKey);
+        } catch (error) {
+          if (error instanceof RequestInputError) return false;
+          throw error;
+        }
+      }
     },
     withTaskProjectLock: workspaces.withTaskProjectLock,
-    resolveMainModel: (request) => resolveModelRole(runtimeConfig, request),
+    resolveMainModel: (request) => resolveMainModelRole(runtimeConfig, request),
+    localPrograms,
     resolveUtilityModel: () => resolveUtilityModel(runtimeConfig),
     applyModelMetadata: (selection) => withEndpointLimits(selection, runtimeConfig),
     // The Run's work ended: release what it held, though its process lives on.
@@ -567,7 +574,12 @@ export function createDashboardApplication(options: DashboardOptions) {
       return process.env[name] || runtimeConfig.baseUrl || runtimeConfig.apiBase;
     if (name === "FORMICAND_API_KEY")
       return launchKeyProblem(runtimeConfig) ? undefined : process.env[name] || runtimeConfig.apiKey;
-    return process.env[name] || runtimeConfig.model || "glm-5.3";
+    return (
+      parseLocalSelection(runtimeConfig.roleModels?.host?.main?.profileId)?.model ||
+      process.env[name] ||
+      runtimeConfig.model ||
+      "glm-5.3"
+    );
   }
 
   function normalizeModel(value: unknown): string | undefined {
@@ -578,7 +590,10 @@ export function createDashboardApplication(options: DashboardOptions) {
     // Model ids are passed to a child process as one argv item. Keep the
     // accepted alphabet deliberately narrow so a UI request can never turn
     // into shell syntax or an oversized environment value.
-    if (!model || model.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model))
+    if (
+      (!model || model.length > 160 || !/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(model)) &&
+      !isLocalModelId(model)
+    )
       throw new RequestInputError("model id 不合法");
     return model;
   }
@@ -593,7 +608,7 @@ export function createDashboardApplication(options: DashboardOptions) {
     const catalog = await catalogModels({
       ...runtimeConfig,
       api: profile.api,
-      model: runtimeValue("FORMICAND_MODEL") ?? "glm-5.3",
+      model: process.env.FORMICAND_MODEL || runtimeConfig.model || "glm-5.3",
       baseUrl,
       apiKey: runtimeValue("FORMICAND_API_KEY")
     });
@@ -736,7 +751,7 @@ export function createDashboardApplication(options: DashboardOptions) {
         const { utilityCompletion } = await import("../runtime/role-completion.js");
         return utilityCompletion(
           () => resolveUtilityModel(runtimeConfig),
-          resolveModelRole(runtimeConfig, request)
+          resolveMainModelRole(runtimeConfig, request)
         ).complete;
       },
       fileIndex: projectFiles
