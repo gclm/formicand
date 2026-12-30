@@ -86,6 +86,7 @@ const options = {
     { in: "assets/genui/render.js", out: "queen-genui" },
     { in: "assets/genui/jsx-sandbox.js", out: "queen-jsx-sandbox" },
     { in: "assets/genui/jsx-worker.js", out: "queen-jsx-worker" },
+    { in: "assets/prototype/reader-worker.js", out: "design-reader-worker" },
     { in: "assets/prototype/snapshot.js", out: "prototype-snapshot" },
     { in: "assets/styles/work/prototype-canvas.css", out: "prototype-canvas" }
   ],

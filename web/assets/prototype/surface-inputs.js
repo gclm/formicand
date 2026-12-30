@@ -105,6 +105,9 @@ async function processLayer(el, jobs, source, after) {
       job.output.src = data;
       await job.output.decode();
       if (!source.current()) return;
+      for (const child of el.children) {
+        if (!child.hasAttribute("data-shader-output")) child.toggleAttribute("data-shader-source", true);
+      }
       el.append(job.output);
       if (job.overlay) {
         el.append(job.overlay);

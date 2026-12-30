@@ -679,6 +679,64 @@ test("文件列表按设计稿筛选，下载使用标题和 .formicand 后缀�
   }
 });
 
+test("大画板绘制期间可以关闭，重开后图层完整且输入框能切换到实时内容", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-during-open";
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "浏览长列表" }
+    });
+    await publishDesign(
+      { taskId, workspaceRoot: dashboard.workspaceRoot, runId: "long-list" },
+      `Title("唱片目录")
+       WriteAsset("fx/keep.glsl","uniform sampler2D u_image; uniform vec2 u_resolution; void main(){gl_FragColor=texture2D(u_image,gl_FragCoord.xy/u_resolution);}")
+       const b=Insert(page,{name:"目录",width:640,height:14500,layout:"none"})
+       const search=Insert(b,{id:"search",type:"frame",width:300,height:44,layout:"none",effect:{type:"shader",url:"fx/keep.glsl"}})
+       Insert(search,{type:"input",text:"搜索",width:300,height:44})
+       for(let i=0;i<600;i++){
+         const row=Insert(b,{type:"frame",width:600,height:24,y:60+i*24,layout:"none"})
+         Insert(row,{type:"text",content:"唱片与咖啡 "+i,fontSize:14})
+       }`
+    );
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const toggle = page.locator("#designs-pane-toggle");
+    const pane = page.locator("#design-pane");
+    await page.locator("#composer-input").fill("保留草稿");
+    // Check that a render opportunity actually occurs inside a single board.
+    const closed = page.waitForFunction(() => {
+      const panel = document.querySelector("#design-pane");
+      if (!panel.querySelector(".prototype-world input")) return false;
+      if (panel.querySelectorAll(".prototype-world [data-shape=text]").length === 600) return "finished";
+      panel.querySelector('[data-studio="close"]').click();
+      return "closed";
+    });
+    await toggle.click();
+    expect(await (await closed).jsonValue()).toBe("closed");
+    await expect(pane).toBeHidden();
+    await toggle.click();
+    const world = pane.locator(".prototype-world");
+    const rows = world.locator("[data-shape=text]");
+    await expect(rows).toHaveCount(600);
+    await expect(rows.last()).toHaveText("唱片与咖啡 599");
+    const search = world.locator("[data-layer=search]");
+    const image = search.locator(":scope > img[data-shader-output]");
+    const input = search.locator("input");
+    await expect(image).toHaveCSS("display", "block");
+    await expect(input.locator("..")).toHaveCSS("opacity", "0");
+    await input.fill("白茶尾韵");
+    await expect(image).toHaveCSS("display", "none");
+    await expect(input.locator("..")).toHaveCSS("opacity", "1");
+    await expect(input).toHaveValue("白茶尾韵");
+    await expect(page.locator("#composer-input")).toHaveValue("保留草稿");
+    expect(errors).toEqual([]);
+  } finally {
+    await dashboard.stop();
+  }
+});
+
 test("右上角直接打开当前会话的设计页，按文件切换并保留各自视口", async ({ page }, testInfo) => {
   const dashboard = await startConfiguredDashboard();
   const taskId = "design-library";
@@ -716,6 +774,18 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     await expect(toggle).not.toHaveAttribute("data-unread");
     const bounds = await sidebar.boundingBox();
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    // Hover can start the renderer, but opening the panel owns the file and CSS.
+    await expect(page.locator("#conversation")).toContainText("两份原型已经完成。");
+    const previews = [];
+    page.on("request", (request) => {
+      if (/\/(artifact|prototype-canvas\.css)$/.test(new URL(request.url()).pathname))
+        previews.push(request.url());
+    });
+    const prepared = page.waitForResponse("**/shell/space-*.js");
+    await toggle.hover();
+    expect((await prepared).ok()).toBe(true);
+    await expect(page.locator("#design-pane")).toBeHidden();
+    expect(previews).toEqual([]);
     const reveal = await toggle.evaluate((node) => {
       node.click();
       return document
@@ -729,6 +799,7 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     await expect(page.locator("#composer-input")).toBeVisible();
     await page.locator('[data-studio="expand"]').click();
     await expect(layout).toHaveAttribute("data-reader", "full");
+    expect(previews).toHaveLength(2);
     expect(await toggle.boundingBox()).toEqual(titlebarTarget);
     await expect(title).toHaveText("独立方案");
     await expect(sidebar).toBeVisible();

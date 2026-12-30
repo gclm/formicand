@@ -160,7 +160,8 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
       color: var(--color-text);
     }
   }
-  & #work-entry > :is(#design-pane, #agent-pane, #artifact-drawer, .chat-body)[data-covered-panel] {
+  & #work-entry > :is(#design-pane, #agent-pane, #artifact-drawer)[data-covered-panel],
+  & #work-entry > .chat-body[data-covered-panel] {
     visibility: hidden;
     pointer-events: none;
     z-index: 0;
@@ -363,6 +364,23 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
   & #work-entry[data-panel-focus="design"]:not([data-design-zoom])::before {
     opacity: 1;
   }
+  /* The full canvas clips away from the bottom. Expose the conversation
+     underneath it immediately, keeping it inert until the exit finishes. */
+  & #work-entry[data-panel-focus="design"][data-design-reveal] {
+    &::before {
+      display: none;
+    }
+    & > .chat-body {
+      visibility: visible;
+      margin-top: 0;
+    }
+    & > .work-divider {
+      display: none;
+    }
+    &:not([data-pair]) .work-chat-head {
+      display: none;
+    }
+  }
   & #work-entry:is([data-panel-focus="design"], [data-design-zoom]) #design-pane {
     background: linear-gradient(var(--panel-fill) 45px, var(--color-line) 45px 46px, var(--canvas-field) 46px)
       no-repeat var(--canvas-field);
@@ -381,8 +399,8 @@ html[data-theme] .app-layout[data-entry="work"][data-work-panels] {
     }
   }
   & #work-entry:is([data-panel-focus]:not([data-design-zoom]), [data-design-zoom]:not([data-stacked])) {
-    & > :is(#agent-pane, #artifact-drawer)[data-on-canvas],
-    & > .work-card-tab {
+    &:not([data-design-reveal="dock"]) > :is(#agent-pane, #artifact-drawer)[data-on-canvas],
+    &:not([data-design-reveal="dock"]) > .work-card-tab {
       --floating-side: inherit;
       grid-column: 1/-1;
       width: min(var(--floating-side), calc(100% - var(--rail-inset) - 20px));
@@ -463,13 +481,14 @@ html[data-theme]
 }
 .work-field-cover {
   position: absolute;
-  inset: 0;
+  /* Match the list's two-pixel overlap while the split is still visible. */
+  inset: 0 -2px 0 0;
   border-radius: inherit;
   /* Cover the rounded turn with the same fading surface as the list. */
   &::after {
     content: "";
     position: absolute;
-    right: 0;
+    right: 2px;
     bottom: 100%;
     width: 14px;
     height: 14px;
@@ -479,10 +498,10 @@ html[data-theme]
 }
 @media (min-width: 1024px) {
   html[data-theme] body:not(.sidebar-collapsed) .app-layout[data-entry="work"][data-work-panels] {
-    /* The list overlaps the first two pixels of the conversation. Keep the
-       sheet above the split cards but underneath an expanded canvas. */
+    /* The conversation rises to layer 3 while its columns animate. Keep
+       the sheet over its edge, but under the expanded canvas (layer 5). */
     & .conversation-sidebar {
-      z-index: 3;
+      z-index: 4;
     }
     & #work-entry > .chat-body {
       border-bottom-left-radius: 0;
@@ -581,12 +600,31 @@ html[data-theme]
     &:has([data-design-zoom]) .work-field-cover {
       display: block;
     }
+    /* The moving pane already supplies the canvas background. A second
+       fade here would wash out only the conversation on the way back. */
+    & #work-entry[data-design-zoom]::before {
+      display: none;
+    }
+    /* The directory is above the drawing for clicks. Put its backing below
+       the drawing so the grid and the boards retreat together. */
+    & #work-entry[data-design-reveal]::before {
+      display: block;
+      position: fixed;
+      inset: anchor(--session-list top) anchor(--session-list right) anchor(--session-list bottom)
+        anchor(--session-list left);
+      border-radius: var(--radius-panel) 0 0 var(--radius-panel);
+      background: var(--sheet-fill, var(--panel-fill));
+      transition: none;
+    }
+    &:has(.computer-tabs:not([hidden])[data-first]) #work-entry[data-design-reveal]::before {
+      border-top-left-radius: 0;
+    }
     & .sidebar-scroll {
       border-top-color: transparent;
     }
     /* The live canvas clips its own corner once it reaches the list. */
     & .work-field::before,
-    & .computer-sheet::after {
+    &:not(:has([data-design-reveal])) .computer-sheet::after {
       display: none;
     }
     & #work-entry #design-pane,

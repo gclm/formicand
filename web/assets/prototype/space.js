@@ -1,15 +1,22 @@
 import { browserView } from "./browser-view.js";
 import { mountLibrary } from "./library.js";
 import { liveScene } from "./live-scene.js";
-import { parsePrototype } from "../../../src/kit/prototype/scene.ts";
+import { buildScene, readPrototype } from "../../../src/kit/prototype/scene.ts";
 import { ui } from "../ui/language.js";
 import { icon } from "../ui/icons.js";
-import { playMotion } from "../ui/motion.js";
+import { createMotionGroup } from "../ui/motion.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { placePopover } from "../ui/popover-place.js";
 import { studioMark, boardCount, paintDesignSize } from "./messages.js";
 import { createViewport } from "./viewport.js";
-import { mountScene } from "./scene-view.js";
+import { attachMediaUrls } from "./paints.js";
+import { createLightPreview, layersPerFrame, mountScene, smallBatchLayers } from "./scene-view.js";
+import {
+  isComplexDesign,
+  previewCacheable as cacheableDocument,
+  previewKey,
+  selectPreviewLayers
+} from "./light-preview.js";
 import { createInspector } from "./inspector.js";
 import { createComments } from "./comments.js";
 
@@ -30,7 +37,7 @@ function shell({ title, boards }) {
     ${tool("close", "close", ui("关闭设计稿"))}
     </header>
     <div class="prototype-stage">
-      <div class="prototype-canvas" tabindex="0" aria-label="${ui("无限画布")}">
+      <div class="prototype-canvas" aria-label="${ui("无限画布")}">
         <div class="prototype-world"></div>
         <div class="prototype-hover" hidden></div>
         <div class="prototype-inspected" hidden></div>
@@ -87,15 +94,89 @@ function renderBoards(menu, boards, drawing, counts, focused, specs) {
   return observer;
 }
 
-export function mountSpace(root, options) {
-  const { json, toggleFull, expanded } = options;
+// Embedded images can make validation expensive even for a single frame.
+// A preview owns the worker only until the document is ready or superseded.
+async function readLargeDocument(json, path, signal) {
+  const { promise, resolve, reject } = Promise.withResolvers();
+  const abort = () => reject(signal.reason);
+  let worker, result;
+  try {
+    worker = new Worker("/assets/markdown/generated/shell/design-reader-worker.js", { type: "module" });
+    signal.addEventListener("abort", abort);
+    worker.onmessage = ({ data }) => resolve(data);
+    worker.onmessageerror = worker.onerror = reject;
+    worker.postMessage({ json, path });
+    result = await promise;
+  } catch (error) {
+    signal.throwIfAborted();
+    console.warn("Could not start the design reader, loading in the preview", error);
+    return { doc: readPrototype(json, path) };
+  } finally {
+    signal.removeEventListener("abort", abort);
+    worker?.terminate();
+  }
+  if (result.error) throw new Error(result.error);
+  return { doc: result.doc, blobs: result.blobs };
+}
+
+export async function mountSpace(root, options) {
+  const { json, toggleFull, expanded, signal } = options;
   const ref = { ...options.ref };
-  const scene = parsePrototype(json, ref.path);
+  const saved = !options.drawing && !options.intent?.review;
+  const largeFile = saved && json.length >= 1024 * 1024;
+  const identity = {
+    backend: options.backend,
+    taskId: options.taskId,
+    path: options.ref.path,
+    id: options.ref.id,
+    digest: options.ref.digest
+  };
+  const previewCache = options.previewCache;
+  // A frame callback alone runs before paint. Resume in a task after the
+  // browser has presented the panel and laid out the previous batch.
+  async function nextFrame() {
+    await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    signal.throwIfAborted();
+  }
+  const layoutKey = () => `${window.innerWidth}x${window.innerHeight}`;
+  let previewElement;
+  let previewKeyValue;
+  let previewDigest;
+  let previewCacheable = false;
+  let previewStale = false;
+  let previewBuiltCamera;
+  let cachedPreview;
+
+  const loaded = largeFile
+    ? await readLargeDocument(json, ref.path, signal)
+    : { doc: readPrototype(json, ref.path) };
+  const doc = loaded.doc;
+  signal.throwIfAborted();
+  const layerCount = doc.boards.reduce((count, board) => count + board.layers.length, 0);
+  const large = largeFile || (saved && layerCount > layersPerFrame);
+  const complex = isComplexDesign(doc, { saved });
+  let releaseImages;
+  if (largeFile && !complex && loaded.blobs) {
+    releaseImages = attachMediaUrls(doc.media, loaded.blobs);
+    if (releaseImages) {
+      if (signal.aborted) {
+        releaseImages();
+        releaseImages = undefined;
+      } else signal.addEventListener("abort", releaseImages, { once: true });
+    }
+  }
+  const firstImageOpen = Boolean(releaseImages) && !options.camera;
+  if (large && !largeFile) await nextFrame();
+  const scene = buildScene(doc);
+  if (large) await nextFrame();
   const { boards } = scene;
+  // Resolve the fade tokens before inserting the stage. Looking them up
+  // afterwards would force layout during the drawer's opening transition.
+  const fade = !options.camera && !complex && createMotionGroup().prepare("fade");
   root.innerHTML = shell({ ...scene.doc, boards });
-  const controller = new AbortController();
-  const { signal } = controller;
   const button = (name) => root.querySelector(`[data-studio="${name}"]`);
+  paintDesignSize(button("expand"), expanded());
+  button("expand").addEventListener("click", toggleFull, { signal });
   const menu = root.querySelector(".prototype-menu");
   const world = root.querySelector(".prototype-world");
   let comments,
@@ -104,10 +185,25 @@ export function mountSpace(root, options) {
   let thumbnails, commentController, inspector, pending;
   const title = root.querySelector(".prototype-head strong");
   const web = browserView(root, ref, options, signal);
+  let view;
+  let previewReady = !complex;
   const drawing = mountScene(world, scene, (id) => view.focus(id), signal, {
     panWithSpace: true,
-    drawingArea: () => view.drawingArea()
+    drawingArea: () => view.drawingArea(),
+    preparing: complex
   });
+  // A saved manual camera on a virtual canvas may show only a few boards.
+  // Let normal culling choose those, and keep live drawing on its own path.
+  if (large && !complex && (!drawing.virtual || !options.camera || options.camera.fitAll)) {
+    const stage = root.querySelector(".prototype-stage");
+    button("designs").disabled = button("boards").disabled = true;
+    stage.setAttribute("aria-busy", "true");
+    await drawing.prepare(nextFrame, firstImageOpen ? smallBatchLayers : layersPerFrame);
+    if (firstImageOpen) await nextFrame();
+    stage.removeAttribute("aria-busy");
+    button("boards").disabled = false;
+  }
+  if (!complex) root.querySelector(".prototype-canvas").tabIndex = 0;
   let animating = options.drawing;
   if (animating && !options.camera) for (const board of boards) drawing.mark(board.id, true);
   let designs = options.items;
@@ -127,7 +223,7 @@ export function mountSpace(root, options) {
     }
   }
   updateLibrary(designs);
-  const view = createViewport(root, scene, {
+  view = createViewport(root, scene, {
     signal,
     field: options.field,
     camera: options.camera,
@@ -136,13 +232,69 @@ export function mountSpace(root, options) {
       inspector?.position();
       drawing.paint(rect, scale, fittingAll);
     },
-    canSelect: () => !comments.busy && !comments.isHistory,
+    canSelect: () => previewReady && !comments?.busy && !comments?.isHistory,
     onSelect: (note, gesture) => {
+      if (!previewReady) return;
       pauseDesign();
       if (root.dataset.mode === "inspect") inspector.select(note.layerId ?? note.boardId, gesture);
       else comments.select(note);
     }
   });
+  function visibleRect(camera) {
+    if (!camera?.k || !camera.width || !camera.height) return view.drawingArea().rect;
+    // The saved camera already describes the viewport at the final size.
+    return {
+      x: -camera.x / camera.k,
+      y: -camera.y / camera.k,
+      width: camera.width / camera.k,
+      height: camera.height / camera.k
+    };
+  }
+  function previewFor(camera = options.camera) {
+    return createLightPreview(scene, selectPreviewLayers(doc, { rect: visibleRect(camera) }));
+  }
+  function keyFor(camera, digest = previewDigest ?? identity.digest) {
+    return previewKey({
+      ...identity,
+      digest,
+      width: camera.width,
+      height: camera.height,
+      camera,
+      layout: layoutKey()
+    });
+  }
+  if (complex) {
+    // Use the real viewport camera, then keep the light preview under its
+    // transform while the real layers prepare.
+    view.measure();
+    const camera = options.camera;
+    cachedPreview =
+      camera &&
+      previewCache?.match({
+        ...identity,
+        width: camera.width,
+        height: camera.height,
+        camera,
+        layout: layoutKey()
+      });
+    if (cachedPreview) {
+      previewElement = cachedPreview.element;
+      previewKeyValue = keyFor(camera, identity.digest);
+      previewBuiltCamera = cachedPreview.camera;
+      previewDigest = identity.digest;
+      previewCacheable = true;
+    } else {
+      previewElement = previewFor();
+      previewKeyValue = undefined;
+      previewBuiltCamera = camera;
+      previewDigest = identity.digest;
+      previewCacheable = cacheableDocument(doc);
+    }
+    root.querySelector(".prototype-canvas").append(previewElement);
+    view.mirror(previewElement);
+    world.dataset.preparing = "";
+    button("boards").disabled = true;
+  }
 
   inspector = createInspector(
     root,
@@ -168,9 +320,6 @@ export function mountSpace(root, options) {
     view.clearHover();
     comments?.paint();
     if (pending) queueMicrotask(flush);
-  }
-  function paintFull() {
-    paintDesignSize(button("expand"), expanded());
   }
   function updateHeader() {
     const notes = comments.pending;
@@ -230,6 +379,7 @@ export function mountSpace(root, options) {
     try {
       const mode = root.dataset.mode;
       web.close();
+      if (next.ref.digest !== previewDigest) previewStale = true;
       refresh(next.json, next.ref.path, animating && (mode === "play" || mode === "pan"));
       Object.assign(ref, next.ref);
       title.textContent = title.title = scene.doc.title;
@@ -310,6 +460,7 @@ export function mountSpace(root, options) {
   signal.addEventListener(
     "abort",
     () => {
+      inspector.clear();
       drawing.halt();
       commentController.abort();
       thumbnails?.disconnect();
@@ -325,20 +476,12 @@ export function mountSpace(root, options) {
     { capture: true, signal }
   );
 
-  // The drawer owns the downward reveal. A late-loading stage only fades in.
-  let arrival;
-  function revealStage(opacity) {
-    arrival?.cancel();
-    arrival = playMotion(root.querySelector(".prototype-stage"), "fade", {
-      frames: [{ opacity }, { opacity: 1 }]
-    });
-  }
-  signal.addEventListener("abort", () => arrival?.cancel(), { once: true });
   root.addEventListener(
     "click",
     (event) => {
       const control = event.target.closest("button");
       if (!control || control.disabled) return;
+      if (!previewReady && control.closest(".prototype-dock")) return;
       const { note, index, studio, board } = control.dataset;
       if (note) {
         if (note === "edit" || note === "open") closeMenu();
@@ -357,9 +500,6 @@ export function mountSpace(root, options) {
         return;
       }
       switch (studio) {
-        case "expand":
-          toggleFull();
-          break;
         case "fit":
           view.fit();
           break;
@@ -424,10 +564,94 @@ export function mountSpace(root, options) {
     }
     return false;
   }
-  paintFull();
   comments.review(options.intent?.review, options.camera?.mode === "history" ? "play" : options.camera?.mode);
   updateHeader();
-  if (!options.camera) revealStage(0);
+  if (fade) {
+    const arrival = fade(root.querySelector(".prototype-stage"));
+    signal.addEventListener("abort", () => arrival.cancel(), { once: true });
+  }
+  function previewSnapshot() {
+    if (!previewElement || previewStale || !previewCacheable) return;
+    const camera = { ...view.snapshot(), mode: root.dataset.mode, pastMode };
+    const layout = layoutKey();
+    const key = previewKey({
+      ...identity,
+      digest: previewDigest,
+      width: camera.width,
+      height: camera.height,
+      camera,
+      layout
+    });
+    const element = key && key === previewKeyValue ? previewElement : previewFor(camera);
+    return {
+      ...identity,
+      digest: previewDigest,
+      width: camera.width,
+      height: camera.height,
+      camera,
+      layout,
+      element
+    };
+  }
+  if (complex) {
+    // Paint the shell, preview and controls before the first real batch.
+    await nextFrame();
+    // Start real preparation immediately, then wait for the existing panel
+    // motion and the final viewport before taking the preview away.
+    const preparation =
+      !drawing.virtual || !options.camera || options.camera.fitAll
+        ? drawing.prepare(nextFrame, smallBatchLayers)
+        : undefined;
+    let preparationError;
+    if (preparation)
+      await preparation.catch((error) => {
+        preparationError = error;
+      });
+    signal.throwIfAborted();
+    if (preparationError) throw preparationError;
+    if (options.settled) await options.settled();
+    signal.throwIfAborted();
+    await nextFrame();
+    view.measure();
+    view.repaint();
+    signal.throwIfAborted();
+    previewElement?.remove();
+    view.mirror(undefined);
+    world.removeAttribute("data-preparing");
+    drawing.finishPreparation();
+    const settledCamera = { ...view.snapshot(), mode: root.dataset.mode, pastMode };
+    const settledKey = keyFor(settledCamera);
+    if (previewBuiltCamera && keyFor(previewBuiltCamera, previewDigest) === settledKey)
+      previewKeyValue = settledKey;
+    else {
+      // Prepare a preview for this viewport after the handoff, so closing can
+      // reuse it without sampling again.
+      let idle;
+      const refresh = () => {
+        if (signal.aborted || previewStale || !previewElement) return;
+        const current = { ...view.snapshot(), mode: root.dataset.mode, pastMode };
+        if (keyFor(current) !== settledKey) return;
+        previewElement = previewFor(current);
+        previewBuiltCamera = current;
+        previewKeyValue = settledKey;
+      };
+      if (typeof window.requestIdleCallback === "function")
+        idle = window.requestIdleCallback(refresh, { timeout: 1500 });
+      else idle = setTimeout(refresh, 300);
+      signal.addEventListener(
+        "abort",
+        () => {
+          if (typeof window.cancelIdleCallback === "function" && typeof idle === "number")
+            window.cancelIdleCallback(idle);
+          else clearTimeout(idle);
+        },
+        { once: true }
+      );
+    }
+    root.querySelector(".prototype-canvas").tabIndex = 0;
+    button("boards").disabled = !boards.length;
+    previewReady = true;
+  }
   return {
     library: updateLibrary,
     measure: view.measure,
@@ -444,10 +668,7 @@ export function mountSpace(root, options) {
     failedEdit: inspector.ready,
     escape,
     snapshot: () => ({ ...view.snapshot(), mode: root.dataset.mode, pastMode }),
-    updateBoard: drawing.updateBoard,
-    destroy: () => {
-      inspector.clear();
-      controller.abort();
-    }
+    previewSnapshot,
+    updateBoard: drawing.updateBoard
   };
 }

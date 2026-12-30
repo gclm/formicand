@@ -266,6 +266,21 @@ test("较大的图片填充随批次、运行中刷新和重新打开保持一�
       .toBe("245a47ff");
   };
   try {
+    await page.addInitScript(() => {
+      const state = { created: [], revoked: [] };
+      Object.defineProperty(window, "__blobUrls", { value: state });
+      const create = URL.createObjectURL.bind(URL);
+      const revoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (value) => {
+        const url = create(value);
+        state.created.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        state.revoked.push(url);
+        return revoke(url);
+      };
+    });
     await page.goto(dashboard.base);
     await send(page, "制作图片陈列的交互原型。");
     await check();
@@ -277,8 +292,17 @@ test("较大的图片填充随批次、运行中刷新和重新打开保持一�
     await expect(cards.first()).toContainText("个画板", { timeout: 24000 });
     await expect(page.locator("#stop-button")).toBeHidden({ timeout: 12000 });
     await page.reload();
+    const reader = page.waitForEvent("worker", (worker) => worker.url().endsWith("/design-reader-worker.js"));
     await cards.first().click();
+    const worker = await reader;
     await check();
+    await expect.poll(() => page.workers().includes(worker)).toBe(false);
+    const href = await photo.locator("image").getAttribute("href");
+    expect(href).toMatch(/^blob:/);
+    expect(await page.evaluate((url) => window.__blobUrls.created.includes(url), href)).toBe(true);
+    await page.locator('#design-pane [data-studio="close"]').click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    await expect.poll(() => page.evaluate((url) => window.__blobUrls.revoked.includes(url), href)).toBe(true);
   } finally {
     resume.resolve();
     await dashboard.stop();

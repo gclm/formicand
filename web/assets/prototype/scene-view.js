@@ -14,6 +14,11 @@ import { liveSurfaces } from "./surfaces.js";
 import { drawPaints } from "./paints.js";
 import { createDesignCursor } from "./design-cursor.js";
 
+// Saved documents above this count are prepared across frames. Complex
+// documents use a tighter batch so their opening motion keeps its frame budget.
+export const layersPerFrame = 480;
+export const smallBatchLayers = 200;
+
 // Only render the allowed scene properties. All text stays text and prototype
 // controls operate on this private scene, never on the host application.
 const cssColor = (paint) => paint && colorToCSS({ ...paint.color, a: paint.opacity });
@@ -216,8 +221,60 @@ export function sizeThumbnail(replica, board, width, height) {
   }
 }
 
-export function mountScene(world, scene, focus, signal, { panWithSpace = false, drawingArea } = {}) {
+// A tiny subset of the scene drawn with the normal layer renderer. Ancestor
+// frames stay in place so nesting, clipping, rotation and saved layout
+// coordinates behave like the real canvas.
+export function createLightPreview(scene, selected) {
+  const { graph, specs } = scene;
+  const container = document.createElement("div");
+  container.className = "prototype-preview";
+  container.setAttribute("aria-hidden", "true");
+  container.inert = true;
+  const media = scene.doc.media;
+  for (const board of scene.doc.boards) {
+    const boardNode = graph.getNode(board.id);
+    if (!boardNode || !boardNode.visible) continue;
+    if (!selected.has(board.id) && !board.layers.some((layer) => selected.has(layer.id))) continue;
+    const byId = new Map(board.layers.map((layer) => [layer.id, layer]));
+    const included = new Set();
+    for (const id of selected) {
+      if (!byId.has(id)) continue;
+      for (let layer = byId.get(id); layer; layer = byId.get(layer.parent)) {
+        if (included.has(layer.id)) break;
+        included.add(layer.id);
+      }
+    }
+    const spec = specs.get(board.id);
+    const root = draw(boardNode, undefined, spec, media);
+    root.removeAttribute("data-layer");
+    root.hidden = false;
+    container.append(root);
+    const elements = new Map([[board.id, root]]);
+    for (const layer of board.layers) {
+      if (!included.has(layer.id)) continue;
+      const node = graph.getNode(layer.id);
+      const parent = elements.get(layer.parent ?? board.id);
+      if (!node || !parent) continue;
+      const el = draw(node, layer, spec, media);
+      el.removeAttribute("data-layer");
+      el.hidden = false;
+      elements.set(layer.id, el);
+      parent.append(el);
+    }
+  }
+  return container;
+}
+
+export function mountScene(
+  world,
+  scene,
+  focus,
+  signal,
+  { panWithSpace = false, drawingArea, preparing = false } = {}
+) {
   const { graph, boards, layers, specs } = scene;
+  let preparingLayers = Boolean(preparing);
+  let queuedPaint;
   const fonts = new Map();
   function syncFonts() {
     const active = new Set();
@@ -277,34 +334,66 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     }
   });
 
-  function build(board, animations) {
+  function startBoard(board, animations) {
     const elements = new Map(),
       controls = [];
-    function drawTree(node) {
-      const layer = layers.get(node.id);
-      const el = draw(node, layer, specs.get(board.id), scene.doc.media, animations);
+    const spec = specs.get(board.id);
+    const root = draw(board, undefined, spec, scene.doc.media, animations);
+    elements.set(board.id, root);
+    if (revealed.has(board.id)) root.hidden = false;
+    function append(layer) {
+      const node = graph.getNode(layer.id);
+      const parent = elements.get(node.parentId);
+      const el = draw(node, layer, spec, scene.doc.media, animations);
       elements.set(node.id, el);
       if (revealed.has(node.id)) el.hidden = false;
-      if (layer && (isChoice(layer) || layer.enabledBy || layer.toggle)) controls.push({ layer, el });
-      if (layer?.type === "input") {
+      if (isChoice(layer) || layer.enabledBy || layer.toggle) controls.push({ layer, el });
+      if (layer.type === "input") {
         const value = fields.get(node.id);
         if (value) {
           el.firstChild.value = value.text;
           el.firstChild.setSelectionRange(value.start, value.end, value.direction);
         }
       }
-      for (const child of graph.getChildren(node.id)) {
-        const item = drawTree(child);
-        if (el.hasAttribute("data-overlap"))
-          item.style.setProperty("--prototype-gap", el.dataset.overlap + "px");
-        el.append(item);
-      }
-      return el;
+      if (parent.hasAttribute("data-overlap"))
+        el.style.setProperty("--prototype-gap", parent.dataset.overlap + "px");
+      parent.append(el);
     }
-    const root = drawTree(board);
-    refresh(controls);
-    reflow(root, elements);
-    return { root, elements, controls };
+    function finish() {
+      refresh(controls);
+      reflow(root, elements);
+      return { root, elements, controls };
+    }
+    return { root, append, finish };
+  }
+
+  function build(board, animations) {
+    const entry = startBoard(board, animations);
+    // Validated documents list parents before children, in stacking order.
+    for (const layer of specs.get(board.id).layers) entry.append(layer);
+    return entry.finish();
+  }
+
+  // Let layout run between batches, even for a single very long artboard.
+  // The normal first paint will position the captions and fit the camera.
+  async function prepare(nextFrame, batch = layersPerFrame) {
+    let count = 0;
+    let start = performance.now();
+    for (const board of boards) {
+      const entry = startBoard(board, live);
+      const caption = createCaption();
+      world.append(caption, entry.root);
+      for (const layer of specs.get(board.id).layers) {
+        entry.append(layer);
+        if (++count >= batch || performance.now() - start > 3) {
+          await nextFrame();
+          count = 0;
+          start = performance.now();
+        }
+      }
+      mounted.set(board.id, { ...entry.finish(), caption });
+      inputs.schedule(entry.root);
+    }
   }
 
   function unmount(id) {
@@ -389,11 +478,15 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
     }
     inputs.schedule(entry.root);
   }
-  function mount(board, index, next, scale) {
-    const entry = build(board, live);
+  function createCaption() {
     const caption = document.createElement("div");
     caption.className = "prototype-caption";
     caption.innerHTML = "<span></span><b></b>";
+    return caption;
+  }
+  function mount(board, index, next, scale) {
+    const entry = build(board, live);
+    const caption = createCaption();
     labelBoard(caption, board, index, scale);
     if (board.id === designing) entry.root.setAttribute("data-designing", "");
     world.insertBefore(caption, next);
@@ -412,6 +505,13 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
   // Keep small documents mounted. For a fast pan, build ahead in the direction
   // of travel. Commit the boards and transform in the very same animation frame.
   function paint(rect, scale, fittingAll = false) {
+    // While the lightweight preview is on screen the real layers prepare in
+    // batches. The viewport still positions the world; mounting waits for the
+    // single switch after the panel motion has settled.
+    if (preparingLayers) {
+      queuedPaint = [rect, scale, fittingAll];
+      return;
+    }
     // During a fit, every board will be in view. Mount the new ones now so
     // their opening stroke isn't consumed before they reach the viewport.
     const virtual = boards.length > 8 && !fittingAll;
@@ -583,6 +683,14 @@ export function mountScene(world, scene, focus, signal, { panWithSpace = false, 
   }
   return {
     paint,
+    prepare,
+    finishPreparation() {
+      if (!preparingLayers) return;
+      preparingLayers = false;
+      const queued = queuedPaint;
+      queuedPaint = undefined;
+      if (queued) paint(...queued);
+    },
     ready: inputs.ready,
     async prepareHidden() {
       for (const { root } of mounted.values())

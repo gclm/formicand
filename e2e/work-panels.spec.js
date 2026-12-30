@@ -581,6 +581,57 @@ test("设计稿从当前分栏展开再收回，收起半途可以原地重开",
   });
 });
 
+test("分栏开合与画布缩放途中，目录右侧保持连续底色", async ({ page }) => {
+  await page.setViewportSize({ width: 1512, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "ecosia"));
+  await withPanels(page, async () => {
+    await page.locator("[data-dismiss-panel=task]").click();
+    await page.locator("#artifact-drawer [data-close]").click();
+    await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
+    const edge = Math.round((await page.locator("#work-entry").boundingBox()).x);
+    const clip = { x: edge - 12, y: 530, width: 22, height: 90 };
+    const sample = async (button, fractions) => {
+      const flights = await page
+        .locator(button)
+        .first()
+        .evaluateHandle((el) => {
+          el.click();
+          const nodes = document.querySelectorAll(
+            "#work-entry, #design-pane, .work-field-cover, .work-chat-head, #conversation-pane"
+          );
+          const motions = Array.from(nodes).flatMap((node) => node.getAnimations());
+          for (const motion of motions) motion.pause();
+          return motions;
+        });
+      expect(await flights.evaluate((motions) => motions.length)).toBeGreaterThan(0);
+      for (const fraction of fractions) {
+        await flights.evaluate((motions, part) => {
+          for (const motion of motions) motion.currentTime = motion.effect.getTiming().duration * part;
+        }, fraction);
+        const { data, width, height } = PNG.sync.read(await page.screenshot({ scale: "css", clip }));
+        // The grid dots move. The median of each column is the surface behind them.
+        for (let c = 0; c < 3; c++) {
+          const band = Array.from({ length: width }, (_, x) => {
+            const column = Array.from({ length: height }, (_, y) => data[(y * width + x) * 4 + c]);
+            return column.sort((a, b) => a - b)[height / 2];
+          });
+          expect(Math.max(...band) - Math.min(...band), `${button} at ${fraction}`).toBeLessThanOrEqual(1);
+        }
+      }
+      await flights.evaluate((motions) => {
+        for (const motion of motions) motion.finish();
+      });
+      await flights.dispose();
+    };
+    await sample("[data-studio=expand]", [0.01, 0.25]);
+    await sample("[data-studio=expand]", [0.5]);
+    await sample("#designs-pane-toggle", [0.5]);
+    await sample("#designs-pane-toggle", [0.5]);
+    await expect(page.locator("#composer-input")).toHaveValue("接着改首页");
+  });
+});
+
 test("放大和还原时，目录下的画板与画布同步出现和收回", async ({ page }) => {
   await page.setViewportSize({ width: 1512, height: 892 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -705,6 +756,54 @@ for (const [label, names] of [
     });
   });
 }
+
+test("放大后点莫比乌斯环收起，画布退场时就能看到会话和目录底色", async ({ page }) => {
+  await page.setViewportSize({ width: 1502, height: 892 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.addInitScript(() => localStorage.setItem("formicand.appearance", "yuna"));
+  await withPanels(page, async () => {
+    const desk = page.locator("#work-entry");
+    const pane = page.locator("#design-pane");
+    const logo = page.locator("#designs-pane-toggle");
+    await page.locator("[data-dismiss-panel=task]").click();
+    await page.locator("#artifact-drawer [data-close]").click();
+    await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
+    await pane.locator("[data-studio=expand]").click();
+    await expect(desk).not.toHaveAttribute("data-design-zoom");
+    const edge = Math.round((await desk.boundingBox()).x);
+    const background = async () => {
+      // Both sides of the list edge should switch from drawing to paper together.
+      const clip = { x: edge - 60, y: 530, width: 120, height: 1 };
+      const { data } = PNG.sync.read(await page.screenshot({ scale: "css", clip }));
+      return [data.readUInt32BE(0), data.readUInt32BE((clip.width - 1) * 4)];
+    };
+    const drawing = await background();
+    await logo.evaluate((button) => {
+      button.click();
+      const [exit] = document.querySelector("#design-pane").getAnimations();
+      exit.pause();
+      exit.currentTime = exit.effect.getTiming().duration * 0.1;
+    });
+    expect(await background()).toEqual(drawing);
+    await pane.evaluate((node) => {
+      const [exit] = node.getAnimations();
+      exit.currentTime = exit.effect.getTiming().duration * 0.7;
+    });
+    const during = await background();
+    const input = page.locator("#composer-input");
+    await expect(input).toBeVisible();
+    const position = await input.boundingBox();
+    await logo.click();
+    await expect(pane).toHaveCSS("clip-path", "none");
+    await expect(desk).toHaveAttribute("data-panel-focus", "design");
+    await logo.click();
+    await expect(pane).toBeHidden();
+    expect(during).not.toEqual(drawing);
+    expect(during).toEqual(await background());
+    expect(await input.boundingBox()).toEqual(position);
+    await expect(input).toHaveValue("接着改首页");
+  });
+});
 
 test("画布内的关闭按钮只关闭设计稿，保留文件的阅读位置和面板顺序", async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 800 });
@@ -1163,6 +1262,41 @@ test("收起文件时跳到长回复中的段落，下一帧换行后仍对准�
   );
 });
 
+async function jumpDuringSplit(marker, button) {
+  await marker.evaluate(async (node, selector) => {
+    await document.fonts.ready;
+    node.closest("#conversation").scrollTop = 0;
+    await new Promise(requestAnimationFrame);
+    document.querySelector(selector).click();
+    const desk = node.closest("#work-entry");
+    const grid = desk.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
+    node.scrollIntoView({ block: "start" });
+    grid.currentTime = grid.effect.getTiming().duration / 4;
+  }, button);
+}
+
+test("点莫比乌斯环打开设计稿时，跳转的段落随标题移到阅读区顶部", async ({ page }) => {
+  await page.setViewportSize({ width: 1490, height: 810 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const text = "沿途逐一核对天气、接驳和路况。".repeat(96);
+  await withPanels(
+    page,
+    async () => {
+      await page.locator("[data-dismiss-panel=task]").click();
+      await page.locator("#artifact-drawer [data-close]").click();
+      await page.locator("#designs-pane-toggle").click();
+      await expect(page.locator("#design-pane")).toBeHidden();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const scroll = page.locator("#conversation");
+      const marker = scroll.getByText("下半段安排。", { exact: true });
+      await jumpDuringSplit(marker, "#designs-pane-toggle");
+      await expect(page.locator("#work-entry")).not.toHaveAttribute("data-design-reveal");
+      expect(Math.abs((await marker.boundingBox()).y - (await scroll.boundingBox()).y)).toBeLessThan(2);
+    },
+    text + "\n\n下半段安排。\n\n" + text.repeat(2)
+  );
+});
+
 test("收起文件时跳向下方段落，即便中途触底也不弹回原来的开头", async ({ page }) => {
   await page.setViewportSize({ width: 1490, height: 810 });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -1173,17 +1307,7 @@ test("收起文件时跳向下方段落，即便中途触底也不弹回原来�
       await page.locator("[data-dismiss-panel=task]").click();
       await page.emulateMedia({ reducedMotion: "no-preference" });
       const marker = page.locator("#conversation").getByText("下半段安排。", { exact: true });
-      await marker.evaluate(async (node) => {
-        await document.fonts.ready;
-        const scroll = node.closest("#conversation");
-        scroll.scrollTop = 0;
-        await new Promise(requestAnimationFrame);
-        const desk = node.closest("#work-entry");
-        desk.querySelector("#artifact-drawer [data-close]").click();
-        const grid = desk.getAnimations().find((a) => a.effect.getKeyframes()[0].gridTemplateColumns);
-        node.scrollIntoView({ block: "start" });
-        grid.currentTime = grid.effect.getTiming().duration / 4;
-      });
+      await jumpDuringSplit(marker, "#artifact-drawer [data-close]");
       await expect(page.locator("[data-side-reveal]")).toHaveCount(0);
       await expect(marker).toBeInViewport({ ratio: 1 });
     },

@@ -7,6 +7,18 @@
   overflow: hidden;
   isolation: isolate;
   background: var(--canvas-field, light-dark(#edf0ef, #24282c));
+  /* Lay out the layers as they arrive. Keep the incomplete drawing out of
+     view and its controls out of the tab order. Toggling inert on the whole
+     stage would restyle every layer just before the first visible frame. */
+  &[aria-busy] {
+    opacity: 0;
+    clip-path: inset(50%);
+    & button,
+    & input,
+    & [tabindex] {
+      visibility: hidden;
+    }
+  }
 }
 .prototype-canvas,
 #design-pane .prototype-space[data-grid] .prototype-canvas::before {
@@ -83,6 +95,26 @@
   overscroll-behavior: contain;
   cursor: grab;
   outline: none;
+}
+/* A lightweight subset stays on screen while the real layers prepare. */
+.prototype-preview {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+/* Keep the real layers laid out while the preview stays visible. Hide the
+   whole canvas subtree at once, without inherited styles on every layer. */
+.prototype-world[data-preparing] {
+  opacity: 0;
+  clip-path: inset(50%);
+  /* Keep the few controls out of the tab order while the subtree is hidden. */
+  & :is(input, button, [tabindex], a[href]) {
+    visibility: hidden;
+  }
 }
 :is(#design-pane, #artifact-drawer) .prototype-world {
   position: absolute;
@@ -248,7 +280,9 @@
   }
   &[data-sampled-effect]:not(:has(.prototype-open-web, .prototype-web-frame, input:focus)) {
     background: transparent !important;
-    & > :not([data-shader-output]) {
+    /* A wildcard under :has() would invalidate the entire canvas on insert.
+       Only hide elements included in the completed sample. */
+    & > [data-shader-source] {
       opacity: 0 !important;
     }
     & > [data-shader-output] {

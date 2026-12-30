@@ -5,7 +5,31 @@ import { outlinePath, svgNode, tightBox, viewTransform } from "./geometry.js";
 
 // The offline SVG exporter reuses the exact first frame of a sampled text fill.
 export const textTextures = new WeakMap();
+// Worker-decoded bitmaps are addressed only through this media-object map.
+const mediaUrls = new WeakMap();
 let sequence = 0;
+export function attachMediaUrls(media, blobs) {
+  if (!media || !blobs) return;
+  const urls = new Map();
+  for (const [key, blob] of Object.entries(blobs)) {
+    if (!(blob instanceof Blob)) continue;
+    try {
+      urls.set(key, URL.createObjectURL(blob));
+    } catch (error) {
+      console.warn("Could not create the image preview URL", error.name);
+    }
+  }
+  if (!urls.size) return;
+  mediaUrls.set(media, urls);
+  return () => {
+    for (const url of urls.values()) URL.revokeObjectURL(url);
+    if (mediaUrls.get(media) === urls) mediaUrls.delete(media);
+  };
+}
+function mediaHref(media, key, data) {
+  if (!data?.startsWith("data:image/") || !media) return data;
+  return mediaUrls.get(media)?.get(key) ?? data;
+}
 const uid = () => "paint-" + ++sequence;
 const angle = (a) => (a * Math.PI) / 180;
 const blend = (mode) =>
@@ -88,7 +112,7 @@ export function svgBrush(paint, defs, w, h, media, box, resolved) {
     const fit =
       paint.mode === "contain" ? "xMidYMid meet" : paint.mode === "stretch" ? "none" : "xMidYMid slice";
     const image = svgNode("image", {
-      href: data,
+      href: mediaHref(media, paint.url, data),
       width: w,
       height: h,
       preserveAspectRatio: fit,
@@ -206,15 +230,16 @@ export function drawPaints(el, spec, media, live) {
       const label = el.querySelector("span");
       if (label) {
         const apply = (paint, resolved) => {
-          const image =
+          const data =
             resolved ??
             (paint.type === "mesh_gradient" || paint.type === "shader"
               ? surfaceImage(paint, w, h)
               : media?.[paint.url]);
+          const image = resolved ? resolved : mediaHref(media, paint.url, data);
           label.style.background =
             paint.type === "gradient"
               ? cssGradient(paint)
-              : image?.startsWith("data:image/") || isUnsplashImage(image)
+              : data?.startsWith("data:image/") || isUnsplashImage(data)
                 ? 'url("' + image + '") center/cover'
                 : (paint.color ?? "transparent");
           label.style.backgroundClip = "text";

@@ -124,8 +124,11 @@ export function createViewport(
   const hover = root.querySelector(".prototype-hover");
   const zoomLabel = root.querySelector("[data-studio-zoom]");
   const all = envelope(boards);
-  let width = canvas.clientWidth,
-    height = canvas.clientHeight;
+  // Keep the saved camera's dimensions until the first layout. Measuring
+  // during mounting would force a reflow while the split panel is moving.
+  let width = camera?.width ?? 0,
+    height = camera?.height ?? 0,
+    measured = false;
   let x = 0,
     y = 0,
     k = 1,
@@ -142,7 +145,7 @@ export function createViewport(
     const rect = canvas.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
-  let drawnScale, step, tween, extension;
+  let drawnScale, step, tween, extension, mirror;
   const visibleRect = (tx, ty, scale) => ({
     x: -tx / scale,
     y: -ty / scale,
@@ -151,6 +154,7 @@ export function createViewport(
   });
   function paint(time) {
     frame = undefined;
+    if (!measured) return;
     if (tween) {
       const t = reducedMotion() ? 1 : 1 - (1 - clamp((time - tween.start) / 180, 0, 1)) ** 3;
       x = tween.x + (tween.tx - tween.x) * t;
@@ -168,7 +172,9 @@ export function createViewport(
       k,
       !!tween && autoFit === all
     );
-    world.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    const transform = `translate(${x}px, ${y}px) scale(${k})`;
+    world.style.transform = transform;
+    if (mirror) mirror.style.transform = transform;
     // Pan by moving the surface. Replacing the dock text on each pointer
     // event would lay out the toolbar again, even with an unchanged scale.
     if (drawnScale !== k) {
@@ -193,6 +199,11 @@ export function createViewport(
     invalidate();
   }
   function fit(box = all, smooth = false) {
+    // A review or a live save may change the target before the first resize.
+    if (!measured) {
+      autoFit = box;
+      return;
+    }
     const before = { x, y, k };
     k = clamp(
       Math.min(Math.max(width - 74, 100) / box.width, Math.max(height - 150, 100) / box.height),
@@ -246,11 +257,12 @@ export function createViewport(
         stage.style.removeProperty("--canvas-top");
       }
     }
-    if (w && h && (w !== width || h !== height)) {
+    if (w && h && (!measured || w !== width || h !== height)) {
       const dx = (w - width) / 2,
         dy = (h - height) / 2;
       width = w;
       height = h;
+      measured = true;
       if (autoFit) fit(autoFit);
       else pan(dx, dy);
       // The panel may already be moving. Put the camera in its final position
@@ -463,15 +475,24 @@ export function createViewport(
   );
   if (camera && !camera.fitAll && !camera.focused) {
     ({ x, y, k } = camera);
-    // Another conversation may have changed the split or window size.
-    x += (width - camera.width) / 2;
-    y += (height - camera.height) / 2;
     autoFit = undefined;
-    paint();
-  } else fit(camera?.focused ? boards.find((b) => b.id === camera.focused) : all);
+  } else if (camera?.focused) fit(boards.find((b) => b.id === camera.focused));
   return {
     fit,
     measure,
+    // Position the world synchronously before a preview hands over to the
+    // real canvas in the same frame.
+    repaint() {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+        frame = undefined;
+      }
+      paint(performance.now());
+    },
+    mirror(element) {
+      mirror = element;
+      if (element && measured) element.style.transform = `translate(${x}px, ${y}px) scale(${k})`;
+    },
     // A save can start drawing before the first frame of an automatic fit.
     // Choose the tips that will be visible when the camera lands.
     drawingArea() {

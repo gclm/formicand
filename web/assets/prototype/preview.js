@@ -2,9 +2,10 @@ import { prototypeReference } from "../../../src/kit/prototype/reference.js";
 import { ui } from "../ui/language.js";
 import { escapeHtml as esc } from "../ui/html.js";
 import { studioMark, sessionDesigns } from "./messages.js";
+import { createPreviewCache } from "./light-preview.js";
 
 // The normal attachment index, caps, backend binding and cancellation still
-// apply. The design engine is only fetched after opening a prototype.
+// apply. The stylesheet and the design file belong to the open preview.
 export function createPrototypePreview({
   editRequest,
   browserRequest,
@@ -15,18 +16,69 @@ export function createPrototypePreview({
   readDesign,
   viewed,
   sendPrototypeComments,
-  showToast
+  showToast,
+  settled
 }) {
-  let active;
+  let active, engine, stylesheet, stylesheetReady;
   const cameras = new Map();
+  const previewCache = createPreviewCache();
   const key = ({ backend, taskId, ref }) => JSON.stringify([backend, taskId, ref.id]);
+  function prepare() {
+    if (engine) return;
+    engine = import("./space.js");
+    void engine.catch((error) => {
+      engine = undefined;
+      console.warn("Could not prepare the design preview", error);
+    });
+  }
+  function ensureStyles() {
+    if (stylesheet?.isConnected) return stylesheetReady;
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/assets/markdown/generated/shell/prototype-canvas.css";
+    stylesheet = link;
+    stylesheetReady = new Promise((resolve, reject) => {
+      link.onload = resolve;
+      link.onerror = () => {
+        link.remove();
+        if (stylesheet === link) {
+          stylesheet = undefined;
+          stylesheetReady = undefined;
+        }
+        reject(new Error(ui("无法加载画布样式")));
+      };
+    });
+    document.head.append(link);
+    return stylesheetReady;
+  }
+  function removeStyles() {
+    stylesheet?.remove();
+    stylesheet = undefined;
+    stylesheetReady = undefined;
+  }
+  function stash() {
+    if (!active || active.stashed || !active.view) return;
+    active.stashed = true;
+    const camera = active.view.snapshot();
+    cameras.set(key(active), camera);
+    if (cameras.size > 32) cameras.delete(cameras.keys().next().value);
+    const snapshot = active.view.previewSnapshot?.();
+    if (!snapshot) return;
+    previewCache.removeArtifact(snapshot);
+    previewCache.set(snapshot);
+  }
+  // Closing or reversing cancels in-flight preparation at once. Keep the DOM
+  // and stylesheet for the exit animation; leave() releases them at the end.
+  function cancel() {
+    if (!active || !active.pending) return;
+    active.cancelled = true;
+    active.controller?.abort();
+    active = undefined;
+  }
   function leave() {
-    if (active?.view) {
-      cameras.set(key(active), active.view.snapshot());
-      if (cameras.size > 32) cameras.delete(cameras.keys().next().value);
-    }
-    active?.view?.destroy();
-    active?.styles?.remove();
+    stash();
+    active?.controller?.abort();
+    removeStyles();
     active = undefined;
   }
   function render({ drawer, tab, cached, taskId, backend, artifacts, intent, drawing, running, completed }) {
@@ -37,8 +89,12 @@ export function createPrototypePreview({
       leave();
       return false;
     }
+    // A direct open can skip hover and focus. Load the code in parallel
+    // with the file, without attaching a second stylesheet.
+    if (cached.status === "loading") prepare();
     const same = active?.taskId === taskId && active.backend === backend && active.ref.id === ref.id;
     if (same && active.view) {
+      active.stashed = false;
       active.view.library(items);
       if (drawing || (!running && !completed)) active.view.drawing(drawing);
       if (intent) active.intent = intent;
@@ -82,10 +138,6 @@ export function createPrototypePreview({
       return true;
     }
     const pending = intent ?? (same ? active.intent : undefined);
-    const reuse = active?.mountSpace &&
-      active.taskId === taskId &&
-      active.backend === backend && { styles: active.styles, mountSpace: active.mountSpace };
-    if (reuse && cached.status === "ready") active.styles = undefined;
     leave();
     delete drawer.dataset.signature;
     drawer.dataset.tab = tab.id;
@@ -110,74 +162,73 @@ export function createPrototypePreview({
       ref,
       cached,
       intent: pending,
-      tab
+      tab,
+      pending: true,
+      controller: new AbortController()
     };
     active = session;
     if (cached.status === "ready") {
-      const mount = (mountSpace) => {
-        if (active !== session) return;
+      const mount = async (mountSpace) => {
+        if (active !== session || session.cancelled) return;
         if (cached.truncated || cached.previewKind !== "text") throw new Error(ui("原型文件过大或格式有误"));
-        session.mountSpace = mountSpace;
-        session.view = mountSpace(root, {
+        const view = await mountSpace(root, {
+          signal: session.controller.signal,
           field,
           json: cached.content,
           ref,
           taskId,
           backend,
-          drawing: session.drawing,
+          previewCache,
+          settled,
+          get drawing() {
+            return session.drawing;
+          },
           editRequest: editRequest && ((body, signal) => editRequest(backend, taskId, body, signal)),
           browserRequest: (body, signal) => browserRequest(backend, taskId, body, signal),
           camera: cameras.get(key(session)),
-          items: session.items,
+          get items() {
+            return session.items;
+          },
           readDesign,
           viewed,
           selectDesign(path) {
             if (active !== session) return;
             openArtifact(path);
           },
-          intent: session.intent,
+          get intent() {
+            return session.intent;
+          },
           send: (text) => sendPrototypeComments(taskId, text),
           showToast,
           expanded,
           toggleFull
         });
+        if (active !== session || session.cancelled) return;
+        session.pending = false;
+        session.view = view;
         viewed(ref);
         if (session.finishing) session.view.drawing(false, true);
         session.intent = undefined;
       };
       const fail = (error) => {
         if (active !== session) return;
+        session.controller.abort();
         session.failed = true;
-        session.styles?.remove();
+        removeStyles();
         root.innerHTML = placeholder(ui("无法打开原型") + " · " + esc(error.message));
       };
-      if (reuse) {
-        session.styles = reuse.styles;
-        try {
-          mount(reuse.mountSpace);
-        } catch (error) {
-          fail(error);
-        }
-        return true;
-      }
-      const styles = document.createElement("link");
-      styles.rel = "stylesheet";
-      styles.href = "/assets/markdown/generated/shell/prototype-canvas.css";
-      const ready = new Promise((resolve, reject) => {
-        styles.onload = resolve;
-        styles.onerror = () => reject(new Error(ui("无法加载画布样式")));
-      });
-      session.styles = styles;
-      document.head.append(styles);
       // Measure the viewport only after its dimensions and controls are styled.
-      void Promise.all([import("./space.js"), ready])
+      void Promise.all([engine ?? import("./space.js"), ensureStyles()])
         .then(([{ mountSpace }]) => mount(mountSpace))
         .catch(fail);
     }
     return true;
   }
   return {
+    prepare,
     render,
+    stash,
+    cancel,
     leave,
     measure: () => active?.view?.measure(),
     escape: () => active?.view?.escape()

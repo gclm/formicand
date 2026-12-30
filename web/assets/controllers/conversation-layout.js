@@ -41,7 +41,7 @@ function holdDistantAnswers(scroll) {
 }
 
 /** Capture before changing the reading width. Keep following the end or restore the same line. */
-export function captureConversationAnchor(scroll, minTop = 0) {
+export function captureConversationAnchor(scroll, minTop = 0, { followHeader = false } = {}) {
   if (!scroll?.clientHeight) return;
   if (atConversationEnd(scroll))
     return () => {
@@ -63,7 +63,9 @@ export function captureConversationAnchor(scroll, minTop = 0) {
   if (!before.height) return restoreTurn;
   return () => {
     if (!scroll.contains(caret.offsetNode)) return restoreTurn();
-    restoreAnchorTop(scroll, range, before.top);
+    // Keep a jump to the top visible as the design panel adds its title row.
+    const shift = followHeader ? scroll.getBoundingClientRect().top - rect.top : 0;
+    restoreAnchorTop(scroll, range, before.top + shift);
   };
 }
 
@@ -78,7 +80,7 @@ function captureJumpAnchor(scroll, width) {
   const previous = style.inlineSize;
   style.inlineSize = width + "px";
   try {
-    return captureConversationAnchor(scroll);
+    return captureConversationAnchor(scroll, 0, { followHeader: true });
   } finally {
     style.inlineSize = previous;
   }
@@ -116,7 +118,9 @@ export function trackConversationResize(scroll, restore) {
       if (atEnd && delta < 0) return;
       if (changed) {
         if (Math.abs(delta) < scroll.clientHeight) return;
-        if (event || atEnd) jumpWidth = width;
+        // A forward jump can reach ResizeObserver before the scroll event,
+        // even when the new column still has room below the target.
+        if (event || delta > 0) jumpWidth = width;
       }
     }
     moving = false;

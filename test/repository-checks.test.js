@@ -229,6 +229,7 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
     await put("web/assets/genui/jsx-sandbox.js", "export const sandbox = 1");
     await put("web/index.html", '<svg class="icon-defs"><symbol id="i-arrow"></symbol></svg>');
     await put("web/assets/prototype/snapshot.js", 'import "./snapshot.css"; export function render() {}');
+    await put("web/assets/prototype/reader-worker.js", "self.onmessage = () => {};");
     await put("web/assets/prototype/player.js", 'document.querySelector("main").hidden = false;');
     await put("web/assets/prototype/snapshot.css", "body {margin:0}");
     await put("web/english.js", 'export default "English";');
@@ -262,6 +263,7 @@ test("quick verify prepares real web assets from a clean checkout", async () => 
       "web/assets/markdown/generated/dependencies.js",
       "web/assets/markdown/generated/shell/app.js",
       "web/assets/markdown/generated/shell/queen-jsx-worker.js",
+      "web/assets/markdown/generated/shell/design-reader-worker.js",
       "web/assets/markdown/generated/shell/queen-jsx-LICENSE.txt",
       "web/assets/markdown/generated/shell/prototype-canvas.css",
       "web/assets/markdown/generated/shell/prototype-snapshot.html",

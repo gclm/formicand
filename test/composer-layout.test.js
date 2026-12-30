@@ -157,14 +157,20 @@ test("layout notifications coalesce, restore only when visible, and stop on disp
   };
   const dispose = createComposerLayout(input);
   assert.deepEqual(observed, [input, parent]);
+  const fieldSize = (width, height) => ({ target: input, contentRect: { width, height } });
+  const parentSize = { target: parent, contentRect: parent };
+  // A moving split changes both widths together. A positive field size
+  // already confirms the textarea has a layout box for this frame.
+  for (const width of [660, 510, 415]) notify([parentSize, fieldSize(width, 45)]);
+  assert.equal(frames.size, 0);
   parent.height = 0;
-  notify();
-  notify();
+  notify([fieldSize(0, 0)]);
+  notify([parentSize]);
   assert.equal(frames.size, 1);
   flush();
   assert.deepEqual(events, []);
   parent.height = 58;
-  notify();
+  notify([parentSize]);
   flush();
   assert.equal(input.getClientRects().length, 1);
   window.dispatchEvent(new Event("focus"));

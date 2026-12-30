@@ -47,7 +47,15 @@ export function createComposerLayout(input) {
       recoverComposerLayout(input);
     });
   };
-  const observer = new ResizeObserver(schedule);
+  const observer = new ResizeObserver((entries) => {
+    // A nonempty field box proves the textarea is laid out. Re-reading it
+    // next frame would force layout on every step of a moving divider.
+    if (
+      entries.some(({ target, contentRect }) => target === input && contentRect.width && contentRect.height)
+    )
+      return;
+    schedule();
+  });
   observer.observe(input);
   observer.observe(input.parentElement);
   window.addEventListener("focus", schedule);

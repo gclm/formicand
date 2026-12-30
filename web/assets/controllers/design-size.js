@@ -1,19 +1,44 @@
 import { playMotion } from "../ui/motion.js";
 import { columnFrame, deliveryColumn, targetColumns } from "./panel-widths.js";
 
+const readerColumn = "calc(var(--reader-width) + var(--panel-gap))";
+
+// Restore the conversation below the outgoing drawing. The same live side
+// cards travel between floating and docked bounds, including on reversal.
+function revealConversation(chat, desk, cards, opening, play) {
+  const dock = cards.size && window.matchMedia("(min-width: 1280px)").matches;
+  let side = 0;
+  if (dock) side = document.body.classList.contains("output-collapsed") ? readerColumn : deliveryColumn(desk);
+  desk.style.gridTemplateColumns = columnFrame({ design: 0, side }).gridTemplateColumns;
+  desk.dataset.designReveal = dock && !opening ? "dock" : "";
+  if (!dock) return;
+  const end = captureSideCards(desk);
+  const [card] = cards.keys();
+  if (!end.has(card)) return;
+  const gap = parseFloat(getComputedStyle(desk).getPropertyValue("--panel-gap"));
+  const edge = chat.getBoundingClientRect().right + gap;
+  play(
+    chat,
+    [cards, end].map((bounds) => ({ marginRight: edge - bounds.get(card).left + "px" }))
+  );
+  moveCards(cards, end, (node, ...frames) => play(node, frames));
+}
+
 // As with the file reader, move the dividing edge and keep the canvas at
 // its chosen width. Interrupted transitions start at the current edge.
-export function animateConversation(chat, pane, start, opening, play) {
+export function animateConversation(chat, pane, opening, { columns: start, expanded, play }) {
   const desk = pane.parentElement;
+  if (expanded) {
+    revealConversation(chat, desk, expanded.cards, opening, play);
+    return true;
+  }
   if (!Number.isFinite(start.design) || desk.matches("[data-stacked], [data-panel-focus]")) return;
   const { design: column } = targetColumns(desk);
   if (!column) return;
   const pair = desk.hasAttribute("data-pair");
   let side = "var(--side-column)";
   if (!opening && !pair) {
-    side = desk.querySelector("#artifact-drawer").hidden
-      ? deliveryColumn(desk)
-      : "calc(var(--reader-width) + var(--panel-gap))";
+    side = desk.querySelector("#artifact-drawer").hidden ? deliveryColumn(desk) : readerColumn;
   }
   desk.toggleAttribute("data-design-reveal", true);
   const frames = [start, { design: opening ? column : 0, side }].map(columnFrame);
@@ -30,13 +55,8 @@ export function animateConversation(chat, pane, start, opening, play) {
   return true;
 }
 
-// Sample each endpoint once. Use the actual toolbar layout: a narrow canvas
-// can hide captions and a collapsed directory has an inset of its own.
-export function captureDesignSize(pane, measure) {
-  const camera = measure();
-  const controls = new Map();
+export function captureSideCards(desk) {
   const cards = new Map();
-  const desk = pane.parentElement;
   if (!desk.hasAttribute("data-stacked")) {
     for (const node of desk.querySelectorAll(
       ":scope > :is(.work-card-tab, #agent-pane, #artifact-drawer):not([hidden], [data-covered-panel])"
@@ -45,6 +65,15 @@ export function captureDesignSize(pane, measure) {
       if (rect.width) cards.set(node, rect);
     }
   }
+  return cards;
+}
+
+// Sample each endpoint once. Use the actual toolbar layout: a narrow canvas
+// can hide captions and a collapsed directory has an inset of its own.
+export function captureDesignSize(pane, measure) {
+  const camera = measure();
+  const controls = new Map();
+  const cards = captureSideCards(pane.parentElement);
   for (const node of pane.querySelectorAll(
     ".prototype-head > :not(.prototype-spacer), .prototype-dock, .prototype-map, .design-empty > *"
   )) {
@@ -84,17 +113,36 @@ export function animateDesignSize(split, full, expanding) {
     // backing. Then uncover dots and boards together, without a vertical wipe.
     const seam = left / (left + directory.width);
     move(full.pane, clip(0, left), clip(seam, 0), clip(seam, -directory.width), clip(1, -directory.width));
-    move(directory.cover, { opacity: 1 }, { opacity: 1, offset: seam }, { opacity: 0 });
+    // Match the surface beside the directory on either side of the clip.
+    // Once the canvas reaches the list, only its dots and boards fade in.
+    const sheet = { opacity: 1, backgroundColor: "var(--sheet-fill, var(--panel-fill))" };
+    const field = { opacity: 1, backgroundColor: "var(--canvas-field)" };
+    move(
+      directory.cover,
+      sheet,
+      { ...sheet, offset: seam },
+      { ...field, offset: seam },
+      { ...field, opacity: 0 }
+    );
   } else move(full.pane, clip(0, left), clip(1, 0));
   const conversation = full.pane.parentElement.querySelector(
     ".chat-body:not([data-covered-panel]) > #conversation-pane"
   );
   if (conversation)
     move(conversation, { translate: "none", opacity: 1 }, { translate: "-32px 0", opacity: 0 });
-  // Carry the same live cards above the growing canvas, including the exposed
-  // title behind the front card. They share the canvas clock on reversal.
-  for (const [node, to] of full.cards) {
-    const from = split.cards.get(node);
+  moveCards(split.cards, full.cards, move);
+  moveDesignContents(split, full, move);
+  return {
+    finished: motions[0].finished,
+    reverse: () => motions.forEach((motion) => motion.reverse()),
+    cancel: () => motions.forEach((motion) => motion.cancel())
+  };
+}
+
+// Carry the same live cards and the exposed title behind the front card.
+function moveCards(before, after, move) {
+  for (const [node, to] of after) {
+    const from = before.get(node);
     if (!from) continue;
     const x = from.left - to.left;
     const y = from.top - to.top;
@@ -107,12 +155,6 @@ export function animateDesignSize(split, full, expanding) {
       { transformOrigin: "top left", transform: "none" }
     );
   }
-  moveDesignContents(split, full, move);
-  return {
-    finished: motions[0].finished,
-    reverse: () => motions.forEach((motion) => motion.reverse()),
-    cancel: () => motions.forEach((motion) => motion.cancel())
-  };
 }
 
 // Both resizing the design and folding its directory move the same live
