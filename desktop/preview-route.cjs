@@ -49,14 +49,19 @@ function failed(error) {
 
 // This route can only be reached on the selected origin. No reader may
 // supply a local path or ask for cached bytes without contacting the source.
-function createPreviewRoute({ store, verify, backend, forward, local }) {
+function createPreviewRoute({ store, conversationCache, verify, backend, forward, local }) {
   const media = createMediaPlayback({ store, verify, backend, forward, local });
   let buffered = 0;
   async function manage(method) {
     try {
       if (method !== "DELETE" && method !== "GET") return new Response(null, { status: 405 });
-      const usage = await (method === "DELETE" ? store.clear() : store.usage());
-      return Response.json(usage, { headers: { "cache-control": "no-store" } });
+      const sizes = await Promise.all(
+        [store, conversationCache]
+          .filter(Boolean)
+          .map((cache) => (method === "DELETE" ? cache.clear() : cache.usage()))
+      );
+      const bytes = sizes.reduce((total, size) => total + size.bytes, 0);
+      return Response.json({ bytes }, { headers: { "cache-control": "no-store" } });
     } catch (error) {
       failed(error);
       return new Response(null, { status: 503 });

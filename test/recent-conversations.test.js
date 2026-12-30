@@ -47,15 +47,10 @@ test("recent pages evict by last visit and charge expanded history to the shared
   assert.equal(cache.take(a).detail.messages.length, 2);
 });
 
-test("only stable, saved history survives navigation and the catalog owning it", () => {
+test("only a saved window survives navigation and the catalog owning it", () => {
   const cache = createRecentConversations();
   const a = task("a");
-  for (const change of [
-    { archived: true },
-    { pendingQuestion: true },
-    { status: "running" },
-    { status: "waiting" }
-  ]) {
+  for (const change of [{ archived: true }, { version: undefined }]) {
     const updated = { ...a, ...change };
     cache.put(updated, history(updated));
     assert.equal(cache.take(updated), undefined);
@@ -88,6 +83,50 @@ test("only stable, saved history survives navigation and the catalog owning it",
   assert.equal(cache.take(a), undefined);
 });
 
+test("a series of proven catalog-only changes keeps history, a gap or new run discards it", () => {
+  const cache = createRecentConversations();
+  const a = task("a");
+  cache.put(a, history(a));
+  const renamed = { ...a, version: 2, catalogOnlyVersion: 2, title: "renamed" };
+  cache.reconcile([renamed], "a");
+  const pinned = { ...renamed, version: 3, catalogOnlyVersion: 3, pinned: true };
+  const entry = cache.take(pinned);
+  assert.equal(entry.detail.task.title, "renamed");
+  assert.equal(entry.detail.task.pinned, true);
+  assert.equal(entry.detail.messages[0].content, "a");
+  for (const changed of [
+    { ...pinned, version: 5, catalogOnlyVersion: 5 },
+    { ...pinned, version: 4, catalogOnlyVersion: 4, activeRunId: "other" },
+    { ...pinned, version: 4, catalogOnlyVersion: 4, archived: true }
+  ]) {
+    cache.put(pinned, entry);
+    assert.equal(cache.take(changed), undefined);
+  }
+});
+
+test("a live task can restore its saved page without presenting stale questions or sealing streamed events", () => {
+  for (const status of ["running", "waiting"]) {
+    const cache = createRecentConversations();
+    const a = { ...task("a"), status, pendingQuestion: true, activeRunId: "run" };
+    const entry = history(a);
+    Object.assign(entry.detail.historyPage, {
+      stamp: undefined,
+      digest: "a".repeat(64),
+      messageCount: 1,
+      eventCount: 0
+    });
+    entry.detail.runtime = { active: true };
+    entry.detail.humanRequests = [{ status: "pending" }];
+    entry.detail.runtimeEvents = [{ eventId: "live" }];
+    cache.put(a, entry);
+    const restored = cache.take(a);
+    assert.equal(restored.detail.messages[0].content, "a");
+    assert.ok(!restored.detail.humanRequests?.length);
+    assert.equal(restored.pages.savedCount, 0);
+    assert.match(restored.pages.headers("a", true)["x-formicand-history"], /^12;12;-;1;0;/);
+  }
+});
+
 test("a different window, a changed task or a new backend never joins the old navigation read", async () => {
   const gate = Promise.withResolvers();
   let calls = 0;
@@ -106,6 +145,32 @@ test("a different window, a changed task or a new backend never joins the old na
   assert.equal(calls, 4);
   gate.resolve({});
   await Promise.all([first, older, updated, next]);
+});
+
+test("one speculative read at a time, handed to the click and protected from later hovers", async () => {
+  const calls = [];
+  const cache = createRecentConversations((path, { signal }) => {
+    const gate = Promise.withResolvers();
+    calls.push({ path, signal, gate });
+    signal?.addEventListener("abort", () => gate.reject(signal.reason));
+    return gate.promise;
+  });
+  const [a, b, c] = ["a", "b", "c"].map(task);
+  const headers = { "x-formicand-history": "12" };
+  cache.prefetch(a, headers);
+  cache.prefetch(a, headers);
+  cache.prefetch(b, headers);
+  assert.equal(calls.length, 2);
+  assert.ok(calls[0].signal.aborted);
+  const selected = cache.read(b, headers, true);
+  cache.prefetch(c, headers);
+  assert.equal(calls.length, 3);
+  assert.ok(!calls[1].signal.aborted);
+  calls[1].gate.resolve("b");
+  calls[2].gate.resolve("c");
+  assert.equal((await selected).response, "b");
+  assert.equal((await cache.read(c, headers, true)).response, "c");
+  assert.equal(calls.length, 3);
 });
 
 function historyReader(api, options = {}) {
@@ -227,17 +292,7 @@ test("a catalog outage while opening a conversation still settles the pending de
   assert.ok(!state.detail.loading);
 });
 
-function installFrame(t) {
-  const previousFrame = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (callback) => callback();
-  t.after(() => {
-    if (previousFrame) globalThis.requestAnimationFrame = previousFrame;
-    else delete globalThis.requestAnimationFrame;
-  });
-}
-
-test("an automatic fallback updates the last visit of a previously cached conversation", async (t) => {
-  installFrame(t);
+test("an automatic fallback updates the last visit of a previously cached conversation", async () => {
   const tasks = Array.from("abcdefghi", task);
   const headers = [];
   const { catalog, state } = historyReader(async (path, options) => {
@@ -262,8 +317,7 @@ test("an automatic fallback updates the last visit of a previously cached conver
   assert.match(headers.at(-1), /^12;12;/);
 });
 
-test("a catalog change during revalidation replaces cached events and preserves newer live events", async (t) => {
-  installFrame(t);
+test("the first paint on return has history and a catalog change during validation keeps only new live events", async () => {
   const record = (index) => ({
     type: "runtime_event",
     eventId: "runtime-run-" + index,
@@ -277,8 +331,8 @@ test("a catalog change during revalidation replaces cached events and preserves 
   // A rewrite shortened the saved log. The old record at index 4 must not
   // return with the live record at index 6 after the validation is retried.
   let reads = 0;
-  const validation = Promise.withResolvers(),
-    shown = Promise.withResolvers();
+  const validation = Promise.withResolvers();
+  const paints = [];
   const { catalog, state } = historyReader(
     async (path, options) => {
       options.onResponseSize(120);
@@ -289,7 +343,7 @@ test("a catalog change during revalidation replaces cached events and preserves 
     },
     {
       renderAll() {
-        if (reads === 2 && !state.detail.loading) shown.resolve();
+        paints.push(state.detail.loading ? "loading" : state.detail.messages[0].content);
       }
     }
   );
@@ -297,8 +351,9 @@ test("a catalog change during revalidation replaces cached events and preserves 
   catalog.prepareSelection();
   state.detail = null;
   catalog.prepareSelection("a");
+  paints.length = 0;
   const check = catalog.loadDetail("a", { navigation: true });
-  await shown.promise;
+  assert.deepEqual(paints, ["a"]);
   state.detail.runtimeEvents.push(record(6));
   state.tasks = [{ ...task("a"), version: 2 }];
   validation.resolve({ task: task("a"), historyPage: { mode: "unchanged" } });
@@ -308,4 +363,173 @@ test("a catalog change during revalidation replaces cached events and preserves 
     state.detail.runtimeEvents.map((item) => item.eventId),
     ["runtime-run-2", "runtime-run-6"]
   );
+});
+
+test("a restart restores only the saved tail after binding and revalidates without blocking first paint", async () => {
+  const a = { ...task("a"), createdAt: "2026-02-03" };
+  const data = history(a).detail;
+  Object.assign(data.historyPage, { digest: "f".repeat(64), messageCount: 1, eventCount: 0 });
+  data.humanRequests = [{ status: "pending" }];
+  let stored;
+  const historyCache = async ({ action, payload }) => {
+    if (action === "put") stored = payload;
+    if (action === "get") return stored;
+    if (action === "drop") stored = undefined;
+  };
+  const first = historyReader(
+    async (_, options) => {
+      options.onResponseSize(500);
+      return data;
+    },
+    { historyCache }
+  );
+  first.state.tasks = [a];
+  first.catalog.adoptBackendIdentity("local");
+  await first.catalog.loadDetail("a", { navigation: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(stored);
+  assert.doesNotMatch(stored, /humanRequests/);
+
+  for (const task of [
+    { ...a, projectId: "changed" },
+    { ...a, version: 2 },
+    { ...a, createdAt: "other" },
+    a
+  ]) {
+    const gate = Promise.withResolvers();
+    const { state, catalog } = historyReader(() => gate.promise, { historyCache });
+    state.tasks = [task];
+    catalog.adoptBackendIdentity("local");
+    const read = catalog.loadDetail("a");
+    await new Promise((resolve) => setImmediate(resolve));
+    if (task === a) {
+      assert.equal(state.detail.messages[0]?.content, "a");
+      assert.equal(state.detail.humanRequests, undefined);
+    } else assert.ok(state.detail.loading);
+    gate.resolve({ ...data, task, messages: [{ role: "user", content: "checked" }] });
+    await read;
+    assert.equal(state.detail.messages[0].content, "checked");
+  }
+});
+
+test("the catalog snapshot and the initial list share the disk and backend read", async () => {
+  const a = task("a");
+  const disk = Promise.withResolvers();
+  const network = Promise.withResolvers();
+  const actions = [];
+  let requests = 0;
+  const { catalog, state } = historyReader(
+    async (path) => {
+      if (path === "/api/tasks") return { tasks: [a] };
+      requests++;
+      return network.promise;
+    },
+    {
+      historyCache({ action }) {
+        actions.push(action);
+        if (action === "get") return disk.promise;
+      }
+    }
+  );
+  catalog.adoptBackendIdentity("one");
+  const initial = catalog.loadDetail("a");
+  const refresh = catalog.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  const tail = history(a).detail;
+  Object.assign(tail.historyPage, { digest: "d".repeat(64), messageCount: 1, eventCount: 0 });
+  disk.resolve(JSON.stringify(tail));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ["get"]);
+  assert.equal(state.detail.messages[0]?.content, "a");
+  network.resolve(tail);
+  await Promise.all([initial, refresh]);
+  assert.equal(requests, 1);
+  // The second catalog can also arrive just after the detail read settles.
+  await catalog.refresh();
+  assert.deepEqual(actions, ["get"]);
+});
+
+test("the resumed stream starts at the saved tail and a late disk read cannot replace a newer reply", async () => {
+  const a = { ...task("a"), status: "running", activeRunId: "run" };
+  const tail = history(a).detail;
+  tail.runtimeEvents = [{ eventId: "event", runId: "run" }];
+  Object.assign(tail.historyPage, {
+    stamp: undefined,
+    digest: "d".repeat(64),
+    messageCount: 1,
+    eventCount: 1
+  });
+  for (const diskFirst of [true, false]) {
+    const disk = Promise.withResolvers();
+    const network = Promise.withResolvers();
+    const starts = [];
+    const { catalog, state } = historyReader(() => network.promise, {
+      historyCache: () => disk.promise,
+      connection: {
+        close() {},
+        remember() {},
+        connect() {
+          starts.push(state.detail.runtimeEvents.map((item) => item.eventId));
+        }
+      }
+    });
+    state.tasks = [a];
+    catalog.adoptBackendIdentity("one");
+    const loading = catalog.loadDetail("a", { navigation: true });
+    assert.deepEqual(starts, []);
+    if (diskFirst) {
+      disk.resolve(JSON.stringify(tail));
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(starts, [["event"]]);
+    }
+    network.resolve({
+      ...tail,
+      messages: [{ role: "user", content: "checked" }],
+      runtimeEvents: [{ eventId: "new" }]
+    });
+    await loading;
+    if (!diskFirst) disk.resolve(JSON.stringify(tail));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(starts, [[diskFirst ? "event" : "new"]]);
+    assert.equal(state.detail.messages[0].content, "checked");
+    assert.deepEqual(
+      state.detail.runtimeEvents.map((item) => item.eventId),
+      ["new"]
+    );
+  }
+});
+
+test("leaving a backend while reading disk withdraws its snapshot and cannot reopen its stream", async () => {
+  const disk = Promise.withResolvers();
+  const network = Promise.withResolvers();
+  const calls = [];
+  const { catalog, state } = historyReader(() => network.promise, {
+    historyCache: ({ action, backendId }) => {
+      calls.push([action, backendId]);
+      if (action === "get") return disk.promise;
+    },
+    connection: { close() {}, remember: assert.fail, connect: assert.fail },
+    composerSession: { activate() {}, setBackend() {}, detach() {}, activeTask: "a" },
+    composerModel: { showTaskChoices() {}, resetBackend() {} },
+    projectController: { selectTask() {}, reset() {} },
+    renderAll() {
+      assert.ok(state.detail.loading);
+    },
+    renderEmpty() {},
+    resetBackendFiles() {}
+  });
+  catalog.adoptBackendIdentity("one");
+  const loading = catalog.loadDetail("a", { navigation: true });
+  catalog.resetBackendView({ revoked: true });
+  catalog.adoptBackendIdentity("two");
+  const tail = history(task("a")).detail;
+  Object.assign(tail.historyPage, { digest: "d".repeat(64), messageCount: 1, eventCount: 0 });
+  disk.resolve(JSON.stringify(tail));
+  network.resolve(tail);
+  await loading;
+  assert.equal(state.detail, null);
+  assert.deepEqual(calls, [
+    ["get", "one"],
+    ["revoke", "one"]
+  ]);
 });

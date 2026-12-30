@@ -3,7 +3,7 @@ const { pathToFileURL } = require("node:url");
 const { createComputerHost } = require("./computer-host.cjs");
 
 /** Keep bootstrap credentials in the host and bind authorization to the backend of a local data root. */
-function createBackendAuthorization({ appRoot, fetchImpl = fetch, sessionStore }) {
+function createBackendAuthorization({ appRoot, fetchImpl = fetch, sessionStore, onSessionIssued }) {
   let selected;
   let activeSession;
   let generation = 0;
@@ -210,6 +210,7 @@ function createBackendAuthorization({ appRoot, fetchImpl = fetch, sessionStore }
           throw new Error("后端未返回有效的客户端会话");
         const saved = await sessionStore.write(selection.backendId, result.session);
         if (!current()) throw new Error("后端已切换，请重新授权");
+        onSessionIssued?.();
         activeSession = { selection, token: result.session.token };
         const { sessionId, clientName, protocolVersion, createdAt, revokedAt } = result.session;
         return {

@@ -1,5 +1,6 @@
-import { createRecentConversations } from "./recent-conversations.js";
-import { createConversationPages, latestSavedUser } from "./conversation-pages.js";
+import { catalogUpdate, createRecentConversations } from "./recent-conversations.js";
+import { createConversationPages, latestSavedUser, PAGE_SIZE } from "./conversation-pages.js";
+import { createConversationSnapshots } from "./conversation-snapshots.js";
 import { ui } from "../ui/language.js";
 import { applyMainParkEvent, mergeRuntimeEvents, streamRecordKey } from "../conversation.js";
 import { applyCatalogRecord } from "./catalog-records.js";
@@ -22,6 +23,7 @@ export function createSessionCatalog({
   adoptArtifactTask,
   state,
   api,
+  historyCache,
   composerSession,
   composerModel,
   projectController,
@@ -46,6 +48,7 @@ export function createSessionCatalog({
   showToast
 }) {
   const recent = createRecentConversations(api);
+  const snapshots = createConversationSnapshots(historyCache, () => boundBackendId);
   // A new selection owns each read's side effects, even on an A → B → A round trip.
   let selection;
   let listRequestSequence = 0;
@@ -120,16 +123,7 @@ export function createSessionCatalog({
   // Only merge a proven single metadata revision. A gap may include a history or Run change.
   function acceptCatalogMetadata(task) {
     const loaded = state.detail?.task;
-    if (
-      !task ||
-      state.detail?.loading ||
-      loaded?.taskId !== task.taskId ||
-      task.catalogOnlyVersion !== task.version ||
-      loaded.version + 1 !== task.version ||
-      task.activeRunId !== loaded.activeRunId ||
-      task.status !== loaded.status
-    )
-      return;
+    if (state.detail?.loading || !catalogUpdate(loaded, task)) return;
     state.detail.task = {
       ...loaded,
       title: task.title,
@@ -182,18 +176,21 @@ export function createSessionCatalog({
     renderConversationList();
     if (state.selected) {
       const listed = state.tasks.find((task) => task.taskId === state.selected);
-      if (poll) acceptCatalogMetadata(listed);
+      acceptCatalogMetadata(listed);
       const loaded = state.detail?.task;
-      if (
-        !poll ||
-        !selection ||
-        reconnecting ||
-        loaded?.taskId !== state.selected ||
-        listed?.version !== loaded?.version ||
-        listed?.activeRunId !== loaded?.activeRunId ||
-        listed?.status !== loaded?.status
-      )
-        await loadDetail(state.selected, { poll });
+      const sameTask =
+        loaded?.taskId === state.selected &&
+        listed?.version === loaded.version &&
+        listed?.activeRunId === loaded.activeRunId &&
+        listed?.status === loaded.status;
+      if (!poll || !selection || reconnecting || !sameTask) {
+        // The first list and the event snapshot can arrive in either order.
+        // A second catalog is a reader, never a write to the open conversation.
+        const read = loadDetail(state.selected, { poll: poll || sameTask });
+        // A validated catalog plus a local tail can release the startup
+        // cover while the authoritative detail continues in the background.
+        if (!selection?.firstPaint || !(await Promise.race([read, selection.firstPaint]))) await read;
+      }
       connection.connect(state.selected);
     } else renderEmpty();
     updateSendButton();
@@ -253,14 +250,14 @@ export function createSessionCatalog({
   }
 
   /** Drop everything that belonged to the backend being left. */
-  function resetBackendView() {
+  function resetBackendView({ revoked = false } = {}) {
     // The next backend answers for itself: its connection starts afresh and
     // the questions already waiting there are not news.
     state.online = true;
     onOnline(true);
     catalogQuestionsSeen = false;
     pendingQuestionIds.clear();
-    clearHistory();
+    clearHistory(revoked);
     resetBackendFiles();
     connection.close();
     boundBackendId = null;
@@ -307,7 +304,10 @@ export function createSessionCatalog({
     taskNotifications.event(record);
     const hadProjects = state.projects.length > 0;
     if (!applyCatalogRecord(state, record)) return;
-    if (record.scope === "task") recent.reconcile(state.tasks, record.objectId);
+    if (record.scope === "task") {
+      recent.reconcile(state.tasks, record.objectId);
+      if (record.type === "task.deleted" || record.payload?.archived) snapshots.forget(record.objectId);
+    }
     if (record.type === "project.deleted" && state.selectedProjectId === record.objectId)
       state.selectedProjectId = null;
     if (state.selected && record.scope === "task" && state.selected === record.objectId) {
@@ -316,7 +316,9 @@ export function createSessionCatalog({
     }
     announcePendingQuestions();
     renderConversationList();
-    if (state.selected) connection.connect(state.selected);
+    if (state.selected) {
+      if (!selection?.firstPaint) connection.connect(state.selected);
+    }
     // Losing the last project, or gaining the first, turns the idle page between
     // the first-use guide and the new-session start.
     else if (hadProjects !== state.projects.length > 0) renderEmpty();
@@ -349,8 +351,9 @@ export function createSessionCatalog({
     });
   }
 
-  function clearHistory() {
+  function clearHistory(revoked) {
     recent.clear();
+    snapshots.reset(revoked);
     selection = undefined;
   }
 
@@ -397,49 +400,90 @@ export function createSessionCatalog({
     state.workspaceLabel = workspaceDisplayName(state.workspacePath);
   }
 
-  // Give the sidebar a frame before rebuilding a long transcript. A faster
-  // server response can paint directly and consumes the same reading position.
-  function showCached(view) {
-    const entry = view.cached;
+  // A slow disk read must not replace a reply, edit or stream that arrived first.
+  function showCached(view, entry) {
     if (
       !entry ||
       selection !== view ||
       state.selected !== view.taskId ||
-      !state.detail?.loading ||
+      state.detail?.task?.taskId !== view.taskId ||
+      !state.detail.loading ||
+      state.detail.loadError ||
       state.localMessages.length ||
       state.detail.runtimeEvents?.length ||
       !recent.matches(listedTask(view.taskId), entry)
     )
-      return;
+      return false;
+    const detail = entry.detail;
+    if (!entry.pages) {
+      view.pages.adopt(view.taskId, detail, entry.bytes);
+      detail.runtimeEvents = detail.runtimeEvents.slice();
+    }
     view.cached = undefined;
-    view.confirmed = entry.detail;
+    // Only a server-confirmed page may become an in-memory cache entry.
+    if (entry.pages) view.confirmed = detail;
     view.revalidating = true;
-    showDetail(entry.detail);
+    connection.remember(view.taskId, detail.runtimeEvents);
+    showDetail(detail);
     renderAll();
-    entry.restore?.();
+    const restore = entry.restore ?? captureScrollAnchor({ end: true });
+    restore?.();
+    return true;
+  }
+
+  function restoreTail(view, task) {
+    const paint = snapshots
+      .read(task)
+      .then((entry) => view.firstPaint === paint && showCached(view, entry))
+      .catch((error) => {
+        console.warn("恢复近期会话失败", error.name);
+        return false;
+      });
+    view.firstPaint = paint;
   }
 
   function loadDetail(taskId, { navigation = false, poll = false, afterMutation = false } = {}) {
-    const mutation = (!navigation && !poll) || afterMutation;
-    if (mutation) recent.forget(taskId);
+    const opening = selection?.taskId !== taskId;
+    const mutation =
+      afterMutation ||
+      (!navigation && !poll && (state.selected !== taskId || (!opening && !selection.expanding)));
+    if (mutation) {
+      recent.forget(taskId);
+      snapshots.forget(taskId);
+    }
     if (state.selected !== taskId) return Promise.resolve();
     if (adoptArtifactTask(taskId)) resetRequirements(taskId);
     composerSession.activate(taskId);
-    if (selection?.taskId !== taskId) selection = createSelection(taskId, navigation);
+    if (opening) selection = createSelection(taskId, navigation);
     const view = selection;
     if (state.detail?.task?.taskId !== taskId) {
       const task = listedTask(taskId);
       projectController.selectTask(task);
       state.detail = { task, messages: [], loading: true };
       composerModel.showTaskChoices(taskId, task);
-      renderAll();
-      if (view.cached) requestAnimationFrame(() => setTimeout(() => showCached(view), 0));
+      if (!showCached(view, view.cached)) {
+        renderAll();
+        if (historyCache && !mutation && state.online && boundBackendId) restoreTail(view, task);
+      }
     }
     if (mutation) {
+      view.firstPaint = undefined;
       view.cached = undefined;
       view.confirmed = undefined;
     }
-    return detailReads(view, { poll: poll || navigation, afterMutation });
+    const read = detailReads(view, { poll: poll || navigation, afterMutation });
+    if (navigation) {
+      // Resume from a saved cursor when possible. A cache miss starts SSE as
+      // soon as the local lookup finishes, independently of the HTTP read.
+      if (!view.firstPaint) connection.connect(taskId);
+      else {
+        connection.close();
+        void Promise.race([read, view.firstPaint]).then(() => {
+          if (view === selection && state.selected === taskId) connection.connect(taskId);
+        });
+      }
+    }
+    return read;
   }
 
   async function readDetail(view, { poll, isCurrent }) {
@@ -451,6 +495,7 @@ export function createSessionCatalog({
       const task = listedTask(taskId);
       const { response, bytes } = await recent.read(task, pages.headers(taskId, poll || expanding), opening);
       if (!current()) return;
+      view.firstPaint = undefined;
       // A catalog change during the check needs another read of the same
       // window. Keep the reader's anchor and the boundary between saved and
       // live events across that retry.
@@ -461,7 +506,6 @@ export function createSessionCatalog({
       const previousCount = pages.savedCount;
       const paged = !!response.historyPage;
       const unchanged = response.historyPage?.mode === "unchanged";
-      const restore = view.cached?.restore;
       const revalidating = view.revalidating;
       view.cached = undefined;
       const detail = pages.adopt(taskId, response, bytes);
@@ -494,6 +538,7 @@ export function createSessionCatalog({
       view.revalidating = false;
       view.confirmed = detail;
       showDetail(detail);
+      if (!unchanged && !expanding) snapshots.save(pages, detail);
       const savedUsers = (detail.messages || []).filter((message) => message.role === "user").length;
       const localCount = state.localMessages.length;
       state.localMessages = state.localMessages.filter((message) => {
@@ -519,22 +564,22 @@ export function createSessionCatalog({
         state.localMessages.length !== localCount ||
         detailViewSignature(detail) !== renderedDetailSignature
       ) {
-        const position = expanding
-          ? captureScrollAnchor()
-          : (restore ?? (revalidating ? captureScrollAnchor({ reading: true }) : undefined));
+        const position = expanding || revalidating ? captureScrollAnchor({ reading: !expanding }) : undefined;
         renderAll(expanding ? { historyPrepend: true } : undefined);
         position?.();
       }
     } catch (error) {
       if (current()) {
+        view.firstPaint = undefined;
         if ([401, 403, 404, 410].includes(error?.status)) {
           recent.forget(taskId);
+          snapshots.forget(taskId);
           view.cached = undefined;
           view.confirmed = undefined;
           view.revalidating = false;
           pages.reset();
           state.detail = { task: listedTask(taskId), messages: [], loading: true };
-        } else showCached(view);
+        }
         const message = ui`会话加载失败：${error.message}`;
         if (state.detail?.loading) {
           state.detail.loadError = message;
@@ -546,6 +591,10 @@ export function createSessionCatalog({
 
   return {
     refresh,
+    prefetch(taskId) {
+      if (!boundBackendId || !state.online || state.selected === taskId) return;
+      recent.prefetch(listedTask(taskId), { "x-formicand-history": String(PAGE_SIZE) });
+    },
     clearRecent: recent.clear,
     prepareSelection,
     async loadEarlier() {

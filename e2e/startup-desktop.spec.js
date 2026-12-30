@@ -5,9 +5,31 @@ import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { withFileLock } from "../dist/src/storage/file-lock.js";
+import { startupPage } from "../desktop/startup-feedback.cjs";
 import { desktopSmokeEnvironment } from "../scripts/desktop-smoke-env.mjs";
 import { stopNativeBackend } from "../test/native-backend-fixture.mjs";
 import { developmentExecutable, launchDesktop, quitDesktop } from "./desktop-runtime-helper.js";
+
+test("the startup surface follows the OS only in system mode", async ({ page }) => {
+  const light = "rgb(243, 242, 238)";
+  const dark = "rgb(16, 17, 19)";
+  for (const [preference, background] of [
+    ["light", light],
+    ["dark", dark],
+    ["ecosia", "rgb(35, 80, 65)"],
+    ["yuna", "rgb(59, 25, 113)"],
+    ["system", null]
+  ]) {
+    await page.goto(startupPage({ preference, body: "<h1>Formicand</h1>" }));
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await expect(page.locator("html")).toHaveCSS(
+        "background-color",
+        background ?? (colorScheme === "light" ? light : dark)
+      );
+    }
+  }
+});
 
 // The sandboxed startup view has JavaScript disabled. Exercise its links with real mouse input.
 async function waitForStartupPage(native, text) {
@@ -58,7 +80,7 @@ test("a blocked cold start shows diagnostics, retries after a port conflict and 
   await once(occupied, "listening");
   let native;
   try {
-    // The startup view is transparent over the purple window despite light native controls.
+    // Yuna uses light native controls but the startup surface stays purple.
     await writeFile(join(root, "appearance.json"), JSON.stringify({ preference: "yuna" }));
     await withFileLock(join(root, "runtime", "backend-lifecycle"), async () => {
       native = await launchDesktop({
@@ -112,9 +134,45 @@ test("a blocked cold start shows diagnostics, retries after a port conflict and 
     await expect(failedView.locator("h1")).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect.poll(() => relayAnimations(failedView)).toBe(0);
     await new Promise((resolveClose) => occupied.close(resolveClose));
+    // The document itself loads quickly. Keep the dashboard's initial reads
+    // pending past the fade so a blank window between the two is observable.
+    await native.evaluate(({ session }) => {
+      const gate = Promise.withResolvers();
+      globalThis.releaseDashboardReads = gate.resolve;
+      session.defaultSession.webRequest.onBeforeRequest(
+        { urls: ["http://127.0.0.1/api/*"] },
+        (_, proceed) => {
+          globalThis.dashboardReading = true;
+          void gate.promise.then(() => proceed({}));
+        }
+      );
+    });
     await clickStartupLink(native, "retry");
     const timingFile = join(root, "logs", "desktop-startup.jsonl");
     await expect.poll(() => readFile(timingFile, "utf8"), { timeout: 30_000 }).toContain('"renderer_loaded"');
+    try {
+      await expect.poll(() => native.evaluate(() => globalThis.dashboardReading)).toBe(true);
+      await failedView.waitForTimeout(450);
+      expect(failedView.isClosed()).toBe(false);
+      await expect(failedView.locator(".connecting")).toBeVisible();
+      await expect(failedView.locator("body")).toHaveCSS("opacity", "1");
+      // The app is already painting underneath. Check an empty part of the
+      // startup layer itself, where transparent pixels would expose the app.
+      const alpha = await native.evaluate(async ({ webContents }) => {
+        const layer = webContents.getAllWebContents().find((c) => c.getURL().startsWith("data:text/html"));
+        const image = await layer.capturePage({ x: 48, y: 74, width: 3, height: 3 });
+        return image.toBitmap()[3];
+      });
+      expect(alpha).toBe(255);
+      await expect(failedView.locator("html")).toHaveCSS("background-color", "rgb(59, 25, 113)");
+      expect(await readFile(timingFile, "utf8")).not.toContain('"renderer_ready"');
+    } finally {
+      await native.evaluate(({ session }) => {
+        session.defaultSession.webRequest.onBeforeRequest(null);
+        globalThis.releaseDashboardReads();
+      });
+    }
+    await expect.poll(() => readFile(timingFile, "utf8"), { timeout: 30_000 }).toContain('"renderer_ready"');
     await expect
       .poll(
         () =>

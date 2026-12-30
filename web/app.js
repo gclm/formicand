@@ -1,6 +1,6 @@
 import { createWorkBackend, bindWorkRefresh } from "./assets/controllers/work-backend.js";
 import { requestErrorMessage } from "./assets/request-error.js";
-import { bindConversationScrollback, historyScrollAnchor } from "./assets/controllers/conversation-pages.js";
+import { bindConversationScrollback } from "./assets/controllers/conversation-pages.js";
 import { escapeHtml } from "./assets/ui/html.js";
 import { ui, localizeShell } from "./assets/ui/language.js";
 import { labelShellShortcuts, bindRadioGroupKeys } from "./assets/ui/keyboard-shortcuts.js";
@@ -21,7 +21,7 @@ import { installDesktopUpdates } from "./assets/controllers/desktop-updates.js";
 import { createArtifactController } from "./assets/controllers/artifact-controller.js";
 import { createConversationView } from "./assets/controllers/conversation-view.js";
 import { createSubagentConversation } from "./assets/controllers/subagent-conversation.js";
-import { atConversationEnd, createConversationLayout } from "./assets/controllers/conversation-layout.js";
+import { createConversationLayout } from "./assets/controllers/conversation-layout.js";
 import { installUserText } from "./assets/controllers/conversation-user-text.js";
 import { createConnectionController } from "./assets/controllers/connection-controller.js";
 import { revealScrollbarsWhileScrolling } from "./assets/ui/scrollbars.js";
@@ -556,6 +556,7 @@ const projectController = createProjectController({
   isTaskVisible: () => true,
   isUnread: (taskId) => conversationReadState.isUnread(taskId),
   selectConversation: (id) => selectConversation(id),
+  prefetchConversation: (id) => catalog.prefetch(id),
   openDispatch: (node) => subagentConversation.open(node),
   conversationTitle,
   openTaskMenu: (node, taskId, options) => sessionMenu.open(node, taskId, options),
@@ -685,7 +686,6 @@ const workSessions = createWorkSessions({
   resetRunControl: () => runControl.reset(),
   resetArtifactTask: artifacts.resetTask,
   resetRequirements: () => requirementPanel.reset(),
-  connectEventStream,
   closeStream: () => connection.close(),
   renderConversationList: () => workView.renderConversationList(),
   renderEmpty: () => workView.renderEmpty(),
@@ -739,7 +739,7 @@ subagentConversation = createSubagentConversation({
     seeSelected();
   }
 });
-createConversationLayout($("#conversation"));
+const { captureScrollAnchor } = createConversationLayout($("#conversation"));
 // Interrupting a run discards the step in flight, so the stop key asks first.
 $("#stop-button").addEventListener("click", () => void runControl.interrupt());
 
@@ -922,12 +922,13 @@ const workView = createWorkView({
 });
 const { renderConversationList, renderAll, renderEmpty } = workView;
 const catalog = createSessionCatalog({
+  historyCache: window.formicandDesktop?.backend?.conversationCache
+    ? (input) => {
+        if (computers.isLocal()) return window.formicandDesktop.backend.conversationCache(input);
+      }
+    : undefined,
   beginNewConversation,
-  captureScrollAnchor: ({ reading = false } = {}) => {
-    const scroll = $("#conversation");
-    if (reading && (!scroll.clientHeight || atConversationEnd(scroll))) return;
-    return historyScrollAnchor(scroll);
-  },
+  captureScrollAnchor,
   state,
   api,
   composerSession,
@@ -1013,6 +1014,7 @@ async function bootBackend() {
   const connected = await management.connect();
   if (connected.status !== "connected") {
     updateSendButton();
+    window.formicandDesktop?.rendererUnavailable?.();
     return;
   }
   await loadBackend(connected.backendId);
@@ -1088,7 +1090,10 @@ async function openOnComputer(id, taskId) {
   else showToast(ui("在列表里没找到这个会话"), { tone: "warn" });
 }
 initialized = true;
-void bootBackend().catch((error) => showToast(requestErrorMessage(error)));
+void bootBackend().catch((error) => {
+  showToast(requestErrorMessage(error));
+  window.formicandDesktop?.rendererUnavailable?.();
+});
 bindWorkRefresh({ state, connection, requirementPanel, refresh, loadDetail, catalogIsStreaming });
 
 async function prepareInterfaceClose() {

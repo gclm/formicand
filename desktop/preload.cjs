@@ -214,6 +214,7 @@ function selectedOriginal(path) {
 }
 contextBridge.exposeInMainWorld("formicandDesktop", {
   rendererReady: (backendId) => ipcRenderer.send("formicand:renderer-ready", backendId),
+  rendererUnavailable: () => ipcRenderer.send("formicand:renderer-unavailable"),
   capabilities,
   setImagePreview:
     capabilities?.titleBar === "overlay"
@@ -299,6 +300,7 @@ contextBridge.exposeInMainWorld("formicandDesktop", {
   },
   backend: {
     authorize: (input) => ipcRenderer.invoke("formicand:authorize-backend", input),
+    conversationCache: (input) => ipcRenderer.invoke("formicand:conversation-cache", input),
     recover: () => ipcRenderer.invoke("formicand:recover-backend")
   },
   // Global policy mutation and human resume stay on the trusted main-frame IPC surface.

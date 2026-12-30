@@ -1,4 +1,4 @@
-const PAGE_SIZE = 12;
+export const PAGE_SIZE = 12;
 
 // Each window keeps the server projection separate from live SSE additions.
 // Reopening a saved window reuses its history and metadata revisions together.
@@ -98,12 +98,62 @@ export function createConversationPages() {
     },
     // Only keep the unmodified server window. An optimistic edit can replace
     // the messages and the event stream can extend the visible records.
-    retainedBytes(detail) {
-      return saved &&
-        saved.messages === detail.messages &&
-        saved.records.length === detail.runtimeEvents?.length
-        ? saved.bytes
-        : 0;
+    snapshot(detail) {
+      if (
+        !saved?.bytes ||
+        saved.messages !== detail.messages ||
+        (!saved.messages.length && !saved.records.length)
+      )
+        return;
+      const page = saved.page;
+      // Running turns have a digest but no stable stamp. Their live tail
+      // belongs to the stream, not to the cursor acknowledged by the server.
+      const live = ["running", "waiting"].includes(detail.task.status) || detail.task.pendingQuestion;
+      if (!live && (detail.runtime?.active || saved.records.length !== detail.runtimeEvents?.length)) return;
+      if (
+        !page.stamp &&
+        !(
+          live &&
+          /^[a-f0-9]{64}$/.test(page.digest) &&
+          page.messageCount === saved.messages.length &&
+          page.eventCount === saved.records.length
+        )
+      )
+        return;
+      return {
+        bytes: saved.bytes,
+        detail: live
+          ? {
+              ...detail,
+              runtimeEvents: saved.records.slice(),
+              humanRequests: undefined
+            }
+          : detail
+      };
+    },
+    // A restart opens the tail. Never serialize the expanded scrollback, the
+    // mutable stream, uploads being composed or pending approval controls.
+    tail(detail, maxBytes) {
+      if (
+        saved?.page.limit !== PAGE_SIZE ||
+        !saved.bytes ||
+        saved.bytes > maxBytes ||
+        saved.messages !== detail.messages
+      )
+        return;
+      const { taskId, projectId, createdAt, version, status, activeRunId } = detail.task;
+      return {
+        task: { taskId, projectId, createdAt, version, status, activeRunId },
+        messages: saved.messages,
+        runtimeEvents: saved.records,
+        events: saved.events,
+        contextWindows: saved.windows,
+        historyPage: { ...saved.page, mode: "replace" },
+        contextUsage: detail.contextUsage,
+        storageRoot: detail.storageRoot,
+        runtime: detail.runtime && { active: detail.runtime.active, mainRunning: detail.runtime.mainRunning },
+        conversationVersion: detail.conversationVersion
+      };
     },
     get savedCount() {
       return saved?.records.length ?? 0;

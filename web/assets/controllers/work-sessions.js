@@ -17,7 +17,6 @@ export function createWorkSessions({
   markRead,
   resetRunControl,
   resetRequirements,
-  connectEventStream,
   closeStream,
   renderConversationList,
   renderEmpty,
@@ -39,7 +38,6 @@ export function createWorkSessions({
     state.localMessages = [];
     resetRequirements();
     resetRunControl();
-    connectEventStream(taskId);
     renderConversationList();
     void loadDetail(taskId, { navigation: true });
   }

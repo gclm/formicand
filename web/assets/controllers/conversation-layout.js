@@ -210,9 +210,27 @@ export function createConversationLayout(scroll) {
   // The reading column can hold a fixed content width while the viewport
   // changes its side padding. Track the box that actually scrolls.
   observer.observe(scroll, { box: "border-box" });
-  return () => {
-    observer.disconnect();
-    window.removeEventListener("resize", noteResize);
-    scroll.removeEventListener("scroll", trackPosition);
+  return {
+    captureScrollAnchor({ reading = false, end = false } = {}) {
+      if (reading && !scroll.clientHeight) return;
+      const restore =
+        end || (reading && atConversationEnd(scroll))
+          ? () => {
+              scroll.scrollTop = scroll.scrollHeight;
+            }
+          : historyScrollAnchor(scroll);
+      return () => {
+        restore();
+        // A synchronous switch can also resize the composer. Its observer
+        // must follow the restored conversation, not the one we just left.
+        top = scroll.scrollTop;
+        following = atConversationEnd(scroll);
+      };
+    },
+    disconnect() {
+      observer.disconnect();
+      window.removeEventListener("resize", noteResize);
+      scroll.removeEventListener("scroll", trackPosition);
+    }
   };
 }

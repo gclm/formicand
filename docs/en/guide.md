@@ -19,6 +19,8 @@ For installers, first launch and a first task, see the [product page](../../READ
 
 ## Start working
 
+If you see “Connecting to the local service…” at startup, the workspace opens as soon as it’s ready. If the connection fails, select **Show startup log** to investigate, then **Retry**.
+
 ### Connect a model
 
 If you’re signed in to Codex, Claude Code or Antigravity (`agy`) on the computer running the backend, click **Open settings** next to **Connect model** on the welcome screen, then **Use a local program**. Pick a program and model to start chatting without adding an API key. You can also open **Settings → Models** and click **Choose a default model** to select one for Maestro.
@@ -43,7 +45,9 @@ Select a file in the reply to [read it alongside the conversation](#file-preview
 
 In the desktop app, use the title bar's Back and Forward buttons or your mouse's side buttons to revisit recent conversations. When focus is outside a text field, you can also press `Alt + ←` or `Alt + →`. At either end of the history, you stay in the current conversation.
 
-Long conversations open at the latest messages. Scroll to the top to load earlier ones. When you revisit a conversation still in memory, the app restores your reading position and checks for updates in the background. After a brief disconnect, you can keep scrolling through the same history. If authorization for this computer expires, the app hides the conversation. Select **Reauthorize** in the banner to return to your draft.
+Long conversations open at the latest messages. Scroll to the top to load earlier ones. When you revisit a conversation still in memory, the app restores your reading position and checks for updates in the background. After a brief disconnect, you can keep scrolling through the same history.
+
+After a restart, the app can show the most recent cached page once it verifies access and checks the conversation list on this computer. Conversations from other computers stay in memory only while the window is open. If authorization expires, the app hides the conversation and clears the local conversation cache. Select **Reauthorize** in the banner to return to your draft.
 
 In a wide **Work** window, the project list and conversation share one panel. Drag the exposed right edge of the sidebar above the list to resize it. Double-click that edge to restore the default width.
 
@@ -717,7 +721,7 @@ For multi-computer setups, update Queen and Formicand on each computer. If you i
 
 **Settings → Storage** shows how much space your data takes and lists each conversation's work files by size. Work files are what Agents downloaded, installed or generated while working. **Clear** checks them first and asks you to confirm. Deleted files cannot be restored.
 
-On desktop, **File cache on this computer** shows the space used locally by previews and copies of remote files. After a restart, Formicand reuses a copy once the source confirms access and the current version. Unsent attachments, references to local originals and temporary tool images stay out of this disk cache. **Clear cache** frees space immediately. Open files stay visible, and your conversations, drafts, originals and downloads are preserved.
+On desktop, **File cache on this computer** shows the space used by recent conversation pages, file previews and copies of remote files. After a restart, Formicand reuses a copy once the source confirms access and the current version. Unsent attachments, references to local originals and temporary tool images stay out of this disk cache. **Clear cache** frees space immediately. Open files stay visible, and your conversations, drafts, originals and downloads are preserved.
 
 - Messages, run records, attachments and delivered files stay. Links in messages that point straight to work files stop working, and continuing the work may download some files again.
 - You are warned if a code checkout among them has unsaved changes. Your project folder and its branches are not touched.

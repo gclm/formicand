@@ -106,6 +106,70 @@ for (const preference of ["ecosia", "yuna"]) {
   });
 }
 
+test("the host can finish connecting while the startup view waits for the renderer or quit", async (t) => {
+  for (const first of ["ready", "quit", "early"]) {
+    const f = await setup(t);
+    const quit = new AbortController();
+    const reveal = new AbortController();
+    f.window.webContents = { getURL: () => "" };
+    await launchWithFeedback({
+      ...f,
+      preference: "ecosia",
+      signal: quit.signal,
+      launch: async (trace) => {
+        if (first === "early") reveal.abort();
+        trace.mark("renderer_loaded");
+        return reveal.signal;
+      }
+    });
+    if (first === "early") assert.deepEqual(f.events, ["loading", "log", "hidden"]);
+    else {
+      assert.deepEqual(f.events, ["loading", "log"]);
+      (first === "ready" ? reveal : quit).abort();
+      assert.deepEqual(f.events, ["loading", "log", "hidden"]);
+    }
+    quit.abort();
+    reveal.abort();
+    assert.equal(f.events.filter((event) => event === "hidden").length, 1);
+  }
+});
+
+test("an unresponsive renderer cannot hold the overlay forever or be marked healthy", async (t) => {
+  const f = await setup(t);
+  f.window.webContents = { getURL: () => "" };
+  const closed = Promise.withResolvers();
+  const reveal = new AbortController();
+  let attempt;
+  await launchWithFeedback({
+    ...f,
+    preference: "yuna",
+    rendererTimeoutMs: 5,
+    launch: async (trace) => {
+      attempt = trace;
+      trace.mark("renderer_loaded");
+      return reveal.signal;
+    },
+    showView(input) {
+      const view = f.showView(input);
+      return {
+        ...view,
+        close: () => {
+          view.close();
+          closed.resolve();
+        }
+      };
+    }
+  });
+  await closed.promise;
+  reveal.abort();
+  await attempt.flush();
+  assert.deepEqual(f.events, ["loading", "log", "hidden"]);
+  assert.deepEqual(
+    (await f.records()).map((r) => r.stage),
+    ["window_ready", "renderer_loaded", "renderer_ready_timeout"]
+  );
+});
+
 test("slow launch exposes its log and fades the view out once the renderer has loaded", async (t) => {
   const f = await setup(t);
   let resume;
@@ -248,10 +312,13 @@ function fakeHost({ insertCSS = async () => {}, loadURL } = {}) {
         insertCSS
       };
     }
-    setBackgroundColor() {}
+    setBackgroundColor(color) {
+      host.background = color;
+    }
     setBounds() {}
   }
   const window = {
+    getBackgroundColor: () => "#235041",
     getContentSize: () => [800, 600],
     contentView: { addChildView() {}, removeChildView: () => host.removed++ },
     on() {},
@@ -263,15 +330,24 @@ function fakeHost({ insertCSS = async () => {}, loadURL } = {}) {
   host.click = (url) => handlers["will-navigate"]({ url, preventDefault() {} });
   host.openWindow = (url) => handlers.open({ url });
   host.closeWindow = () => windowHandlers.closed();
-  host.show = (openLog = () => {}) =>
+  host.show = (openLog = () => {}, preference) =>
     showStartupView({
       window,
       WebContentsView,
+      preference,
       labels: { loading: "L", log: "G", failed: "F", retry: "R", quit: "Q" },
       openLog
     });
   return host;
 }
+
+test("the startup surface covers the dashboard even before the first document commits", () => {
+  const host = fakeHost();
+  const view = host.show(undefined, "ecosia");
+  assert.equal(host.background, "#235041");
+  view.loading();
+  view.close();
+});
 
 test("the startup view answers its buttons from links, including a modifier click, and escapes its detail", async () => {
   const host = fakeHost();

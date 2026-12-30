@@ -116,7 +116,11 @@ test("a first connection that failed is reported usable once the banner's retry 
   const banner = page.locator("#connection-state");
   await page.addInitScript(() => {
     window.fixtureReady = [];
-    window.formicandDesktop = { rendererReady: (backendId) => window.fixtureReady.push(backendId) };
+    window.fixtureUnavailable = false;
+    window.formicandDesktop = {
+      rendererReady: (backendId) => window.fixtureReady.push(backendId),
+      rendererUnavailable: () => (window.fixtureUnavailable = true)
+    };
     const authorize = window.authorizeTestRenderer;
     let refused = false;
     window.authorizeTestRenderer = async (input) => {
@@ -128,6 +132,7 @@ test("a first connection that failed is reported usable once the banner's retry 
   try {
     await page.goto(dashboard.base);
     await expect(banner).toContainText("首次连接失败");
+    await expect.poll(() => page.evaluate(() => window.fixtureUnavailable)).toBe(true);
     expect(await page.evaluate(() => window.fixtureReady)).toEqual([]);
     await banner.getByRole("button", { name: "重试" }).click();
     await expect(banner).toBeHidden();

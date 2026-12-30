@@ -1,4 +1,4 @@
-import { fixtureRequest, test, expect } from "../renderer-test.js";
+import { test, expect } from "../renderer-test.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTask } from "../p45-work-helpers.js";
@@ -113,36 +113,54 @@ test(`a ${ROUNDS}-round conversation opens, idles, scrolls, streams and takes ty
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
     let before = await mainThread(cdp);
-    await page.evaluate(() => window.__perf.start());
-    const detail = page.waitForResponse((response) => response.url().endsWith("/api/tasks/perf"));
-    // Timed in the page: from the click to the first frame with that page.
-    const painted = page.evaluate(
-      (rounds) =>
-        new Promise((done) => {
-          const started = performance.now();
-          const check = () =>
-            document.querySelectorAll('.chat-message.main[data-answer-kind="final"]').length >= rounds
-              ? requestAnimationFrame(() => done(performance.now() - started))
-              : requestAnimationFrame(check);
-          check();
-        }),
+    // Pointer down may start the request before the click and a cached page
+    // can paint before it finishes. Measure both on the renderer's clock.
+    await page.evaluate(
+      (rounds) => {
+        performance.clearResourceTimings();
+        window.__perf.start();
+        window.__perf.painted = new Promise((done) => {
+          document.addEventListener(
+            "click",
+            () => {
+              const clicked = performance.now();
+              let frames = 0;
+              const check = () => {
+                frames++;
+                if (
+                  document.querySelectorAll('.chat-message.main[data-answer-kind="final"]').length >= rounds
+                )
+                  done({ clicked, painted: performance.now(), frames });
+                else requestAnimationFrame(check);
+              };
+              requestAnimationFrame(check);
+            },
+            { once: true, capture: true }
+          );
+        });
+      },
       Math.min(PAGE_ROUNDS, ROUNDS)
     );
-    const clicked = Date.now();
+    const detail = page.waitForResponse((response) => response.url().endsWith("/api/tasks/perf"));
     await page.locator('.conversation-item[data-task="perf"]').click();
     const response = await detail;
-    await response.finished();
-    const responded = Date.now();
-    const openMs = await painted;
-    const opened = clicked + openMs;
+    const bytes = await response.body();
+    const { clicked, painted, frames, startTime, responseEnd } = await page.evaluate(async (url) => {
+      const timing = await window.__perf.painted;
+      const resource = performance.getEntriesByName(url, "resource").at(-1);
+      return { ...timing, startTime: resource.startTime, responseEnd: resource.responseEnd };
+    }, response.url());
+    const waitMs = responseEnd > painted ? 0 : Math.max(0, responseEnd - clicked);
     await expect(finals).toHaveCount(Math.min(PAGE_ROUNDS, ROUNDS));
     let probe = await page.evaluate(() => window.__perf.stop());
     let after = await mainThread(cdp);
     report.open = {
-      totalMs: Math.round(openMs),
-      detailMs: responded - clicked,
-      detailBytes: (await (await fixtureRequest(page, "get", response.url())).body()).length,
-      renderMs: Math.round(opened - responded),
+      totalMs: Math.round(painted - clicked),
+      frames,
+      detailMs: Math.round(responseEnd - startTime),
+      waitMs: Math.round(waitMs),
+      detailBytes: bytes.length,
+      renderMs: Math.round(painted - clicked - waitMs),
       mainThread: delta(after, before),
       longtasks: probe.longtasks,
       longestTask: probe.longestTask,
@@ -151,7 +169,7 @@ test(`a ${ROUNDS}-round conversation opens, idles, scrolls, streams and takes ty
     };
 
     // Where the detail's bytes go, by top-level field and by runtime event kind.
-    const body = await (await fixtureRequest(page, "get", response.url())).json();
+    const body = JSON.parse(bytes.toString("utf8"));
     const size = (value) => JSON.stringify(value ?? null).length;
     const events = {};
     for (const record of body.runtimeEvents || []) {

@@ -3,7 +3,7 @@ const { appendFile } = require("node:fs/promises");
 const { join } = require("node:path");
 const { performance } = require("node:perf_hooks");
 const { relay, relayStyle } = require("./startup-relay.cjs");
-const { paletteBackground } = require("./system-theme.cjs");
+const { DARK_BACKGROUND, LIGHT_BACKGROUND, paletteBackground } = require("./system-theme.cjs");
 const { loadWindowPage } = require("./renderer-connection.cjs");
 const { installPageCommands } = require("./window-commands.cjs");
 
@@ -105,11 +105,21 @@ const actionLinks = {
   "https://startup.invalid/quit": "quit"
 };
 const fadeMs = 150;
+// Keep the foreground and the opaque surface on the same theme. Only the
+// system preference should change with the embedded page's colour scheme.
+const light = `:root{color-scheme:light;background:${LIGHT_BACKGROUND};--ink:#18181b;--ink2:#52525b;--ink3:#64646d;--line:#0000001f;--soft:#0000000a;--on:#fff}`;
+const dark = `:root{color-scheme:dark;background:${DARK_BACKGROUND};--ink:#ededef;--ink2:#a1a1a8;--ink3:#8a8a92;--line:#ffffff26;--soft:#ffffff0d;--on:#111113}`;
+function startupTheme(preference) {
+  const color = paletteBackground(preference);
+  if (color)
+    return `:root{color-scheme:light;background:${color};--ink:#fff;--ink2:#ffffffed;--ink3:#ffffffd9;--line:#ffffff40;--soft:#ffffff14;--on:#171717}`;
+  if (preference === "light") return light;
+  if (preference === "dark") return dark;
+  return `${light}@media(prefers-color-scheme:dark){${dark}}`;
+}
+
 // Without scripts, every state is a whole page and timing lives in CSS: the log link appears after 10 seconds.
-const style = `:root{color-scheme:light dark;--ink:#18181b;--ink2:#52525b;--ink3:#64646d;--line:#0000001f;--soft:#0000000a;--on:#fff}
-@media(prefers-color-scheme:dark){:root{--ink:#ededef;--ink2:#a1a1a8;--ink3:#8a8a92;--line:#ffffff26;--soft:#ffffff0d;--on:#111113}}
-:root.colored{--ink:#fff;--ink2:#ffffffed;--ink3:#ffffffd9;--line:#ffffff40;--soft:#ffffff14;--on:#171717}
-html,body{height:100%;margin:0;background:transparent}
+const style = `html,body{height:100%;margin:0}
 body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink2);display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;padding:0 16px 44px;box-sizing:border-box;transition:opacity ${fadeMs}ms ease-out;-webkit-user-select:none;user-select:none}
 .drag{position:fixed;inset:0 0 auto;height:44px;-webkit-app-region:drag}
 ${relayStyle}
@@ -145,8 +155,7 @@ function failurePage(labels, detail) {
 
 /** A whole page without scripts, in the look of the startup view. */
 function startupPage({ body, failed = false, english, preference, css = "" }) {
-  const surface = paletteBackground(preference) ? ' class="colored"' : "";
-  const html = `<!doctype html><html lang="${english ? "en" : "zh-CN"}"${surface}><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><style>${style}${css}</style><body${failed ? ' class="failed"' : ""}>${body}</body></html>`;
+  const html = `<!doctype html><html lang="${english ? "en" : "zh-CN"}"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'"><style>${startupTheme(preference)}${style}${css}</style><body${failed ? ' class="failed"' : ""}>${body}</body></html>`;
   return "data:text/html;charset=utf-8," + encodeURIComponent(html);
 }
 
@@ -164,7 +173,9 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
       devTools: false
     }
   });
-  view.setBackgroundColor("#00000000");
+  // Cover even the first frame, before the status document has committed.
+  // Only its foreground fades. The dashboard may already be painting behind it.
+  view.setBackgroundColor(window.getBackgroundColor());
   const contents = view.webContents;
   installPageCommands(contents);
   let answer;
@@ -233,7 +244,7 @@ function showStartupView({ window, WebContentsView, labels, openLog, preference 
         };
       });
     },
-    /** Fades out over the dashboard, which has loaded underneath; removal never waits on the page. */
+    /** Fade the mark on its own surface, then reveal the dashboard in one step. */
     close: () => {
       // A fast reuse can finish before the feedback document commits.
       if (navigation || contents.isDestroyed()) return remove();
@@ -288,6 +299,25 @@ function failureChoice(view, detail, signal) {
   });
 }
 
+// Only the overlay waits for the dashboard. The host must be free to finish
+// starting, recover the backend, or quit while the page reads its first data.
+function holdUntilReveal(view, reveal, signal, trace, timeoutMs) {
+  const done = signal ? AbortSignal.any([reveal, signal]) : reveal;
+  if (done.aborted) return view.close();
+  const finish = () => {
+    clearTimeout(timer);
+    done.removeEventListener("abort", finish);
+    view.close();
+  };
+  const timer = setTimeout(() => {
+    // A broken bundle might never send either IPC. Expose the page without
+    // reporting a successful startup or restarting an already running service.
+    trace.mark("renderer_ready_timeout");
+    finish();
+  }, timeoutMs);
+  done.addEventListener("abort", finish, { once: true });
+}
+
 async function launchWithFeedback({
   launch,
   window,
@@ -298,7 +328,8 @@ async function launchWithFeedback({
   showView,
   cancelled,
   signal,
-  delayMs = 1500
+  delayMs = 1500,
+  rendererTimeoutMs = 30_000
 }) {
   const file = join(logs, "desktop-startup.jsonl");
   const labels = copy[language] ?? copy["zh-CN"];
@@ -318,7 +349,11 @@ async function launchWithFeedback({
       }, delayMs);
       let failureReason;
       try {
-        await launch(trace);
+        const reveal = await launch(trace);
+        if (view && reveal && !window.isDestroyed() && !cancelled()) {
+          holdUntilReveal(view, reveal, signal, trace, rendererTimeoutMs);
+          view = undefined;
+        }
       } catch (error) {
         failureReason = startupFailureReason(error, trace.lastStage());
         trace.mark("startup_failed", failureReason);

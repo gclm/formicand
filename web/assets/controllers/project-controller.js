@@ -26,6 +26,7 @@ export function createProjectController({
   beginConversation,
   beginBrowserConversation,
   selectConversation,
+  prefetchConversation,
   openDispatch,
   conversationTitle,
   openTaskMenu,
@@ -292,6 +293,23 @@ export function createProjectController({
     on("click", "[data-dispatch-task]", (node) => {
       if (iconRail.matches) node.closest(".project-group")?.classList.add("rail-dismissed");
       openDispatch?.(node);
+    });
+    let intentTimer;
+    on("pointerover", ".conversation-item[data-task]", (node, event) => {
+      if (event.pointerType !== "mouse" || event.buttons || node.contains(event.relatedTarget)) return;
+      clearTimeout(intentTimer);
+      const id = node.dataset.task;
+      intentTimer = setTimeout(() => {
+        if (node.isConnected && node.dataset.task === id && node.matches(":hover"))
+          prefetchConversation?.(id);
+      }, 150);
+    });
+    on("pointerout", ".conversation-item[data-task]", (node, event) => {
+      if (!node.contains(event.relatedTarget)) clearTimeout(intentTimer);
+    });
+    on("pointerdown", ".conversation-item[data-task]", (node, event) => {
+      clearTimeout(intentTimer);
+      if (event.button === 0 && event.isPrimary) prefetchConversation?.(node.dataset.task);
     });
     on("click", ".conversation-item[data-task]", (node) => {
       const task = state.tasks.find((entry) => entry.taskId === node.dataset.task);

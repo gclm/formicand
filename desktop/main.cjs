@@ -50,6 +50,7 @@ const { createRetryableStorage } = require("./retryable-storage.cjs");
 const { createSessionCredentialStore } = require("./session-credentials.cjs");
 const { createPersonalAgentHost, personalAgentRoute } = require("./personal-agent.cjs");
 const { createPreviewStore, previewFolder } = require("./preview-store.cjs");
+const { createConversationCache } = require("./conversation-cache.cjs");
 const { createPreviewRoute } = require("./preview-route.cjs");
 const { createSessionTransport } = require("./session-transport.cjs");
 const { createDesktopNotifications } = require("./notifications.cjs");
@@ -93,6 +94,7 @@ let backend,
   appearance,
   language,
   composerDrafts,
+  conversationCache,
   uiPreferences,
   updates,
   backendAuthorization,
@@ -119,7 +121,7 @@ let updateStoppedBackend = false;
 let updateComputerTransition = false;
 // Timing of an install, in the startup log, so one file shows the old App leaving and the new one starting.
 let updateTrace;
-let rendererTrace;
+let rendererStartup;
 // “立即重启” handed the install over: the page is saved and the backend stopped, only quitting remains.
 let updateHandedOver = false;
 // Quitting waits for a manual backend restart or data move to finish.
@@ -195,7 +197,14 @@ function reportBackendVersion(outdated) {
   backendOutdated = outdated;
   mainWindow?.webContents.send("formicand:backend-version", { outdated });
 }
+function finishRendererStartup() {
+  rendererStartup?.reveal.abort();
+  rendererStartup = undefined;
+}
 async function launchBackend({ computerTransitionHeld = false, trace, window = mainWindow } = {}) {
+  // A replacement can itself be slow or fail before it navigates. Retire
+  // the previous overlay before waiting for the next backend.
+  finishRendererStartup();
   if (!computerTransitionHeld) await computerTargets.beginSwitch({ waitForNavigationRelease: true });
   try {
     // The backend is a detached execution host: it keeps running when this client
@@ -214,8 +223,10 @@ async function launchBackend({ computerTransitionHeld = false, trace, window = m
     if (!backendAuthorization)
       backendAuthorization = createBackendAuthorization({
         appRoot: paths.appRoot,
-        sessionStore: clientSessions
+        sessionStore: clientSessions,
+        onSessionIssued: clearConversationCache
       });
+    conversationCache.unbind();
     selectedBackend = await backendAuthorization.select(paths.userData);
     reportBackendVersion(backend.outdated);
     const target = await computerTargets.activate(
@@ -225,10 +236,14 @@ async function launchBackend({ computerTransitionHeld = false, trace, window = m
     reportComputerConnection(target);
     computerTargets.endSwitch();
     if (window !== mainWindow) return;
-    rendererTrace = trace;
+    // The renderer can finish booting before loadURL resolves. Remember its
+    // signal from the start of this navigation, separate from backend startup.
+    const startup = trace && { trace, reveal: new AbortController() };
+    rendererStartup = startup;
     trace?.mark("renderer_connect");
     await connectSelectedRenderer(selectedBackend);
     if (window && !window.isDestroyed()) trace?.mark("renderer_loaded");
+    return startup?.reveal.signal;
   } finally {
     computerTargets.endSwitch();
   }
@@ -326,6 +341,7 @@ function createWindow() {
   });
   mainWindow.on("show", () => attentionBadge.restore());
   mainWindow.on("closed", () => {
+    finishRendererStartup();
     releaseComputerSessions();
     mainWindow = undefined;
     attentionBadge.clear();
@@ -709,6 +725,20 @@ async function replaceStoppedBackend() {
       restarting = false;
     });
 }
+function clearConversationCache() {
+  void conversationCache.revoke().catch((failure) => console.warn("清理会话缓存失败", failure.code));
+}
+ipcMain.handle("formicand:conversation-cache", async (event, input) => {
+  trust(event);
+  if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("无效的会话缓存请求");
+  if (
+    !selectedBackend ||
+    !backendAuthorization?.requestToken(selectedBackend) ||
+    input?.backendId !== selectedBackend.backendId
+  )
+    return;
+  return conversationCache.request(input);
+});
 ipcMain.handle("formicand:authorize-backend", async (event, input) => {
   trust(event);
   if (!input || typeof input !== "object" || Array.isArray(input) || input.baseUrl !== "")
@@ -717,14 +747,17 @@ ipcMain.handle("formicand:authorize-backend", async (event, input) => {
     const expected = selectedBackend;
     await credentialStorage.retry?.();
     if (expected !== selectedBackend) throw new Error("后端已切换，请重新授权");
-    return await backendAuthorization.authorize({
+    const result = await backendAuthorization.authorize({
       baseUrl: selectedBackend.url,
       backendId: selectedBackend.backendId,
       clientName: input.clientName,
       protocolVersion: input.protocolVersion,
       reuse: input.reuse
     });
+    conversationCache.bind(expected.backendId, result.session.sessionId);
+    return result;
   } catch (error) {
+    if (error.status === 401 || error.status === 403) clearConversationCache();
     let failure = error;
     // Without `reuse` the user asked to connect again; the same process may no longer be there to answer.
     if (!input.reuse && (await backendAuthorization?.selectedStopped()))
@@ -774,10 +807,18 @@ ipcMain.handle("formicand:documents-ready", (event, requestId, saved) => {
 ipcMain.on("formicand:renderer-ready", (event, backendId) => {
   trust(event);
   if (backendId === selectedBackend?.backendId && backend) {
-    rendererTrace?.mark("renderer_ready");
-    rendererTrace = undefined;
+    rendererStartup?.trace.mark("renderer_ready");
+    finishRendererStartup();
     process.emit("formicand-windows-release-healthy");
   }
+});
+ipcMain.on("formicand:renderer-unavailable", (event) => {
+  trust(event);
+  // Show the page's own retry action. A later successful retry still has to
+  // report renderer-ready before a Windows upgrade is considered healthy.
+  if (!rendererStartup || rendererStartup.reveal.signal.aborted) return;
+  rendererStartup.trace.mark("renderer_unavailable");
+  rendererStartup.reveal.abort();
 });
 async function initializeUpdates(userData) {
   updates = await createApplicationUpdateHost({
@@ -905,6 +946,7 @@ if (owner)
       paths = installedPaths(profile.appRoot, userData);
       await prepareInstalledData(paths, app.getVersion());
       const previewStore = createPreviewStore(previewFolder(userData));
+      conversationCache = createConversationCache(previewFolder(userData) + "-history");
       personalAgent = createPersonalAgentHost({
         previewStore,
         userData,
@@ -926,6 +968,7 @@ if (owner)
       const pairedRoute = personalAgentRoute({ verify, forward });
       const previewRoute = createPreviewRoute({
         store: previewStore,
+        conversationCache,
         verify,
         forward,
         backend: () => selectedBackend?.backendId,

@@ -97,7 +97,7 @@ export function createWorkBackend({
         // A revoked session can also be reported by the event stream. Withdraw
         // its view here, before a pending detail request handles its own error.
         const catalog = getCatalog();
-        if (state.status === "unauthorized" && catalog.backendId) catalog.resetBackendView();
+        if (state.status === "unauthorized" && catalog.backendId) catalog.resetBackendView({ revoked: true });
         else catalog.clearRecent();
       }
       connectionChanged(state);

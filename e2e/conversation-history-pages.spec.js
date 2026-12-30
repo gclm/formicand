@@ -294,7 +294,7 @@ test("a rewritten reply replaces the cached transcript once without moving a rea
   }
 });
 
-test("a catalog change invalidates the old page before it is reopened", async ({ page }) => {
+test("renaming a conversation preserves the first frame and checks the existing page", async ({ page }) => {
   const { dashboard, select } = await switchingFixture(page, 4);
   const scroll = page.locator("#conversation");
   try {
@@ -307,9 +307,44 @@ test("a catalog change invalidates the old page before it is reopened", async ({
     expect(renamed.ok()).toBe(true);
     await expect(page.locator('.conversation-item[data-task="reading"]')).toContainText("New title");
     const request = page.waitForRequest(url);
-    await select("reading");
-    expect((await request).headers()["x-formicand-history"]).toBe("12");
+    const firstFrame = await page.evaluate(() => {
+      document.querySelector('.conversation-item[data-task="reading"]').click();
+      return new Promise((resolve) =>
+        requestAnimationFrame(() => {
+          const node = document.querySelector("#conversation");
+          resolve({ text: node.textContent, loading: !!node.querySelector("[data-history-loading]") });
+        })
+      );
+    });
+    expect(firstFrame.loading).toBe(false);
+    expect(firstFrame.text).toContain("Answer 3");
+    expect((await request).headers()["x-formicand-history"]).toMatch(/^12;12;/);
     await expect(scroll).toContainText("Answer 3");
+  } finally {
+    await dashboard.stop();
+  }
+});
+
+test("hover prepares only the intended conversation and a click shares the result", async ({ page }) => {
+  const { dashboard, select } = await switchingFixture(page, 4);
+  try {
+    const row = page.locator('.conversation-item[data-task="reading"]');
+    const requests = [];
+    const url = dashboard.base + "/api/tasks/reading";
+    page.on("request", (request) => {
+      if (request.url() === url) requests.push(request);
+    });
+    await row.dispatchEvent("pointerover", { pointerType: "mouse" });
+    await row.dispatchEvent("pointerout", { pointerType: "mouse" });
+    await page.waitForTimeout(220);
+    expect(requests).toHaveLength(0);
+    const loaded = page.waitForResponse(url, { timeout: 3000 });
+    await row.hover();
+    await loaded;
+    await expect(page.locator("#conversation .welcome-empty")).toBeVisible();
+    await select("reading");
+    await expect(page.locator("#conversation")).toContainText("Answer 3");
+    expect(requests).toHaveLength(1);
   } finally {
     await dashboard.stop();
   }
