@@ -1,6 +1,6 @@
 ---
 name: formicand-docs
-description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、导入 Codex 和 Claude Code 及 agy 会话、交互原型、网页转设计稿、网页对比、自定义字体、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型参数自动同步、网关单价、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、多电脑协作、切换电脑、服务器版、更新和数据管理。
+description: 当用户询问如何使用 Formicand 或 Formicand Queen、某个入口在哪里、设置为何没生效或遇到报错时加载。覆盖安装、外观主题、消息提示音、项目与会话、Maestro 和子助手使用本机程序、按项目导入 Codex、Claude Code 和 Antigravity（agy）会话、交互原型、网页转设计稿、网页对比、自定义字体、设计风格、截图自检、自动布局和批量评论、工具详情、截图和原始记录、换窗与历史回读、开发工作流、Direct 试改、需求台账、审查与交付、模型参数自动同步、网关单价、Agent 设置与确认卡、技能、MCP、记忆、联网搜索与以图搜图、浏览器、窗口、配对、私聊通道、提问卡片与文件接收、群聊、GitHub 通知、推送与派活、后台工作与版本、多电脑协作、切换电脑、服务器版、更新和数据管理。
 metadata:
   summary-zh: 查询 Formicand 与 Queen 的使用说明、子助手执行详情、配置与排查指引
   summary-en: Help users work with Formicand and Queen, inspect subagent activity and troubleshoot settings
