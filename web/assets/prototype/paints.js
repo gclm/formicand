@@ -8,15 +8,19 @@ export const textTextures = new WeakMap();
 // Worker-decoded bitmaps are addressed only through this media-object map.
 const mediaUrls = new WeakMap();
 let sequence = 0;
-export function attachMediaUrls(media, blobs) {
-  if (!media || !blobs) return;
+export function attachMediaUrls(doc, blobs, original) {
+  if (!blobs) return;
+  const { media } = doc;
   const urls = new Map();
-  for (const [key, blob] of Object.entries(blobs)) {
+  for (const [key, blob] of blobs) {
     if (!(blob instanceof Blob)) continue;
     try {
       urls.set(key, URL.createObjectURL(blob));
     } catch (error) {
       console.warn("Could not create the image preview URL", error.name);
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      doc.media = original();
+      return;
     }
   }
   if (!urls.size) return;
@@ -26,9 +30,11 @@ export function attachMediaUrls(media, blobs) {
     if (mediaUrls.get(media) === urls) mediaUrls.delete(media);
   };
 }
-function mediaHref(media, key, data) {
-  if (!data?.startsWith("data:image/") || !media) return data;
-  return mediaUrls.get(media)?.get(key) ?? data;
+function mediaHref(media, key) {
+  const url = mediaUrls.get(media)?.get(key);
+  if (url) return url;
+  const data = media?.[key];
+  if (typeof data === "string" && (data.startsWith("data:image/") || isUnsplashImage(data))) return data;
 }
 const uid = () => "paint-" + ++sequence;
 const angle = (a) => (a * Math.PI) / 180;
@@ -100,8 +106,8 @@ export function svgBrush(paint, defs, w, h, media, box, resolved) {
       ])
     );
   } else if (paint.type === "image") {
-    const data = media?.[paint.url];
-    if (!data?.startsWith("data:image/") && !isUnsplashImage(data)) {
+    const data = mediaHref(media, paint.url);
+    if (!data) {
       const pattern = svgNode("pattern", { id, width: 24, height: 24, patternUnits: "userSpaceOnUse" }, [
         svgNode("rect", { width: 24, height: 24, fill: "#EDF0F3" }),
         svgNode("path", { d: "M0 24 L24 0", stroke: "#D7DCE3", "stroke-width": 1 })
@@ -112,7 +118,7 @@ export function svgBrush(paint, defs, w, h, media, box, resolved) {
     const fit =
       paint.mode === "contain" ? "xMidYMid meet" : paint.mode === "stretch" ? "none" : "xMidYMid slice";
     const image = svgNode("image", {
-      href: mediaHref(media, paint.url, data),
+      href: data,
       width: w,
       height: h,
       preserveAspectRatio: fit,
@@ -230,16 +236,15 @@ export function drawPaints(el, spec, media, live) {
       const label = el.querySelector("span");
       if (label) {
         const apply = (paint, resolved) => {
-          const data =
+          const image =
             resolved ??
             (paint.type === "mesh_gradient" || paint.type === "shader"
               ? surfaceImage(paint, w, h)
-              : media?.[paint.url]);
-          const image = resolved ? resolved : mediaHref(media, paint.url, data);
+              : mediaHref(media, paint.url));
           label.style.background =
             paint.type === "gradient"
               ? cssGradient(paint)
-              : data?.startsWith("data:image/") || isUnsplashImage(data)
+              : image
                 ? 'url("' + image + '") center/cover'
                 : (paint.color ?? "transparent");
           label.style.backgroundClip = "text";

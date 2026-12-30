@@ -262,7 +262,7 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
     margin-left: -8px;
     gap: 8px;
     color: var(--ink);
-    &:disabled > .ui-icon {
+    &:disabled:not([aria-busy]) > .ui-icon {
       display: none;
     }
   }
@@ -322,9 +322,6 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
   background: light-dark(#edf0ef, #24282c);
   &.design-preparing {
     overflow: clip;
-    background: var(--canvas-field, light-dark(#edf0ef, #24282c))
-      radial-gradient(circle, var(--grid-dot, light-dark(#bfc7c8, #485156)) 0.75px, transparent 0.9px) 0 0 /
-      18px 18px;
     & svg {
       width: 32px;
       height: 32px;
@@ -340,5 +337,54 @@ html[data-theme] #work-entry .chat-message.user.has-prototype-review:not(.is-edi
     width: 44px;
     height: 44px;
     margin-bottom: 10px;
+  }
+}
+
+:is(#design-pane, #artifact-drawer) :is(.design-preparing, .design-field) {
+  background: var(--canvas-field, light-dark(#edf0ef, #24282c))
+    radial-gradient(circle, var(--grid-dot, light-dark(#bfc7c8, #485156)) 0.75px, transparent 0.9px) 0 0 /
+    18px 18px;
+}
+
+:is(#design-pane, #artifact-drawer) .design-field {
+  position: absolute;
+  inset: var(--work-head-height, 56px) 0 0;
+  --grid-dot: light-dark(#d9dddc, #373d41);
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  /* Keep both grids centred on the same dot. Only the light behind this
+     small, stationary part of the grid moves, regardless of pane size. */
+  background-position: center;
+  & > span {
+    width: 270px;
+    height: 126px;
+    overflow: clip;
+    mask: radial-gradient(circle, black 1.35px, transparent 1.75px) center / 18px 18px;
+    &::before {
+      content: "";
+      display: block;
+      height: 100%;
+      background: radial-gradient(ellipse 37% 50%, var(--muted), transparent);
+      opacity: 0;
+    }
+  }
+}
+
+@container reader (max-width:610px) {
+  :is(#design-pane, #artifact-drawer) .prototype-head {
+    gap: 5px;
+    padding-inline: 10px;
+    & [data-studio="boards"] span,
+    & [data-studio="pending"] span {
+      display: none;
+    }
+  }
+}
+
+@container reader (max-width:455px) {
+  :is(#design-pane, #artifact-drawer) .prototype-head .prototype-mark {
+    width: 24px;
+    height: 24px;
   }
 }

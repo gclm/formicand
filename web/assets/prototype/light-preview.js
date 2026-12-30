@@ -5,6 +5,43 @@ export const previewLimit = 3;
 export const complexLayers = 2000;
 export const lightPreviewLayers = 240;
 
+// A live graph has one owner. Hand it back once, only after the file reader
+// has confirmed this exact revision. Never retain a view or its event handlers.
+export function createRecentScene(budget) {
+  const keys = ["backend", "taskId", "path", "id", "digest"];
+  let kept, timer;
+  let generation = budget.generation();
+  function clear() {
+    if (!kept) return;
+    clearTimeout(timer);
+    budget.remove(clear);
+    kept = undefined;
+  }
+  function store(identity, prepared, bytes) {
+    clear();
+    if (generation !== budget.generation() || !keys.every((key) => identity[key]) || bytes > 32 * 1024 * 1024)
+      return;
+    kept = { identity, prepared };
+    timer = setTimeout(clear, 30000);
+    budget.add(clear, bytes);
+  }
+  function take(identity) {
+    // Clearing local data while the view is open must also prevent it
+    // from returning its old document to the cache on close.
+    generation = budget.generation();
+    const entry = kept;
+    clear();
+    if (entry && keys.every((key) => entry.identity[key] === identity[key])) return entry.prepared;
+  }
+  function sync(latest) {
+    if (kept && latest.get(kept.identity.path) !== kept.identity.digest) clear();
+  }
+  function has(ref) {
+    return kept?.identity.path === ref.path && kept?.identity.digest === ref.digest;
+  }
+  return { store, take, sync, clear, has };
+}
+
 function cameraValue(camera) {
   if (!camera || !["x", "y", "k", "width", "height"].every((key) => Number.isFinite(camera[key]))) return;
   return {

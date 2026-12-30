@@ -272,6 +272,7 @@ test("较大的图片填充随批次、运行中刷新和重新打开保持一�
       const create = URL.createObjectURL.bind(URL);
       const revoke = URL.revokeObjectURL.bind(URL);
       URL.createObjectURL = (value) => {
+        if (state.failImage && value.type?.startsWith("image/")) throw new Error("Preview URL unavailable");
         const url = create(value);
         state.created.push(url);
         return url;
@@ -303,6 +304,31 @@ test("较大的图片填充随批次、运行中刷新和重新打开保持一�
     await page.locator('#design-pane [data-studio="close"]').click();
     await expect(page.locator("#design-pane")).toBeHidden();
     await expect.poll(() => page.evaluate((url) => window.__blobUrls.revoked.includes(url), href)).toBe(true);
+    // Reopening the same revision reuses the validated data. The new view
+    // still owns its own image URLs and must release them on exit.
+    const readers = [];
+    page.on("worker", (worker) => {
+      if (worker.url().endsWith("/design-reader-worker.js")) readers.push(worker);
+    });
+    await page.locator("#designs-pane-toggle").click();
+    await check();
+    const reopened = await photo.locator("image").getAttribute("href");
+    expect(reopened).toMatch(/^blob:/);
+    expect(reopened).not.toBe(href);
+    expect(readers).toHaveLength(0);
+    await page.locator("#designs-pane-toggle").click();
+    await expect(page.locator("#design-pane")).toBeHidden();
+    expect(await page.evaluate((url) => window.__blobUrls.revoked.includes(url), reopened)).toBe(true);
+    await page.evaluate(() => {
+      window.__blobUrls.failImage = true;
+    });
+    await page.locator("#designs-pane-toggle").click();
+    await check();
+    expect(
+      await photo
+        .locator("image")
+        .evaluate((node) => node.getAttribute("href").startsWith("data:image/png;base64,"))
+    ).toBe(true);
   } finally {
     resume.resolve();
     await dashboard.stop();

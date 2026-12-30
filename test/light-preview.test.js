@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createFileBudget } from "../web/assets/controllers/file-cache.js";
+import { createDesignReader } from "../web/assets/prototype/reader.js";
 import {
   createPreviewCache,
+  createRecentScene,
   isComplexDesign,
   previewCacheable,
   previewKey,
@@ -25,6 +28,85 @@ const element = { node: "preview" };
 function board(id, layers, extra = {}) {
   return { id, type: "frame", name: id, width: 400, height: 300, layers, ...extra };
 }
+
+test("preparing the reader does not read the file, and cancellation cannot deliver a previous file", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const workers = [];
+  const reader = createDesignReader(() => {
+    const worker = { postMessage: t.mock.fn(), terminate: t.mock.fn() };
+    workers.push(worker);
+    return worker;
+  });
+  reader.prepare(4096);
+  assert.equal(workers.length, 0);
+  reader.prepare(2_000_000);
+  reader.prepare(2_000_000);
+  assert.equal(workers.length, 1);
+  assert.equal(workers[0].postMessage.mock.callCount(), 0);
+  t.mock.timers.tick(10001);
+  assert.equal(workers[0].terminate.mock.callCount(), 1);
+
+  reader.prepare(2_000_000);
+  const controller = new AbortController();
+  const old = reader.read("old", "first", controller.signal);
+  assert.equal(workers[1].postMessage.mock.callCount(), 1);
+  controller.abort();
+  await assert.rejects(old, { name: "AbortError" });
+  assert.equal(workers[1].terminate.mock.callCount(), 1);
+  const current = reader.read("new", "second", new AbortController().signal);
+  workers[1].onmessage({ data: "old" });
+  workers[2].onmessage({ data: "new" });
+  assert.equal(await current, "new");
+  assert.equal(workers[2].terminate.mock.callCount(), 1);
+});
+
+test("a prepared scene returns to one view of the same file revision, independent of camera", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const recent = createRecentScene(createFileBudget());
+  const scene = { boards: [] };
+  recent.store(identity, scene, 400);
+  recent.sync(new Map([[identity.path, identity.digest]]));
+  assert.equal(recent.take({ ...identity, camera: undefined, width: 500 }), scene);
+  assert.equal(recent.take(identity), undefined);
+  for (const key of ["backend", "taskId", "path", "id", "digest"]) {
+    recent.store(identity, scene, 400);
+    assert.equal(recent.take({ ...identity, [key]: "other" }), undefined, key);
+    assert.equal(recent.has(identity), false);
+  }
+  recent.store({ ...identity, digest: undefined }, scene, 400);
+  assert.equal(recent.take({ ...identity, digest: undefined }), undefined);
+  recent.store(identity, scene, 33 * 1024 * 1024);
+  assert.equal(recent.has(identity), false);
+  recent.store(identity, scene, 400);
+  recent.sync(new Map([[identity.path, "new"]]));
+  assert.equal(recent.has(identity), false);
+});
+
+test("a closed scene expires, competes for the file budget and is dropped on reset", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const budget = createFileBudget(100);
+  const recent = createRecentScene(budget);
+  recent.store(identity, {}, 80);
+  t.mock.timers.tick(20000);
+  recent.store(identity, {}, 80);
+  t.mock.timers.tick(10001);
+  assert.equal(recent.has(identity), true);
+  t.mock.timers.tick(20000);
+  assert.equal(recent.has(identity), false);
+  recent.store(identity, {}, 80);
+  budget.add(() => {}, 21);
+  assert.equal(recent.has(identity), false);
+  recent.store(identity, {}, 80);
+  budget.clear();
+  assert.equal(recent.has(identity), false);
+  recent.take(identity);
+  budget.clear();
+  recent.store(identity, {}, 80);
+  assert.equal(recent.has(identity), false);
+  recent.take(identity);
+  recent.store(identity, {}, 80);
+  assert.equal(recent.has(identity), true);
+});
 
 test("preview reuse requires the exact digest, backend, session, artifact, viewport and camera", () => {
   const cache = createPreviewCache(2);

@@ -1,6 +1,109 @@
 import { test, expect, fixtureRequest } from "./renderer-test.js";
 import { startConfiguredDashboard } from "../test/dashboard-fixture.mjs";
-import { publishDesign } from "./prototype-fixture.js";
+import { seedAssistantMessage } from "./p45-requirement-fixture.js";
+import { pauseDesignMotion, publishDesign } from "./prototype-fixture.js";
+
+test("设计稿在面板展开后才读取和挂载，关闭或切换会话会取消等待", async ({ page }) => {
+  const dashboard = await startConfiguredDashboard();
+  const taskId = "design-entrance";
+  const release = Promise.withResolvers();
+  try {
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId, goal: "打开画布" }
+    });
+    await fixtureRequest(page, "post", dashboard.base + "/api/tasks", {
+      data: { taskId: "no-design", goal: "空会话" }
+    });
+    await publishDesign({ taskId, workspaceRoot: dashboard.workspaceRoot, runId: "entrance" }, [
+      "Title('用印申请')",
+      "Insert(page,{id:'sheet',type:'frame',width:320,height:480,fill:'#ffffff'})",
+      "Insert('sheet',{type:'text',content:'用印申请',x:16,y:16,fontSize:18})"
+    ]);
+    await seedAssistantMessage(page, dashboard, taskId, "已完成申请页。");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(dashboard.base + "/?task=" + taskId);
+    const pane = page.locator("#design-pane");
+    const toggle = page.locator("#designs-pane-toggle");
+    const board = pane.locator('[data-layer="sheet"]');
+    const loading = pane.getByRole("status", { name: "正在加载原型…" });
+    const close = pane.locator('[data-studio="close"]');
+    let renderers = 0;
+    page.on("request", (request) => {
+      if (/\/shell\/space-[^/]+\.js$/.test(new URL(request.url()).pathname)) renderers++;
+    });
+    let requests = 0;
+    await page.route(
+      (url) => url.pathname.endsWith("/artifact") && url.searchParams.get("path")?.endsWith(".formicand"),
+      async (route) => {
+        requests++;
+        await release.promise;
+        await route.continue();
+      }
+    );
+    const finish = () => pane.evaluate((node) => node.getAnimations().forEach((a) => a.finish()));
+    await expect(page.locator("#conversation")).toContainText("已完成申请页。");
+    await expect(toggle).toBeEnabled();
+    // Focus and immediate activation in the same frame must not start
+    // evaluating the canvas module while the opening clip is moving.
+    await pauseDesignMotion(toggle);
+    await expect(pane.locator(".prototype-head strong")).toHaveText("用印申请");
+    expect(requests).toBe(0);
+    await expect(loading).toBeVisible();
+    expect(renderers).toBe(0);
+    await expect(loading.locator("formicand-spinner")).toHaveCount(0);
+    await expect(loading).toHaveText("");
+    const wave = loading.locator("span");
+    const offset = () =>
+      wave.evaluate((node) => new DOMMatrix(getComputedStyle(node, "::before").transform).m41);
+    await expect.poll(offset).not.toBe(await offset());
+    await expect(board).toHaveCount(0);
+    await close.click();
+    await expect(pane).toBeHidden();
+    expect(requests).toBe(0);
+
+    // A late finish must not fetch the old file in the next conversation.
+    await pauseDesignMotion(toggle);
+    await page.locator('.conversation-item[data-task="no-design"]').click();
+    await expect(pane.locator(".design-empty")).toContainText("当前会话还没有设计稿");
+    await close.click();
+    await expect(pane).toBeHidden();
+    expect(requests).toBe(0);
+    await page.locator(`.conversation-item[data-task="${taskId}"]`).click();
+    await expect(page.locator("#conversation")).toContainText("已完成申请页。");
+
+    await pauseDesignMotion(toggle);
+    await finish();
+    await expect.poll(() => requests).toBe(1);
+    await expect.poll(() => renderers).toBe(1);
+    await expect(loading).toBeVisible();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(offset).toBe(0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect.poll(offset).not.toBe(0);
+    const header = await pane.locator(".prototype-head").elementHandle();
+    const field = await loading.elementHandle();
+    release.resolve();
+    await expect(board).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    expect(await header.evaluate((node) => node.isConnected)).toBe(true);
+    expect(await field.evaluate((node) => node.getAnimations({ subtree: true }).length)).toBe(0);
+    await close.click();
+    await expect(pane).toBeHidden();
+
+    // A cached scene must also wait. Settling the motion preference mid-open
+    // should release it immediately, without another click or a fixed delay.
+    await pauseDesignMotion(toggle);
+    await expect(loading).toBeVisible();
+    await expect(board).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(board).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    expect(requests).toBe(1);
+  } finally {
+    release.resolve();
+    await dashboard.stop();
+  }
+});
 
 const rows = 64;
 const bigDesign = `Title("大稿件预览")

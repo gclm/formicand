@@ -189,6 +189,8 @@ test("task boundaries, oversized documents, changing identity and symlinks fail 
   const relativePath = first.artifactPath;
   const { absolutePath } = await resolveTaskArtifact({ ...task, relativePath });
   const content = await readFile(absolutePath, "utf8");
+  const wide = "文".repeat(Math.floor(maxPrototypeBytes / 3) + 1);
+  assert.throws(() => parsePrototype(wide, relativePath), /Prototype exceeds 40 MiB/);
   assert.throws(() => parsePrototype(content, relativePath.replace(first.doc, "12340123401234012340")));
   assert.throws(() => parsePrototype(content, `prototypes/unrelated/${first.doc}.formicand`));
   await assert.rejects(readScene({ ...task, taskId: "another" }, relativePath));

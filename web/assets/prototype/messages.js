@@ -19,6 +19,26 @@ export function paintDesignSize(button, full) {
 export const boardCount = (count) =>
   language === "en" ? (count === 1 ? "1 board" : `${count} boards`) : `${count} 个画板`;
 
+export function designField() {
+  return `<div class="design-field" role="status" aria-label="${ui("正在加载原型…")}"><span aria-hidden="true"></span></div>`;
+}
+
+// Mount the actual toolbar with the file metadata. Its menus become available
+// when the scene is ready, while close and expand work from the first frame.
+export function designHeader(title, count, multiple = false) {
+  return `<header class="prototype-head">
+    <button type="button" data-studio="designs" disabled${multiple ? ' aria-busy="true"' : ""} aria-haspopup="true" aria-expanded="false" title="${ui("切换设计稿")}">
+      ${studioMark}<strong title="${esc(title)}">${esc(title)}</strong>${icon("chevron-down")}
+    </button>
+    <i></i>
+    <button type="button" data-studio="boards" disabled aria-label="${boardCount(count)}" aria-haspopup="true" aria-expanded="false">${icon("grid")}<span>${boardCount(count)}</span>${icon("chevron-down")}</button>
+    <span class="prototype-spacer"></span>
+    <button type="button" data-studio="pending" aria-expanded="false" aria-haspopup="true" hidden><span>${ui("待发送")}</span><b class="prototype-number"></b>${icon("chevron-down")}</button>
+    <button type="button" data-studio="expand"></button>
+    <button type="button" data-studio="close" title="${ui("关闭设计稿")}" aria-label="${ui("关闭设计稿")}">${icon("close")}</button>
+    </header>`;
+}
+
 // The conversation shows one link per document in receipt order.
 export function designCards(deliveries) {
   if (!deliveries?.size) return "";
@@ -41,6 +61,7 @@ export function sessionDesigns(artifacts, taskId) {
               ...ref,
               title: item.displayName,
               count: item.boardCount,
+              size: item.size,
               time: item.mtimeMs || Date.parse(item.createdAt) || 0,
               digest: item.sha256
             }

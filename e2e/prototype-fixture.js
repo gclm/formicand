@@ -199,6 +199,21 @@ export async function publishDesign(task, script, doc) {
   return { ...ref, absolutePath };
 }
 
+// Hold the real clip animation until the test closes, resizes or finishes
+// the panel. Let any work already scheduled by the click reach the browser.
+export function pauseDesignMotion(button) {
+  return button.evaluate(async (control) => {
+    control.focus({ preventScroll: true });
+    control.click();
+    const pane = document.querySelector("#design-pane");
+    const motion = pane.getAnimations().find((a) => a.effect.getKeyframes().some((f) => f.clipPath));
+    motion.pause();
+    motion.currentTime = motion.effect.getTiming().duration * 0.8;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return motion.effect.getKeyframes().map((frame) => frame.clipPath);
+  });
+}
+
 export const moveSections = [
   "Update('home',{stroke:'#365fe0',strokeWidth:2})",
   "Update('inbox',{y:125})",

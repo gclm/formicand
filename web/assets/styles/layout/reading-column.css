@@ -204,10 +204,17 @@
   syntax: "*";
   inherits: false;
 }
+@property --reading-span {
+  syntax: "*";
+  inherits: false;
+}
 .chat-pane .conversation-pane {
   container-type: inline-size;
   --conversation-reading-width: 744px;
-  --conversation-reading-gutter: clamp(16px, 4cqw, 28px);
+}
+.chat-pane .conversation-pane,
+.chat-pane .conversation-pane .chat-scroll {
+  --conversation-reading-gutter: clamp(16px, 0.04 * var(--reading-span, 100cqw), 28px);
 }
 .chat-pane .conversation-pane .chat-scroll,
 .chat-pane .conversation-pane .composer-wrap {
@@ -215,7 +222,7 @@
   --conversation-reading-width: inherit;
   --reading-inset: max(
     var(--conversation-reading-gutter),
-    calc((100cqw - var(--conversation-reading-width)) / 2)
+    calc((var(--reading-span, 100cqw) - var(--conversation-reading-width)) / 2)
   );
   padding-inline: var(--reading-inset);
 }

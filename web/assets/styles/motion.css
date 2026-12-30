@@ -272,6 +272,23 @@
 .design-preparing svg {
   animation: design-prepare var(--motion-sweep) var(--ease-in-out) alternate infinite;
 }
+.design-field > span::before {
+  animation: design-grid-wave var(--motion-design-sweep) linear infinite;
+}
+@keyframes design-grid-wave {
+  from {
+    transform: translateX(-42%);
+    opacity: 0;
+  }
+  25%,
+  65% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(42%);
+    opacity: 0;
+  }
+}
 @keyframes design-prepare {
   from {
     transform: translate(34px, 10px) rotate(6deg);

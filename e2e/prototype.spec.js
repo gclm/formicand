@@ -3,7 +3,13 @@ import { startConfiguredDashboard, startDashboard } from "../test/dashboard-fixt
 import { seedAssistantMessage } from "./p45-requirement-fixture.js";
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { drawBoards, overviewBoards, publishDesign, prototypeProvider } from "./prototype-fixture.js";
+import {
+  drawBoards,
+  overviewBoards,
+  pauseDesignMotion,
+  publishDesign,
+  prototypeProvider
+} from "./prototype-fixture.js";
 
 test("从会话打开多画板原型，暂存元素与区域反馈，一起发送并在最新内容回看", async ({ page }, testInfo) => {
   test.setTimeout(110000);
@@ -774,7 +780,8 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     await expect(toggle).not.toHaveAttribute("data-unread");
     const bounds = await sidebar.boundingBox();
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    // Hover can start the renderer, but opening the panel owns the file and CSS.
+    // Hover can start the renderer. The file and styles wait for the panel
+    // to finish moving, including a resize that interrupts its entrance.
     await expect(page.locator("#conversation")).toContainText("两份原型已经完成。");
     const previews = [];
     page.on("request", (request) => {
@@ -786,19 +793,18 @@ test("右上角直接打开当前会话的设计页，按文件切换并保留�
     expect((await prepared).ok()).toBe(true);
     await expect(page.locator("#design-pane")).toBeHidden();
     expect(previews).toEqual([]);
-    const reveal = await toggle.evaluate((node) => {
-      node.click();
-      return document
-        .querySelector("#design-pane")
-        .getAnimations()
-        .flatMap((animation) => animation.effect.getKeyframes().map((frame) => frame.clipPath));
-    });
+    const reveal = await pauseDesignMotion(toggle);
     expect(reveal[0]).toContain("100%");
     expect(reveal.at(-1)).not.toContain("100%");
     await expect(layout).toHaveAttribute("data-reader", "design");
     await expect(page.locator("#composer-input")).toBeVisible();
-    await page.locator('[data-studio="expand"]').click();
+    await pauseDesignMotion(page.locator('[data-studio="expand"]'));
     await expect(layout).toHaveAttribute("data-reader", "full");
+    await expect(title).toHaveText("独立方案");
+    await expect(canvas).toHaveCount(0);
+    expect(previews).toEqual([]);
+    await page.locator("#design-pane").evaluate((node) => node.getAnimations().forEach((a) => a.finish()));
+    await expect(canvas).toBeVisible();
     expect(previews).toHaveLength(2);
     expect(await toggle.boundingBox()).toEqual(titlebarTarget);
     await expect(title).toHaveText("独立方案");
