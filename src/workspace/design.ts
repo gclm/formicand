@@ -17,6 +17,7 @@ import { readIconCatalog, type Task } from "./prototype.js";
 import { previewPrototype, type Preview } from "./prototype-snapshot.js";
 import { DesignError, type Problem } from "./design-document.js";
 import { prepareSystemFonts } from "./design-system-fonts.js";
+import type { ImageDiagnostic } from "./design-image-error.js";
 import { nameIndex } from "./design-query.js";
 import {
   imageCatalog,
@@ -584,6 +585,7 @@ type Batch = {
     status: string;
     method?: string;
     error?: string;
+    diagnostic?: ImageDiagnostic;
     paths?: string[][];
   }[];
   original: Document;
@@ -852,13 +854,13 @@ async function finishImages(task: Task, batch: Batch, options: Options) {
     editor.refreshMedia();
     // A vector replacement inserts a subtree, so require the complete
     // validated snapshot. A stale response cannot cover a user's new layers.
-    for (const { job, vector, error } of results) {
+    for (const { job, vector, error, diagnostic } of results) {
       if (!job.artwork) continue;
       const { kind, targets, line } = job.artwork;
       const nodes = [...job.nodes];
       batch.artwork ??= [];
       if (!same || !vector) {
-        batch.artwork.push({ kind, nodes, status: same ? "failed" : "superseded", error });
+        batch.artwork.push({ kind, nodes, status: same ? "failed" : "superseded", error, diagnostic });
         continue;
       }
       const paths = targets.map((t, i) => editor.placeArtwork(t.id, vector.layers[i], line));

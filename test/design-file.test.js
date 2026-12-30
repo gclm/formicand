@@ -417,8 +417,21 @@ test("AI image rate limits restore authored fills and leave no work queued after
   const server = createServer((req, res) => {
     req.resume();
     calls++;
-    res.writeHead(429, { "content-type": "application/json" });
-    res.end(JSON.stringify({ error: "private response body" }));
+    res.writeHead(429, { "content-type": "application/json", "x-request-id": "req_429-project" });
+    res.end(
+      JSON.stringify({
+        error:
+          calls === 1
+            ? {
+                code: "project_spend_limit_exceeded",
+                type: "insufficient_quota",
+                message:
+                  "Project spend limit exceeded. Bearer fixture-secret org-private https://example.test/?token=private",
+                param: "private response body"
+              }
+            : "private response body"
+      })
+    );
   });
   await listenOnFixtureHttpPort(server);
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -435,7 +448,15 @@ test("AI image rate limits restore authored fills and leave no work queued after
   const saved = await doc(first);
   const tile = first.refs.tile;
   assert.equal(first.images?.[0].status, "failed", JSON.stringify(first));
-  assert.match(first.images[0].error, /HTTP 429/);
+  assert.match(first.images[0].error, /HTTP 429.*project_spend_limit_exceeded/);
+  assert.match(first.images[0].diagnostic.message, /project spend limit/i);
+  assert.deepEqual(first.images[0].diagnostic, {
+    status: 429,
+    code: "project_spend_limit_exceeded",
+    type: "insufficient_quota",
+    message: first.images[0].diagnostic.message,
+    requestId: "req_429-project"
+  });
   assert.deepEqual(first.images[0].nodes, [tile]);
   assert.deepEqual(
     [
@@ -446,10 +467,16 @@ test("AI image rate limits restore authored fills and leave no work queued after
     ],
     [0, "#121417", undefined, "#121417"]
   );
-  assert.doesNotMatch(JSON.stringify([first, restoreSource(saved)]), /fixture-secret|private response body/);
+  assert.doesNotMatch(
+    JSON.stringify([first, restoreSource(saved)]),
+    /fixture-secret|private response body|org-private|token=private/
+  );
+  assert.doesNotMatch(JSON.stringify(saved), /req_429-project/);
   const again = await run("Generate('ai',tile,'still night'); Update(tile,{height:141})", { services });
   assert.equal(again.images?.[0].status, "failed", JSON.stringify(again));
   assert.equal(again.mediaPending, 0);
+  assert.doesNotMatch(JSON.stringify(again), /rate limit or quota|private response body/);
+  assert.equal(again.images[0].diagnostic.code, undefined);
   assert.equal((await doc(again)).boards[0].layers[0].fill, "#121417");
   task.runId = "after-reopen";
   const changed = await run({ doc: first.doc, input: "Update('" + tile + "',{width:197})" }, { services });
@@ -458,6 +485,125 @@ test("AI image rate limits restore authored fills and leave no work queued after
   assert.equal(changed.images, undefined);
   const reopened = (await doc(changed)).boards[0].layers[0];
   assert.deepEqual([reopened.fill, reopened.width, reopened.height], ["#121417", 197, 141]);
+  assert.equal(calls, 2);
+});
+
+test("Images errors distinguish rate, credit and spending limits without exposing upstream data", async (t) => {
+  const { run, doc, task } = await fixture(t);
+  let reply;
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, { "content-type": "application/json", ...reply.headers });
+    res.write(reply.body);
+    res.end();
+  });
+  const port = await listenOnFixtureHttpPort(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const services = designServices(undefined, {
+    image: { baseUrl: "http://127.0.0.1:" + port + "/v1", model: "fixture-image", apiKey: "fixture-secret" }
+  });
+  await run(panel);
+  const reject = async (error, headers = {}) => {
+    reply = { body: typeof error === "string" ? error : JSON.stringify({ error }), headers };
+    const r = await run("Generate('ai',tile,'test scene')", { services });
+    assert.equal(r.mediaPending, 0, JSON.stringify(r));
+    const [item] = r.images;
+    assert.equal(item.status, "failed");
+    assert.match(item.error, /HTTP 429/);
+    assert.doesNotMatch(
+      JSON.stringify(r),
+      /private-text|fixture-secret|rate limit or quota|injected|org-private|sk-test/
+    );
+    return item.diagnostic;
+  };
+  const limited = await reject(
+    {
+      code: "rate_limit_exceeded",
+      type: "images",
+      message: "Rate limit reached for org-private on images per min (IPM). private-text"
+    },
+    { "x-request-id": "req_test429", "retry-after": "12", "x-private": "private-text" }
+  );
+  assert.equal(limited.type, "images");
+  assert.equal(limited.code, "rate_limit_exceeded");
+  assert.equal(limited.requestId, "req_test429");
+  assert.equal(limited.retryAfterSeconds, 12);
+  assert.match(limited.message, /rate limit/i);
+  const saved = await doc(await run("Update(tile,{height:120})"));
+  assert.doesNotMatch(JSON.stringify([saved, restoreSource(saved)]), /private-text|org-private|req_test429/);
+  assert.match((await designContext(task)).images[0].error, /rate_limit_exceeded/);
+  const broad = await reject({ type: "insufficient_quota", message: "Rate limit reached for this account." });
+  assert.match(broad.message, /quota/i);
+  const unclear = await reject({ message: "Rate limit reached? No." });
+  assert.doesNotMatch(unclear.message, /rate limit/i);
+  const withoutCode = await reject({
+    message: "Rate limit reached for image generation on images per min (IPM)."
+  });
+  assert.match(withoutCode.message, /rate limit/i);
+  for (const id of ["req_fixture-secret", "req_sk-test", "req_org-private", "req_proj_example"]) {
+    const d = await reject({ type: "rate_limit_error" }, { "x-request-id": id });
+    assert.equal(d.requestId, undefined);
+    assert.equal(d.type, "rate_limit_error");
+  }
+  for (const [code, pattern] of [
+    ["credit_balance_exhausted", /credit balance/i],
+    ["organization_usage_limit_exceeded", /organization usage limit/i],
+    ["organization_spend_limit_exceeded", /organization spend limit/i],
+    ["api_key_spend_limit_exceeded", /api key spend limit/i],
+    ["insufficient_quota", /quota/i]
+  ]) {
+    const d = await reject({ code, type: "insufficient_quota", message: "private-text" });
+    assert.equal(d.code, code);
+    assert.match(d.message, pattern);
+  }
+  for (const invalid of [
+    "<html>private-text</html>",
+    '{"error":',
+    { code: "sk-test", type: "Bearer fixture-secret", message: "injected" },
+    JSON.stringify({ error: { code: "rate_limit_exceeded", message: "private-text".repeat(7000) } })
+  ]) {
+    const d = await reject(invalid, { "x-request-id": "sk-test", "retry-after": "NaN" });
+    assert.equal(d.status, 429);
+    assert.equal(d.code, undefined);
+    assert.equal(d.type, undefined);
+    assert.equal(d.requestId, undefined);
+    assert.equal(d.retryAfterSeconds, undefined);
+    assert.doesNotMatch(d.message, /rate limit|exhausted|quota/i);
+  }
+});
+
+test("a stalled Images error body keeps the HTTP status and headers, but user cancellation wins", async (t) => {
+  const started = Promise.withResolvers();
+  let calls = 0;
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, {
+      "content-type": "application/json",
+      "x-request-id": "req_stalled",
+      "retry-after": "15"
+    });
+    res.write('{"error":');
+    if (++calls === 2) started.resolve();
+  });
+  const port = await listenOnFixtureHttpPort(server);
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  const { generate } = designServices(undefined, {
+    image: { baseUrl: "http://127.0.0.1:" + port + "/v1", model: "fixture-image", apiKey: "private" }
+  });
+  await assert.rejects(generate("slow", AbortSignal.timeout(4000)), (error) => {
+    assert.equal(error.diagnostic?.status, 429);
+    assert.equal(error.diagnostic.requestId, "req_stalled");
+    assert.equal(error.diagnostic.retryAfterSeconds, 15);
+    return true;
+  });
+  const controller = new AbortController();
+  const cancelled = generate("cancel", controller.signal);
+  await started.promise;
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
   assert.equal(calls, 2);
 });
 

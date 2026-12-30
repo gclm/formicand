@@ -535,6 +535,19 @@ test(
       let data = "";
       for await (const chunk of req) data += chunk;
       requests.push({ url: req.url, model: JSON.parse(data).model, key: req.headers.authorization });
+      if (requests.length === 3) {
+        res.writeHead(429, { "content-type": "application/json", "x-request-id": "req_fixture_123" });
+        res.end(
+          JSON.stringify({
+            error: {
+              code: "api_key_spend_limit_exceeded",
+              type: "insufficient_quota",
+              message: "API key spend limit exceeded for " + req.headers.authorization
+            }
+          })
+        );
+        return;
+      }
       res.writeHead(200, { "content-type": "application/json" });
       const png = new PNG({ width: 40, height: 24, fill: true });
       res.end(JSON.stringify({ data: [{ b64_json: PNG.sync.write(png).toString("base64") }] }));
@@ -568,6 +581,14 @@ test(
           await settings.saveImage({ profileId: profileId(entries[1]) });
           return call("design_execute", { input: "Generate('ai',home,'night sky')" }, step);
         }
+        if (step === 4) return call("design_execute", { input: "Generate('ai',home,'clouds')" }, step);
+        const [failed] = data.images;
+        assert.equal(failed.status, "failed");
+        assert.equal(failed.provider, "image-beta");
+        assert.equal(failed.diagnostic.code, "api_key_spend_limit_exceeded");
+        assert.equal(failed.diagnostic.type, "insufficient_quota");
+        assert.equal(failed.diagnostic.requestId, "req_fixture_123");
+        assert.deepEqual(data.failedReplacements[0].diagnostic, failed.diagnostic);
         return { text: "好了" };
       },
       { config }
@@ -582,10 +603,10 @@ test(
     });
     await writeFile(join(runner.root, "credentials.json"), JSON.stringify(providerCredentials(entries)));
     await runner.launch("制作带有封面照片的设计稿");
-    assert.equal(runner.requests.length, 4);
+    assert.equal(runner.requests.length, 5);
     assert.deepEqual(
       requests,
-      entries.map((entry) => ({
+      [...entries, entries[1]].map((entry) => ({
         url: "/" + entry.id + "/v1/images/generations",
         model: entry.model,
         key: "Bearer " + entry.apiKey

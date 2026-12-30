@@ -19,6 +19,7 @@ import { recordImage, object, type Source, type Props } from "./design-document.
 import { imageAddress, downloadImage, availableLibraries, type ImageServices } from "./design-providers.js";
 import type { PhotoOrientation, StockPhoto } from "./design-stock.js";
 import type { buildScene } from "../kit/prototype/scene.js";
+import { ImageServiceError, type ImageDiagnostic } from "./design-image-error.js";
 import type { Task } from "./prototype.js";
 import type { Artwork, drawArtwork } from "./design-artwork.js";
 
@@ -42,7 +43,7 @@ export type ImageJob = {
   input?: { path: string; embedded?: string };
   artwork?: Artwork;
   priorFills?: Map<string, unknown>;
-  failure?: { info: ImageInfo; nodes: Set<string> };
+  failure?: { info: ImageInfo; nodes: Set<string>; diagnostic?: ImageDiagnostic };
 };
 
 export async function imageCatalog(task: Task) {
@@ -279,6 +280,7 @@ type Outcome = Selected & {
   vector?: Awaited<ReturnType<typeof drawArtwork>>;
   image?: Awaited<ReturnType<typeof raster>>;
   error?: string;
+  diagnostic?: ImageDiagnostic;
   credit?: string;
   href?: string;
   provider?: string;
@@ -427,6 +429,13 @@ async function fetchOne(
     return { job, error: failures.join(" · ").slice(0, 260) };
   } catch (error) {
     outer?.throwIfAborted();
+    if (error instanceof ImageServiceError)
+      return {
+        job,
+        error: error.message,
+        diagnostic: error.diagnostic,
+        provider: services.model?.slice(0, 120)
+      };
     return { job, error: timeout.aborted ? "Image request timed out." : describe(error) };
   }
 }
@@ -622,7 +631,7 @@ function restorablePaint(source: Source, fill: unknown) {
 }
 
 // A late result must still match both the target identity and the exact paint.
-export type KeptImage = { node: string; error: string; asset: string };
+export type KeptImage = { node: string; error: string; asset: string; diagnostic?: ImageDiagnostic };
 
 export function applyImages(
   source: Source,
@@ -679,7 +688,11 @@ export function applyImages(
         // A shared request can replace different fills. Keep its failure in
         // the receipt even when every reference to the pending key is removed.
         const job = result.job;
-        job.failure ??= { info: { ...info, status: "failed", error }, nodes: new Set() };
+        job.failure ??= {
+          info: { ...info, provider: provider ?? info.provider, status: "failed", error },
+          nodes: new Set(),
+          diagnostic: result.diagnostic
+        };
         job.failure.nodes.add(node.id);
         const prior = job.priorFills?.get(node.id) ?? previous.get(node.id)?.fill;
         if ("fill" in node.props && node.props.fill === paint && restorablePaint(source, prior)) {
@@ -712,7 +725,7 @@ export function applyImages(
             if (priorSampler) paint.url = asset;
             else if ("fill" in node.props) node.props.fill = structuredClone(prior);
             used.add(asset);
-            kept?.push({ node: node.id, error, asset });
+            kept?.push({ node: node.id, error, asset, diagnostic: result.diagnostic });
             return;
           }
         }
@@ -720,11 +733,11 @@ export function applyImages(
         // above keep their own fill, including its crop and placement.
         if (info.original && source.media?.[info.original]) {
           paint.url = info.original;
-          kept?.push({ node: node.id, error, asset: info.original });
+          kept?.push({ node: node.id, error, asset: info.original, diagnostic: result.diagnostic });
           used.add(info.original);
           return;
         }
-        source.images[key] = { ...info, status: "failed", error };
+        source.images[key] = job.failure.info;
         used.add(key);
       }
     };
@@ -737,11 +750,11 @@ export function applyImages(
 export function mediaSummary(source: Source, prior?: Source, jobs: ImageJob[] = []) {
   const images = Object.entries(source.images ?? {});
   // Restored fills have no dangling pending key in the saved source.
-  const restored = new Map<string, Set<string>>();
+  const failures = new Map<string, NonNullable<ImageJob["failure"]>>();
   for (const { key, failure } of jobs) {
     if (!failure) continue;
     if (!Object.hasOwn(source.images ?? {}, key)) images.push([key, failure.info]);
-    restored.set(key, failure.nodes);
+    failures.set(key, failure);
   }
   if (!images.length) return { mediaPending: 0 };
   const mediaPending = images.filter(([, img]) => img.status === "pending").length;
@@ -750,7 +763,7 @@ export function mediaSummary(source: Source, prior?: Source, jobs: ImageJob[] = 
     .filter(([key, info]) => !prior || prior.images?.[key]?.status !== info.status)
     .slice(0, 10);
   if (!recent.length) return { mediaPending };
-  const targets = new Map(recent.map(([key]) => [key, new Set(restored.get(key))]));
+  const targets = new Map(recent.map(([key]) => [key, new Set(failures.get(key)?.nodes)]));
   for (const node of source.nodes) scan(source, node.props, (_, key) => targets.get(key)?.add(node.id));
   for (const [id, res] of Object.entries(source.resources ?? {})) targets.get(res.url)?.add(id);
   return {
@@ -766,6 +779,7 @@ export function mediaSummary(source: Source, prior?: Source, jobs: ImageJob[] = 
       credit: info.credit,
       href: info.href,
       error: info.error,
+      diagnostic: failures.get(key)?.diagnostic,
       width: info.width,
       height: info.height
     }))

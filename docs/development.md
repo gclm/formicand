@@ -571,6 +571,8 @@ TakeScreenshot([next], "detail");
 
 [图片回执](../src/workspace/design-media.ts)的 `mediaPending` 只统计 `pending` 请求。失败时 `images[]` 返回 `status:"failed"`、原因和受影响的节点。若目标仍指向本次请求，恢复其原底色、颜色变量或原图及署名。等待期间用户改过的填充会保留。
 
+配置的 Images 接口返回 HTTP 错误时，[服务适配器](../src/workspace/design-providers.ts)最多读取 16 KiB 错误正文，等待上限为 1.5 秒。[错误诊断](../src/workspace/design-image-error.ts)在本次 `images[]`、`failedReplacements[]` 或 `artwork[]` 记录中附加 `diagnostic`，保留原来的 `error` 字符串。`status` 为 HTTP 状态码，`message` 为本地生成的安全摘要。优先按已识别的 `code` 解释原因，再看 `type`。可选的 `requestId` 和 `retryAfterSeconds` 来自响应头。请求 ID 与原始错误正文不写入设计文件。仅有 429 时不推断余额或限速原因。
+
 [图库设置](../src/dashboard/stock-settings.ts)使用 `GET /api/stock-settings` 读取状态，`POST /api/stock-settings` 每次修改一家，例 `{services:{unsplash:{apiKey:"…",enabled:true}}}`。`{enabled:false}` 保留密钥，`{clearApiKey:true}` 单独清除。图库凭据保存在宿主凭据库，接口只返回状态。设置入口在「工具 → 图库」，和「联网搜索」独立。[窗口访问](../web/assets/controllers/computer-use.js)在「通用」中管理。仅在本机的「通用」页可见且仍需授权时[轮询](../web/assets/ui/visible-poll.js)系统权限。
 
 [创意图层](../src/workspace/design-artwork.ts)支持 `Generate` 的 `stock`、`ai`、`svg`、`icons`、`vectorize-image`、`remove-background` 和 `replace-background`。SVG 和图标可将服务返回的位图描摹成路径。背景操作将清理元数据后的图片发送至已配置的图像编辑端点。`LoadFont("Chivo","google",900)` 通过[字体加载器](../src/workspace/design-fonts.ts)下载拉丁字体子集，内嵌到设计文档。

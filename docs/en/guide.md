@@ -191,7 +191,7 @@ Ask for a specific source, such as “Find a snowy mountain photo on Unsplash”
 
 Unsplash photos in designs, HTML and SVG use source links and require an internet connection. For offline use, ask for Pexels, Pixabay or Wikimedia Commons. Their images are embedded in the design.
 
-To generate images, add a model that supports the OpenAI Images API to an API provider, then select it under **Settings → Models → Default models → Image generation model**. Generation uses the address and key of that provider. Provider charges may apply. Select **Inactive** to turn off generation. You can open the board while images load. If generation fails, the frame returns to its original colour or single photo. Ask Maestro to check the error and retry or replace that image. Each design file can be up to 40 MiB.
+To generate images, add a model that supports the OpenAI Images API to an API provider, then select it under **Settings → Models → Default models → Image generation model**. Generation uses the address and key of that provider. Provider charges may apply. Select **Inactive** to turn off generation. You can open the board while images load. If generation fails, the frame returns to its original colour or single photo. Ask Maestro for the error code and request ID, or ask it to replace that image. For HTTP 429, follow the suggested wait time if the provider reports a rate limit. For a credit or spending limit, check the organization and project associated with the image API key. Each design file can be up to 40 MiB.
 
 Ask Maestro to check text wrapping at widths of 390 and 768 pixels and try the submit button on the narrower screen. These checks preserve the original size. A local font may fall back to another face on a different computer.
 

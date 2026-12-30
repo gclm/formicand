@@ -212,6 +212,53 @@ test("background edits submit decoded pixels, preserve originals and reuse one o
   assert.equal(calls.length, 3);
 });
 
+test("vector and background HTTP failures report the same safe diagnostics as generation", async (t) => {
+  const { task, run, inspect } = await fixture(t);
+  const server = createServer((req, res) => {
+    req.resume();
+    res.writeHead(429, {
+      "content-type": "application/json",
+      "x-request-id": req.url.endsWith("/edits") ? "req_edit" : "req_svg"
+    });
+    res.end(
+      JSON.stringify({
+        error: {
+          type: "insufficient_quota",
+          code: "organization_spend_limit_exceeded",
+          message: "private payload"
+        }
+      })
+    );
+  });
+  const port = await listenOnFixtureHttpPort(server);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const services = designServices(undefined, {
+    image: { baseUrl: "http://127.0.0.1:" + port + "/v1", apiKey: "private", model: "fixture" }
+  });
+  await publishTaskArtifact({
+    ...task,
+    producerAgentId: "main",
+    relativePath: "picture.png",
+    content: sample()
+  });
+  const vector = await run(board + "Generate('svg',b,'red dots')", services);
+  assert.equal(vector.artwork[0].diagnostic.requestId, "req_svg");
+  assert.equal(vector.artwork[0].diagnostic.code, "organization_spend_limit_exceeded");
+  const original = await run(
+    "hero=Insert(b,{type:'rectangle',width:40,height:20,fill:{type:'image',url:'./picture.png'}})"
+  );
+  const edited = await run(
+    "Update(hero,{fill:{type:'image',url:Generate('remove-background',hero)}})",
+    services
+  );
+  assert.equal(edited.mediaPending, 0);
+  assert.equal(edited.failedReplacements[0].asset, original.images[0].key);
+  assert.equal(edited.images[0].diagnostic.requestId, "req_edit");
+  assert.deepEqual(edited.failedReplacements[0].diagnostic, edited.images[0].diagnostic);
+  assert.doesNotMatch(JSON.stringify([vector, edited]), /private payload/);
+  assert.doesNotMatch(JSON.stringify(await inspect(edited)), /req_edit|req_svg|private payload/);
+});
+
 test("font stylesheet resolution selects only the Latin resource on the approved CDN", async () => {
   const calls = [];
   const signal = AbortSignal.timeout(1000);

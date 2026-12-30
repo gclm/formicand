@@ -6,6 +6,7 @@ import { validatePublicUrl } from "../kit/web/public-url.js";
 import type { DesignImageSettings } from "../runtime/image-settings.js";
 import { type WebToolOptions } from "../kit/web/web-tools.js";
 import { object } from "./design-document.js";
+import { ImageServiceError } from "./design-image-error.js";
 
 import { stockLibraries, stockAvailable, type StockId } from "../kit/prototype/stock.js";
 import {
@@ -43,10 +44,12 @@ export function imageAddress(value: string) {
 async function body(response: Response | HttpResponse, limit: number) {
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(
-      "Image service HTTP " + response.status + (response.status === 429 ? " (rate limit or quota)" : "")
-    );
+    throw new Error("Image service HTTP " + response.status);
   }
+  return readBytes(response, limit);
+}
+
+async function readBytes(response: Response | HttpResponse, limit: number) {
   if (!response.body) throw new Error("Image service returned no data.");
   if (Number(response.headers.get("content-length")) > limit) {
     await response.body.cancel();
@@ -297,15 +300,7 @@ async function generateImage(
   prompt: string,
   signal: AbortSignal
 ) {
-  const url = imageEndpoint(endpoint);
-  const reply = await fetch(url, {
-    method: "POST",
-    signal,
-    redirect: "error",
-    headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
-    body: JSON.stringify({ model, prompt, n: 1 })
-  });
-  return generatedBytes(reply, signal);
+  return requestImage(imageEndpoint(endpoint), token, JSON.stringify({ model, prompt, n: 1 }), signal);
 }
 
 // Never send a local path, attachment ID or source URL to the editing service.
@@ -332,18 +327,45 @@ async function editImage(
     form.set("background", "transparent");
     form.set("output_format", "png");
   }
-  const reply = await fetch(url, {
-    method: "POST",
-    signal,
-    redirect: "error",
-    headers: image.apiKey ? { authorization: "Bearer " + image.apiKey } : {},
-    body: form
-  });
-  return generatedBytes(reply, signal);
+  return requestImage(url, image.apiKey, form, signal);
 }
 
-async function generatedBytes(reply: HttpResponse, signal: AbortSignal) {
-  const value: unknown = JSON.parse((await body(reply, 17 * 1024 * 1024)).toString("utf8"));
+async function requestImage(
+  url: URL,
+  token: string | undefined,
+  data: string | FormData,
+  signal: AbortSignal
+) {
+  const reading = new AbortController();
+  const reply = await fetch(url, {
+    method: "POST",
+    signal: AbortSignal.any([signal, reading.signal]),
+    redirect: "error",
+    headers: {
+      ...(typeof data === "string" ? { "content-type": "application/json" } : {}),
+      ...(token ? { authorization: "Bearer " + token } : {})
+    },
+    body: data
+  });
+  // Only inspect errors from the configured Images endpoint. Public downloads,
+  // redirects and stock providers must not inject data into these diagnostics.
+  if (!reply.ok) {
+    // Once the status has arrived, a stalled error stream must not consume
+    // the image generation timeout or hide a useful request ID.
+    const deadline = setTimeout(() => reading.abort(), 1500);
+    let detail: unknown;
+    try {
+      detail = JSON.parse((await readBytes(reply, 16 * 1024)).toString("utf8"));
+    } catch (error) {
+      signal.throwIfAborted();
+      // Missing, broken, non-JSON and oversized replies still have a status.
+      if (!(error instanceof Error)) throw error;
+    } finally {
+      clearTimeout(deadline);
+    }
+    throw new ImageServiceError(reply.status, reply.headers, detail, token);
+  }
+  const value: unknown = JSON.parse((await readBytes(reply, 17 * 1024 * 1024)).toString("utf8"));
   const item: unknown = object(value) && Array.isArray(value.data) ? value.data[0] : undefined;
   if (object(item)) {
     if (typeof item.b64_json === "string") return Buffer.from(item.b64_json, "base64");
