@@ -127,7 +127,11 @@ export class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   /** Publish a newly allocated project Task only after its creation event is durable. */
-  async createNewTask(taskId: string, metadata: TaskMetadata): Promise<void> {
+  async createNewTask(
+    taskId: string,
+    metadata: TaskMetadata,
+    imported?: { source: string; initialize: () => Promise<void> }
+  ): Promise<void> {
     await validateTemporaryRoot(metadata);
     const path = this.taskPath(taskId);
     await mkdir(this.root, { recursive: true });
@@ -138,7 +142,10 @@ export class LocalWorkspaceStore implements WorkspaceStore {
     });
     try {
       await prepareTaskDirectory(path);
-      if (!(await this.insert(taskId, metadata))) throw new Error(`task already exists: ${taskId}`);
+      // Imported conversations must have a durable transcript before they appear in the index.
+      await imported?.initialize();
+      if (!(await this.insert(taskId, metadata, imported?.source)))
+        throw new Error(`task already exists: ${taskId}`);
     } catch (error) {
       await removeTree(path);
       throw error;
@@ -146,13 +153,15 @@ export class LocalWorkspaceStore implements WorkspaceStore {
   }
 
   /** Insert the record and its creation event; false when another process opened the Task first. */
-  private async insert(taskId: string, metadata: TaskMetadata): Promise<boolean> {
+  private async insert(taskId: string, metadata: TaskMetadata, importSource?: string): Promise<boolean> {
     const createdAt = now();
-    const completion = normalizeCompletion(metadata.completion, "created");
-    const record = {
+    const status = importSource ? "completed" : "created";
+    const completion = normalizeCompletion(metadata.completion, status);
+    const record: TaskRecord = {
       taskId,
       layoutVersion: 3,
-      status: "created",
+      status,
+      ...(importSource ? { importSource, completedAt: createdAt } : {}),
       version: 1,
       createdAt,
       updatedAt: createdAt,
@@ -169,13 +178,25 @@ export class LocalWorkspaceStore implements WorkspaceStore {
         if (!inserted) return false;
         await appendFile(
           join(this.taskPath(taskId), "task_events.jsonl"),
-          `${JSON.stringify({ eventId: id("task-event"), type: "task.created", taskId, occurredAt: now(), payload: { goal: metadata.goal, completion } })}\n`,
+          `${JSON.stringify({ eventId: id("task-event"), type: "task.created", taskId, occurredAt: now(), ...(importSource ? { status, reason: "session_import" } : {}), payload: { goal: metadata.goal, completion } })}\n`,
           "utf8"
         );
         return true;
       },
       "write"
     );
+  }
+
+  /** Only committed imports count. Deleting a conversation releases its source for another import. */
+  async importedSessions(source?: string) {
+    const rows = await withExistingLocalIndex(this.root, (index) =>
+      index.query<{ source: string; taskId: string }>(
+        `SELECT task_id AS taskId, json_extract(record,'$.importSource') AS source FROM tasks
+       WHERE json_extract(record,'$.importSource') ${source === undefined ? "IS NOT NULL" : "= ?"}`,
+        source === undefined ? [] : [source]
+      )
+    );
+    return new Map(rows?.map((row) => [row.source, row.taskId]));
   }
 
   async readTask(taskId: string): Promise<TaskRecord> {
@@ -418,6 +439,7 @@ async function taskRecord(row: TaskRow): Promise<TaskRecord> {
     status: value.status ?? "created",
     goal: value.goal,
     title: typeof value.title === "string" ? value.title : undefined,
+    ...(typeof value.importSource === "string" ? { importSource: value.importSource } : {}),
     ...(value.dispatchedBy === "queen" ? { dispatchedBy: value.dispatchedBy } : {}),
     ...(value.browserSession ? { browserSession: value.browserSession } : {}),
     ...(value.slotKind === "regular" || value.slotKind === "continuation"

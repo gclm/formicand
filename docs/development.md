@@ -50,6 +50,8 @@ Windows PowerShell 中，在 `npm ci` 和 `npm run desktop` 之间设置 `$env:F
 
 ### 会话、模型与工具
 
+- **从其他工具导入会话**　[设置里的工具](../web/assets/controllers/session-import.js) → [请求校验](../src/dashboard/session-import-routes.ts) → [项目与会话导入](../src/dashboard/session-import-service.ts) → [Pi 会话写入](../src/runtime/conversation-fork.ts)。[目录匹配](../src/dashboard/session-import-projects.ts)按实际路径匹配最近的已登记项目，遇到 Git 仓库或 worktree 边界停止。[OmniSession 适配器](../src/dashboard/omnisession.ts)只调用本机随包程序。源码调试先运行 `npm run prepare:omnisession`，由[准备脚本](../scripts/prepare-omnisession.mjs)按平台下载、核对 SHA-256 并将程序和许可放入 `dist/src/omnisession-bin/`。桌面和服务器打包自动执行。运行 [导入测试](../test/session-import.test.js) 验证真实三种来源、重启与续聊。
+
 - **消息发出后没进入 Run**　[发送与草稿](../web/assets/controllers/conversation-delivery.js) → [会话路由](../src/dashboard/task-conversation-routes.ts) → [Run 服务](../src/dashboard/run-service.ts) → [运行回归](../test/dashboard-run-service.test.js)。
 - **Maestro 读到的指令不对**　[基础提示词](../.pi/prompts/formicand-main.md) → [项目说明](../.pi/runtime/project-instructions.ts) → [会话装配](../.pi/runtime/main-extension.ts) → [真实 Pi 提示词测试](../test/main-system-prompt-pi.test.js)。
 - **新增工具或修改可见范围**　[领域工具](../.pi/runtime/tools/) → [工具分组](../.pi/runtime/tools/capabilities.ts) → [按工作保存的选择](../src/runtime/task-tool-selection.ts) → [能力测试](../test/task-capabilities.test.js)。
@@ -350,6 +352,9 @@ Queen 在自己的数据目录下用 `conversations.json` 保存对话目录。�
 - 两个取图接口使用[同一套校验](../src/kit/tool-image.ts)，三个查询参数必须各出现一次，不接收文件路径、网址或其他参数。参数无效返回 400，找不到图片返回 404。成功时返回 PNG、JPEG、GIF 或 WebP，响应标记为 `no-store`。回归见[工具取图测试](../test/tool-image.test.js)。
 
 ### 本机程序接口
+
+- 会话导入使用 `POST /api/session-import/list`，每次传一个 `provider`（`codex`、`claude`、`antigravity`）。返回会话及项目归属、是否已导入和可选目标项目。工具页按来源并行扫描。搜索索引在数据目录的 `cache/omnisession/`，导出文件随读取清理。
+- `POST /api/session-import/preview` 和 `POST /api/session-import/import` 使用列表返回的 `session` 与 `revision`。预览最多返回最近 20 条消息，每条最多 4,000 个字符。原目录不可用时，导入还需传 `projectId`。后端验明归属后创建或复用项目，将 Pi 记录和上下文写好，再把带 `importSource` 的已完成会话登记到本地索引。重复请求复用原任务，旧记录没有该字段时按普通会话读取。Run 和 Queen 链接凭据不能访问这些接口。
 
 - `GET /api/local-programs` 立即返回 `{ programs, refreshing, serverTime }`。`serverTime` 是后端的 Unix 时间戳（毫秒）。每项含 `program`、生效的 `settings`、`status`、`models` 和 `refreshing`。已知时附带检测时间、路径、版本、登录状态、套餐和额度窗口。`limits[].usedPercent` 是已用百分比，`resetsAt` 是 ISO 时间。每个模型都有 `id`、`profileId`、`levels` 和 `hidden`，有可用默认档位时返回 `defaultEffort`。Antigravity 用模型的 `quotaGroup` 对应额度窗口的 `group`。模型命中已用完的额度时返回 `exhaustedLimit`，与派活共用判断。页面按后端时间在额度恢复 1 秒后重新读取状态，若仍返回同一恢复时间，每隔 2 秒复查一次，最多复查两次。
 - `POST /api/local-programs/refresh` 传 `{}` 检测所有启用项，或传 `{ "program": "codex" }` 指定一个。读取复用一分钟内的缓存，刷新保留旧结果，同一程序共用在途请求，完成后 750 毫秒内的手动刷新也复用结果。单次检测限时 20 秒。`unknown` 表示尚无结果，其余状态为 `ready`、`disabled`、`not_installed`、`outdated`、`not_logged_in`、`timeout` 和 `error`。

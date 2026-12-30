@@ -1,0 +1,515 @@
+.settings-backdrop .settings-card.import-card {
+  width: min(1024px, 100%);
+  height: min(768px, 100dvh - 48px);
+  background: var(--color-card);
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.import-card .settings-heading {
+  padding: 14px 19px 10px 24px;
+}
+.import-card .settings-heading h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.import-card :where(button:not(.app-button, .settings-nav-button)) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+  box-shadow: none;
+}
+.import-card :is(button, input[type="checkbox"], select):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.import-card input[type="checkbox"] {
+  appearance: auto;
+  flex: 0 0 auto;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.import-card input[type="checkbox"]:disabled {
+  cursor: default;
+}
+.import-toolbar,
+.import-footer,
+.import-filters,
+.import-search,
+.import-preview [data-back],
+.import-pick,
+.import-project-title,
+.import-project-head,
+.import-session,
+.import-answer strong,
+.import-transcript header p,
+.import-destination {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.import-toolbar {
+  justify-content: space-between;
+  padding: 0 24px 16px 17px;
+  border-bottom: 1px solid var(--color-line);
+}
+.import-filters {
+  gap: 2px;
+}
+.import-filters button {
+  padding: 0 11px;
+  height: 34px;
+  font-weight: 500;
+  color: var(--color-text-2);
+  white-space: nowrap;
+}
+.import-filters button[aria-pressed="true"],
+.import-session.is-current {
+  color: var(--color-text);
+  background: var(--color-surface-2);
+  font-weight: 600;
+}
+.import-card
+  :is(
+    .import-filters button:not([aria-pressed="true"]),
+    .import-session:not(.is-current),
+    .import-project-head,
+    [data-more],
+    [data-clear],
+    [data-back]
+  ):hover {
+  background: var(--hover-fill);
+}
+.import-search {
+  position: relative;
+  width: min(310px, 40%);
+  color: var(--color-text-3);
+}
+.import-search > .ui-icon {
+  position: absolute;
+  left: 12px;
+  pointer-events: none;
+  width: 16px;
+  height: 16px;
+}
+.settings-card.import-card .import-search input[type="search"] {
+  background: transparent;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 10px;
+  padding: 6px 12px 6px 37px;
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  color: var(--color-text);
+}
+.import-search input::placeholder {
+  color: var(--color-text-3);
+}
+.import-warning {
+  white-space: pre-line;
+  overflow: auto;
+  max-height: 20%;
+  padding: 10px 24px;
+  color: var(--color-danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--color-line);
+}
+.import-content {
+  display: grid;
+  grid-template-columns: 44% minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.import-projects,
+.import-transcript {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+}
+.import-projects {
+  padding: 7px 14px 12px;
+  border-right: 1px solid var(--color-line);
+}
+.import-project {
+  padding: 7px 0 9px;
+}
+.import-project + .import-project {
+  border-top: 1px solid var(--color-line);
+}
+.import-project-head {
+  gap: 0;
+  border-radius: 10px;
+}
+.import-project-head [data-toggle]:first-child {
+  width: 30px;
+  min-height: 40px;
+  flex-shrink: 0;
+  color: var(--color-text-3);
+}
+.import-project-head .ui-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.import-project-head [data-toggle]:last-child {
+  text-align: left;
+  flex: 1;
+  justify-content: space-between;
+  padding: 4px 12px 4px 14px;
+}
+.import-project-title {
+  font-size: 15px;
+  gap: 8px;
+}
+.import-project-title strong {
+  font-weight: 600;
+}
+.import-project-title .ui-icon {
+  width: 17px;
+  height: 17px;
+  color: var(--color-text-2);
+}
+.import-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-project-info {
+  display: block;
+  min-width: 0;
+  flex: 1;
+}
+.import-count,
+.import-time,
+.import-project-info small,
+.import-badge,
+.import-note,
+.import-destination {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-3);
+}
+.import-count,
+.import-badge,
+.import-time {
+  flex: none;
+  white-space: nowrap;
+}
+.import-count {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+.import-badge {
+  color: var(--color-ok);
+  font-weight: 500;
+}
+.import-session {
+  padding: 0 12px 0 60px;
+  gap: 0;
+  border-radius: 10px;
+  margin-top: 2px;
+}
+.import-session button {
+  display: flex;
+  gap: 11px;
+  flex: 1;
+  min-height: 48px;
+  padding-left: 14px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.import-session .import-logo {
+  display: inline-flex;
+}
+.import-session .import-time {
+  margin-left: auto;
+}
+.import-session button > .ui-icon,
+.import-preview [data-back],
+.import-pick {
+  display: none;
+}
+.import-card [data-more] {
+  margin: 5px 0 0 60px;
+  font-size: 13px;
+  padding: 5px 10px;
+  color: var(--color-text-2);
+}
+.import-destination {
+  padding: 4px 12px 6px 60px;
+}
+.import-destination span {
+  white-space: nowrap;
+}
+.import-card .import-destination select {
+  padding: 3px 8px;
+  min-width: 0;
+  min-height: 32px;
+  font-size: 13px;
+  flex: 1;
+}
+.import-preview {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+}
+.import-transcript {
+  flex: 1;
+  padding: 24px 28px;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.import-transcript header {
+  border-bottom: 1px solid var(--color-line);
+  padding-bottom: 17px;
+  margin-bottom: 22px;
+}
+.import-transcript h3 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--color-text);
+  margin: 0 0 6px;
+}
+.import-transcript header p {
+  margin: 0;
+  gap: 6px;
+  color: var(--color-text-3);
+  font-size: 13px;
+}
+.import-transcript header p .ui-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.import-user,
+.import-answer {
+  margin: 0 0 22px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+.import-user {
+  margin-left: auto;
+  max-width: 90%;
+  width: fit-content;
+  padding: 8px 14px;
+  background: var(--color-surface-2);
+  border-radius: 13px;
+}
+.import-answer strong {
+  font-weight: 600;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.import-prompt {
+  color: var(--color-text-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  flex-direction: column;
+  text-align: center;
+  min-height: 80px;
+}
+.import-prompt .ui-icon {
+  width: 28px;
+  height: 28px;
+}
+.import-footer {
+  min-height: 70px;
+  margin: 0 24px;
+  border-top: 1px solid var(--color-line);
+}
+.import-footer [data-total] {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 12px;
+  align-items: center;
+  font-size: 13px;
+  color: var(--color-text-2);
+  max-height: 64px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.import-footer [data-clear],
+.import-preview [data-back] {
+  padding: 6px 10px;
+  color: var(--color-text-3);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.import-footer .app-button {
+  min-width: 106px;
+  min-height: 36px;
+}
+@media (max-width: 850px) {
+  .settings-backdrop .settings-card.import-card {
+    width: min(558px, 100%);
+  }
+  .import-content {
+    display: flex;
+    flex-direction: column;
+  }
+  .import-projects {
+    flex: 1;
+    border: 0;
+  }
+  .import-preview,
+  .is-previewing :is(.import-projects, .import-toolbar) {
+    display: none;
+  }
+  .is-previewing .import-preview {
+    display: flex;
+    flex: 1;
+  }
+  .import-preview [data-back],
+  .import-pick {
+    display: flex;
+    align-self: flex-start;
+    margin: 0 16px;
+  }
+  .import-pick {
+    margin: 8px 24px 16px;
+  }
+  .import-transcript {
+    padding: 12px 24px;
+  }
+  .import-session button > .ui-icon {
+    display: block;
+    width: 14px;
+    height: 14px;
+    color: var(--color-text-3);
+  }
+  .import-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding: 0 20px 14px;
+  }
+  .import-search {
+    width: 100%;
+  }
+}
+@media (max-width: 530px) {
+  .import-card .settings-heading {
+    padding: 8px 12px 8px 16px;
+  }
+  .import-card .settings-heading h2 {
+    font-size: 17px;
+  }
+  .import-toolbar {
+    padding: 0 12px 10px;
+    gap: 8px;
+  }
+  .import-filters {
+    justify-content: space-between;
+    overflow: auto;
+  }
+  .import-filters button {
+    font-size: 12px;
+    padding: 0 5px;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .import-projects {
+    padding: 0 5px 8px;
+  }
+  .import-project-head [data-toggle]:last-child {
+    padding-left: 9px;
+  }
+  .import-session,
+  .import-destination {
+    padding-left: 32px;
+  }
+  .import-session button {
+    padding-left: 9px;
+    gap: 6px;
+    min-height: 42px;
+    font-size: 13px;
+  }
+  .import-session button > .ui-icon {
+    display: none;
+  }
+  .import-footer {
+    margin: 0 10px;
+    gap: 4px;
+  }
+  .import-footer .app-button {
+    min-width: 68px;
+  }
+  .import-footer [data-clear] {
+    font-size: 12px;
+    padding: 5px;
+  }
+  .import-footer [data-total] {
+    font-size: 12px;
+  }
+}
+
+.import-path {
+  direction: rtl;
+  text-align: left;
+}
+.settings-backdrop.has-failures .settings-card.import-card {
+  width: min(460px, 100%);
+  height: auto;
+  max-height: calc(100dvh - 48px);
+}
+.has-failures .import-toolbar,
+.has-failures .import-content {
+  display: none;
+}
+.has-failures .import-warning {
+  padding: 0 24px 24px;
+  max-height: none;
+  min-height: 0;
+  color: var(--color-text-2);
+  font-size: 14px;
+  white-space: normal;
+  border: none;
+}
+.import-error-item {
+  display: flex;
+  gap: 10px;
+  padding: 14px 16px;
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--color-surface-2);
+}
+.import-error-item > :first-child {
+  flex: none;
+  margin-top: 3px;
+}
+.import-error-item strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.import-error-item small {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-text-3);
+  font-size: 13px;
+}

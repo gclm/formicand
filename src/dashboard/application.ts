@@ -15,6 +15,7 @@ import { createHistoryService } from "./history-service.js";
 import { createLinkPreviewService } from "./link-preview-service.js";
 import { createNodeResources } from "./node-resources.js";
 import { createStorageSpace } from "./storage-space.js";
+import { createSessionImportService } from "./session-import-service.js";
 import { ProjectCatalogError } from "../workspace/project-catalog.js";
 import { createNodeJobs } from "./node-jobs.js";
 import { restsAfterStop } from "./awaited-work.js";
@@ -677,7 +678,23 @@ export function createDashboardApplication(options: DashboardOptions) {
         "清理工作文件"
       )
   });
+  const sessionImport = createSessionImportService({
+    home: data.home,
+    workspaces,
+    events: catalogEvents,
+    contextWindow: (projectDirectory) => {
+      const config = modelSettings.config();
+      try {
+        return resolveModelRole(config, { role: "main", projectDirectory }).profile.contextWindow;
+      } catch (error) {
+        if (!(error instanceof RequestInputError)) throw error;
+        // Offline history still needs a size estimate when Main has no usable API connection.
+        return connectionProfile(config).contextWindow;
+      }
+    }
+  });
   const routes: DashboardRoutePorts = {
+    sessionImport,
     projectData,
     storageSpace,
     mainSessions,
@@ -891,6 +908,7 @@ export function createDashboardApplication(options: DashboardOptions) {
       queenLink?.close();
       selfUpdate?.close({ asked });
       await step("storageSpace", () => storageSpace.stop());
+      await step("sessionImport", () => sessionImport.stop());
       await step("subagents", () => subagents.stop());
       await step("deliveryRecovery", () => developments.stopDeliveryRecovery());
       await step("developmentSites", () => developments.developmentSitesIdle());

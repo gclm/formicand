@@ -90,6 +90,12 @@ Whether each model reasons, its reasoning levels and its context and output limi
 - [`protobufjs` 7.6.6](https://registry.npmjs.org/protobufjs/-/protobufjs-7.6.6.tgz)（BSD-3-Clause）用于 Queen 飞书长连接帧的编解码。测试用的本地 WebSocket 服务使用 [`ws` 8.23.0](https://registry.npmjs.org/ws/-/ws-8.23.0.tgz)（MIT）。Queen uses protobufjs for Feishu frames. The local test server uses ws.
 - [`@anthropic-ai/claude-agent-sdk` 0.3.354](https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk/-/claude-agent-sdk-0.3.354.tgz)（`SEE LICENSE IN README.md`）和 [`@agentclientprotocol/sdk` 1.4.0](https://registry.npmjs.org/@agentclientprotocol/sdk/-/sdk-1.4.0.tgz)（Apache-2.0）随工作后端分发，保留各自的 `README.md` 或 `LICENSE`。Claude Code、Codex 和 Antigravity 的命令行程序由用户安装。The backend includes both JavaScript SDKs and retains their README or license files. Users supply the three command-line programs. The Claude SDK's optional native binaries are excluded.
 
+## OmniSession
+
+桌面版和服务器版附带 [OmniSession v0.10.8](https://github.com/bvolpato/omnisession/releases/tag/v0.10.8) 的原版命令行程序，用于按项目读取和导出本地会话。Copyright (c) 2026 Bruno Volpato。[MIT 许可](https://github.com/bvolpato/omnisession/blob/v0.10.8/LICENSE)全文随程序放在 `dist/src/omnisession-bin/LICENSE`。
+
+The desktop and server editions bundle the unmodified OmniSession v0.10.8 CLI to discover and export local sessions. The MIT license and copyright notice ship alongside the executable.
+
 ## Documentation site / 文档站
 
 独立 Docs 站点的工具依赖由 [docs/site/package-lock.json](docs/site/package-lock.json) 锁定。Markdown 构建使用 marked 与 sanitize-html，浏览器中的图表使用 Mermaid，资源由 esbuild 打包；这些依赖不加入产品运行时。站点构建按实际浏览器 bundle 的输入保留相应包的完整许可与 NOTICE，生成到 `.tmp/docs-site/_site/licenses/`，并从每页页脚链接许可索引。

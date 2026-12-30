@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { stageApp } from "./stage-app.mjs";
+import { prepareOmnisession } from "./prepare-omnisession.mjs";
 
 /**
  * The server edition: the desktop app's backend with what its Agents read,
@@ -63,7 +64,8 @@ const DESKTOP_ONLY =
 const DESKTOP_PACKAGES = new Set(["electron-updater"]);
 
 /** Lays out `<output>/node` and `<output>/app` for this machine's platform. */
-export function stageServer({ output, root = process.cwd() }) {
+export async function stageServer({ output, root = process.cwd() }) {
+  await prepareOmnisession(root);
   return stageApp({
     name: "formicand",
     files: [...SERVER_FILES, ...PROTOTYPE_RENDERER_FILES],

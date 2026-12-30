@@ -71,6 +71,16 @@ In **Settings → General → Appearance**, follow the system or choose Light, D
 
 </details>
 
+### Import sessions from other tools
+
+Open **Settings → Tools → Import sessions → Choose sessions**. Formicand finds local Codex, Claude Code and Antigravity CLI (`agy`) sessions on the selected computer and groups them by project folder. Expand a project and select a title to preview recent messages.
+
+- Check a project to import the whole group, or check individual sessions. When a source or search filter is active, the project checkbox applies to matching sessions. The total includes earlier selections hidden by filters.
+- **Create** adds a project for the existing folder when you import. **Restore** brings an archived project back. If a folder is unavailable, choose a destination project for that group. If there are no projects to choose from, add one in the sidebar and reopen the import dialog.
+- Select **Import**, then open a session in the sidebar to continue. Previously imported sessions are skipped. If any sessions fail, the results show the reason for each one. **Retry** imports only the failed items. Closing the dialog stops the remaining queue and keeps completed imports.
+
+Imports include user and assistant text through the last completed reply. OmniSession processes the history and caches a search index locally. It redacts recognized credentials on export. The original history stays in place. Tool calls, files and running processes stay with the original tool.
+
 ### Inspect a subagent’s work
 
 Select a running subagent under its conversation in the left sidebar. To revisit a finished assignment, expand the process under the corresponding reply in the main conversation and select the assignment. Both open in the same conversation panel.

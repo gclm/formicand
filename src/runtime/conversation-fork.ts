@@ -4,9 +4,53 @@ import { join } from "node:path";
 import { browserSnapshotIds } from "./browser-pages.js";
 import { conversationMessages } from "./conversation-view.js";
 import { copyBrowserSnapshot } from "./browser-snapshots.js";
-import { currentMainSession } from "./main-message-edit.js";
+import { compactStoredMainSession, currentMainSession } from "./main-message-edit.js";
+import { contextBudget, textTokens } from "../kit/session/context-budget.js";
 import { mainContextPaths, persistMainSessionContext } from "./main-context.js";
 import { copyToolResultArchives, sessionDataDirectory } from "../kit/session/tool-results.js";
+
+/** Seed a new Maestro session without invoking a model or replaying the source's tool calls. */
+export async function importMainConversation(
+  target: { workspaceRoot: string; taskId: string; projectDirectory: string },
+  provider: string,
+  messages: readonly { role: "user" | "assistant"; text: string; timestamp: number }[],
+  contextWindow: number
+) {
+  if (messages.at(-1)?.role !== "assistant") throw new Error("缺少完整回复");
+  const directory = join(target.workspaceRoot, target.taskId, "sessions", "main", "pi");
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+  const session = SessionManager.create(target.projectDirectory, directory);
+  let tokens = 0;
+  for (const { role, text, timestamp } of messages) {
+    tokens += textTokens(text);
+    if (role === "user") session.appendMessage({ role, content: text, timestamp });
+    else
+      session.appendMessage({
+        role,
+        timestamp,
+        content: [{ type: "text", text }],
+        stopReason: "stop",
+        api: "openai-completions",
+        provider: "omnisession",
+        model: provider,
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
+        }
+      });
+  }
+  if (
+    contextBudget(contextWindow, tokens, { enabled: false, reserveTokens: 0 }).pressure &&
+    (await compactStoredMainSession(session, target, contextWindow))
+  )
+    return;
+  await persistMainSessionContext(mainContextPaths(target.workspaceRoot, target.taskId), session.getBranch());
+}
 
 /**
  * Copy one conversation's history, up to and including one reply, into

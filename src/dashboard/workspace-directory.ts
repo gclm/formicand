@@ -280,10 +280,15 @@ export function createWorkspaceDirectory(
     };
   }
 
-  async function persistProjectTask(taskId: string, projectId: string, metadata: TaskMetadata) {
+  async function persistProjectTask(
+    taskId: string,
+    projectId: string,
+    metadata: TaskMetadata,
+    imported?: { source: string; initialize: (project: ProjectRecord) => Promise<void> }
+  ) {
     await catalogReady;
     await withFileLock(join(dirname(globalIndexPath), "task-creation.lock"), () =>
-      projectCatalog.withProjectLock(projectId, async () => {
+      projectCatalog.withProjectLock(projectId, async (project) => {
         refuseDeleting(projectId);
         for (const root of await knownWorkspaceRoots()) {
           const existing = await new LocalWorkspaceStore(root).readTask(taskId).catch((error: unknown) => {
@@ -292,13 +297,21 @@ export function createWorkspaceDirectory(
           });
           if (existing) throw new ProjectCatalogError("会话 ID 已存在，请创建新的会话", 409);
         }
-        await new LocalWorkspaceStore(workspaceRoot).createNewTask(taskId, { ...metadata, projectId });
+        const store = new LocalWorkspaceStore(workspaceRoot);
+        if (imported && (await store.importedSessions(imported.source)).has(imported.source))
+          throw new ProjectCatalogError("会话已导入，请刷新列表。", 409);
+        await store.createNewTask(
+          taskId,
+          { ...metadata, projectId },
+          imported && { source: imported.source, initialize: () => imported.initialize(project) }
+        );
       })
     );
   }
 
   return {
     knownWorkspaceRoots,
+    importedSessions: (source?: string) => new LocalWorkspaceStore(workspaceRoot).importedSessions(source),
     createTemporaryWorkspace: () => temporaryWorkspaces.create(workspaceRoot),
     async createTemporaryTask(taskId: string, metadata: TaskMetadata, existingRoot?: unknown) {
       await catalogReady;

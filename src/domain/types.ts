@@ -164,6 +164,8 @@ export interface TaskRecord {
   status: TaskStatus;
   goal?: string;
   title?: string;
+  /** Original provider-qualified session ID for deduplication on this computer. */
+  importSource?: string;
   /** Queen sent this work here; she may follow, answer and stop only such conversations. */
   dispatchedBy?: "queen";
   /** A browser profile owns its panel history even after the Task joins a project. */

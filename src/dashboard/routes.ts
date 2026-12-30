@@ -64,6 +64,8 @@ type WorkspaceDirectory = ReturnType<typeof createWorkspaceDirectory>;
 type RunService = ReturnType<typeof createDashboardRunService>;
 
 import { handleNodeRequest } from "./node-routes.js";
+import { handleSessionImportRequest } from "./session-import-routes.js";
+import type { createSessionImportService } from "./session-import-service.js";
 import { handleQueenLinkRequest, type QueenLink } from "./queen-link-routes.js";
 import { handleSelfUpdateRequest, type SelfUpdate } from "./self-update-routes.js";
 import type { NodeJobs } from "./node-jobs.js";
@@ -125,6 +127,7 @@ export interface DashboardRoutePorts {
   webSearchSettings: ReturnType<typeof createWebSearchSettings>;
   modelSettings: ReturnType<typeof createModelSettings>;
   localPrograms?: LocalPrograms;
+  sessionImport?: ReturnType<typeof createSessionImportService>;
   workspaceRoot(): string;
   globalTaskPayload: WorkspaceDirectory["globalTaskPayload"];
   locateTask: WorkspaceDirectory["locateTask"];
@@ -474,6 +477,7 @@ export function createDashboardHandler(
       if (await handleBrowserSidebarRequest(request, response, url, ports, principal)) return;
       if (await handleProjectCatalogRequest(request, response, url, ports, principal)) return;
       if (await handleLocalProgramRequest(request, response, url, ports)) return;
+      if (await handleSessionImportRequest(request, response, url, ports, principal)) return;
       if (await handleModelSettingsRequest(request, response, url, ports)) return;
       if (await handleTaskConversationRequest(request, response, url, ports, principal)) return;
       if (await handleDesignCanvasRequest(request, response, url, ports, principal.principalId)) return;
